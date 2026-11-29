@@ -1479,17 +1479,21 @@ func (a *app) biliWatchToolbarAndDesc(c *ui.Context, bp *biliPlayer) {
 				a.biliDrawerActionBar(c, bp)
 			}
 			ui.Spacer(c)
-			if !bp.drawerOpen {
-				sb := ui.ButtonBase(c.Key("bili-open-sidebar")).Height(30).PaddingX(10).Radius(6).Center().FocusRing(false).Label("展开侧栏")
-				sb.Background(onOff(sb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder).Children(func() {
-					ui.Text(c, "展开侧栏").FontSize(12).FontWeight(500).TextColor(pal.text).SingleLine()
-				})
-				if sb.Clicked() {
-					bp.drawerOpen = true
-				}
+			if !bp.drawerOpen && openSideButton(c, "bili-open-sidebar") {
+				bp.drawerOpen = true
 			}
 		})
 	})
+}
+
+// openSideButton opens a player's side panel once closed, at the end of the
+// buttons under the video.
+func openSideButton(c *ui.Context, key string) bool {
+	sb := ui.ButtonBase(c.Key(key)).Height(30).PaddingX(10).Radius(6).Center().FocusRing(false).Label("展开侧栏")
+	sb.Background(onOff(sb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder).Children(func() {
+		ui.Text(c, "展开侧栏").FontSize(12).FontWeight(500).TextColor(pal.text).SingleLine()
+	})
+	return sb.Clicked()
 }
 
 func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter bool) {

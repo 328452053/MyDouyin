@@ -95,7 +95,10 @@ func OpenNativeWithOptions(ctx context.Context, url string, opts StreamOptions, 
 }
 
 func openStreamOptions(ctx context.Context, url string, opts StreamOptions, vod, pixels bool) (*Live, error) {
-	if len(opts.DecryptKey) == 0 && opts.Client == nil && opts.DASH == nil { // AVFoundation fetches it itself
+	if opts.SABR != nil && opts.SABR.Live {
+		vod = false // a broadcast's playlist grows from a few segments: AVPlayer must treat it as live
+	}
+	if len(opts.DecryptKey) == 0 && opts.Client == nil && opts.DASH == nil && opts.SABR == nil { // AVFoundation fetches it itself
 		return openStream(url, opts.Headers, vod, pixels)
 	}
 	proxyURL, release, err := localProxy.registerOptions(ctx, url, opts, vod)

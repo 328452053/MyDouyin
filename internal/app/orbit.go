@@ -595,6 +595,31 @@ func (a *app) topRight(c *ui.Context) {
 					a.biliOpenLogin()
 				}
 			}
+		} else if a.mode == modeYouTube && a.yt != nil {
+			y := a.yt
+			if y.signedIn {
+				btn := ui.ButtonBase(c.Key("yt-account")).Height(32).Padding(0, 11, 0, 5).Gap(7).Radius(16).
+					AlignItems(ui.Center).FocusRing(false).Label(ytFirstNonEmpty(y.account.Name, "YouTube 账号"))
+				on := y.accountOpen
+				btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
+					Border(1, onOff(on, pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
+					a.ytAvatar(c, y, y.account.Avatar, y.account.Name, 22)
+					ui.Text(c, ytFirstNonEmpty(y.account.Name, "已登录")).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(nameW)
+				})
+				if btn.Clicked() {
+					y.accountOpen = !y.accountOpen
+				}
+			} else if y.svc != nil {
+				btn := ui.ButtonBase(c.Key("yt-login")).Height(32).PaddingX(12).Gap(6).Radius(16).
+					AlignItems(ui.Center).FocusRing(false).Label("登录")
+				btn.Background(onOff(btn.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder).Children(func() {
+					ui.Icon(c, iconUser).Size(14, 14).TextColor(pal.text)
+					ui.Text(c, "登录").FontSize(12.5).FontWeight(500).TextColor(pal.text)
+				})
+				if btn.Clicked() {
+					a.ytOpenLogin()
+				}
+			}
 		}
 		ui.Box(c.Key("settings-wrap")).Children(func() {
 			if iconButton(c.Key("settings"), iconSettings, 16, onOff(a.settingsOpen, pal.strong, pal.muted), "设置").Clicked() {

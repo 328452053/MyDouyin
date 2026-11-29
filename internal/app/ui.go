@@ -84,6 +84,8 @@ func (a *app) view(c *ui.Context) {
 		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.picViewer.open
 	case modeBili:
 		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.biliModalOpen() || a.picViewer.open
+	case modeYouTube:
+		a.mainVideo.off = !a.ytPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.ytModalOpen() || a.picViewer.open
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
@@ -104,13 +106,15 @@ func (a *app) view(c *ui.Context) {
 	biliPlayerInputFocused := a.mode == modeBili && a.bili != nil &&
 		((a.bili.player != nil && (c.Focused(a.bili.player.dmInputBox) || c.Focused(a.bili.player.cmInputBox))) ||
 			(a.bili.live != nil && c.Focused(a.bili.live.chatBox)))
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen()
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
+	ytSearchFocused := a.mode == modeYouTube && a.yt != nil && c.Focused(a.yt.searchBox)
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen() || a.ytModalOpen()
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
 		c.OnShortcut(ui.Cmd, ui.Key3, func() { a.switchMode(modeTikTok) })
 		c.OnShortcut(ui.Cmd, ui.Key4, func() { a.switchMode(modeBili) })
+		c.OnShortcut(ui.Cmd, ui.Key5, func() { a.switchMode(modeYouTube) })
 	}
 	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
 		letters := !modalOpen && !textFocused
@@ -155,6 +159,10 @@ func (a *app) view(c *ui.Context) {
 		root.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
 		c.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
 	}
+	if a.ytPlaying() && !modalOpen && !textFocused {
+		root.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
+		c.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
+	}
 	root.Children(func() {
 		if a.mode == modeHongguo {
 			a.hgView(c)
@@ -162,6 +170,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		if a.mode == modeBili {
 			a.biliView(c)
+			return
+		}
+		if a.mode == modeYouTube {
+			a.ytView(c)
 			return
 		}
 		if chat := a.liveChat; chat != nil && chat.view != nil {
@@ -303,6 +315,9 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox) {
 		a.biliSearchList(c)
 	}
+	if a.mode == modeYouTube && a.yt != nil && c.Focused(a.yt.searchBox) {
+		a.ytSearchList(c)
+	}
 	a.brandMenu(c, a.brandMenuLeft())
 	a.settingsDialog(c)
 	a.updateDialog(c)
@@ -318,6 +333,10 @@ func (a *app) view(c *ui.Context) {
 		a.biliLoginDialog(c)
 		a.biliAccountDialog(c)
 		a.biliFavDialog(c)
+	}
+	if a.mode == modeYouTube {
+		a.ytLoginDialog(c)
+		a.ytAccountDialog(c)
 	}
 	if a.toast != "" {
 		c.Toast(a.toast)

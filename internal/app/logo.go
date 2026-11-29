@@ -67,3 +67,19 @@ var biliLogo = func() *ui.Bitmap {
 	}
 	return b
 }()
+
+// youtube_logo.png is the MyYouTube rounded-square badge at 128 pixels, drawn
+// from resources/youtube-icon.svg.
+//
+//go:embed youtube_logo.png
+var youtubeLogoPNG []byte
+
+// youtubeLogo is the MyYouTube mode icon, shown in the top-left brand switcher
+// and brand menu.
+var youtubeLogo = func() *ui.Bitmap {
+	b, err := ui.DecodeBitmap(youtubeLogoPNG)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()

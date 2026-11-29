@@ -42,6 +42,7 @@ type StreamOptions struct {
 	DecryptKey []byte // optional 16-byte AES-128-CTR (cenc) key
 	Client     *http.Client
 	DASH       *DASHSource // optional split-track DASH stream bridged to HLS
+	SABR       *SABRSource // optional YouTube SABR stream bridged to HLS
 }
 
 type proxyRoute struct {
@@ -50,6 +51,7 @@ type proxyRoute struct {
 	client  *http.Client // fetches source upstream
 	plan    *cencPlan
 	dash    *dashPlan
+	sabr    *sabrPlan
 	ctx     context.Context
 	cancel  context.CancelFunc
 
@@ -255,7 +257,7 @@ func (p *streamProxy) registerOptions(ctx context.Context, source string, opts S
 	if err != nil {
 		return "", nil, err
 	}
-	if opts.DASH == nil {
+	if opts.DASH == nil && opts.SABR == nil {
 		u, err := url.Parse(source)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return "", nil, errors.New("media: unsupported stream URL")
@@ -291,6 +293,34 @@ func (p *streamProxy) registerOptions(ctx context.Context, source string, opts S
 			return "", nil, derr
 		}
 		route.dash = dp
+		p.mu.Lock()
+		p.routes[token] = route
+		p.mu.Unlock()
+
+		var once sync.Once
+		release := func() {
+			once.Do(func() {
+				p.mu.Lock()
+				delete(p.routes, token)
+				p.mu.Unlock()
+				routeCancel()
+			})
+		}
+		return fmt.Sprintf("http://%s/s/%s/stream.m3u8", p.addr, token), release, nil
+	}
+
+	if opts.SABR != nil {
+		probeCtx, probeCancel := context.WithTimeout(ctx, 20*time.Second)
+		defer probeCancel()
+		sp, serr := newSABRPlan(probeCtx, client, opts.SABR, hdrs)
+		if serr != nil {
+			routeCancel()
+			return "", nil, serr
+		}
+		route.sabr = sp
+		if opts.SABR.Live {
+			go sp.followLive(routeCtx)
+		}
 		p.mu.Lock()
 		p.routes[token] = route
 		p.mu.Unlock()
@@ -454,6 +484,14 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		stop := context.AfterFunc(route.ctx, cancel)
 		defer stop()
 		route.dash.serve(reqCtx, w, r, leaf)
+		return
+	}
+	if route.sabr != nil {
+		reqCtx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(route.ctx, cancel)
+		defer stop()
+		route.sabr.serve(reqCtx, w, r, leaf)
 		return
 	}
 

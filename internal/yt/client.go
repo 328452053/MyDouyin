@@ -1,0 +1,1263 @@
+package yt
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"douyin/internal/netproxy"
+	"douyin/internal/tiktok"
+)
+
+const (
+	DefaultUA            = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	defaultBaseURL       = "https://www.youtube.com"
+	defaultSuggestURL    = "https://suggestqueries-clients6.youtube.com"
+	defaultClientVersion = "2.20261125.00.00"
+	maxJSONBytes         = 12 << 20
+	maxImageBytes        = 16 << 20
+)
+
+var (
+	ErrNeedLogin = errors.New("yt: 请先登录 YouTube 账号")
+	reSuggestJS  = regexp.MustCompile(`^[^(]+\((.*)\)\s*;?\s*$`)
+)
+
+// Client calls YouTube's InnerTube Web APIs over pure Go net/http routed
+// through netproxy (explicit overseas proxy -> OS system proxy -> env proxy).
+type Client struct {
+	cfg        Config
+	proxy      netproxy.Resolver
+	http       *http.Client
+	mediaHTTP  *http.Client
+	baseURL    string
+	suggestURL string
+
+	mu              sync.RWMutex
+	oauthMu         sync.Mutex
+	session         persistedSession
+	visitorData     string
+	clientVersion   string
+	tvClientID      string
+	tvClientSecret  string
+	tvClientVersion string
+	pendingDeviceID string
+	transCache      map[string]string
+
+	nowFn func() time.Time
+}
+
+// New creates a new YouTube InnerTube client.
+func New(cfg Config) *Client {
+	c := &Client{
+		cfg:           cfg,
+		baseURL:       strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
+		suggestURL:    strings.TrimRight(strings.TrimSpace(cfg.SuggestURL), "/"),
+		clientVersion: defaultClientVersion,
+		transCache:    make(map[string]string),
+	}
+	if c.baseURL == "" {
+		c.baseURL = defaultBaseURL
+	}
+	if c.suggestURL == "" {
+		c.suggestURL = defaultSuggestURL
+	}
+	if cfg.ProxyURL != "" {
+		_ = c.proxy.Set(cfg.ProxyURL)
+	}
+	if cfg.HTTPClient != nil {
+		c.http = cfg.HTTPClient
+		c.mediaHTTP = cfg.HTTPClient
+	} else {
+		tr := netproxy.NewTransport(c.proxy.Proxy)
+		c.http = &http.Client{Transport: tr, Timeout: 20 * time.Second}
+		// Media streaming uses no whole-request timeout; internal/media enforces per-read idle timeouts.
+		c.mediaHTTP = &http.Client{Transport: tr}
+	}
+	c.loadSavedSession()
+	return c
+}
+
+func (c *Client) now() time.Time {
+	if c.nowFn != nil {
+		return c.nowFn()
+	}
+	return time.Now()
+}
+
+func (c *Client) SetProxy(raw string) error {
+	if err := c.proxy.Set(raw); err != nil {
+		return err
+	}
+	if tr, ok := c.http.Transport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
+	return nil
+}
+
+func (c *Client) MediaClient() *http.Client { return c.mediaHTTP }
+
+func (c *Client) MediaHeaders() map[string]string {
+	return map[string]string{
+		"User-Agent": DefaultUA,
+		"Origin":     defaultBaseURL,
+		"Referer":    defaultBaseURL + "/",
+	}
+}
+
+func (c *Client) HasSession() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return hasOAuthSession(c.session.OAuth)
+}
+
+func (c *Client) CurrentAccount() Account {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.session.Account
+}
+
+func (c *Client) webContext() map[string]any {
+	c.mu.RLock()
+	ver := c.clientVersion
+	vis := c.visitorData
+	c.mu.RUnlock()
+	cl := map[string]any{
+		"clientName":    "WEB",
+		"clientVersion": ver,
+		"hl":            "zh-CN",
+		"gl":            "US",
+	}
+	if vis != "" {
+		cl["visitorData"] = vis
+	}
+	return map[string]any{"client": cl}
+}
+
+func (c *Client) postInnerTube(ctx context.Context, path string, body map[string]any) (map[string]any, error) {
+	if body == nil {
+		body = map[string]any{}
+	}
+	body["context"] = c.webContext()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	u := c.baseURL + "/youtubei/v1/" + strings.TrimPrefix(path, "/") + "?prettyPrint=false"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", DefaultUA)
+	req.Header.Set("Origin", defaultBaseURL)
+	req.Header.Set("Referer", defaultBaseURL+"/")
+	req.Header.Set("X-YouTube-Client-Name", "1")
+	c.mu.RLock()
+	req.Header.Set("X-YouTube-Client-Version", c.clientVersion)
+	c.mu.RUnlock()
+	c.applyVisitorHeader(req)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("yt: %s HTTP %d", path, resp.StatusCode)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("yt: decode %s: %w", path, err)
+	}
+	if vis := asString(getPath(out, "responseContext", "visitorData")); vis != "" {
+		c.mu.Lock()
+		if c.visitorData == "" {
+			c.visitorData = vis
+		}
+		c.mu.Unlock()
+	}
+	return out, nil
+}
+
+// Home returns the signed-in account's recommendations (FEwhat_to_watch).
+// YouTube gives anonymous visitors, and accounts with watch history paused,
+// an empty home, so they get the topic channels interleaved instead.
+func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error) {
+	if p, ok, err := c.relatedFeed(ctx, continuation); ok {
+		return p, err
+	}
+	if !c.HasSession() && continuation == "" {
+		return c.topicWall(ctx)
+	}
+	body := map[string]any{"browseId": BrowseHome}
+	if continuation != "" {
+		body = map[string]any{"continuation": continuation}
+	}
+	doc, err := c.postAuthInnerTube(ctx, "browse", body)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	items, cont := collectVideosAndContinuation(doc)
+	if len(items) == 0 && continuation == "" {
+		return c.topicWall(ctx)
+	}
+	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+}
+
+// TopicFeed returns a topic channel's wall. The wall is a fixed set of
+// shelves with no continuation, so once it runs out the feed carries on
+// through the related videos of its first video. The live channel stops at
+// its wall: what YouTube relates to a live stream is mostly not live.
+func (c *Client) TopicFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
+	if p, ok, err := c.relatedFeed(ctx, continuation); ok {
+		return p, err
+	}
+	items, cont, err := c.browseTopic(ctx, browseID, continuation)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	if browseID == LiveChannelID {
+		return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+	}
+	return withRelatedTail(items, cont), nil
+}
+
+func (c *Client) browseTopic(ctx context.Context, browseID, continuation string) ([]Video, string, error) {
+	body := map[string]any{"browseId": browseID}
+	if continuation != "" {
+		body = map[string]any{"continuation": continuation}
+	}
+	doc, err := c.postInnerTube(ctx, "browse", body)
+	if err != nil {
+		return nil, "", err
+	}
+	items, cont := collectVideosAndContinuation(doc)
+	return items, cont, nil
+}
+
+// homeTopics are the topic walls an empty home is made of.
+var homeTopics = ExploreChannels[:4]
+
+// topicWall interleaves the first pages of homeTopics, so a home without
+// recommendations mixes music, news, learning and sports.
+func (c *Client) topicWall(ctx context.Context) (FeedPage, error) {
+	lists := make([][]Video, len(homeTopics))
+	errs := make([]error, len(homeTopics))
+	var wg sync.WaitGroup
+	for i, t := range homeTopics {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			lists[i], _, errs[i] = c.browseTopic(ctx, t.ID, "")
+		}()
+	}
+	wg.Wait()
+	var items []Video
+	seen := map[string]bool{}
+	for i := 0; ; i++ {
+		more := false
+		for _, l := range lists {
+			if i >= len(l) {
+				continue
+			}
+			more = true
+			if v := l[i]; !seen[v.ID] {
+				seen[v.ID] = true
+				items = append(items, v)
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	if len(items) == 0 {
+		return FeedPage{}, errors.Join(errs...)
+	}
+	return withRelatedTail(items, ""), nil
+}
+
+// Continuations of a feed that goes on through related videos: the first
+// names the seed video, the next ones carry the sidebar's own token.
+const (
+	relatedSeedPrefix = "related:"
+	relatedNextPrefix = "related+:"
+)
+
+// withRelatedTail gives a page that has no continuation of its own one into
+// the related videos of one of its ordinary videos, picked at random so that
+// home and a topic, or two refreshes, do not run down the same sidebar.
+func withRelatedTail(items []Video, cont string) FeedPage {
+	if cont == "" {
+		var seeds []string
+		for _, v := range items {
+			if !v.IsLive && !v.IsShort {
+				seeds = append(seeds, v.ID)
+			}
+		}
+		if len(seeds) > 0 {
+			cont = relatedSeedPrefix + seeds[rand.IntN(len(seeds))]
+		}
+	}
+	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}
+}
+
+// relatedFeed serves a related-video continuation; ok is false for any other
+// token, which the caller then sends to its own endpoint.
+func (c *Client) relatedFeed(ctx context.Context, token string) (page FeedPage, ok bool, err error) {
+	var root any
+	switch {
+	case strings.HasPrefix(token, relatedSeedPrefix):
+		doc, err := c.postInnerTube(ctx, "next", map[string]any{"videoId": strings.TrimPrefix(token, relatedSeedPrefix)})
+		if err != nil {
+			return FeedPage{}, true, err
+		}
+		root = getPath(doc, "contents", "twoColumnWatchNextResults", "secondaryResults")
+	case strings.HasPrefix(token, relatedNextPrefix):
+		doc, err := c.postInnerTube(ctx, "next", map[string]any{"continuation": strings.TrimPrefix(token, relatedNextPrefix)})
+		if err != nil {
+			return FeedPage{}, true, err
+		}
+		root = doc
+	default:
+		return FeedPage{}, false, nil
+	}
+	items, cont := collectVideosAndContinuation(root)
+	if cont != "" {
+		cont = relatedNextPrefix + cont
+	}
+	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, true, nil
+}
+
+func (c *Client) authBrowseFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
+	body := map[string]any{"browseId": browseID}
+	if continuation != "" {
+		body = map[string]any{"continuation": continuation}
+	}
+	doc, err := c.postAuthInnerTube(ctx, "browse", body)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	items, cont := collectVideosAndContinuation(doc)
+	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+}
+
+func (c *Client) Subscriptions(ctx context.Context, continuation string) (FeedPage, error) {
+	if !c.HasSession() {
+		return FeedPage{}, ErrNeedLogin
+	}
+	return c.authBrowseFeed(ctx, BrowseSubs, continuation)
+}
+
+func (c *Client) LibraryFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
+	if !c.HasSession() {
+		return FeedPage{}, ErrNeedLogin
+	}
+	return c.authBrowseFeed(ctx, browseID, continuation)
+}
+
+func (c *Client) Search(ctx context.Context, query, continuation string) (FeedPage, error) {
+	body := map[string]any{"query": strings.TrimSpace(query)}
+	if continuation != "" {
+		body = map[string]any{"continuation": continuation}
+	}
+	doc, err := c.postInnerTube(ctx, "search", body)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	items, cont := collectVideosAndContinuation(doc)
+	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+}
+
+func (c *Client) Suggest(ctx context.Context, query string) ([]string, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	u := c.suggestURL + "/complete/search?client=youtube&ds=yt&hl=zh-CN&gl=US&ie=utf-8&oe=utf-8&q=" + url.QueryEscape(q)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", DefaultUA)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("yt: suggest HTTP %d", resp.StatusCode)
+	}
+	s := strings.TrimSpace(string(body))
+	if m := reSuggestJS.FindStringSubmatch(s); len(m) > 1 {
+		s = m[1]
+	}
+	var top []any
+	if err := json.Unmarshal([]byte(s), &top); err != nil || len(top) < 2 {
+		return nil, nil
+	}
+	var out []string
+	for _, entry := range asSlice(top[1]) {
+		if arr := asSlice(entry); len(arr) > 0 {
+			if txt := strings.TrimSpace(asString(arr[0])); txt != "" {
+				out = append(out, txt)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Watch fetches /watch?v=<videoID> once and parses video detail, SABR playback
+// metadata, subtitles, chapters, related videos, comments token, player JS URL,
+// and embedded BotGuard challenge.
+func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, error) {
+	id := ExtractVideoID(videoID)
+	if id == "" {
+		return nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/watch?v="+id+"&hl=zh-CN", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", DefaultUA)
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7")
+	c.applyVisitorHeader(req)
+
+	// The watch page is anonymous: a TV OAuth login has no web cookies, so
+	// the account's like and subscription come from the TV client meanwhile.
+	var tvState chan map[string]any
+	if c.hasOAuth() {
+		tvState = make(chan map[string]any, 1)
+		go func() {
+			doc, _ := c.postTVInnerTube(ctx, "next", map[string]any{"videoId": id})
+			tvState <- doc
+		}()
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	rawHTML, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("yt: watch HTTP %d", resp.StatusCode)
+	}
+	htmlStr := string(rawHTML)
+
+	ytCfg, ytCfgRaw := extractYTCfg(htmlStr)
+	prRaw := extractJSONObject(htmlStr, "var ytInitialPlayerResponse = ")
+	if prRaw == nil {
+		prRaw = extractJSONObject(htmlStr, "ytInitialPlayerResponse = ")
+	}
+	if prRaw == nil {
+		return nil, errors.New("yt: 未能在页面中找到视频播放数据")
+	}
+	var playerResp map[string]any
+	if err := json.Unmarshal(prRaw, &playerResp); err != nil {
+		return nil, fmt.Errorf("yt: parse playerResponse: %w", err)
+	}
+
+	var initData map[string]any
+	if idRaw := extractJSONObject(htmlStr, "var ytInitialData = "); idRaw != nil {
+		_ = json.Unmarshal(idRaw, &initData)
+	}
+
+	sess := &WatchSession{
+		VideoID:       id,
+		ClientVersion: asString(ytCfg["INNERTUBE_CLIENT_VERSION"]),
+		VisitorData:   asString(ytCfg["VISITOR_DATA"]),
+		YTCfgRaw:      ytCfgRaw,
+		BgChallenge:   extractBotGuardChallenge(htmlStr),
+	}
+	if sess.ClientVersion == "" {
+		sess.ClientVersion = defaultClientVersion
+	} else {
+		c.mu.Lock()
+		c.clientVersion = sess.ClientVersion
+		if sess.VisitorData != "" {
+			c.visitorData = sess.VisitorData
+		}
+		c.mu.Unlock()
+	}
+
+	// Resolve player base.js URL.
+	jsPath := asString(ytCfg["PLAYER_JS_URL"])
+	if jsPath == "" {
+		jsPath = asString(getPath(ytCfg, "WEB_PLAYER_CONTEXT_CONFIGS", "WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH", "jsUrl"))
+	}
+	if jsPath == "" {
+		if m := rePlayerJSURL.FindStringSubmatch(htmlStr); len(m) > 1 {
+			jsPath = strings.ReplaceAll(m[1], `\/`, "/")
+		}
+	}
+	if jsPath != "" {
+		if strings.HasPrefix(jsPath, "/") {
+			sess.PlayerJSURL = c.baseURL + jsPath
+		} else {
+			sess.PlayerJSURL = jsPath
+		}
+	}
+
+	// Playability status.
+	status := asString(getPath(playerResp, "playabilityStatus", "status"))
+	if status != "" && status != "OK" {
+		reason := asString(getPath(playerResp, "playabilityStatus", "reason"))
+		if reason == "" {
+			reason = status
+		}
+		sess.PlayabilityErr = reason
+	}
+
+	// Basic videoDetails.
+	vd := asMap(playerResp["videoDetails"])
+	durSec := asInt(vd["lengthSeconds"])
+	detail := VideoDetail{
+		Video: Video{
+			ID:           id,
+			Title:        asString(vd["title"]),
+			Author:       asString(vd["author"]),
+			ChannelID:    asString(vd["channelId"]),
+			Cover:        normalizeThumb(id, bestThumbnail(vd["thumbnail"])),
+			DurationSec:  durSec,
+			DurationText: formatDurationSec(durSec),
+			IsLive:       vd["isLive"] == true,
+		},
+		FullDescription: asString(vd["shortDescription"]),
+	}
+	sess.IsLive = detail.IsLive
+	if initData != nil {
+		parseWatchInitialData(initData, &detail)
+		detail.Chapters = parseChapters(initData, detail.FullDescription)
+	}
+	if tvState != nil {
+		if doc := <-tvState; doc != nil {
+			detail.Liked = tvLiked(doc, id)
+			detail.Subscribed = tvSubscribed(doc, detail.ChannelID)
+		}
+	}
+	sess.Detail = detail
+
+	// Streaming data.
+	sd := asMap(playerResp["streamingData"])
+	sess.ServerABRURL = asString(sd["serverAbrStreamingUrl"])
+	sess.HLSManifestURL = asString(sd["hlsManifestUrl"])
+	sess.Formats = parseFormats(sd)
+	if cfgStr := asString(getPath(playerResp, "playerConfig", "mediaCommonConfig", "mediaUstreamerRequestConfig", "videoPlaybackUstreamerConfig")); cfgStr != "" {
+		if b, derr := decodeBase64Flexible(cfgStr); derr == nil {
+			sess.UstreamerConfig = b
+		}
+	}
+	sess.Subtitles = parseCaptions(playerResp)
+	return sess, nil
+}
+
+func (c *Client) Comments(ctx context.Context, token string) (CommentPage, error) {
+	if strings.TrimSpace(token) == "" {
+		return CommentPage{}, nil
+	}
+	doc, err := c.postInnerTube(ctx, "next", map[string]any{"continuation": token})
+	if err != nil {
+		return CommentPage{}, err
+	}
+	return parseCommentsResponse(doc), nil
+}
+
+func (c *Client) Channel(ctx context.Context, channelID, continuation string) (ChannelInfo, error) {
+	body := map[string]any{"browseId": channelID, "params": "EgZ2aWRlb3PyBgQKAjoA"} // Videos tab
+	if continuation != "" {
+		body = map[string]any{"continuation": continuation}
+	}
+	doc, err := c.postInnerTube(ctx, "browse", body)
+	if err != nil {
+		return ChannelInfo{}, err
+	}
+	info := ChannelInfo{ID: channelID}
+	if md := asMap(getPath(doc, "metadata", "channelMetadataRenderer")); md != nil {
+		info.Name = asString(md["title"])
+		info.Description = asString(md["description"])
+		info.Avatar = bestThumbnail(md["avatar"])
+		if vanity := asString(md["vanityChannelUrl"]); vanity != "" {
+			if idx := strings.LastIndex(vanity, "/"); idx >= 0 {
+				info.Handle = vanity[idx+1:]
+			}
+		}
+	}
+	if ph := asMap(getPath(doc, "header", "pageHeaderRenderer", "content", "pageHeaderViewModel")); ph != nil {
+		if n := textOf(getPath(ph, "title", "dynamicTextViewModel", "text")); n != "" {
+			info.Name = n
+		}
+		if av := bestThumbnail(getPath(ph, "image", "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image")); av != "" {
+			info.Avatar = av
+		}
+		if bn := bestThumbnail(getPath(ph, "banner", "imageBannerViewModel", "image")); bn != "" {
+			info.Banner = bn
+		}
+		for _, row := range asSlice(getPath(ph, "metadata", "contentMetadataViewModel", "metadataRows")) {
+			for _, part := range asSlice(getPath(row, "metadataParts")) {
+				t := textOf(getPath(part, "text"))
+				if strings.HasPrefix(t, "@") && info.Handle == "" {
+					info.Handle = t
+				} else if (strings.Contains(t, "subscriber") || strings.Contains(t, "订阅")) && info.SubCountText == "" {
+					info.SubCountText = t
+				}
+			}
+		}
+	} else if ch := asMap(getPath(doc, "header", "c4TabbedHeaderRenderer")); ch != nil {
+		if n := asString(ch["title"]); n != "" {
+			info.Name = n
+		}
+		if av := bestThumbnail(ch["avatar"]); av != "" {
+			info.Avatar = av
+		}
+		if sc := textOf(ch["subscriberCountText"]); sc != "" {
+			info.SubCountText = sc
+		}
+	}
+	info.Videos, info.Continuation = collectVideosAndContinuation(doc)
+	if continuation == "" && c.hasOAuth() {
+		if tv, err := c.postTVInnerTube(ctx, "browse", map[string]any{"browseId": channelID}); err == nil {
+			info.Subscribed = tvSubscribed(tv, channelID)
+		}
+	}
+	return info, nil
+}
+
+// tvLiked reads the account's like of videoID from a TVHTML5 next response.
+func tvLiked(doc map[string]any, videoID string) bool {
+	for _, b := range findAll(doc, "likeButtonRenderer") {
+		if asString(getPath(b, "target", "videoId")) == videoID {
+			return asString(b["likeStatus"]) == "LIKE"
+		}
+	}
+	return false
+}
+
+// tvSubscribed reads whether the account follows channelID from a TVHTML5
+// next or browse response.
+func tvSubscribed(doc map[string]any, channelID string) bool {
+	for _, b := range findAll(doc, "subscribeButtonRenderer") {
+		if asString(b["channelId"]) == channelID {
+			return b["subscribed"] == true
+		}
+	}
+	return false
+}
+
+// findAll returns every object stored under key anywhere in node.
+func findAll(node any, key string) []map[string]any {
+	var out []map[string]any
+	var walk func(any)
+	walk = func(n any) {
+		switch x := n.(type) {
+		case map[string]any:
+			for k, v := range x {
+				if k == key {
+					if m := asMap(v); m != nil {
+						out = append(out, m)
+					}
+				}
+				walk(v)
+			}
+		case []any:
+			for _, v := range x {
+				walk(v)
+			}
+		}
+	}
+	walk(node)
+	return out
+}
+
+const (
+	iosClientVersion = "20.10.4"
+	iosUA            = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+)
+
+func (c *Client) tryFetchSubtitleURL(ctx context.Context, baseURL, ua string) []SubtitleCue {
+	if strings.TrimSpace(baseURL) == "" {
+		return nil
+	}
+	for _, fmtParam := range []string{"json3", "vtt"} {
+		u := baseURL
+		if strings.Contains(u, "?") {
+			u += "&fmt=" + fmtParam
+		} else {
+			u += "?fmt=" + fmtParam
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", ua)
+		resp, err := c.http.Do(req)
+		if err != nil {
+			continue
+		}
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+		if rerr != nil || resp.StatusCode != http.StatusOK || len(body) == 0 {
+			continue
+		}
+		if fmtParam == "json3" {
+			if cues := parseJSON3Subtitles(body); len(cues) > 0 {
+				return cues
+			}
+		} else {
+			vttCues := tiktok.ParseWebVTT(string(body))
+			if len(vttCues) > 0 {
+				out := make([]SubtitleCue, len(vttCues))
+				for i, vc := range vttCues {
+					out[i] = SubtitleCue{Start: vc.Start, End: vc.End, Text: vc.Text}
+				}
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Client) fetchIOSCaptionTracks(ctx context.Context, videoID string) []SubtitleTrack {
+	if videoID == "" {
+		return nil
+	}
+	payload := map[string]any{
+		"videoId": videoID,
+		"context": map[string]any{
+			"client": map[string]any{
+				"clientName":    "IOS",
+				"clientVersion": iosClientVersion,
+				"hl":            "en",
+				"gl":            "US",
+			},
+		},
+	}
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/youtubei/v1/player?prettyPrint=false", bytes.NewReader(rawBody))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", iosUA)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	return parseCaptions(doc)
+}
+
+func (c *Client) FetchSubtitles(ctx context.Context, track SubtitleTrack) ([]SubtitleCue, error) {
+	if strings.TrimSpace(track.BaseURL) == "" {
+		return nil, nil
+	}
+	if cues := c.tryFetchSubtitleURL(ctx, track.BaseURL, DefaultUA); len(cues) > 0 {
+		return cues, nil
+	}
+	// WEB timedtext URLs carrying exp=xpe return HTTP 200 with an empty body
+	// without a caption-bound PO token; IOS InnerTube player returns open
+	// timedtext URLs with full JSON3/WebVTT payloads.
+	if uObj, err := url.Parse(track.BaseURL); err == nil {
+		if vid := ExtractVideoID(uObj.Query().Get("v")); vid != "" {
+			iosTracks := c.fetchIOSCaptionTracks(ctx, vid)
+			var picked *SubtitleTrack
+			for i := range iosTracks {
+				if strings.EqualFold(iosTracks[i].Lang, track.Lang) && iosTracks[i].Auto == track.Auto {
+					picked = &iosTracks[i]
+					break
+				}
+			}
+			if picked == nil {
+				for i := range iosTracks {
+					if strings.EqualFold(iosTracks[i].Lang, track.Lang) {
+						picked = &iosTracks[i]
+						break
+					}
+				}
+			}
+			if picked == nil && len(iosTracks) > 0 {
+				picked = &iosTracks[0]
+			}
+			if picked != nil {
+				if cues := c.tryFetchSubtitleURL(ctx, picked.BaseURL, iosUA); len(cues) > 0 {
+					return cues, nil
+				}
+			}
+		}
+	}
+	return nil, errors.New("yt: 无法获取字幕内容")
+}
+
+// TranslateSubtitles translates non-Chinese subtitle cues in batches via free
+// Google Translate endpoints (clients5 -> translate.googleapis.com) through
+// YouTube's overseas proxy, avoiding YouTube timedtext tlang HTTP 429 limits.
+func (c *Client) TranslateSubtitles(ctx context.Context, cues []SubtitleCue, targetLang string) ([]SubtitleCue, error) {
+	if len(cues) == 0 {
+		return cues, nil
+	}
+	if targetLang == "" {
+		targetLang = "zh-CN"
+	}
+	out := make([]SubtitleCue, len(cues))
+	copy(out, cues)
+
+	// Collect unique texts needing translation.
+	var pendingIdx []int
+	for i := range out {
+		txt := strings.TrimSpace(out[i].Text)
+		if txt == "" || tiktok.IsMostlyChinese(txt) {
+			out[i].Translated = txt
+			continue
+		}
+		c.mu.RLock()
+		cached, ok := c.transCache[targetLang+"\x00"+txt]
+		c.mu.RUnlock()
+		if ok {
+			out[i].Translated = cached
+			continue
+		}
+		pendingIdx = append(pendingIdx, i)
+	}
+	if len(pendingIdx) == 0 {
+		return out, nil
+	}
+
+	const batchSize = 24
+	for start := 0; start < len(pendingIdx); start += batchSize {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		end := min(len(pendingIdx), start+batchSize)
+		idxs := pendingIdx[start:end]
+		texts := make([]string, len(idxs))
+		for j, idx := range idxs {
+			texts[j] = out[idx].Text
+		}
+		translated, err := c.translateBatch(ctx, texts, targetLang)
+		if err != nil {
+			if start == 0 {
+				return out, err
+			}
+			break
+		}
+		c.mu.Lock()
+		for j, idx := range idxs {
+			if j < len(translated) && translated[j] != "" {
+				out[idx].Translated = translated[j]
+				if len(c.transCache) > 4000 {
+					clear(c.transCache)
+				}
+				c.transCache[targetLang+"\x00"+out[idx].Text] = translated[j]
+			}
+		}
+		c.mu.Unlock()
+	}
+	return out, nil
+}
+
+func (c *Client) translateBatch(ctx context.Context, texts []string, targetLang string) ([]string, error) {
+	// Primary: clients5.google.com/translate_a/t requires client/sl/tl in URL query
+	// and multi-q entries in the POST form body.
+	endpoint := "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" + url.QueryEscape(targetLang)
+	vals := url.Values{}
+	for _, t := range texts {
+		vals.Add("q", t)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(vals.Encode()))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+		req.Header.Set("User-Agent", DefaultUA)
+		if resp, rerr := c.http.Do(req); rerr == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				if parsed, perr := tiktok.ParseClients5TranslateReply(body, len(texts)); perr == nil && len(parsed) == len(texts) {
+					return parsed, nil
+				}
+			}
+		}
+	}
+
+	// Fallback 1: translate.googleapis.com with line-joined payload.
+	joined := strings.Join(texts, "\n")
+	u := "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + url.QueryEscape(targetLang) + "&dt=t"
+	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(url.Values{"q": {joined}}.Encode()))
+	if err == nil {
+		req2.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+		req2.Header.Set("User-Agent", DefaultUA)
+		if resp2, rerr := c.http.Do(req2); rerr == nil {
+			b2, _ := io.ReadAll(io.LimitReader(resp2.Body, 1<<20))
+			resp2.Body.Close()
+			if resp2.StatusCode == http.StatusOK {
+				if reply, perr := tiktok.ParseGoogleTranslateReply(b2); perr == nil && reply != "" {
+					lines := strings.Split(strings.ReplaceAll(reply, "\r\n", "\n"), "\n")
+					if len(lines) == len(texts) {
+						return lines, nil
+					}
+					out := make([]string, len(texts))
+					for i := range out {
+						if i < len(lines) {
+							out[i] = strings.TrimSpace(lines[i])
+						}
+					}
+					return out, nil
+				}
+			}
+		}
+	}
+
+	// Fallback 2: MyMemory public translation API (for shared proxy IPs hitting Google 429).
+	out := make([]string, len(texts))
+	for i, text := range texts {
+		q := url.Values{}
+		q.Set("q", text)
+		q.Set("langpair", "en|"+targetLang)
+		req3, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.mymemory.translated.net/get?"+q.Encode(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req3.Header.Set("User-Agent", DefaultUA)
+		resp3, err := c.http.Do(req3)
+		if err != nil {
+			return nil, err
+		}
+		b3, _ := io.ReadAll(io.LimitReader(resp3.Body, 1<<20))
+		resp3.Body.Close()
+		if resp3.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("yt: translate HTTP %d", resp3.StatusCode)
+		}
+		tr, err := tiktok.ParseMyMemoryTranslateReply(b3)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = strings.TrimSpace(tr)
+	}
+	return out, nil
+}
+
+func (c *Client) SetLiked(ctx context.Context, videoID string, like bool) error {
+	if !c.HasSession() {
+		return ErrNeedLogin
+	}
+	ep := "like/like"
+	if !like {
+		ep = "like/removelike"
+	}
+	_, err := c.postAuthInnerTube(ctx, ep, map[string]any{
+		"target": map[string]any{"videoId": videoID},
+	})
+	return err
+}
+
+func (c *Client) SetSubscribed(ctx context.Context, channelID string, subscribe bool) error {
+	if !c.HasSession() {
+		return ErrNeedLogin
+	}
+	ep := "subscription/subscribe"
+	if !subscribe {
+		ep = "subscription/unsubscribe"
+	}
+	_, err := c.postAuthInnerTube(ctx, ep, map[string]any{
+		"channelIds": []string{channelID},
+	})
+	return err
+}
+
+func (c *Client) AddToWatchLater(ctx context.Context, videoID string) error {
+	if !c.HasSession() {
+		return ErrNeedLogin
+	}
+	_, err := c.postAuthInnerTube(ctx, "browse/edit_playlist", map[string]any{
+		"playlistId": "WL",
+		"actions": []map[string]any{
+			{"addedVideoId": videoID, "action": "ACTION_ADD_VIDEO"},
+		},
+	})
+	return err
+}
+
+func (c *Client) Logout() error {
+	c.mu.Lock()
+	c.session = persistedSession{}
+	c.mu.Unlock()
+	return c.saveSession()
+}
+
+func parseAccountFromDoc(doc map[string]any) Account {
+	var acc Account
+	var firstItem Account
+	var walk func(node any)
+	walk = func(node any) {
+		switch x := node.(type) {
+		case map[string]any:
+			if hdr := asMap(x["activeAccountHeaderRenderer"]); hdr != nil {
+				acc.Name = textOf(hdr["accountName"])
+				acc.Handle = textOf(hdr["channelHandle"])
+				acc.Avatar = bestThumbnail(hdr["accountPhoto"])
+			}
+			for _, key := range []string{"accountItem", "accountItemRenderer"} {
+				if item := asMap(x[key]); item != nil {
+					cand := Account{
+						Name:   textOf(item["accountName"]),
+						Handle: textOf(item["channelHandle"]),
+						Avatar: bestThumbnail(item["accountPhoto"]),
+					}
+					if cand.Handle == "" {
+						cand.Handle = textOf(item["accountByline"])
+					}
+					if cand.Name != "" {
+						if firstItem.Name == "" {
+							firstItem = cand
+						}
+						if item["isSelected"] == true && acc.Name == "" {
+							acc = cand
+						}
+					}
+				}
+			}
+			if acc.ChannelID == "" {
+				if bid := asString(getPath(x, "navigationEndpoint", "browseEndpoint", "browseId")); strings.HasPrefix(bid, "UC") {
+					acc.ChannelID = bid
+				}
+			}
+			for _, v := range x {
+				walk(v)
+			}
+		case []any:
+			for _, it := range x {
+				walk(it)
+			}
+		}
+	}
+	walk(doc)
+	if acc.Name == "" {
+		acc = firstItem
+	}
+	return acc
+}
+
+func (c *Client) Account(ctx context.Context) (Account, error) {
+	if !c.HasSession() {
+		return Account{}, ErrNeedLogin
+	}
+	var acc Account
+	if c.hasOAuth() {
+		if doc, err := c.postTVInnerTube(ctx, "account/accounts_list", map[string]any{}); err == nil {
+			acc = parseAccountFromDoc(doc)
+		}
+	}
+	if acc.Name == "" {
+		if doc, err := c.postAuthInnerTube(ctx, "account/account_menu", map[string]any{"deviceTheme": "DEVICE_THEME_SUPPORTED"}); err == nil {
+			acc = parseAccountFromDoc(doc)
+		}
+	}
+	if acc.Name == "" {
+		if cached := c.CurrentAccount(); cached.Name != "" {
+			return cached, nil
+		}
+		return Account{}, ErrNeedLogin
+	}
+	c.mu.Lock()
+	c.session.Account = acc
+	c.mu.Unlock()
+	_ = c.saveSession()
+	return acc, nil
+}
+
+func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
+	u := strings.TrimSpace(rawURL)
+	if strings.HasPrefix(u, "//") {
+		u = "https:" + u
+	}
+	if u == "" {
+		return nil, errors.New("yt: empty image url")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", DefaultUA)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("yt: image HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, maxImageBytes))
+}
+
+func (c *Client) FetchText(ctx context.Context, rawURL string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", DefaultUA)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("yt: fetch %s HTTP %d", rawURL, resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	return string(b), err
+}
+
+const (
+	waaAPIKey     = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
+	waaRequestKey = "O43z0dpjhgX20SCx4KAo"
+)
+
+// WaaCreate fetches a BotGuard challenge from YouTube's WAA endpoint when the
+// watch page did not embed one inline.
+func (c *Client) WaaCreate(ctx context.Context) (*BotGuardChallenge, error) {
+	u := c.baseURL + "/api/jnn/v1/Create"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(`["`+waaRequestKey+`"]`))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json+protobuf")
+	req.Header.Set("x-goog-api-key", waaAPIKey)
+	req.Header.Set("x-user-agent", "grpc-web-javascript/0.1")
+	req.Header.Set("User-Agent", DefaultUA)
+	req.Header.Set("Origin", defaultBaseURL)
+	req.Header.Set("Referer", defaultBaseURL+"/")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("yt: WAA Create HTTP %d", resp.StatusCode)
+	}
+	var raw []any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	var data []any
+	if len(raw) > 1 {
+		if scrambled, ok := raw[1].(string); ok && scrambled != "" {
+			if buf, derr := decodeBase64Flexible(scrambled); derr == nil && len(buf) > 0 {
+				for i := range buf {
+					buf[i] += 97
+				}
+				_ = json.Unmarshal(buf, &data)
+			}
+		}
+	}
+	if len(data) == 0 && len(raw) > 0 {
+		data = asSlice(raw[0])
+	}
+	if len(data) < 6 {
+		return nil, errors.New("yt: invalid WAA Create payload")
+	}
+	ch := &BotGuardChallenge{
+		Program:    asString(data[4]),
+		GlobalName: asString(data[5]),
+	}
+	for _, s := range asSlice(data[1]) {
+		if str, ok := s.(string); ok && str != "" {
+			ch.InterpreterJS = str
+			break
+		}
+	}
+	for _, s := range asSlice(data[2]) {
+		if str, ok := s.(string); ok && str != "" {
+			if strings.HasPrefix(str, "//") {
+				str = "https:" + str
+			}
+			ch.InterpreterURL = str
+			break
+		}
+	}
+	if ch.Program == "" || ch.GlobalName == "" {
+		return nil, errors.New("yt: WAA Create missing program/globalName")
+	}
+	return ch, nil
+}
+
+// WaaGenerateIT exchanges a BotGuard VM snapshot response for a long-lived
+// integrityToken (typically 12h TTL) used by WebPoMinter to mint video poTokens.
+func (c *Client) WaaGenerateIT(ctx context.Context, botguardResp string) (integrityToken string, ttlSecs int, err error) {
+	payload, _ := json.Marshal([]string{waaRequestKey, botguardResp})
+	u := c.baseURL + "/api/jnn/v1/GenerateIT"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(payload))
+	if err != nil {
+		return "", 0, err
+	}
+	req.Header.Set("Content-Type", "application/json+protobuf")
+	req.Header.Set("x-goog-api-key", waaAPIKey)
+	req.Header.Set("x-user-agent", "grpc-web-javascript/0.1")
+	req.Header.Set("User-Agent", DefaultUA)
+	req.Header.Set("Origin", defaultBaseURL)
+	req.Header.Set("Referer", defaultBaseURL+"/")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", 0, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", 0, fmt.Errorf("yt: WAA GenerateIT HTTP %d", resp.StatusCode)
+	}
+	var arr []any
+	if err := json.Unmarshal(body, &arr); err != nil || len(arr) == 0 {
+		return "", 0, errors.New("yt: invalid WAA GenerateIT payload")
+	}
+	tok := asString(arr[0])
+	if tok == "" {
+		return "", 0, errors.New("yt: empty integrityToken")
+	}
+	ttl := 3600
+	if len(arr) > 1 {
+		if t := asInt(arr[1]); t > 60 {
+			ttl = t
+		}
+	}
+	return tok, ttl, nil
+}

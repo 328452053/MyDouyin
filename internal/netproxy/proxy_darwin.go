@@ -1,4 +1,4 @@
-package tiktok
+package netproxy
 
 import (
 	"context"
@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// readSystemProxies asks scutil for the proxies of the network in use, as
-// System Settings › Network › Proxies sets them.
 func readSystemProxies() systemProxies {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -15,5 +13,5 @@ func readSystemProxies() systemProxies {
 	if err != nil {
 		return systemProxies{}
 	}
-	return parseScutilProxy(string(out))
+	return ParseScutil(string(out))
 }

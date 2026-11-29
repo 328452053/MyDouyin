@@ -464,24 +464,26 @@ func (a *app) biliFollowButton(c *ui.Context, bp *biliPlayer) {
 	if bp == nil || bp.video.Owner.MID <= 0 {
 		return
 	}
-	label := "+ 关注"
-	if bp.following {
-		label = "已关注"
+	if followPill(c, "bili-follow-up", onOff(bp.following, "已关注", "+ 关注"), bp.following, bp.followBusy) {
+		a.biliToggleFollow(bp)
 	}
-	btn := ui.ButtonBase(c.Key("bili-follow-up")).Height(26).PaddingX(10).Radius(13).
-		Center().FocusRing(false).Disabled(bp.followBusy).Label(label)
-	if bp.following {
+}
+
+// followPill follows a video's maker, as 关注 on B 站 and 订阅 on YouTube:
+// filled in the accent until done, then quiet.
+func followPill(c *ui.Context, key, label string, done, busy bool) bool {
+	btn := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(10).Radius(13).
+		Center().FocusRing(false).Disabled(busy).Label(label)
+	if done {
 		btn.Background(onOff(btn.Hovered(), pal.hover, pal.pillBg)).Border(1, pal.hairline)
 	} else {
 		btn.Background(onOff(btn.Hovered(), pal.accent.Alpha(0.9), pal.accent))
 	}
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(11.5).FontWeight(600).
-			TextColor(onOff(bp.following, pal.muted, white)).SingleLine()
+			TextColor(onOff(done, pal.muted, white)).SingleLine()
 	})
-	if btn.Clicked() {
-		a.biliToggleFollow(bp)
-	}
+	return btn.Clicked()
 }
 
 var (
@@ -501,18 +503,7 @@ func (a *app) biliDrawerActionBar(c *ui.Context, bp *biliPlayer) {
 			if n > 0 {
 				count = biliCount(n)
 			}
-			btn := ui.ButtonBase(c.Key(key)).Height(40).PaddingX(10).Gap(7).Radius(10).
-				AlignItems(ui.Center).FocusRing(false).Disabled(busy).Label(word + " " + count)
-			if btn.Hovered() {
-				btn.Background(pal.hover)
-			}
-			hot := active || btn.Hovered()
-			btn.Children(func() {
-				ui.Icon(c, icon).Size(24, 24).TextColor(onOff(hot, pal.accent, pal.muted))
-				ui.Text(c, count).FontSize(14).FontWeight(onOff(active, 700, 600)).
-					TextColor(onOff(hot, pal.accent, pal.text)).SingleLine()
-			})
-			return btn
+			return watchStat(c, key, icon, word, count, active, busy)
 		}
 
 		likeBtn := stat("bili-act-like", onOff(bp.rel.Liked, iconThumbFill, iconThumb), "点赞", bp.video.Stat.Like, bp.rel.Liked, bp.likeBusy)
@@ -571,20 +562,44 @@ func (a *app) biliDrawerActionBar(c *ui.Context, bp *biliPlayer) {
 			a.biliTripleVideo(bp)
 		}
 
-		later := ui.ButtonBase(c.Key("bili-act-later")).Height(34).PaddingX(10).Gap(5).Radius(17).
-			AlignItems(ui.Center).FocusRing(false).Label("稍后再看")
-		if later.Hovered() {
-			later.Background(pal.hover)
-		}
-		later.Children(func() {
-			col := onOff(later.Hovered(), pal.text, pal.muted)
-			ui.Icon(c, iconLater).Size(15, 15).TextColor(col)
-			ui.Text(c, "稍后再看").FontSize(12.5).FontWeight(500).TextColor(col).SingleLine()
-		})
-		if later.Clicked() {
+		if watchQuiet(c, "bili-act-later", iconLater, "稍后再看").Clicked() {
 			a.biliAddWatchLater(bp.video.BVID)
 		}
 	})
+}
+
+// watchQuiet is a quieter button under a video, as 稍后再看: a small icon
+// and its word.
+func watchQuiet(c *ui.Context, key string, icon *ui.SVG, label string) ui.Element {
+	btn := ui.ButtonBase(c.Key(key)).Height(34).PaddingX(10).Gap(5).Radius(17).
+		AlignItems(ui.Center).FocusRing(false).Label(label)
+	if btn.Hovered() {
+		btn.Background(pal.hover)
+	}
+	btn.Children(func() {
+		col := onOff(btn.Hovered(), pal.text, pal.muted)
+		ui.Icon(c, icon).Size(15, 15).TextColor(col)
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(col).SingleLine()
+	})
+	return btn
+}
+
+// watchStat is a button under a video, B 站's and YouTube's alike: a big
+// icon and its count, or the word while there is none, in the accent once
+// the viewer gave it.
+func watchStat(c *ui.Context, key string, icon *ui.SVG, word, count string, active, busy bool) ui.Element {
+	btn := ui.ButtonBase(c.Key(key)).Height(40).PaddingX(10).Gap(7).Radius(10).
+		AlignItems(ui.Center).FocusRing(false).Disabled(busy).Label(word + " " + count)
+	if btn.Hovered() {
+		btn.Background(pal.hover)
+	}
+	hot := active || btn.Hovered()
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(24, 24).TextColor(onOff(hot, pal.accent, pal.muted))
+		ui.Text(c, count).FontSize(14).FontWeight(onOff(active, 700, 600)).
+			TextColor(onOff(hot, pal.accent, pal.text)).SingleLine()
+	})
+	return btn
 }
 
 func (a *app) biliFavDialog(c *ui.Context) {

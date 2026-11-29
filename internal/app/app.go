@@ -27,6 +27,7 @@ import (
 	"douyin/internal/hg"
 	"douyin/internal/media"
 	"douyin/internal/tiktok"
+	"douyin/internal/yt"
 )
 
 // slot holds a feed entry, its playback state, and its player while visible.
@@ -397,6 +398,8 @@ type app struct {
 	brandMenuOpen bool
 	hg            *hgApp
 	bili          *biliApp
+	yt            *ytApp
+	ytWeb         ytWeb
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -430,6 +433,9 @@ type app struct {
 	openHGStream   func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newBiliService func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
 	openBiliStream func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	newYTService    func(yt.Config) yt.Service // test hook for lazy YouTube service creation
+	openYTStream    func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	prepareYTSABR   func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
 	openExternalURL func(rawURL string) error // test hook for external browser launches
 
 	web       web  // the app's Douyin page, which logs in and writes (web.go)
@@ -887,6 +893,7 @@ func (a *app) setVolume(v float64, muted bool) {
 	}
 	a.hgApplyVolume(g, muted)
 	a.biliApplyVolume(g, muted)
+	a.ytApplyVolume(g, muted)
 }
 
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
@@ -1030,6 +1037,7 @@ func (a *app) applyRate() {
 	}
 	a.hgApplySpeed(r)
 	a.biliApplySpeed(r)
+	a.ytApplySpeed(r)
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {
@@ -1409,6 +1417,31 @@ func (a *app) escape() {
 			}
 		}
 		a.biliPop()
+		return
+	}
+	if a.mode == modeYouTube {
+		if a.yt != nil {
+			if a.yt.loginOpen {
+				a.ytCloseLogin()
+				return
+			}
+			if a.yt.accountOpen {
+				a.yt.accountOpen = false
+				return
+			}
+		}
+		if a.theater || a.fullScreen() {
+			a.setFullScreen(false)
+			return
+		}
+		if a.yt != nil && a.yt.player != nil {
+			yp := a.yt.player
+			if yp.qualityOpen || yp.speedOpen || yp.volumeOpen || yp.subtitleOpen {
+				yp.qualityOpen, yp.speedOpen, yp.volumeOpen, yp.subtitleOpen = false, false, false, false
+				return
+			}
+		}
+		a.ytPop()
 		return
 	}
 	if a.dmSettingsOpen {
@@ -2437,6 +2470,9 @@ func (a *app) syncAwake() {
 	case a.biliLivePlaying() && a.bili.live != nil:
 		vp := a.bili.live.pl.vp
 		on, display = vp != nil && vp.Playing(), true
+	case a.ytPlaying() && a.yt.player != nil:
+		vp := a.yt.player.pl.vp
+		on, display = vp != nil && vp.Playing(), true
 	}
 	if on == (a.awake != nil) && (!on || display == a.awakeDisplay) {
 		return
@@ -2767,6 +2803,7 @@ func Run() error {
 	}
 	a.web.a = a
 	a.ttWeb.a = a
+	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
 	os.RemoveAll(a.dir) // leftovers of a crashed run
@@ -2792,6 +2829,7 @@ func Run() error {
 		a.win.OnClosed(func() {
 			a.hgClose()
 			a.biliClose()
+			a.ytClose()
 			a.keepWatched()
 			a.preload.close()
 			a.closeLiveRoom()
@@ -2803,6 +2841,8 @@ func Run() error {
 			a.web.destroy()
 			a.ttWeb.closed = true
 			a.ttWeb.destroy()
+			a.ytWeb.closed = true
+			a.ytWeb.destroy()
 			for _, p := range a.pages {
 				for _, s := range p.list {
 					a.release(s)
@@ -2820,6 +2860,9 @@ func Run() error {
 		case modeBili:
 			a.ensureBili()
 			a.biliEnsureActiveLoaded()
+		case modeYouTube:
+			a.ensureYT()
+			a.ytEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

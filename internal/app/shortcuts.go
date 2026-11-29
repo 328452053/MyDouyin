@@ -88,7 +88,7 @@ var seekKeys = []playerKey{
 var (
 	pinKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
 	appKeys    = []playerKey{
-		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4", "Ctrl + 1 / 2 / 3 / 4"), what: "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩"},
+		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5", "Ctrl + 1 / 2 / 3 / 4 / 5"), what: "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube"},
 		{name: pinKeyName, what: "窗口置顶"},
 	}
 )
@@ -162,6 +162,10 @@ func (a *app) seekBy() func(d time.Duration) {
 			hp := a.hg.player
 			return func(d time.Duration) { a.hgSeek(hp, hp.at()+d) }
 		}
+	case modeYouTube:
+		if a.ytPlaying() && a.yt.player != nil {
+			return func(d time.Duration) { a.ytSeekRelative(d) }
+		}
 	}
 	return nil
 }
@@ -188,6 +192,8 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	switch {
 	case a.hgPlaying() && a.hg.player != nil:
 		keys = hgKeys
+	case a.ytPlaying() && a.yt.player != nil:
+		keys = nil
 	case s != nil:
 		keys = douyinKeys
 	default:

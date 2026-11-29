@@ -11,6 +11,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/hg"
+	"douyin/internal/yt"
 )
 
 // appMode selects which top-level product surface is active in the window.
@@ -23,6 +24,7 @@ const (
 	modeHongguo
 	modeTikTok
 	modeBili
+	modeYouTube
 )
 
 func (m appMode) String() string {
@@ -33,6 +35,8 @@ func (m appMode) String() string {
 		return "tiktok"
 	case modeBili:
 		return "bilibili"
+	case modeYouTube:
+		return "youtube"
 	}
 	return "douyin"
 }
@@ -45,6 +49,8 @@ func parseAppMode(s string) appMode {
 		return modeTikTok
 	case "bilibili", "bili":
 		return modeBili
+	case "youtube", "yt":
+		return modeYouTube
 	}
 	return modeDouyin
 }
@@ -63,6 +69,8 @@ func (a *app) windowTitle() string {
 		return "MyTikTok"
 	case modeBili:
 		return "MyBili"
+	case modeYouTube:
+		return "MyYouTube"
 	}
 	return "MyDouyin"
 }
@@ -75,6 +83,8 @@ func (a *app) brandLogo() *ui.Bitmap {
 		return tiktokLogo
 	case modeBili:
 		return biliLogo
+	case modeYouTube:
+		return youtubeLogo
 	}
 	return logo
 }
@@ -291,9 +301,69 @@ func (a *app) biliClose() {
 	a.bili = nil
 }
 
-// switchMode transitions cleanly between MyDouyin, MyHongguo, MyTikTok and
-// MyBili, releasing active media from the outgoing mode and lazily initializing
-// the target mode.
+func (a *app) ytDir() string {
+	if a.settingsFile == "" {
+		return ""
+	}
+	return filepath.Dir(a.settingsFile)
+}
+
+func (a *app) ytConfig() yt.Config {
+	return yt.Config{
+		ProfileDir: a.ytDir(),
+		ProxyURL:   strings.TrimSpace(a.proxyURL),
+		AllowAV1:   ytSupportsAV1Hardware(),
+		PreferH264: !ytSupportsAV1Hardware(),
+	}
+}
+
+// ensureYT lazily creates the MyYouTube state and pure-Go YouTube client on
+// first entry into MyYouTube mode.
+func (a *app) ensureYT() *ytApp {
+	if a.yt != nil {
+		return a.yt
+	}
+	cfg := a.ytConfig()
+	y := newYTApp(cfg)
+	newSvc := a.newYTService
+	if newSvc == nil {
+		newSvc = func(c yt.Config) yt.Service {
+			return yt.New(c)
+		}
+	}
+	y.svc = newSvc(cfg)
+	y.initImages(a)
+	a.yt = y
+	return y
+}
+
+// ytSuspend releases active YouTube media playback when leaving MyYouTube mode,
+// keeping the player page on the stack so returning resumes cleanly.
+func (a *app) ytSuspend() {
+	if a.yt != nil {
+		a.ytCloseLogin()
+		a.yt.accountOpen = false
+		if a.yt.player != nil {
+			yp := a.yt.player
+			if yp.pl.vp != nil && !yp.finished {
+				yp.resume = yp.at()
+			}
+			yp.releasePlayer()
+		}
+	}
+	a.mainVideo.hide()
+	a.mainVideo.player = nil
+}
+
+// ytClose cleans up YouTube resources on window close.
+func (a *app) ytClose() {
+	a.ytSuspend()
+	a.yt = nil
+}
+
+// switchMode transitions cleanly between MyDouyin, MyHongguo, MyTikTok, MyBili,
+// and MyYouTube, releasing active media from the outgoing mode and lazily
+// initializing the target mode.
 func (a *app) switchMode(next appMode) {
 	a.brandMenuOpen = false
 	if next == a.mode {
@@ -338,6 +408,8 @@ func (a *app) switchMode(next appMode) {
 		a.hgSuspend()
 	case a.mode == modeBili:
 		a.biliSuspend()
+	case a.mode == modeYouTube:
+		a.ytSuspend()
 	}
 
 	if (a.mode == modeTikTok) != (next == modeTikTok) {
@@ -354,6 +426,9 @@ func (a *app) switchMode(next appMode) {
 	case modeBili:
 		a.ensureBili()
 		a.biliEnsureActiveLoaded()
+	case modeYouTube:
+		a.ensureYT()
+		a.ytEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -468,6 +543,13 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			title:    "MyBili",
 			subtitle: "B站首页 · 热门 · 弹幕",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘4", "Ctrl+4"),
+		},
+		{
+			mode:     modeYouTube,
+			icon:     youtubeLogo,
+			title:    "MyYouTube",
+			subtitle: "YouTube · 双语字幕 · 订阅",
+			hint:     onOff(runtime.GOOS == "darwin", "⌘5", "Ctrl+5"),
 		},
 	}
 

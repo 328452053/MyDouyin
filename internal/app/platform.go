@@ -64,8 +64,8 @@ func regionDefaultLang(region string) string {
 	}
 }
 
-// applyProxySetting sets the proxy of TikTok's requests and nothing else's;
-// "" has TikTok find the system's (tiktok/proxy.go).
+// applyProxySetting sets the shared overseas proxy for TikTok and YouTube;
+// "" auto-detects the system proxy (internal/netproxy).
 func (a *app) applyProxySetting(raw string) error {
 	trimmed := strings.TrimSpace(raw)
 	if _, err := tiktok.ParseProxy(trimmed); err != nil {
@@ -73,6 +73,11 @@ func (a *app) applyProxySetting(raw string) error {
 	}
 	if a.tt != nil {
 		if err := a.tt.SetProxy(trimmed); err != nil {
+			return err
+		}
+	}
+	if a.yt != nil && a.yt.svc != nil {
+		if err := a.yt.svc.SetProxy(trimmed); err != nil {
 			return err
 		}
 	}

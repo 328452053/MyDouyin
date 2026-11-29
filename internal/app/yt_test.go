@@ -1,0 +1,850 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/media"
+	"douyin/internal/yt"
+)
+
+type stubYTService struct {
+	mu sync.Mutex
+
+	homeFn      func(ctx context.Context, cont string) (yt.FeedPage, error)
+	topicFn     func(ctx context.Context, channelID, cont string) (yt.FeedPage, error)
+	subsFn      func(ctx context.Context, cont string) (yt.FeedPage, error)
+	libraryFn   func(ctx context.Context, browseID, cont string) (yt.FeedPage, error)
+	searchFn    func(ctx context.Context, query, cont string) (yt.FeedPage, error)
+	suggestFn   func(ctx context.Context, query string) ([]string, error)
+	watchFn     func(ctx context.Context, videoID string) (*yt.WatchSession, error)
+	commentsFn  func(ctx context.Context, token string) (yt.CommentPage, error)
+	channelFn   func(ctx context.Context, channelID, cont string) (yt.ChannelInfo, error)
+	fetchSubFn  func(ctx context.Context, track yt.SubtitleTrack) ([]yt.SubtitleCue, error)
+	transSubFn  func(ctx context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error)
+	setLikedFn    func(ctx context.Context, videoID string, like bool) error
+	setSubFn      func(ctx context.Context, channelID string, sub bool) error
+	watchLatFn    func(ctx context.Context, videoID string) error
+	startLoginFn  func(ctx context.Context) (yt.DeviceAuthCode, error)
+	pollLoginFn   func(ctx context.Context, deviceCode string) (yt.DeviceAuthPollResult, error)
+	logoutFn      func() error
+	accountFn     func(ctx context.Context) (yt.Account, error)
+
+	hasSession bool
+	account    yt.Account
+	proxies    []string
+	likedCalls int
+	subCalls   int
+}
+
+func (s *stubYTService) Home(ctx context.Context, cont string) (yt.FeedPage, error) {
+	s.mu.Lock()
+	fn := s.homeFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, cont)
+	}
+	return yt.FeedPage{}, nil
+}
+
+func (s *stubYTService) TopicFeed(ctx context.Context, channelID, cont string) (yt.FeedPage, error) {
+	s.mu.Lock()
+	fn := s.topicFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, channelID, cont)
+	}
+	return yt.FeedPage{}, nil
+}
+
+func (s *stubYTService) Subscriptions(ctx context.Context, cont string) (yt.FeedPage, error) {
+	s.mu.Lock()
+	fn := s.subsFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, cont)
+	}
+	return yt.FeedPage{}, nil
+}
+
+func (s *stubYTService) LibraryFeed(ctx context.Context, browseID, cont string) (yt.FeedPage, error) {
+	s.mu.Lock()
+	fn := s.libraryFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, browseID, cont)
+	}
+	return yt.FeedPage{}, nil
+}
+
+func (s *stubYTService) Search(ctx context.Context, query, cont string) (yt.FeedPage, error) {
+	s.mu.Lock()
+	fn := s.searchFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, query, cont)
+	}
+	return yt.FeedPage{}, nil
+}
+
+func (s *stubYTService) Suggest(ctx context.Context, query string) ([]string, error) {
+	s.mu.Lock()
+	fn := s.suggestFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, query)
+	}
+	return nil, nil
+}
+
+func (s *stubYTService) Watch(ctx context.Context, videoID string) (*yt.WatchSession, error) {
+	s.mu.Lock()
+	fn := s.watchFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, videoID)
+	}
+	return &yt.WatchSession{VideoID: videoID}, nil
+}
+
+func (s *stubYTService) Comments(ctx context.Context, token string) (yt.CommentPage, error) {
+	s.mu.Lock()
+	fn := s.commentsFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, token)
+	}
+	return yt.CommentPage{}, nil
+}
+
+func (s *stubYTService) Channel(ctx context.Context, channelID, cont string) (yt.ChannelInfo, error) {
+	s.mu.Lock()
+	fn := s.channelFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, channelID, cont)
+	}
+	return yt.ChannelInfo{ID: channelID}, nil
+}
+
+func (s *stubYTService) FetchSubtitles(ctx context.Context, track yt.SubtitleTrack) ([]yt.SubtitleCue, error) {
+	s.mu.Lock()
+	fn := s.fetchSubFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, track)
+	}
+	return nil, nil
+}
+
+func (s *stubYTService) TranslateSubtitles(ctx context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error) {
+	s.mu.Lock()
+	fn := s.transSubFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, cues, targetLang)
+	}
+	return cues, nil
+}
+
+func (s *stubYTService) SetLiked(ctx context.Context, videoID string, like bool) error {
+	s.mu.Lock()
+	s.likedCalls++
+	fn := s.setLikedFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, videoID, like)
+	}
+	return nil
+}
+
+func (s *stubYTService) SetSubscribed(ctx context.Context, channelID string, sub bool) error {
+	s.mu.Lock()
+	s.subCalls++
+	fn := s.setSubFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, channelID, sub)
+	}
+	return nil
+}
+
+func (s *stubYTService) AddToWatchLater(ctx context.Context, videoID string) error {
+	s.mu.Lock()
+	fn := s.watchLatFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, videoID)
+	}
+	return nil
+}
+
+func (s *stubYTService) StartDeviceLogin(ctx context.Context) (yt.DeviceAuthCode, error) {
+	s.mu.Lock()
+	fn := s.startLoginFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return yt.DeviceAuthCode{
+		DeviceCode:      "dev-1",
+		UserCode:        "ABC-DEF-GHI",
+		VerificationURL: "https://www.google.com/device",
+		ActivateURL:     "https://www.youtube.com/activate?user_code=ABC-DEF-GHI",
+		ExpiresIn:       1800,
+		Interval:        1,
+	}, nil
+}
+
+func (s *stubYTService) PollDeviceLogin(ctx context.Context, deviceCode string) (yt.DeviceAuthPollResult, error) {
+	s.mu.Lock()
+	fn := s.pollLoginFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, deviceCode)
+	}
+	acc := yt.Account{Name: "YouTube Tester", Handle: "@yttester"}
+	s.mu.Lock()
+	s.hasSession = true
+	s.account = acc
+	s.mu.Unlock()
+	return yt.DeviceAuthPollResult{Status: yt.DeviceAuthSuccess, Message: "登录成功", Account: acc}, nil
+}
+
+func (s *stubYTService) Logout() error {
+	s.mu.Lock()
+	s.hasSession = false
+	s.account = yt.Account{}
+	fn := s.logoutFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return nil
+}
+
+func (s *stubYTService) HasSession() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasSession
+}
+
+func (s *stubYTService) CurrentAccount() yt.Account {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.account
+}
+
+func (s *stubYTService) Account(ctx context.Context) (yt.Account, error) {
+	s.mu.Lock()
+	fn, acc := s.accountFn, s.account
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return acc, nil
+}
+
+func (s *stubYTService) SetProxy(raw string) error {
+	s.mu.Lock()
+	s.proxies = append(s.proxies, raw)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *stubYTService) MediaClient() *http.Client                           { return nil }
+func (s *stubYTService) MediaHeaders() map[string]string                     { return map[string]string{"Origin": "https://www.youtube.com"} }
+func (s *stubYTService) Image(context.Context, string) ([]byte, error)       { return nil, nil }
+func (s *stubYTService) FetchText(context.Context, string) (string, error)   { return "", nil }
+func (s *stubYTService) WaaCreate(context.Context) (*yt.BotGuardChallenge, error) {
+	return &yt.BotGuardChallenge{}, nil
+}
+func (s *stubYTService) WaaGenerateIT(context.Context, string) (string, int, error) {
+	return "it", 43200, nil
+}
+
+func waitYTPost(t *testing.T, a *app, tt *ui.Tester, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		for {
+			select {
+			case fn := <-a.posted:
+				fn()
+			default:
+				goto drained
+			}
+		}
+	drained:
+		tt.Frame()
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for YouTube async state")
+}
+
+func TestYTModeSwitchLazyInitAndPersistence(t *testing.T) {
+	initCalls := 0
+	svc := &stubYTService{
+		homeFn: func(context.Context, string) (yt.FeedPage, error) {
+			return yt.FeedPage{
+				Items: []yt.Video{{
+					ID:           "M7lc1UVf-VE",
+					Title:        "YouTube Developers Live",
+					Author:       "Google for Developers",
+					ChannelID:    "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+					DurationText: "22:16",
+					ViewText:     "100万次观看",
+				}},
+			}, nil
+		},
+	}
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 64),
+		settingsFile: settingsPath,
+		volume:       1,
+		speed:        1,
+		newYTService: func(yt.Config) yt.Service {
+			initCalls++
+			return svc
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+
+	tt.Frame()
+	if a.yt != nil || initCalls != 0 {
+		t.Fatalf("expected lazy YT init in Douyin mode, got yt=%v calls=%d", a.yt, initCalls)
+	}
+
+	// Cmd+5 enters MyYouTube mode.
+	tt.Key(ui.Cmd, ui.Key5)
+	waitYTPost(t, a, tt, func() bool {
+		return a.yt != nil && a.yt.home.loaded && len(a.yt.home.items) == 1
+	})
+	if a.mode != modeYouTube || a.windowTitle() != "MyYouTube" || a.brandLogo() != youtubeLogo {
+		t.Fatalf("mode=%v title=%q logo=%v", a.mode, a.windowTitle(), a.brandLogo())
+	}
+	if p := paletteFor(true, modeYouTube); p.accent != youtubeAccent {
+		t.Fatalf("modeYouTube dark accent = %v, want %v", p.accent, youtubeAccent)
+	}
+	if p := paletteFor(false, modeYouTube); p.accent != youtubeAccent {
+		t.Fatalf("modeYouTube light accent = %v, want %v", p.accent, youtubeAccent)
+	}
+	if initCalls != 1 {
+		t.Fatalf("initCalls = %d, want 1", initCalls)
+	}
+	if !tt.HasText("YouTube Developers Live") {
+		t.Fatalf("expected home video card rendered, texts=%q", tt.Texts())
+	}
+
+	// Verify persistence of mode="youtube".
+	a2 := &app{}
+	a2.loadSettings(settingsPath)
+	if a2.mode != modeYouTube {
+		t.Fatalf("reloaded mode = %v, want modeYouTube", a2.mode)
+	}
+}
+
+func TestYTDirectVideoURLOpensSABRPlayerWithSubtitlesAndChapters(t *testing.T) {
+	opened := &biliOpenedPlayers{}
+	svc := &stubYTService{
+		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
+			return &yt.WatchSession{
+				VideoID:         videoID,
+				ServerABRURL:    "https://rr1.googlevideo.com/videoplayback?n=rawN",
+				UstreamerConfig: []byte("cfg"),
+				ClientVersion:   "2.20261129.00.00",
+				Formats: []yt.Format{
+					{Itag: 137, MimeType: "video/mp4", Codecs: "avc1.640028", Height: 1080, Width: 1920, FPS: 30, Bitrate: 2500000, IsVideo: true},
+					{Itag: 140, MimeType: "audio/mp4", Codecs: "mp4a.40.2", Bitrate: 128000, AudioChannels: 2, IsAudio: true},
+				},
+				Subtitles: []yt.SubtitleTrack{
+					{Lang: "en", Name: "English", BaseURL: "https://www.youtube.com/api/timedtext?v=" + videoID},
+				},
+				Detail: yt.VideoDetail{
+					Video: yt.Video{
+						ID:          videoID,
+						Title:       "SABR Pure Go Demo",
+						Author:      "Demo Channel",
+						ChannelID:   "UCdemo123",
+						DurationSec: 300,
+					},
+					SubCountText:    "120万订阅",
+					LikesText:       "5.2万",
+					FullDescription: "0:00 Intro\n1:30 Architecture",
+					Chapters: []yt.Chapter{
+						{Title: "Intro", StartSec: 0},
+						{Title: "Architecture", StartSec: 90},
+					},
+					Related: []yt.Video{
+						{ID: "dQw4w9WgXcQ", Title: "Related Track", Author: "Other", DurationText: "3:33"},
+					},
+					CommentsToken: "tok_cm_1",
+				},
+			}, nil
+		},
+		commentsFn: func(_ context.Context, tok string) (yt.CommentPage, error) {
+			return yt.CommentPage{
+				TotalText: "42",
+				Items: []yt.Comment{
+					{ID: "c1", Author: "Alice", Text: "Awesome native playback!", Likes: "18"},
+				},
+			}, nil
+		},
+		fetchSubFn: func(_ context.Context, _ yt.SubtitleTrack) ([]yt.SubtitleCue, error) {
+			return []yt.SubtitleCue{
+				{Start: 0, End: 5 * time.Second, Text: "Hello YouTube"},
+			}, nil
+		},
+		transSubFn: func(_ context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error) {
+			out := make([]yt.SubtitleCue, len(cues))
+			for i, c := range cues {
+				c.Translated = "你好 YouTube"
+				out[i] = c
+			}
+			return out, nil
+		},
+	}
+
+	dir := t.TempDir()
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 128),
+		settingsFile: filepath.Join(dir, "settings.json"),
+		volume:       1,
+		speed:        1,
+		newYTService: func(yt.Config) yt.Service { return svc },
+		prepareYTSABR: func(_ context.Context, _ yt.Service, ws *yt.WatchSession) (string, []byte, error) {
+			return strings.Replace(ws.ServerABRURL, "rawN", "solvedN", 1), []byte("po-token-bytes"), nil
+		},
+		openYTStream: func(_ context.Context, rawURL string, opts media.StreamOptions, _ bool) (players, error) {
+			fp := &fakeHGVideoPlayer{
+				url:    rawURL,
+				opts:   opts,
+				dur:    5 * time.Minute,
+				volume: 1,
+				speed:  1,
+			}
+			opened.add(fp)
+			return players{vp: fp}, nil
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+
+	a.switchMode(modeYouTube)
+	tt.Frame()
+
+	// Searching a youtu.be URL opens the watch page directly instead of search results.
+	a.ytSearch("https://youtu.be/M7lc1UVf-VE?t=10")
+	waitYTPost(t, a, tt, func() bool {
+		return opened.len() == 1 &&
+			a.yt.player != nil &&
+			len(a.yt.player.subCues) == 1 &&
+			a.yt.player.subCues[0].Translated == "你好 YouTube" &&
+			a.yt.player.comments.loaded
+	})
+
+	fp := opened.at(0)
+	if fp.opts.SABR == nil {
+		t.Fatal("expected SABR stream options")
+	}
+	if !strings.Contains(fp.opts.SABR.StreamingURL, "n=solvedN") {
+		t.Fatalf("unexpected SABR StreamingURL: %q", fp.opts.SABR.StreamingURL)
+	}
+	if string(fp.opts.SABR.PoToken) != "po-token-bytes" {
+		t.Fatalf("unexpected PoToken: %q", string(fp.opts.SABR.PoToken))
+	}
+	if fp.opts.SABR.Video.Itag != 137 || fp.opts.SABR.Audio == nil || fp.opts.SABR.Audio.Itag != 140 {
+		t.Fatalf("unexpected SABR tracks: video=%+v audio=%+v", fp.opts.SABR.Video, fp.opts.SABR.Audio)
+	}
+	if fp.opts.SABR.OnMintPo == nil || fp.opts.SABR.OnReload == nil {
+		t.Fatal("expected OnMintPo and OnReload callbacks wired")
+	}
+
+	// Verify bilingual subtitles and watch metadata render.
+	tt.Frame()
+	if !tt.HasText("SABR Pure Go Demo") || !tt.HasText("你好 YouTube") || !tt.HasText("Hello YouTube") {
+		t.Fatalf("expected title and bilingual subtitles rendered, texts=%q", tt.Texts())
+	}
+
+	// Switch to Chapters and Comments drawer tabs and render cleanly.
+	a.yt.player.drawerTab = ytDrawerTabChapters
+	tt.Frame()
+	if !tt.HasText("Architecture") {
+		t.Fatalf("expected chapter title rendered, texts=%q", tt.Texts())
+	}
+	a.yt.player.drawerTab = ytDrawerTabComments
+	tt.Frame()
+	if !tt.HasText("Awesome native playback!") {
+		t.Fatalf("expected comment rendered, texts=%q", tt.Texts())
+	}
+
+	// Switching mode away suspends playback while preserving player stack page.
+	a.switchMode(modeDouyin)
+	tt.Frame()
+	if a.yt.player.pl.vp != nil {
+		t.Fatal("expected ytSuspend to release active player on mode switch")
+	}
+	if top := a.yt.top(); top == nil || top.kind != ytPagePlayer {
+		t.Fatalf("expected player page kept on stack, top=%+v", top)
+	}
+
+	// Escape on YouTube player closes popovers first, then pops back.
+	a.switchMode(modeYouTube)
+	waitYTPost(t, a, tt, func() bool { return opened.len() == 2 })
+	a.yt.player.qualityOpen = true
+	a.escape()
+	if a.yt.player.qualityOpen || len(a.yt.stack) != 1 {
+		t.Fatalf("first escape should close popover only: open=%v stack=%d", a.yt.player.qualityOpen, len(a.yt.stack))
+	}
+	a.escape()
+	if len(a.yt.stack) != 0 || a.yt.player != nil {
+		t.Fatalf("second escape should pop player: stack=%d player=%v", len(a.yt.stack), a.yt.player)
+	}
+}
+
+func TestYTProxyPropagationAndDeviceOAuthLogin(t *testing.T) {
+	var pollCount int
+	var openedMu sync.Mutex
+	var openedURL string
+	allowSuccess := make(chan struct{})
+	svc := &stubYTService{
+		pollLoginFn: func(_ context.Context, code string) (yt.DeviceAuthPollResult, error) {
+			pollCount++
+			select {
+			case <-allowSuccess:
+				return yt.DeviceAuthPollResult{
+					Status:  yt.DeviceAuthSuccess,
+					Message: "登录成功",
+					Account: yt.Account{Name: "YouTube Tester", Handle: "@yttester"},
+				}, nil
+			default:
+				return yt.DeviceAuthPollResult{Status: yt.DeviceAuthWaiting, Message: "等待授权"}, nil
+			}
+		},
+		channelFn: func(_ context.Context, cid, _ string) (yt.ChannelInfo, error) {
+			return yt.ChannelInfo{
+				ID:           cid,
+				Name:         "Veritasium",
+				Handle:       "@veritasium",
+				SubCountText: "1600万订阅",
+				Videos: []yt.Video{
+					{ID: "abc12345678", Title: "Physics Deep Dive", Author: "Veritasium", ChannelID: cid},
+				},
+			}, nil
+		},
+	}
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 64),
+		newYTService: func(yt.Config) yt.Service { return svc },
+		openExternalURL: func(rawURL string) error {
+			openedMu.Lock()
+			openedURL = rawURL
+			openedMu.Unlock()
+			return nil
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+
+	a.switchMode(modeYouTube)
+	tt.Frame()
+
+	// Shared overseas proxy propagates to YouTube service.
+	if err := a.applyProxySetting("http://127.0.0.1:10808"); err != nil {
+		t.Fatalf("applyProxySetting: %v", err)
+	}
+	svc.mu.Lock()
+	gotProxies := append([]string(nil), svc.proxies...)
+	svc.mu.Unlock()
+	if len(gotProxies) == 0 || gotProxies[len(gotProxies)-1] != "http://127.0.0.1:10808" {
+		t.Fatalf("expected proxy propagated to yt.Service, got %v", gotProxies)
+	}
+
+	// Zero-friction Device OAuth2 login flow: open modal -> click browser button -> auto-poll login.
+	a.yt.authPollInterval = 15 * time.Millisecond
+	a.ytOpenLogin()
+	waitYTPost(t, a, tt, func() bool {
+		return a.yt.loginOpen && a.yt.authUserCode == "ABC-DEF-GHI" && a.yt.authQRBmp != nil
+	})
+	if err := tt.Click("一键前往浏览器登录"); err != nil {
+		t.Fatalf("click 一键前往浏览器登录: %v", err)
+	}
+	waitYTPost(t, a, tt, func() bool {
+		openedMu.Lock()
+		defer openedMu.Unlock()
+		return strings.Contains(openedURL, "user_code=ABC-DEF-GHI") && a.yt.authBrowserOpened
+	})
+	close(allowSuccess)
+	waitYTPost(t, a, tt, func() bool {
+		return a.yt.signedIn && a.yt.account.Name == "YouTube Tester" && !a.yt.loginOpen
+	})
+
+	// Open channel and subscribe.
+	a.ytOpenChannel("UCHnyfMqiRRG1u-2MsSQLbXA", "Veritasium", "")
+	waitYTPost(t, a, tt, func() bool {
+		top := a.yt.top()
+		return top != nil && top.channel != nil && top.channel.loaded && len(top.channel.videos.items) == 1
+	})
+	if !tt.HasText("Physics Deep Dive") {
+		t.Fatalf("expected channel video rendered, texts=%q", tt.Texts())
+	}
+	a.ytToggleChannelSubscribe(a.yt.top().channel)
+	waitYTPost(t, a, tt, func() bool { return a.yt.top().channel.info.Subscribed })
+
+	a.ytLogout()
+	waitYTPost(t, a, tt, func() bool { return !a.yt.signedIn })
+}
+
+func TestYTPlayerSignerAndIIFEHelpers(t *testing.T) {
+	sample := `var _yt_player={};(function(g){var window=this;function helper(x){return x}var Kza=function(a,b,c){var u=new Foo(a);u.set("alr","yes");return u};function other(){return 1}})(_yt_player);`
+	if got := findYTPlayerSignerName(sample); got != "Kza" {
+		t.Fatalf("findYTPlayerSignerName = %q, want Kza", got)
+	}
+	body, err := unwrapYTPlayerIIFE(sample)
+	if err != nil {
+		t.Fatalf("unwrapYTPlayerIIFE error: %v", err)
+	}
+	if strings.HasPrefix(body, "var window=this;") {
+		t.Fatalf("expected var window=this; stripped, got %q", body)
+	}
+	if !strings.Contains(body, `u.set("alr","yes")`) {
+		t.Fatalf("unwrapped body missing signer: %q", body)
+	}
+}
+
+// TestYTLiveIntegration runs live end-to-end checks against real YouTube over
+// the configured/system overseas proxy when YT_LIVE=1 is set.
+func TestYTLiveIntegration(t *testing.T) {
+	if os.Getenv("YT_LIVE") != "1" {
+		t.Skip("set YT_LIVE=1 to run live YouTube integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	c := yt.New(yt.Config{ProfileDir: t.TempDir()})
+
+	home, err := c.Home(ctx, "")
+	if err != nil || len(home.Items) == 0 {
+		t.Fatalf("Home: err=%v items=%d", err, len(home.Items))
+	}
+	t.Logf("Home: %d items (first=%q)", len(home.Items), home.Items[0].Title)
+
+	sugs, err := c.Suggest(ctx, "golang")
+	if err != nil || len(sugs) == 0 {
+		t.Fatalf("Suggest: err=%v sugs=%v", err, sugs)
+	}
+	t.Logf("Suggest: %v", sugs[:min(3, len(sugs))])
+
+	srch, err := c.Search(ctx, "Go programming language", "")
+	if err != nil || len(srch.Items) == 0 {
+		t.Fatalf("Search: err=%v items=%d", err, len(srch.Items))
+	}
+	t.Logf("Search: %d items (first=%q)", len(srch.Items), srch.Items[0].Title)
+
+	ws, err := c.Watch(ctx, "M7lc1UVf-VE")
+	if err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	vFmt, aFmt := yt.PickFormats(ws.Formats, 0, true, false)
+	if ws.ServerABRURL == "" || len(ws.UstreamerConfig) == 0 || vFmt == nil || aFmt == nil {
+		t.Fatalf("Watch missing SABR fields: url=%v cfg=%d v=%+v a=%+v", ws.ServerABRURL != "", len(ws.UstreamerConfig), vFmt, aFmt)
+	}
+	t.Logf("Watch: title=%q video=%dp(itag=%d) audio=itag=%d subs=%d related=%d commentsTok=%v js=%q",
+		ws.Detail.Title, vFmt.Height, vFmt.Itag, aFmt.Itag, len(ws.Subtitles), len(ws.Detail.Related), ws.Detail.CommentsToken != "", ws.PlayerJSURL)
+
+	// Verify live player_es6 base.js signer extraction.
+	if ws.PlayerJSURL == "" {
+		t.Fatal("missing PlayerJSURL from watch page")
+	}
+	jsCode, err := c.FetchText(ctx, ws.PlayerJSURL)
+	if err != nil {
+		t.Fatalf("FetchText(PlayerJSURL): %v", err)
+	}
+	signer := findYTPlayerSignerName(jsCode)
+	if signer == "" {
+		t.Fatalf("findYTPlayerSignerName returned empty on live base.js (%d bytes)", len(jsCode))
+	}
+	if _, err := unwrapYTPlayerIIFE(jsCode); err != nil {
+		t.Fatalf("unwrapYTPlayerIIFE failed on live base.js: %v", err)
+	}
+	t.Logf("Live base.js (%d bytes): signer=%q IIFE unwrapped OK", len(jsCode), signer)
+
+	// Verify BotGuard challenge endpoint (either embedded or via WaaCreate).
+	bg := ws.BgChallenge
+	if bg == nil {
+		bg, err = c.WaaCreate(ctx)
+		if err != nil {
+			t.Fatalf("WaaCreate: %v", err)
+		}
+	}
+	if bg.Program == "" || bg.GlobalName == "" {
+		t.Fatalf("incomplete BotGuard challenge: %+v", bg)
+	}
+	t.Logf("BotGuard challenge OK: global=%q programLen=%d interpURL=%q", bg.GlobalName, len(bg.Program), bg.InterpreterURL)
+
+	// Verify Comments fetch.
+	if ws.Detail.CommentsToken != "" {
+		cp, err := c.Comments(ctx, ws.Detail.CommentsToken)
+		if err != nil || len(cp.Items) == 0 {
+			t.Fatalf("Comments: err=%v items=%d", err, len(cp.Items))
+		}
+		t.Logf("Comments: %d items (first=%q: %q)", len(cp.Items), cp.Items[0].Author, cp.Items[0].Text[:min(40, len(cp.Items[0].Text))])
+	}
+
+	// Verify Channel fetch.
+	if ws.Detail.ChannelID != "" {
+		ch, err := c.Channel(ctx, ws.Detail.ChannelID, "")
+		if err != nil || len(ch.Videos) == 0 {
+			t.Fatalf("Channel: err=%v videos=%d", err, len(ch.Videos))
+		}
+		t.Logf("Channel: name=%q subs=%q videos=%d", ch.Name, ch.SubCountText, len(ch.Videos))
+	}
+
+	// Verify Subtitles fetch + Chinese translation.
+	if len(ws.Subtitles) > 0 {
+		cues, err := c.FetchSubtitles(ctx, ws.Subtitles[0])
+		if err != nil || len(cues) == 0 {
+			t.Fatalf("FetchSubtitles: err=%v cues=%d", err, len(cues))
+		}
+		sample := cues[:min(3, len(cues))]
+		translated, err := c.TranslateSubtitles(ctx, sample, "zh-CN")
+		if err != nil {
+			t.Fatalf("TranslateSubtitles: %v", err)
+		}
+		t.Logf("Subtitles: fetched=%d translated[0]=%q -> %q", len(cues), translated[0].Text, translated[0].Translated)
+	}
+}
+
+func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
+	var lyrics strings.Builder
+	lyrics.WriteString("Film Noir out now\n\nLyrics:\n")
+	for i := 1; i <= 50; i++ {
+		lyrics.WriteString("Love is just a film noir line " + strings.Repeat("x", 24) + "\n")
+	}
+	lyrics.WriteString("FINAL_LYRIC_LINE_MARKER")
+
+	svc := &stubYTService{
+		watchFn: func(_ context.Context, vid string) (*yt.WatchSession, error) {
+			return &yt.WatchSession{
+				VideoID:         vid,
+				ServerABRURL:    "https://rr1.googlevideo.com/videoplayback?n=rawN",
+				UstreamerConfig: []byte("cfg"),
+				Formats: []yt.Format{
+					{Itag: 137, MimeType: `video/mp4; codecs="avc1.640028"`, Codecs: "avc1.640028", Width: 1920, Height: 1080, FPS: 24, Bitrate: 3_000_000, IsVideo: true},
+					{Itag: 140, MimeType: `audio/mp4; codecs="mp4a.40.2"`, Codecs: "mp4a.40.2", AudioChannels: 2, Bitrate: 128_000, IsAudio: true},
+				},
+				Detail: yt.VideoDetail{
+					Video: yt.Video{
+						ID:          vid,
+						Title:       "Haute & Freddy - Film Noir (Official Music Video)",
+						Author:      "Haute & Freddy",
+						ChannelID:   "UCtest123",
+						ViewText:    "60万次观看",
+						PublishText: "1个月前",
+					},
+					SubCountText:    "9.38万位订阅者",
+					LikesText:       "1.2万",
+					FullDescription: lyrics.String(),
+				},
+			}, nil
+		},
+	}
+
+	dir := t.TempDir()
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 128),
+		settingsFile: filepath.Join(dir, "settings.json"),
+		volume:       1,
+		speed:        1,
+		newYTService: func(yt.Config) yt.Service { return svc },
+		prepareYTSABR: func(_ context.Context, _ yt.Service, ws *yt.WatchSession) (string, []byte, error) {
+			return ws.ServerABRURL, []byte("po"), nil
+		},
+		openYTStream: func(_ context.Context, rawURL string, opts media.StreamOptions, _ bool) (players, error) {
+			if opts.SABR == nil || opts.SABR.OnSolveN == nil {
+				t.Errorf("expected OnSolveN wired on SABRSource")
+			}
+			return players{vp: &fakeHGVideoPlayer{url: rawURL, opts: opts, dur: 4 * time.Minute, volume: 1, speed: 1}}, nil
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+
+	a.switchMode(modeYouTube)
+	tt.Frame()
+	a.ytOpenVideo(yt.Video{ID: "FeBhLqueQKY", Title: "Haute & Freddy - Film Noir"})
+	waitYTPost(t, a, tt, func() bool {
+		return a.yt.player != nil && a.yt.player.detail.FullDescription != ""
+	})
+	tt.Frame()
+
+	// Collapsed state: click the description card to expand.
+	if a.yt.player.descOpen {
+		t.Fatal("expected description collapsed initially")
+	}
+	if err := tt.Click("视频简介"); err != nil {
+		t.Fatalf("click 视频简介: %v", err)
+	}
+	tt.Frame()
+
+	if !a.yt.player.descOpen {
+		t.Fatal("expected description expanded after clicking 视频简介")
+	}
+
+	subRect, ok := tt.Find("9.38万位订阅者")
+	if !ok {
+		t.Fatalf("expected channel sub count rendered inside below-stage, texts=%q", tt.Texts())
+	}
+	// Channel row sits below yt-stage + title, so subRect.Y proves yt-stage was not crushed!
+	if subRect.Y < 360 {
+		t.Fatalf("expected yt-stage preserved above below-stage (subRect.Y >= 360), got Y=%.1f", subRect.Y)
+	}
+	if a.yt.player.belowScroll.MaxY <= 0 {
+		t.Fatalf("expected expanded below-stage description to be scrollable (MaxY > 0), got MaxY=%.1f",
+			a.yt.player.belowScroll.MaxY)
+	}
+
+	// Wheel scroll down over below-stage and verify scroll offset advances.
+	cx := subRect.X + 40
+	cy := subRect.Y + 40
+	tt.Scroll(cx, cy, 0, -240)
+	tt.Frame()
+	if a.yt.player.belowScroll.Y <= 0 {
+		tt.Scroll(cx, cy, 0, 240)
+		tt.Frame()
+	}
+	if a.yt.player.belowScroll.Y <= 0 {
+		t.Fatalf("expected wheel scroll to advance belowScroll.Y > 0, got Y=%.1f MaxY=%.1f",
+			a.yt.player.belowScroll.Y, a.yt.player.belowScroll.MaxY)
+	}
+	t.Logf("below-stage verified: subRect.Y=%.1f scrollY=%.1f scrollMaxY=%.1f", subRect.Y, a.yt.player.belowScroll.Y, a.yt.player.belowScroll.MaxY)
+
+	// Scroll back to top and collapse via the collapse button.
+	a.yt.player.belowScroll.Y = 0
+	tt.Frame()
+	if err := tt.Click("收起"); err != nil {
+		t.Fatalf("click 收起: %v", err)
+	}
+	tt.Frame()
+	if a.yt.player.descOpen {
+		t.Fatal("expected description collapsed after clicking 收起")
+	}
+}

@@ -276,7 +276,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 					ui.Text(c, "设置").FontSize(17).FontWeight(700).TextColor(pal.strong).Padding(0, 10, 14, 10)
 					for i, name := range settingsPageNames {
 						p := settingsPage(i)
-						if p == settingsAccount && a.c == nil {
+						if p == settingsAccount && a.c == nil && a.mode != modeYouTube {
 							continue
 						}
 						on := p == a.settingsPage
@@ -394,11 +394,11 @@ func (a *app) settingsBody(c *ui.Context) {
 				}
 			})
 		})
-		if a.isTikTok() {
+		if a.isTikTok() || a.mode == modeYouTube {
 			subOn := !a.subtitlesOff
 			trOn := !a.subTranslateOff
 			group("字幕", func() {
-				row("显示字幕", "自动加载并显示视频多语言 WebVTT 字幕", func() {
+				row("显示字幕", "自动加载并显示视频多语言字幕", func() {
 					if ui.Switch(c.Key("subtitles"), &subOn).Label("显示字幕开关").Changed() {
 						a.subtitlesOff = !subOn
 					}
@@ -520,6 +520,44 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 		}
 	case settingsAccount:
+		if a.mode == modeYouTube {
+			y := a.ensureYT()
+			who := "没登录"
+			if y.signedIn {
+				who = ytFirstNonEmpty(y.account.Name, y.account.Handle, "已登录")
+			}
+			group("", func() {
+				row("YouTube 账号", who, func() {
+					if !y.signedIn {
+						if ui.Button(c.Key("yt-settings-login"), "登录 YouTube").Clicked() {
+							a.settingsOpen = false
+							a.ytOpenLogin()
+						}
+					} else if ui.Button(c.Key("yt-settings-logout"), "退出登录").Clicked() {
+						a.settingsOpen = false
+						a.ytLogout()
+					}
+				})
+			})
+			group("海外网络代理（TikTok / YouTube 共用）", func() {
+				row("代理", "留空自动检测系统代理，支持 http:// 与 socks5://", func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("proxyUrl"), &a.proxyDraft).Width(176).Height(28).
+							Placeholder("自动（系统代理）").Label("海外网络代理")
+						if ui.Button(c.Key("proxyApply"), "应用").Clicked() {
+							if err := a.applyProxySetting(a.proxyDraft); err != nil {
+								a.toast = err.Error()
+							} else if a.proxyURL == "" {
+								a.toast = "海外代理改回自动检测系统代理"
+							} else {
+								a.toast = "海外代理已生效：" + a.proxyURL
+							}
+						}
+					})
+				})
+			})
+			break
+		}
 		who := "没登录"
 		if a.signedIn {
 			who = a.me.Name
@@ -562,8 +600,8 @@ func (a *app) settingsBody(c *ui.Context) {
 			regionChoice = "US"
 		}
 		regionChoices := []string{"US", "JP", "GB", "SG", "KR", "TW"}
-		group("TikTok 网络", func() {
-			row("代理", "只给 TikTok 用；留空自动用系统代理，支持 http:// 与 socks5://", func() {
+		group("海外网络（TikTok / YouTube 共用）", func() {
+			row("代理", "给 TikTok / YouTube 共用；留空自动用系统代理，支持 http:// 与 socks5://", func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.TextInput(c.Key("proxyUrl"), &a.proxyDraft).Width(176).Height(28).
 						Placeholder("自动（系统代理）").Label("TikTok 代理")
