@@ -195,6 +195,12 @@ type page struct {
 
 	user  *dy.User  // an author's page: their profile atop the videos, once loaded
 	users []dy.User // a search's: the accounts found, atop the videos
+
+	// verifyPath is the read the app's page asks to pass Douyin's
+	// verification when next is held back for it (dy.ErrVerify), a search's;
+	// verified, that it passed once: held back again, it is not asked again.
+	verifyPath string
+	verified   bool
 }
 
 // stageHUD tracks auto-hide state for the video stage overlays (controls,
@@ -1545,9 +1551,17 @@ func (a *app) more(p *page) {
 			p.fetching = false
 			if err != nil {
 				p.msg = err.Error()
+				switch {
+				case !errors.Is(err, dy.ErrVerify) || p.verifyPath == "":
+				case p.verified: // passed, and held back still: asking again would only flash the verification
+					p.msg, p.verified = "验证过了，抖音仍没给结果，稍后再搜一次", false
+				default:
+					p.msg += "，完成后会自动载入"
+					a.verify(p.verifyPath, func() { p.verified = true; a.more(p) }, verifyRead)
+				}
 				return
 			}
-			p.msg, p.done = "", len(vs) == 0
+			p.msg, p.done, p.verified = "", len(vs) == 0, false
 			existing := make(map[string]bool, len(p.list))
 			for _, s := range p.list {
 				if s.v.ID != "" {
@@ -2474,7 +2488,7 @@ func (a *app) search(q string) {
 			}()
 			return
 		}
-		p := &page{title: "搜索：" + q, next: a.c.Search(q), grid: true}
+		p := &page{title: "搜索：" + q, next: a.c.Search(q), grid: true, verifyPath: dy.SearchVerifyPath(q)}
 		a.open(p)
 		go func() {
 			if us, err := a.c.SearchUsers(q); err == nil {

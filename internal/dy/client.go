@@ -637,7 +637,7 @@ func (c *Client) callWithLogin(l login, method, path, extra, body string, more .
 	case err != nil:
 	case resp.StatusCode != 200:
 		err = fmt.Errorf("dy: %s %s", path, resp.Status)
-	case len(b) == 0 && resp.Header.Get("X-Vc-Bdturing-Parameters") != "":
+	case resp.Header.Get("X-Vc-Bdturing-Parameters") != "":
 		err = ErrVerify
 	}
 	return b, err
@@ -678,7 +678,9 @@ func (c *Client) CheckLogin(cs []Cookie) (bool, error) {
 // ErrVerify is an answer held back until the device passes Douyin's
 // verification, a captcha its page shows (X-Vc-Bdturing-Parameters, of
 // type verify; comment replies got it, 2026-11-17): neither signing again
-// nor logging in again passes it.
+// nor logging in again passes it. The answer is empty, or, as search's
+// after some ten searches in a row, status 0 with nothing found
+// (search_nil_type verify_check, 2026-11-29).
 var ErrVerify = errors.New("抖音要求先完成验证")
 
 type addr struct {
@@ -866,6 +868,28 @@ func (c *Client) getJSON(path, extra string, v interface{ code() int }) error {
 	return c.callJSON("GET", path, extra, "", v)
 }
 
+// getJSONOrPage is getJSON that asks the app's page (pageGet) when the client
+// is held back for Douyin's verification or answered empty.
+func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error {
+	b, err := c.call("GET", path, q, "")
+	if (errors.Is(err, ErrVerify) || (err == nil && len(b) == 0)) && c.web != nil {
+		b, err = c.pageGet(path, q)
+	}
+	if err != nil {
+		return err
+	}
+	if len(b) == 0 {
+		return fmt.Errorf("dy: %s: empty reply (signature or login refused)", path)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("dy: %s: %w", path, err)
+	}
+	if s := v.code(); s != 0 {
+		return fmt.Errorf("dy: %s: status %d", path, s)
+	}
+	return nil
+}
+
 // callJSON is getJSON with another method, an empty body.
 // callJSON calls an endpoint with a form body, if any, and decodes the reply into v.
 func (c *Client) callJSON(method, path, extra, body string, v interface{ code() int }) error {
@@ -931,7 +955,21 @@ func pager[T any](fetch func() ([]T, bool, error)) Pager[T] {
 	}
 }
 
-// Search pages through the videos found for keyword.
+const searchPath = "/aweme/v1/web/search/item/"
+
+func searchQuery(keyword string, offset int) string {
+	return fmt.Sprintf("search_channel=aweme_video_web&keyword=%s&search_source=normal_search&query_correct_type=1&is_filter_search=0&offset=%d&count=10", url.QueryEscape(keyword), offset)
+}
+
+// SearchVerifyPath is Search's first page as the app's page asks it, to pass
+// Douyin's verification on when Search gives ErrVerify.
+func SearchVerifyPath(keyword string) string {
+	return pagePath(searchPath, searchQuery(keyword, 0))
+}
+
+// Search pages through the videos found for keyword. Held back for Douyin's
+// verification, it asks the app's page, as Comments does, and is ErrVerify
+// while the page is held back too.
 func (c *Client) Search(keyword string) Pager[Video] {
 	offset, id := 0, "" // later pages carry the search_id the first one returned
 	return pager(func() ([]Video, bool, error) {
@@ -945,13 +983,19 @@ func (c *Client) Search(keyword string) Pager[Video] {
 			Extra   struct {
 				LogID string `json:"logid"`
 			}
+			Nil struct {
+				Type string `json:"search_nil_type"`
+			} `json:"search_nil_info"`
 		}
-		q := fmt.Sprintf("search_channel=aweme_video_web&keyword=%s&search_source=normal_search&query_correct_type=1&is_filter_search=0&offset=%d&count=10", url.QueryEscape(keyword), offset)
+		q := searchQuery(keyword, offset)
 		if id != "" {
 			q += "&search_id=" + url.QueryEscape(id)
 		}
-		if err := c.getJSON("/aweme/v1/web/search/item/", q, &r); err != nil {
+		if err := c.getJSONOrPage(searchPath, q, &r); err != nil {
 			return nil, false, err
+		}
+		if r.Nil.Type == "verify_check" {
+			return nil, false, ErrVerify
 		}
 		var list []aweme
 		for _, d := range r.Data {
@@ -1281,21 +1325,8 @@ func (c *Client) Comments(videoID string) Pager[Comment] {
 			HasMore int       `json:"has_more"`
 		}
 		q := fmt.Sprintf("aweme_id=%s&cursor=%d&count=20&item_type=0&insert_ids=&whale_cut_token=&cut_version=1&rcFT=", videoID, cursor)
-		b, err := c.call("GET", path, q, "")
-		if (errors.Is(err, ErrVerify) || (err == nil && len(b) == 0)) && c.web != nil {
-			b, err = c.pageGet(path, q)
-		}
-		if err != nil {
+		if err := c.getJSONOrPage(path, q, &r); err != nil {
 			return nil, false, err
-		}
-		if len(b) == 0 {
-			return nil, false, fmt.Errorf("dy: %s: empty reply (signature or login refused)", path)
-		}
-		if err := json.Unmarshal(b, &r); err != nil {
-			return nil, false, fmt.Errorf("dy: %s: %w", path, err)
-		}
-		if r.Code != 0 {
-			return nil, false, fmt.Errorf("dy: %s: status %d", path, r.Code)
 		}
 		out := make([]Comment, len(r.List))
 		for i, x := range r.List {

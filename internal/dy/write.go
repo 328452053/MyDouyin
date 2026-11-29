@@ -239,7 +239,7 @@ func (c *Client) pageGet(path, query string) ([]byte, error) {
 	if c.web == nil {
 		return nil, ErrVerify
 	}
-	args, _ := json.Marshal("https://www.douyin.com" + path + "?device_platform=webapp&aid=6383&channel=channel_pc_web&" + query)
+	args, _ := json.Marshal("https://www.douyin.com" + pagePath(path, query))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	b, err := c.web.Eval(ctx, "const url = "+string(args)+`;
@@ -306,6 +306,11 @@ return await new Promise((resolve, reject) => {
 	}
 	c.syncCookies()
 	return []byte(r.Text), nil
+}
+
+// pagePath is path with query as the page asks it.
+func pagePath(path, query string) string {
+	return path + "?device_platform=webapp&aid=6383&channel=channel_pc_web&" + query
 }
 
 // SyncCookies saves the page's current douyin.com cookies when they hold a login.
