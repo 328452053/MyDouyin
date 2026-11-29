@@ -23,6 +23,7 @@ type stubYTService struct {
 	topicFn      func(ctx context.Context, channelID, cont string) (yt.FeedPage, error)
 	subsFn       func(ctx context.Context, cont string) (yt.FeedPage, error)
 	libraryFn    func(ctx context.Context, browseID, cont string) (yt.FeedPage, error)
+	ownersFn     func(items []yt.Video)
 	searchFn     func(ctx context.Context, query, cont string) (yt.FeedPage, error)
 	suggestFn    func(ctx context.Context, query string) ([]string, error)
 	watchFn      func(ctx context.Context, videoID string) (*yt.WatchSession, error)
@@ -73,6 +74,15 @@ func (s *stubYTService) Subscriptions(ctx context.Context, cont string) (yt.Feed
 		return fn(ctx, cont)
 	}
 	return yt.FeedPage{}, nil
+}
+
+func (s *stubYTService) FillOwners(_ context.Context, items []yt.Video) {
+	s.mu.Lock()
+	fn := s.ownersFn
+	s.mu.Unlock()
+	if fn != nil {
+		fn(items)
+	}
 }
 
 func (s *stubYTService) LibraryFeed(ctx context.Context, browseID, cont string) (yt.FeedPage, error) {
@@ -848,5 +858,85 @@ func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
 	tt.Frame()
 	if a.yt.player.descOpen {
 		t.Fatal("expected description collapsed after clicking 简介 again")
+	}
+}
+
+// Clicking the progress bar seeks: its handler once asked a stale element for
+// its bounds, which panicked, so every click and drag was dropped.
+func TestYTProgressBarClickSeeks(t *testing.T) {
+	var fp *fakeHGVideoPlayer
+	svc := &stubYTService{
+		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
+			return &yt.WatchSession{
+				VideoID:         videoID,
+				ServerABRURL:    "https://rr1.googlevideo.com/videoplayback",
+				UstreamerConfig: []byte("cfg"),
+				Formats: []yt.Format{
+					{Itag: 137, MimeType: "video/mp4", Codecs: "avc1.640028", Height: 1080, Width: 1920, FPS: 30, IsVideo: true},
+				},
+				Detail: yt.VideoDetail{Video: yt.Video{ID: videoID, Title: "Seek", DurationSec: 1000}},
+			}, nil
+		},
+	}
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 128),
+		settingsFile: filepath.Join(t.TempDir(), "settings.json"),
+		volume:       1,
+		speed:        1,
+		newYTService: func(yt.Config) yt.Service { return svc },
+		prepareYTSABR: func(_ context.Context, _ yt.Service, ws *yt.WatchSession) (string, []byte, error) {
+			return ws.ServerABRURL, nil, nil
+		},
+		openYTStream: func(context.Context, string, media.StreamOptions, bool) (players, error) {
+			fp = &fakeHGVideoPlayer{dur: 1000 * time.Second, volume: 1, speed: 1}
+			return players{vp: fp}, nil
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+	a.switchMode(modeYouTube)
+	a.ytOpenVideo(yt.Video{ID: "M7lc1UVf-VE"})
+	waitYTPost(t, a, tt, func() bool { return a.yt.player.pl.vp != nil })
+
+	if err := tt.Click("进度"); err != nil {
+		t.Fatal(err)
+	}
+	if len(fp.seeks) != 1 || (fp.seeks[0]-500*time.Second).Abs() > 5*time.Second {
+		t.Fatalf("clicking the middle of the bar seeked %v, want about 8:20", fp.seeks)
+	}
+}
+
+// A signed-in home comes from the TV client, which names a video's author but
+// sends no avatar: the cards show first and take their avatars after.
+func TestYTHomeCardsTakeAvatarsAfterShowing(t *testing.T) {
+	release := make(chan struct{})
+	svc := &stubYTService{
+		homeFn: func(context.Context, string) (yt.FeedPage, error) {
+			return yt.FeedPage{Items: []yt.Video{{ID: "M7lc1UVf-VE", Title: "TV Tile", Author: "URABUS"}}}, nil
+		},
+		ownersFn: func(items []yt.Video) {
+			<-release
+			items[0].AuthorAvatar = "https://yt3.ggpht.com/urabus=s88"
+			items[0].ChannelID = "UCurabus"
+		},
+	}
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 128),
+		settingsFile: filepath.Join(t.TempDir(), "settings.json"),
+		newYTService: func(yt.Config) yt.Service { return svc },
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+	a.switchMode(modeYouTube)
+	waitYTPost(t, a, tt, func() bool { return len(a.yt.home.items) == 1 })
+	if v := a.yt.home.items[0]; v.AuthorAvatar != "" {
+		t.Fatalf("avatar before its lookup: %+v", v)
+	}
+	close(release)
+	waitYTPost(t, a, tt, func() bool { return a.yt.home.items[0].AuthorAvatar != "" })
+	if v := a.yt.home.items[0]; v.AuthorAvatar != "https://yt3.ggpht.com/urabus=s88" || v.ChannelID != "UCurabus" {
+		t.Fatalf("card after the lookup: %+v", v)
 	}
 }

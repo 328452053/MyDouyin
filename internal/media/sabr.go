@@ -568,11 +568,14 @@ func (p *sabrPlan) liveSegment(ctx context.Context, ts *sabrTrackState, segNum i
 }
 
 func sabrSleep(ctx context.Context, d time.Duration) error {
+	return sabrWait(ctx, min(d, 5*time.Second))
+}
+
+func sabrWait(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return nil
 	}
-	waitDur := min(d, 5*time.Second)
-	timer := time.NewTimer(waitDur)
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -986,8 +989,12 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 			return parsed, nil
 		}
 		if parsed.backoffMs > 0 {
+			// Before a video starts YouTube holds it back as long as the ad it
+			// would have shown (4 to 24 s, measured 2026-11-30): waited out
+			// whole, that is one hop, not one every five seconds, which a long
+			// ad would run out of.
 			trace = append(trace, fmt.Sprintf("backoff:%dms", parsed.backoffMs))
-			if serr := sabrSleep(ctx, time.Duration(parsed.backoffMs)*time.Millisecond); serr != nil {
+			if serr := sabrWait(ctx, time.Duration(parsed.backoffMs)*time.Millisecond); serr != nil {
 				return nil, serr
 			}
 			continue

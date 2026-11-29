@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -317,6 +318,7 @@ func (a *app) ytLoadFeed(l *ytVideoList, reset bool, fetchFn func(ctx context.Co
 	l.err = ""
 	gen := l.gen
 	cont := l.cont
+	svc := y.svc
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), ytRequestTimeout)
@@ -339,6 +341,27 @@ func (a *app) ytLoadFeed(l *ytVideoList, reset bool, fetchFn func(ctx context.Co
 			added := l.appendUnique(page.Items)
 			l.cont = page.Continuation
 			l.hasMore = page.HasMore && page.Continuation != "" && added > 0
+		})
+		if err != nil {
+			return
+		}
+		// The page shows first: the avatars come after, when the feed lacks them.
+		owned := slices.Clone(page.Items)
+		svc.FillOwners(context.Background(), owned)
+		a.post(func() {
+			if a.yt != y || l.gen != gen {
+				return
+			}
+			byID := make(map[string]yt.Video, len(owned))
+			for _, v := range owned {
+				byID[v.ID] = v
+			}
+			for i := range l.items {
+				if v, ok := byID[l.items[i].ID]; ok && l.items[i].AuthorAvatar == "" {
+					l.items[i].AuthorAvatar = v.AuthorAvatar
+					l.items[i].ChannelID = ytFirstNonEmpty(l.items[i].ChannelID, v.ChannelID)
+				}
+			}
 		})
 	}()
 }

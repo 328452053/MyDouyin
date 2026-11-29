@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"runtime"
 	"strings"
@@ -391,9 +392,12 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 	}
 
 	go func() {
+		start := time.Now()
+		var watched, signed time.Duration
 		wctx, wcancel := context.WithTimeout(ctx, ytRequestTimeout)
 		ws, err := svc.Watch(wctx, videoID)
 		wcancel()
+		watched = time.Since(start)
 		if err != nil {
 			a.post(func() {
 				if a.yt != y || y.player != yp || yp.loadGen != gen {
@@ -476,6 +480,7 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 					var solvedURL string
 					var poToken []byte
 					solvedURL, poToken, err = prepFn(ctx, svc, ws)
+					signed = time.Since(start) - watched
 					if err == nil {
 						var jsMu sync.Mutex
 						curJSURL := ws.PlayerJSURL
@@ -542,6 +547,9 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 			}
 		}
 
+		log.Printf("youtube: %s opened in %v: watch %v, sign %v, stream %v, err %v", videoID,
+			time.Since(start).Round(time.Millisecond), watched.Round(time.Millisecond), signed.Round(time.Millisecond),
+			(time.Since(start) - watched - signed).Round(time.Millisecond), err)
 		a.post(func() {
 			if a.yt != y || y.player != yp || yp.loadGen != gen || ctx.Err() != nil {
 				pl.close()
@@ -1058,13 +1066,13 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 		} else if dur > 0 {
 			frac = float32(min(1, max(0, float64(at)/float64(dur))))
 		}
-		bar := ui.Box(c.Key("yt-scrub")).FillWidth().Height(14).Cursor(ui.CursorPointer)
+		bar := ui.Box(c.Key("yt-scrub")).FillWidth().Height(14).Cursor(ui.CursorPointer).Label("进度")
+		w := bar.Bounds().W
 		bar.HandleInput(func(ev ui.InputEvent) bool {
-			r := bar.Bounds()
-			if r.W <= 0 || dur <= 0 {
+			if w <= 0 || dur <= 0 || yp.pl.vp == nil {
 				return false
 			}
-			f := min(1, max(0, ev.X/r.W))
+			f := min(1, max(0, ev.X/w))
 			switch ev.Kind {
 			case ui.InputPointerDown:
 				if ev.Button == 0 {
@@ -1090,7 +1098,6 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 		})
 		bar.Children(func() {
 			ui.Box(c).Absolute().Left(0).Right(0).Top(5).Height(4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.25))
-			w := bar.Bounds().W
 			if w > 0 {
 				fillW := w * frac
 				ui.Box(c).Absolute().Left(0).Top(5).Width(fillW).Height(4).Radius(2).Background(pal.accent)

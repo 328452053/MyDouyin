@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2736,6 +2737,98 @@ func (a *app) selfCheck(dir string) {
 	os.Exit(0)
 }
 
+// ytCheck (DY_YT_CHECK=id,id…) opens each YouTube video in turn as a click
+// would, logs when its picture first shows, then seeks to 60% (DY_YT_SEEK=s
+// to that second) as the progress bar does and logs when the picture plays
+// on from there, or with DY_YT_PLAY=s plays on to that second unseeked, and
+// quits. DY_YT_SHOT=file.png saves the home first, once its avatars are in. Run it with HOME pointed at a copy holding youtube-session.json and
+// settings in the YouTube mode, so the user's own logins are not touched.
+func (a *app) ytCheck(ids []string) {
+	time.Sleep(2 * time.Second) // the window up
+	wait := func(what string, start time.Time, limit time.Duration, done func(yp *ytPlayer) bool) bool {
+		for time.Since(start) < limit {
+			var ok bool
+			var msg string
+			a.call(func() {
+				if yp := a.yt.player; yp != nil {
+					ok, msg = done(yp), yp.errMsg
+				}
+			})
+			if ok {
+				log.Printf("yt check: %s after %v", what, time.Since(start).Round(10*time.Millisecond))
+				return true
+			}
+			if msg != "" {
+				log.Printf("yt check: %s failed after %v: %s", what, time.Since(start).Round(10*time.Millisecond), msg)
+				return false
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		log.Printf("yt check: %s not within %v", what, limit)
+		return false
+	}
+	if shot := os.Getenv("DY_YT_SHOT"); shot != "" { // the home, once its avatars are in
+		a.call(func() { mygo.App.Focus(); a.switchMode(modeYouTube) })
+		for start := time.Now(); time.Since(start) < 20*time.Second; time.Sleep(200 * time.Millisecond) {
+			var n, with int
+			a.call(func() {
+				for _, v := range a.yt.home.items {
+					n++
+					if v.AuthorAvatar != "" {
+						with++
+					}
+				}
+			})
+			if n > 0 && with == n {
+				break
+			}
+		}
+		time.Sleep(2 * time.Second) // the avatar pictures down
+		b, err := a.capture(a.win)
+		if err == nil {
+			err = os.WriteFile(shot, b, 0o644)
+		}
+		log.Println("yt check: home shot", err)
+	}
+	for _, id := range ids {
+		start := time.Now()
+		a.call(func() {
+			mygo.App.Focus()
+			a.switchMode(modeYouTube)
+			a.ytOpenVideo(yt.Video{ID: id})
+		})
+		if !wait(id+" first picture", start, time.Minute, func(yp *ytPlayer) bool { return videoPictureReady(yp.pl.vp) }) {
+			os.Exit(1)
+		}
+		if sec, err := strconv.Atoi(os.Getenv("DY_YT_PLAY")); err == nil {
+			until := time.Duration(sec) * time.Second
+			if !wait(fmt.Sprintf("%s plays to %v", id, until), time.Now(), until+30*time.Second, func(yp *ytPlayer) bool {
+				return yp.pl.live != nil && yp.pl.live.Position() > until
+			}) {
+				os.Exit(1)
+			}
+			continue
+		}
+		time.Sleep(3 * time.Second)
+		var target time.Duration
+		start = time.Now()
+		a.call(func() {
+			yp := a.yt.player
+			target = yp.duration() * 6 / 10
+			if sec, err := strconv.Atoi(os.Getenv("DY_YT_SEEK")); err == nil {
+				target = time.Duration(sec) * time.Second
+			}
+			yp.seekMedia(target)
+		})
+		if !wait(fmt.Sprintf("%s plays on from %v", id, target.Round(time.Second)), start, time.Minute, func(yp *ytPlayer) bool {
+			return !yp.seeking && yp.pl.live != nil && yp.pl.live.Position() > target+time.Second
+		}) {
+			os.Exit(1)
+		}
+	}
+	os.Exit(0)
+}
+
 func (a *app) startDouyinServices() {
 	if a.douyinStarted || a.win == nil || a.c == nil {
 		return
@@ -2883,6 +2976,9 @@ func Run() error {
 		}
 		if id := os.Getenv("DY_WATCHED_CHECK"); id != "" {
 			go a.watchedCheck(id)
+		}
+		if ids := os.Getenv("DY_YT_CHECK"); ids != "" {
+			go a.ytCheck(strings.Split(ids, ","))
 		}
 	})
 	log.Println("douyin: running")

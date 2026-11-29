@@ -53,6 +53,7 @@ type Client struct {
 	tvClientVersion string
 	pendingDeviceID string
 	transCache      map[string]string
+	owners          map[string]owner // by author name, see FillOwners
 
 	nowFn func() time.Time
 }
@@ -65,6 +66,7 @@ func New(cfg Config) *Client {
 		suggestURL:    strings.TrimRight(strings.TrimSpace(cfg.SuggestURL), "/"),
 		clientVersion: defaultClientVersion,
 		transCache:    make(map[string]string),
+		owners:        make(map[string]owner),
 	}
 	if c.baseURL == "" {
 		c.baseURL = defaultBaseURL

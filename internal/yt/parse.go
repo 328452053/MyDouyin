@@ -542,7 +542,7 @@ func parseTileRenderer(m map[string]any) (Video, bool) {
 		for j, item := range items {
 			txtNode := getPath(item, "lineItemRenderer", "text")
 			txt := textOf(txtNode)
-			if txt == "" {
+			if txt == "" || txt == "•" { // the TV client's separator between views and date
 				continue
 			}
 			if v.ChannelID == "" {
