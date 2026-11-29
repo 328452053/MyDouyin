@@ -155,14 +155,16 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 // the left, centered search pill in the middle, DragWindow on empty space.
 func (a *app) hgTopBar(c *ui.Context, h *hgApp) {
 	ui.Row(c.Key("hg-topbar")).Height(topBarHeight).Padding(0, 8, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
-		if top := h.top(); top != nil {
-			if iconButton(c.Key("hg-back"), iconBack, 18, pal.muted, "返回").Clicked() {
-				a.hgPop()
+		a.topLeft(c, "hg-top-left", func() {
+			if top := h.top(); top != nil {
+				if iconButton(c.Key("hg-back"), iconBack, 18, pal.muted, "返回").Clicked() {
+					a.hgPop()
+				}
+				ui.Text(c, top.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
+			} else {
+				a.brandSwitcher(c)
 			}
-			ui.Text(c, top.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
-		} else {
-			a.brandSwitcher(c)
-		}
+		})
 
 		left, fieldW := a.searchField(c)
 		field := ui.Row(c.Key("hg-search-field")).Absolute().Top(10).Left(left).Width(fieldW).Height(36).Radius(12).PaddingStart(14).
@@ -187,15 +189,7 @@ func (a *app) hgTopBar(c *ui.Context, h *hgApp) {
 				}
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
-			b := ui.ButtonBase(c.Key("hg-go")).Height(34).PaddingX(14).Gap(6).AlignItems(ui.Center).FocusRing(false).Label("搜索按钮").Radius(0, 10, 10, 0)
-			if b.Hovered() {
-				b.Background(pal.hover)
-			}
-			b.Children(func() {
-				ui.Icon(c, iconSearch).Size(15, 15).TextColor(pal.text)
-				ui.Text(c, "搜索").FontSize(13.5).FontWeight(600).TextColor(pal.text)
-			})
-			if b.Clicked() {
+			if searchButton(c, "hg-go", fieldW).Clicked() {
 				a.hgSearch(h.query)
 			}
 		})

@@ -317,11 +317,13 @@ type app struct {
 	liveQuality string  // the live room definition chosen, "" or "智能" for live default
 	volume      float64 // 0 to 1
 	muted       bool
-	clear       bool // 清屏: the video alone, without its text, rail or bullet comments
-	theater     bool // 网页全屏: the video fills the window, the dock and bars away
-	theaterMin  bool   // the window's least size is 网页全屏's (syncMinSize)
-	preTheater  [2]int // the window's size as 网页全屏 began
-	qualityOpen bool // the bar's menus
+	clear       bool    // 清屏: the video alone, without its text, rail or bullet comments
+	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
+	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
+	topRightX   float32 // the top-right buttons' left edge, as laid out last
+	theaterMin  bool    // the window's least size is 网页全屏's (syncMinSize)
+	preTheater  [2]int  // the window's size as 网页全屏 began
+	qualityOpen bool    // the bar's menus
 	speedOpen   bool
 	volumeOpen  bool
 	pip         *mygo.Window // 小窗, which shows the current video over other windows

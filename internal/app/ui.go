@@ -292,24 +292,80 @@ func (a *app) view(c *ui.Context) {
 	}
 }
 
+// The search field's room in the top bar, between what is at its left (back
+// and the title, or the brand) and the buttons at the right, each as laid out
+// the frame before: the buttons are as many and as wide as the mode, the
+// login, the update and the OS make them, which no number kept here knows.
+const (
+	topGap      = 12  // the least between the field and either side
+	searchMinW  = 200 // the field's least, which a long title gives way to
+	searchMaxW  = 460
+	searchIconW = 250 // narrower, its 搜索 button an icon alone
+)
+
 // searchField is where the search field sits in the window: its left edge
-// and width, centered over the content, clear of the buttons at the right.
+// and width, centered over the content where it has the room, else as wide as
+// the room allows, against the buttons at the right.
 func (a *app) searchField(c *ui.Context) (left, width float32) {
 	w, _ := c.Size()
-	rightReserve := float32(328)
-	if a.showUpdatePill() {
-		if w < 1080 {
-			rightReserve = 398
-		} else {
-			rightReserve = 453
+	l, r := a.topLeftEnd, a.topRightX
+	if l <= 0 { // not laid out yet: the brand's width
+		l = brandBarLeft() + 150
+	}
+	if r <= 0 {
+		r = w - 330
+	}
+	l, r = l+topGap, r-topGap
+	mid := contentLeft + (w-contentLeft)/2
+	if width = min(searchMaxW, 2*min(mid-l, r-mid)); width >= 220 {
+		return mid - width/2, width
+	}
+	width = max(0, min(searchMaxW, r-l))
+	return r - width, width
+}
+
+// topLeftMax is the most the top bar's left group (back and the title) takes,
+// so that the search field keeps searchMinW.
+func (a *app) topLeftMax(c *ui.Context) float32 {
+	w, _ := c.Size()
+	r := a.topRightX
+	if r <= 0 {
+		r = w - 330
+	}
+	return max(80, r-2*topGap-searchMinW-brandBarLeft())
+}
+
+// measured keeps v, a size laid out last frame that the next one lays out
+// by, and has that frame come once it changed.
+func measured(c *ui.Context, at *float32, v float32) {
+	if *at != v {
+		*at = v
+		c.Invalidate()
+	}
+}
+
+// topLeft is the top bar's left group, its right edge measured for the
+// search field.
+func (a *app) topLeft(c *ui.Context, key string, children func()) {
+	g := ui.Row(c.Key(key)).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).MaxWidth(a.topLeftMax(c))
+	if b := g.Bounds(); b.W > 0 {
+		measured(c, &a.topLeftEnd, b.X+b.W)
+	}
+	g.Children(children)
+}
+
+// searchButton is the field's 搜索, an icon alone in a narrow field.
+func searchButton(c *ui.Context, key string, fieldW float32) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Height(34).PaddingX(14).Gap(6).AlignItems(ui.Center).FocusRing(false).Label("搜索按钮").Radius(0, 10, 10, 0)
+	if b.Hovered() {
+		b.Background(pal.hover)
+	}
+	return b.Children(func() {
+		ui.Icon(c, iconSearch).Size(15, 15).TextColor(pal.text)
+		if fieldW >= searchIconW {
+			ui.Text(c, "搜索").FontSize(13.5).FontWeight(600).TextColor(pal.text)
 		}
-	}
-	width = min(460, w-contentLeft-2*rightReserve)
-	if width >= 220 {
-		return contentLeft + (w-contentLeft-width)/2, width
-	}
-	width = min(460, max(160, w-contentLeft-rightReserve-150))
-	return w - rightReserve - width, width
+	})
 }
 
 // searchList drops from the focused search field: the hot search list's
@@ -527,16 +583,18 @@ func (a *app) avatar(c *ui.Context, p palette, url, name string, size float32) {
 // the middle; it drags the window. The buttons at its right are chrome's.
 func (a *app) topBar(c *ui.Context, p *page) {
 	ui.Row(c).Height(topBarHeight).Padding(0, 8, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
-		if len(a.pages) > 1 || p.grid && p.playing {
-			if iconButton(c.Key("back"), iconBack, 18, pal.muted, "返回").Clicked() {
-				a.back()
+		a.topLeft(c, "top-left", func() {
+			if len(a.pages) > 1 || p.grid && p.playing {
+				if iconButton(c.Key("back"), iconBack, 18, pal.muted, "返回").Clicked() {
+					a.back()
+				}
 			}
-		}
-		if a.pages[0] != p || p.grid && p.playing {
-			ui.Text(c, p.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
-		} else { // a root, which the dock names: the mark, where 引力场 has it
-			a.brandSwitcher(c)
-		}
+			if a.pages[0] != p || p.grid && p.playing {
+				ui.Text(c, p.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
+			} else { // a root, which the dock names: the mark, where 引力场 has it
+				a.brandSwitcher(c)
+			}
+		})
 		left, fieldW := a.searchField(c)
 		field := ui.Row(c).Absolute().Top(10).Left(left).Width(fieldW).Height(36).Radius(12).PaddingStart(14).
 			AlignItems(ui.Center).Background(pal.searchTint).Shadow(0, 6, 18, -8, pal.searchShadow)
@@ -554,15 +612,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 				a.suggest()
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
-			b := ui.ButtonBase(c.Key("go")).Height(34).PaddingX(14).Gap(6).AlignItems(ui.Center).FocusRing(false).Label("搜索按钮").Radius(0, 10, 10, 0)
-			if b.Hovered() {
-				b.Background(pal.hover)
-			}
-			b.Children(func() {
-				ui.Icon(c, iconSearch).Size(15, 15).TextColor(pal.text)
-				ui.Text(c, "搜索").FontSize(13.5).FontWeight(600).TextColor(pal.text)
-			})
-			if b.Clicked() {
+			if searchButton(c, "go", fieldW).Clicked() {
 				a.search(a.query)
 			}
 		})

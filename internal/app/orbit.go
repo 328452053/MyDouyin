@@ -503,7 +503,13 @@ func (a *app) topRight(c *ui.Context) {
 	if runtime.GOOS == "windows" {
 		right += 138 // three native caption buttons, 46 DIPs each
 	}
-	ui.Row(c.Key("top-right")).Absolute().Top(11).Right(right).Gap(6).AlignItems(ui.Center).ZIndex(30).Children(func() {
+	row := ui.Row(c.Key("top-right")).Absolute().Top(11).Right(right).Gap(6).AlignItems(ui.Center).ZIndex(30)
+	if b := row.Bounds(); b.W > 0 {
+		measured(c, &a.topRightX, b.X)
+	}
+	w, _ := c.Size()
+	nameW := onOff(w < 1100, float32(56), 100) // the search field's, in a narrow window
+	row.Children(func() {
 		a.updatePill(c)
 		themeIcon := onOff(pal.dark, iconSun, iconMoon)
 		themeLabel := onOff(pal.dark, "切换浅色主题", "切换深色主题")
@@ -548,7 +554,7 @@ func (a *app) topRight(c *ui.Context) {
 					AlignItems(ui.Center).FocusRing(false).Label(onOff(mine != nil, "我的", a.me.Name)) // 我的 once it can open
 				b.Background(onOff(on || b.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, onOff(on, pal.tabActiveBd, pal.pillBorder)).Children(func() {
 					a.avatar(c, pal, a.me.Avatar, a.me.Name, 22)
-					ui.Text(c, a.me.Name).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(100)
+					ui.Text(c, a.me.Name).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(nameW)
 				})
 				if b.Clicked() && mine != nil {
 					a.showMine(a.mineTab)

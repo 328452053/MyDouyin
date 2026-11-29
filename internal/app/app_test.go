@@ -2329,3 +2329,43 @@ func TestVideoSourceFallbackFor4K(t *testing.T) {
 		t.Fatalf("stepping changed the choice to %q", a.quality)
 	}
 }
+
+// The top bar's search field keeps clear of whatever is beside it, at the
+// narrowest window too: a long title gives way, and the buttons at the right,
+// as many as a login and an update make them, are not covered.
+func TestTopBarNoOverlap(t *testing.T) {
+	for _, sub := range []bool{false, true} {
+		for _, w := range []int{960, 1100, 1280} {
+			a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+			a.signedIn, a.me = true, dy.User{Name: "一个名字特别长的抖音用户呀"}
+			a.upd.found = &release{Version: "0.2.42"}
+			if sub {
+				a.pages = append(a.pages, &page{title: "一个相当长的页面标题，比如某个合集的名字", done: true, grid: true})
+			}
+			tt := ui.NewTester(a.view, w, 700)
+			tt.Frame()
+			tt.Frame()
+			var top []ui.AccessInfo
+			for _, ai := range tt.AccessAll() {
+				if b := ai.Bounds; b.Y < 52 && b.W > 0 && b.W < float32(w)/2 {
+					top = append(top, ai)
+				}
+			}
+			field, ok := tt.Access("搜索")
+			if !ok || field.Bounds.W < 120 {
+				t.Fatalf("sub %v, %d px: search field %+v", sub, w, field.Bounds)
+			}
+			within := func(o, in ui.Rect) bool {
+				return o.X <= in.X && o.Y <= in.Y && o.X+o.W >= in.X+in.W && o.Y+o.H >= in.Y+in.H
+			}
+			for i, p := range top {
+				for _, q := range top[i+1:] {
+					a, b := p.Bounds, q.Bounds
+					if a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H && !within(a, b) && !within(b, a) {
+						t.Fatalf("sub %v, %d px: %q %+v over %q %+v", sub, w, p.Name, a, q.Name, b)
+					}
+				}
+			}
+		}
+	}
+}
