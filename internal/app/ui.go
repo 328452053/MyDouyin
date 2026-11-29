@@ -243,7 +243,7 @@ func (a *app) view(c *ui.Context) {
 			ui.Row(c.Key("theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.stage(c, p)
 				if a.sheet != nil {
-					ui.Row(c.Key("theater-comments")).Padding(16, 16, 16, 0).AlignItems(ui.Stretch).Children(func() { a.commentPanel(c, a.sheet) })
+					a.theaterSide(c, "theater-comments", 360, func() { a.commentPanel(c, a.sheet) })
 				}
 			})
 			return
@@ -1552,8 +1552,22 @@ func (a *app) redraw() {
 // window as narrow as itself (#12).
 const (
 	minWinW, minWinH         = 960, 620
-	theaterMinW, theaterMinH = 320, 200
+	theaterMinW, theaterMinH = 400, 200 // a side panel, 360, floats in it
 )
+
+// theaterSide is a panel w wide in 网页全屏, the comments or the episodes: beside
+// the video where the window leaves it theaterVideoW, else over it at the
+// right, as a phone's sheet, the window as narrow as the user made it.
+func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) {
+	box := ui.Row(c.Key(key)).Padding(16, 16, 16, 0).AlignItems(ui.Stretch)
+	if winW, _ := c.Size(); winW < theaterVideoW+w+16 {
+		box.Absolute().Top(0).Right(0).Bottom(0).ZIndex(40)
+	}
+	box.Children(panel)
+}
+
+// theaterVideoW is the least the video keeps beside a panel in 网页全屏.
+const theaterVideoW = 320
 
 // syncMinSize gives the window the least size of what it shows. Back from
 // 网页全屏 smaller than the view needs, it takes back the size it had.

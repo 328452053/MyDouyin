@@ -1271,9 +1271,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		row.Children(func() {
 			a.biliStage(c, b, bp, false)
 			if bp.drawerOpen {
-				ui.Row(c.Key("bili-theater-drawer")).Padding(14, 16, 14, 0).AlignItems(ui.Stretch).Children(func() {
-					a.biliDrawer(c, b, bp, 360)
-				})
+				a.theaterSide(c, "bili-theater-drawer", 360, func() { a.biliDrawer(c, b, bp, 360) })
 			}
 		})
 		return

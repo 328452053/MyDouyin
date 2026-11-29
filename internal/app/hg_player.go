@@ -1397,9 +1397,7 @@ func (a *app) hgPlayerView(c *ui.Context, h *hgApp, p *hgPage) {
 		a.hgStage(c, h, hp)
 		if hp.drawerOpen {
 			if a.theater {
-				ui.Row(c.Key("hg-theater-drawer")).Padding(16, 16, 16, 0).AlignItems(ui.Stretch).Children(func() {
-					a.hgEpisodeDrawer(c, h, hp)
-				})
+				a.theaterSide(c, "hg-theater-drawer", hgDrawerWidth, func() { a.hgEpisodeDrawer(c, h, hp) })
 			} else {
 				a.hgEpisodeDrawer(c, h, hp)
 			}

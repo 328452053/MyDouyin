@@ -1470,7 +1470,7 @@ func TestHGPlayerAutoRecoversOnceOnPlaybackNetworkErrorAndStopsOnCodecError(t *t
 
 // In 网页全屏 a vertical drama's window can be as narrow as the video (#12):
 // the bar keeps the episode buttons and 选集, gives up the rest, and stays
-// inside the window.
+// inside the window; the episodes, opened, float over the video.
 func TestHGPlayerNarrowTheaterBar(t *testing.T) {
 	svc := &playerStubHGService{
 		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
@@ -1501,5 +1501,13 @@ func TestHGPlayerNarrowTheaterBar(t *testing.T) {
 	}
 	if _, ok := tt.Access("清屏"); ok {
 		t.Fatalf("清屏 kept on a %d px bar", w)
+	}
+
+	// 选集 open floats over the video, which keeps the window's width.
+	a.hg.player.drawerOpen = true
+	tt.Frame()
+	tt.Frame()
+	if bar, ok := tt.Access("进度"); !ok || bar.Bounds.W < w-40 {
+		t.Fatalf("the episodes open squeeze the video to %+v in a %d px window", bar.Bounds, w)
 	}
 }
