@@ -300,6 +300,7 @@ type app struct {
 
 	speed          float64       // 1 as recorded
 	speedBits      atomic.Uint64 // speed for the decoders
+	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
 	dmOff          bool          // bullet comments hidden
@@ -983,18 +984,24 @@ func (a *app) setSpeed(s float64) {
 		s = 1
 	}
 	a.speed = s
-	a.speedBits.Store(math.Float64bits(s))
+	a.applyRate()
+}
+
+// applyRate plays every video at rate(), and the ones to come.
+func (a *app) applyRate() {
+	r := a.rate()
+	a.speedBits.Store(math.Float64bits(r))
 	for _, p := range a.pages {
 		for _, sl := range p.list {
 			if sl.ap != nil {
-				sl.ap.SetSpeed(s)
+				sl.ap.SetSpeed(r)
 			}
 			if sl.live != nil && sl.v.Live == nil {
-				sl.live.SetSpeed(s)
+				sl.live.SetSpeed(r)
 			}
 		}
 	}
-	a.hgApplySpeed(s)
+	a.hgApplySpeed(r)
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {
@@ -1978,7 +1985,7 @@ func (a *app) prepare(s *slot) {
 				s.lastAt, s.resume = resume, 0
 			}
 			if s.live != nil && s.v.Live == nil {
-				s.live.SetSpeed(a.speed)
+				s.live.SetSpeed(a.rate())
 			}
 			a.fill()
 		})

@@ -233,11 +233,12 @@ const (
 	settingsPlay settingsPage = iota
 	settingsDanmaku
 	settingsHongguo
+	settingsKeys
 	settingsAccount
 	settingsUpdate
 )
 
-var settingsPageNames = [...]string{"播放", "弹幕", "红果短剧", "账号", "更新"}
+var settingsPageNames = [...]string{"播放", "弹幕", "红果短剧", "快捷键", "账号", "更新"}
 
 // openSettings opens the settings on page p rather than the mode's own.
 func (a *app) openSettings(p settingsPage) {
@@ -506,6 +507,18 @@ func (a *app) settingsBody(c *ui.Context) {
 				field("hgSignerToken", &a.hgSignerTokenBox, &a.hgSignerToken, "Token", "红果签名服务 Token")
 			})
 		})
+	case settingsKeys:
+		for _, g := range keyGroups {
+			group(g.title, func() {
+				for _, k := range g.keys {
+					row(k.what, "", func() {
+						ui.Row(c).Height(26).PaddingX(10).Radius(6).AlignItems(ui.Center).Background(pal.raised).Border(1, pal.hairline).Children(func() {
+							ui.Text(c, k.name).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine()
+						})
+					})
+				}
+			})
+		}
 	case settingsAccount:
 		who := "没登录"
 		if a.signedIn {

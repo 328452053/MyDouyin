@@ -112,6 +112,7 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(0, ui.KeyUp, func() { a.hgStepEpisode(-1) })
 	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
+	a.playerKeys(c, modalOpen || textFocused)
 	root := ui.Box(c).Fill()
 	if a.mode != modeHongguo && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
 		// Space pauses wherever the focus is, as in MySpotify: on the box
@@ -975,7 +976,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				if s.vp == nil {
 					return 0
 				}
-				return s.at() - time.Duration(float64(late)*a.playSpeed())
+				return s.at() - time.Duration(float64(late)*a.rate())
 			}
 			if isLive {
 				started := a.liveChat.started
@@ -990,7 +991,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 				flying, next := flyDanmakuArea(a, &s.dm, s.danmaku, func(d dy.Danmaku) dy.Danmaku { return d }, clock(late), w, h, pt)
 				if next > 0 {
-					next = time.Duration(float64(next) / a.playSpeed())
+					next = time.Duration(float64(next) / a.rate())
 				}
 				return flying, next
 			})
@@ -1012,6 +1013,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			c.After(controlsHideAfter)
 		}
 		a.controls(c, s, at, bounds.W, alpha, wantControls)
+		a.boostBadge(c)
 	})
 }
 
@@ -1320,10 +1322,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			}
 			a.volumeButton(c)
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
-				if a.fullScreen() {
-					a.win.SetFullScreen(false)
-				}
-				a.theater = !a.theater || a.fullScreen()
+				a.toggleTheater()
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {

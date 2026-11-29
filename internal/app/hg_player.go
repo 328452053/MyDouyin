@@ -1012,11 +1012,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			if dur := hp.duration(); dur > 2*time.Second && startPos >= dur-time.Second {
 				startPos = 0
 			}
-			speed := a.speed
-			if speed <= 0 {
-				speed = 1
-			}
-			hp.applySpeed(speed)
+			hp.applySpeed(a.rate())
 			if startPos > 0 {
 				hp.seekMedia(startPos)
 			} else {
@@ -1147,6 +1143,17 @@ func (a *app) hgStepEpisode(delta int) {
 	a.slides++ // as the feed's step slides
 	a.slide = &slide{n: a.slides, from: hp.coverOf(hp.epIdx), to: hp.epKey(next), dir: delta}
 	a.hgPlayEpisode(next)
+}
+
+// hgToggleComments opens the drawer on the episode's comments, or closes it.
+func (a *app) hgToggleComments(hp *hgPlayer) {
+	if hp.drawerOpen && hp.drawerTab == hgDrawerTabComments {
+		hp.drawerOpen = false
+		return
+	}
+	hp.drawerOpen = true
+	hp.drawerTab = hgDrawerTabComments
+	a.hgEnsureActiveComments(hp)
 }
 
 func (a *app) hgSeek(hp *hgPlayer, target time.Duration) {
@@ -1485,10 +1492,10 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				if overBar || hp.hud.overlayHovered { // the bar and the controls over the comments take the pointer
 					pt = dmPointer{}
 				}
-				at := hp.at() - time.Duration(float64(late)*a.playSpeed())
+				at := hp.at() - time.Duration(float64(late)*a.rate())
 				flying, next := flyDanmakuArea(a, &hp.dm, hp.danmaku, func(d hg.Danmaku) dy.Danmaku { return dy.Danmaku{At: d.At, Text: d.Text} }, at, w, h, pt)
 				if next > 0 {
-					next = time.Duration(float64(next) / a.playSpeed())
+					next = time.Duration(float64(next) / a.rate())
 				}
 				return flying, next
 			})
@@ -1509,6 +1516,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		}
 
 		a.hgControls(c, hp, at, dur, bounds.W, alpha, wantControls)
+		a.boostBadge(c)
 	})
 }
 
@@ -1700,23 +1708,14 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			a.hgVolumeButton(c, hp)
 
 			if iconButton(c.Key("hg-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
-				if a.fullScreen() {
-					a.win.SetFullScreen(false)
-				}
-				a.theater = !a.theater || a.fullScreen()
+				a.toggleTheater()
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("hg-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.setFullScreen(!full)
 			}
 			if chip(c.Key("hg-comments-toggle"), "评论", hp.drawerOpen && hp.drawerTab == hgDrawerTabComments).Label("评论").Clicked() {
-				if hp.drawerOpen && hp.drawerTab == hgDrawerTabComments {
-					hp.drawerOpen = false
-				} else {
-					hp.drawerOpen = true
-					hp.drawerTab = hgDrawerTabComments
-					a.hgEnsureActiveComments(hp)
-				}
+				a.hgToggleComments(hp)
 			}
 			if chip(c.Key("hg-drawer-toggle"), "选集", hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes).Label("选集").Clicked() {
 				if hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes {

@@ -159,7 +159,7 @@ func (a *app) dmRealFlight() time.Duration {
 // dmVideoFlight is the video-time span of one crossing, compensated by playback
 // speed so 2x playback keeps bullet comments moving at the same readable speed.
 func (a *app) dmVideoFlight() time.Duration {
-	return time.Duration(float64(a.dmRealFlight()) * a.playSpeed())
+	return time.Duration(float64(a.dmRealFlight()) * a.rate())
 }
 
 func (a *app) dmLaneHeight() int {
