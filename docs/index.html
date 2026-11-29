@@ -1,11 +1,20 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light" data-mode="douyin">
+<html lang="zh-CN" data-mode="douyin">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>抖音电脑版 &amp; 红果短剧电脑版免费下载（macOS / Windows）— MyDouyin · MyHongguo</title>
-  <meta name="description" content="MyDouyin · MyHongguo 是开源原生抖音电脑版与红果短剧电脑版客户端，支持 macOS（Apple Silicon）与 Windows 10/11。不用安卓模拟器即可在电脑免登录免费看红果短剧、漫剧，并支持抖音引力场刷视频、看直播、弹幕与带图评论。">
-  <meta name="keywords" content="红果短剧电脑版,红果短剧Mac版,红果短剧Windows版,不用安卓模拟器看红果短剧,抖音电脑版,Mac抖音客户端,抖音桌面客户端,MyDouyin,MyHongguo,Douyin desktop client,Hongguo short drama desktop">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var savedScheme = localStorage.getItem("mydouyin_theme");
+      if (savedScheme === "light" || savedScheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch (_) {}
+  </script>
+  <title>MyDouyin — 抖音、红果短剧、TikTok、B站 &amp; YouTube 五合一原生桌面客户端（macOS / Windows）</title>
+  <meta name="description" content="MyDouyin 是开源原生五合一视频桌面客户端，支持 macOS（Apple Silicon）与 Windows 10/11。在一个轻量窗口内集成抖音（MyDouyin）、红果短剧（MyHongguo）、TikTok（MyTikTok）、哔哩哔哩（MyBili）与 YouTube（MyYouTube），无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp，国内直连与海外代理自动隔离。">
+  <meta name="keywords" content="MyDouyin,MyHongguo,MyTikTok,MyBili,MyYouTube,抖音电脑版,红果短剧电脑版,不用安卓模拟器看红果短剧,TikTok桌面客户端,B站电脑客户端,YouTube桌面客户端,双语字幕,Mac抖音客户端,原生视频桌面端">
   <meta name="theme-color" content="#f6f7fb">
   <link rel="canonical" href="https://mydouyin.pages.dev/">
   <link rel="icon" type="image/png" href="douyin-icon.png">
@@ -13,16 +22,16 @@
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="MyDouyin · MyHongguo">
-  <meta property="og:title" content="抖音电脑版 &amp; 红果短剧电脑版免费下载（macOS / Windows）— MyDouyin · MyHongguo">
-  <meta property="og:description" content="一个原生桌面客户端同时满足电脑刷抖音与免费追红果短剧、漫剧。无需安卓模拟器、免登录即看，支持 macOS Apple Silicon 与 Windows 10/11。">
+  <meta property="og:site_name" content="MyDouyin">
+  <meta property="og:title" content="MyDouyin — 抖音、红果短剧、TikTok、B站 &amp; YouTube 五合一原生桌面客户端">
+  <meta property="og:description" content="一个轻量原生桌面窗口搞定五大视频平台：抖音、红果短剧、TikTok、B站与 YouTube。无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp，支持 macOS Apple Silicon 与 Windows 10/11。">
   <meta property="og:url" content="https://mydouyin.pages.dev/">
   <meta property="og:image" content="https://mydouyin.pages.dev/screenshots/hero.webp">
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="MyDouyin · MyHongguo — Douyin &amp; Hongguo Short Dramas Desktop Client">
-  <meta name="twitter:description" content="Free open-source desktop app for Douyin and Hongguo Short Dramas on macOS (Apple Silicon) and Windows 10/11. Watch short dramas without Android emulators or login.">
+  <meta name="twitter:title" content="MyDouyin — 5-in-1 Native Video Desktop Client for macOS &amp; Windows">
+  <meta name="twitter:description" content="Free open-source native desktop app combining Douyin, Hongguo Short Dramas, TikTok, bilibili, and YouTube without Electron, Android emulators, FFmpeg, or yt-dlp.">
   <meta name="twitter:image" content="https://mydouyin.pages.dev/screenshots/hero.webp">
 
   <!-- Structured Data: SoftwareApplication + HowTo + FAQPage -->
@@ -32,11 +41,11 @@
     "@graph": [
       {
         "@type": "SoftwareApplication",
-        "name": "MyDouyin · MyHongguo",
-        "alternateName": ["MyDouyin", "MyHongguo", "红果短剧电脑版", "抖音桌面客户端", "Mac 抖音客户端"],
+        "name": "MyDouyin",
+        "alternateName": ["MyDouyin", "MyHongguo", "MyTikTok", "MyBili", "MyYouTube", "红果短剧电脑版", "抖音桌面客户端", "B站桌面客户端", "YouTube 桌面客户端"],
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "macOS (Apple Silicon), Windows 10, Windows 11 (x64)",
-        "softwareVersion": "0.2.29",
+        "softwareVersion": "0.2.43",
         "isAccessibleForFree": true,
         "offers": {
           "@type": "Offer",
@@ -47,11 +56,12 @@
         "downloadUrl": "https://dl.imclawd.tech/mydouyin/",
         "codeRepository": "https://github.com/margbug01/MyDouyin",
         "featureList": [
-          "抖音电脑端刷视频、看直播、发弹幕与带图评论",
-          "红果短剧电脑版免登录看免费真人短剧、漫剧与AI剧",
-          "无需安卓模拟器原生支持 macOS Apple Silicon 与 Windows 10/11",
-          "快捷键一键切换抖音与红果短剧双模式",
-          "本地追剧收藏、断点续播与零遥测隐私保护"
+          "单窗口五模式集成：MyDouyin（抖音）、MyHongguo（红果短剧）、MyTikTok（TikTok）、MyBili（哔哩哔哩）、MyYouTube（YouTube），⌘1–⌘5 一键秒切",
+          "红果短剧电脑版免登录看免费真人短剧、漫剧与 AI 剧，无需安卓模拟器或商店 HEVC 扩展",
+          "TikTok WebVTT 多语言字幕自动译中、YouTube 纯 Go SABR 硬件播放与中英双语字幕（无需 Node/Deno/yt-dlp/FFmpeg）",
+          "B站 DASH 转 HLS 原生硬解、6 分钟分段长视频弹幕、番剧、直播与评论区链内直达",
+          "国内三端（抖音/红果/B站）直连，TikTok 与 YouTube 共用海外代理并自动识别系统代理",
+          "本地零遥测隐私保护、五端账号会话独立持久化与签名增量热更新"
         ],
         "screenshot": [
           "https://mydouyin.pages.dev/screenshots/hero.webp",
@@ -60,27 +70,27 @@
           "https://mydouyin.pages.dev/screenshots/hongguo-detail.webp",
           "https://mydouyin.pages.dev/screenshots/hongguo-player.webp"
         ],
-        "description": "MyDouyin · MyHongguo 是支持 macOS（Apple Silicon）与 Windows 10/11（x64）的开源原生桌面客户端，在一个窗口内同时提供抖音桌面端与红果短剧电脑版功能，无需安卓模拟器，打开即可免登录浏览抖音公开内容与红果免费短剧、漫剧。"
+        "description": "MyDouyin 是支持 macOS（Apple Silicon）与 Windows 10/11（x64）的开源原生五合一视频桌面客户端，单窗口集成抖音、红果短剧、TikTok、哔哩哔哩与 YouTube，原生硬件解码，无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp。"
       },
       {
         "@type": "HowTo",
-        "name": "如何在 macOS 和 Windows 电脑上免费看抖音与红果短剧",
-        "description": "无需安卓模拟器，3 步在 Mac 或 Windows 电脑上安装并使用 MyDouyin · MyHongguo。",
+        "name": "如何在 macOS 和 Windows 上安装并使用 MyDouyin 五模式客户端",
+        "description": "无需安卓模拟器或外部插件，3 步安装并畅看抖音、红果短剧、TikTok、B站与 YouTube。",
         "step": [
           {
             "@type": "HowToStep",
             "name": "下载对应系统安装包",
-            "text": "macOS（Apple Silicon）下载 arm64.dmg 镜像并拖入应用程序；Windows 10/11 下载 setup-amd64.exe 安装程序或绿色压缩包。"
+            "text": "macOS（Apple Silicon）下载 arm64.dmg 镜像并拖入应用程序；Windows 10/11 下载 setup-amd64.exe 安装程序或免安装绿色包。"
           },
           {
             "@type": "HowToStep",
-            "name": "直接打开免登录浏览",
-            "text": "首次启动无需强制登录即可浏览抖音引力场精选、公开直播间与红果全部免费短剧和漫剧。"
+            "name": "开箱即看免登录公开内容",
+            "text": "启动即可免登录浏览红果全部免费短剧与漫剧，以及抖音、B站和 YouTube 公开视频内容；如需海外访问，TikTok 与 YouTube 会自动识别系统代理。"
           },
           {
             "@type": "HowToStep",
-            "name": "一键切换抖音与红果短剧模式",
-            "text": "点击左上角品牌胶囊，或按 Cmd+1 / Cmd+2（Windows 为 Ctrl+1 / Ctrl+2）在抖音与红果短剧之间自由切换。"
+            "name": "快捷键一键切换五种模式",
+            "text": "点击左上角品牌胶囊，或按 Cmd+1 至 Cmd+5（Windows 为 Ctrl+1 至 Ctrl+5）在 MyDouyin、MyHongguo、MyTikTok、MyBili 与 MyYouTube 之间切换。"
           }
         ]
       },
@@ -92,31 +102,39 @@
             "name": "红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌切换胶囊或按 Cmd+2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。"
+              "text": "有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 Cmd+2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。"
             }
           },
           {
             "@type": "Question",
-            "name": "Mac 电脑上怎么刷抖音、看抖音直播和发评论？",
+            "name": "一个客户端怎么同时用抖音、红果短剧、TikTok、B站和 YouTube？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "在 macOS（Apple Silicon）上安装 MyDouyin 即可原生浏览抖音引力场首页、推荐、关注、朋友、直播、短剧与合集，支持多清晰度直播间、实时弹幕、带图评论、画中画小窗、全屏播放，以及扫码登录同步点赞收藏与观看历史。"
+              "text": "点击窗口左上角品牌切换胶囊，或直接按 Cmd+1 至 Cmd+5（Windows 为 Ctrl+1 至 Ctrl+5）即可在 MyDouyin、MyHongguo、MyTikTok、MyBili 与 MyYouTube 之间切换。未进入的模式按懒加载机制零后台请求，切出时自动释放播放器并保存进度。"
             }
           },
           {
             "@type": "Question",
-            "name": "不登录抖音或红果账号可以直接看吗？",
+            "name": "不登录账号可以直接使用哪些模式？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "可以。红果短剧模式（MyHongguo）全程免登录使用，追剧收藏和播放进度保存在本机。抖音模式（MyDouyin）不登录即可看引力场精选、推荐、分类、搜索、作者主页和公开直播间，仅在点赞、收藏、关注、发评论、发弹幕或同步账号历史时需要扫码登录。"
+              "text": "MyHongguo 红果短剧全程免登录匿名使用，追剧收藏与进度保存在本机；MyDouyin、MyBili 与 MyYouTube 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并播放视频。仅在同步个人推荐、订阅动态、评论互动、点赞收藏或 B站 AI 字幕时需要分别登录。"
             }
           },
           {
             "@type": "Question",
-            "name": "Windows 电脑上看红果短剧需要额外安装插件、FFmpeg 或微软商店 HEVC 扩展吗？",
+            "name": "MyTikTok 和 MyYouTube 如何配置海外代理？会影响抖音、红果或 B站吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "不需要。MyDouyin 的 Windows 版开箱即用，直接支持抖音与红果视频播放以及红果短剧封面显示，无需额外安装 FFmpeg 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需安装系统自带可选功能 Media Feature Pack。"
+              "text": "不会影响。MyTikTok（Cmd+3）和 MyYouTube（Cmd+5）共用海外网络代理设置，留空时自动识别系统代理（5 秒内跟进系统代理开关），也可手动填写 http:// 或 socks5:// 代理。该代理仅给海外模式使用，抖音、红果短剧与 B站继续直连访问。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Windows 上使用需要额外安装 FFmpeg、yt-dlp 或微软商店 HEVC 扩展吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 流客户端与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。"
             }
           },
           {
@@ -137,10 +155,10 @@
           },
           {
             "@type": "Question",
-            "name": "使用 MyDouyin 安全吗？登录信息和追剧记录存在哪里？",
+            "name": "使用 MyDouyin 安全吗？五种模式的登录凭证和追剧记录存在哪里？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "项目代码完全开源，零遥测、不收集任何使用统计。所有登录凭证、红果追剧列表与播放进度只保存在你的本机应用配置目录中，覆盖安装和应用内升级都会完整保留数据。"
+              "text": "项目代码完全开源，零遥测、不收集任何使用统计。五端登录凭证（含 bilibili-session.json 与 youtube-session.json）、红果追剧列表与播放进度只保存在本机系统配置目录中，覆盖安装和应用内升级都会完整保留数据。"
             }
           }
         ]
@@ -151,19 +169,20 @@
 
   <style>
     :root {
-      --bg: #f6f7fb;
-      --bg-elev: rgba(255, 255, 255, 0.8);
-      --surface: #ffffff;
-      --surface-2: #eff1f7;
-      --surface-3: #e6e9f2;
-      --ink: #0e1117;
-      --ink-2: #4b5568;
-      --ink-3: #7a8398;
-      --border: rgba(14, 17, 23, 0.085);
-      --border-strong: rgba(14, 17, 23, 0.15);
-      --shadow-sm: 0 2px 8px rgba(14, 17, 23, 0.04);
-      --shadow-md: 0 14px 40px rgba(14, 17, 23, 0.08);
-      --shadow-lg: 0 30px 90px rgba(14, 17, 23, 0.13);
+      color-scheme: light dark;
+      --bg: light-dark(#f6f7fb, #07080d);
+      --bg-elev: light-dark(rgba(255, 255, 255, 0.84), rgba(16, 18, 26, 0.84));
+      --surface: light-dark(#ffffff, #11131c);
+      --surface-2: light-dark(#eff1f7, #171a26);
+      --surface-3: light-dark(#e6e9f2, #1f2333);
+      --ink: light-dark(#0e1117, #f4f6fc);
+      --ink-2: light-dark(#4b5568, #a5aec2);
+      --ink-3: light-dark(#7a8398, #6f788f);
+      --border: light-dark(rgba(14, 17, 23, 0.085), rgba(255, 255, 255, 0.095));
+      --border-strong: light-dark(rgba(14, 17, 23, 0.16), rgba(255, 255, 255, 0.18));
+      --shadow-sm: light-dark(0 2px 8px rgba(14, 17, 23, 0.04), 0 2px 10px rgba(0, 0, 0, 0.35));
+      --shadow-md: light-dark(0 14px 40px rgba(14, 17, 23, 0.08), 0 18px 46px rgba(0, 0, 0, 0.45));
+      --shadow-lg: light-dark(0 30px 90px rgba(14, 17, 23, 0.13), 0 36px 100px rgba(0, 0, 0, 0.65));
       --accent: #fe2c55;
       --accent-2: #08c5c4;
       --accent-soft: rgba(254, 44, 85, 0.10);
@@ -178,22 +197,10 @@
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    html[data-theme="dark"] {
-      --bg: #07080d;
-      --bg-elev: rgba(16, 18, 26, 0.8);
-      --surface: #11131c;
-      --surface-2: #171a26;
-      --surface-3: #1f2333;
-      --ink: #f4f6fc;
-      --ink-2: #a5aec2;
-      --ink-3: #6f788f;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.17);
-      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
-      --shadow-md: 0 18px 46px rgba(0, 0, 0, 0.45);
-      --shadow-lg: 0 36px 100px rgba(0, 0, 0, 0.65);
-    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
 
+    /* Five Mode Signature Accents */
     html[data-mode="hongguo"] {
       --accent: #ff453a;
       --accent-2: #7c5cff;
@@ -201,6 +208,30 @@
       --accent-2-soft: rgba(124, 92, 255, 0.14);
       --glow-1: rgba(255, 69, 58, 0.14);
       --glow-2: rgba(124, 92, 255, 0.17);
+    }
+    html[data-mode="tiktok"] {
+      --accent: #00b8b8;
+      --accent-2: #fe2c55;
+      --accent-soft: rgba(0, 184, 184, 0.12);
+      --accent-2-soft: rgba(254, 44, 85, 0.12);
+      --glow-1: rgba(37, 244, 238, 0.17);
+      --glow-2: rgba(254, 44, 85, 0.14);
+    }
+    html[data-mode="bili"] {
+      --accent: #fb7299;
+      --accent-2: #23ade5;
+      --accent-soft: rgba(251, 114, 153, 0.13);
+      --accent-2-soft: rgba(35, 173, 229, 0.13);
+      --glow-1: rgba(251, 114, 153, 0.17);
+      --glow-2: rgba(35, 173, 229, 0.16);
+    }
+    html[data-mode="youtube"] {
+      --accent: #ff0033;
+      --accent-2: #ff6b4a;
+      --accent-soft: rgba(255, 0, 51, 0.11);
+      --accent-2-soft: rgba(255, 107, 74, 0.13);
+      --glow-1: rgba(255, 0, 51, 0.14);
+      --glow-2: rgba(255, 107, 74, 0.15);
     }
 
     * { box-sizing: border-box; }
@@ -213,7 +244,6 @@
       line-height: 1.62;
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
-      transition: background 0.45s var(--ease), color 0.35s var(--ease);
     }
 
     a { color: inherit; text-decoration: none; }
@@ -268,12 +298,9 @@
       right: -12%;
       width: 54%;
       height: 112%;
-      background: linear-gradient(135deg, rgba(14, 17, 23, 0.032), rgba(14, 17, 23, 0.008));
+      background: linear-gradient(135deg, light-dark(rgba(14, 17, 23, 0.032), rgba(255, 255, 255, 0.032)), light-dark(rgba(14, 17, 23, 0.008), rgba(255, 255, 255, 0.006)));
       transform: skewX(-16deg);
       border-left: 1px solid var(--border);
-    }
-    html[data-theme="dark"] .hero-diagonal::before {
-      background: linear-gradient(135deg, rgba(255, 255, 255, 0.032), rgba(255, 255, 255, 0.006));
     }
 
     .container {
@@ -297,7 +324,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       padding: 7px 9px;
       border-radius: 999px;
       background: var(--bg-elev);
@@ -307,61 +334,63 @@
       box-shadow: var(--shadow-sm);
     }
 
+    /* Compact 5-Mode Brand Switcher */
     .brand-switcher {
-      position: relative;
-      display: inline-grid;
-      grid-template-columns: 1fr 1fr;
+      display: flex;
       align-items: center;
+      gap: 3px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      max-width: 100%;
     }
-    .brand-pill-bg {
-      position: absolute;
-      inset: 0;
-      width: 50%;
-      border-radius: 999px;
-      background: var(--surface-2);
-      transition: transform 0.32s var(--ease);
-    }
-    html[data-mode="hongguo"] .brand-pill-bg {
-      transform: translateX(100%);
-    }
+    .brand-switcher::-webkit-scrollbar { display: none; }
     .brand-btn {
+      flex: none;
       position: relative;
-      z-index: 1;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 7px;
-      padding: 6px 13px;
+      height: 32px;
+      padding: 0 7px;
       border-radius: 999px;
-      font-size: 13.5px;
+      font-size: 13px;
       font-weight: 650;
       letter-spacing: -0.01em;
+      background-color: transparent;
       color: var(--ink-3);
-      transition: color 0.25s ease;
+      border: 1px solid transparent;
       white-space: nowrap;
     }
-    .brand-btn:hover { color: var(--ink-2); }
+    .brand-btn:hover { background: var(--surface-2); color: var(--ink-2); }
     .brand-btn img {
-      width: 20px;
-      height: 20px;
-      border-radius: 5px;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      transition: transform 0.2s var(--ease);
     }
-    html[data-mode="douyin"] .brand-btn[data-switch="douyin"],
-    html[data-mode="hongguo"] .brand-btn[data-switch="hongguo"] {
+    .brand-btn:hover img { transform: scale(1.06); }
+    .brand-btn .brand-label { display: none; }
+    .brand-btn[aria-pressed="true"] {
+      padding: 0 12px 0 6px;
+      background: var(--surface-2);
+      border-color: var(--border-strong);
       color: var(--ink);
     }
+    .brand-btn[aria-pressed="true"] .brand-label { display: inline; }
 
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 2px;
     }
     .nav-links a {
       font-size: 13px;
       font-weight: 550;
       color: var(--ink-2);
-      padding: 7px 12px;
+      padding: 7px 11px;
       border-radius: 999px;
+      white-space: nowrap;
       transition: background 0.2s, color 0.2s;
     }
     .nav-links a:hover {
@@ -373,6 +402,7 @@
       display: flex;
       align-items: center;
       gap: 4px;
+      flex: none;
     }
     .icon-pill {
       display: inline-flex;
@@ -404,7 +434,7 @@
     /* Hero */
     .hero {
       position: relative;
-      padding: 34px 0 42px;
+      padding: 30px 0 42px;
       text-align: center;
     }
     .release-pill {
@@ -419,7 +449,7 @@
       font-size: 12.5px;
       font-weight: 600;
       color: var(--ink-2);
-      margin-bottom: 20px;
+      margin-bottom: 18px;
       transition: border-color 0.25s, transform 0.25s var(--ease);
     }
     .release-pill:hover {
@@ -427,6 +457,7 @@
       transform: translateY(-1px);
     }
     .pulse-dot {
+      flex: none;
       width: 8px;
       height: 8px;
       border-radius: 50%;
@@ -435,6 +466,7 @@
       transition: background 0.35s;
     }
     .release-tag {
+      flex: none;
       font-family: var(--font-mono);
       font-size: 11.5px;
       padding: 2px 7px;
@@ -443,13 +475,58 @@
       color: var(--accent);
     }
 
+    /* Five-Icon Family Dock in Hero */
+    .family-strip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin: 0 auto 22px;
+      padding: 8px 14px;
+      border-radius: 22px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    .family-icon-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 8px;
+      border-radius: 14px;
+      border: 1.5px solid transparent;
+      transition: transform 0.2s var(--ease), border-color 0.2s, background 0.2s;
+    }
+    .family-icon-btn:hover {
+      transform: translateY(-2px);
+      background: var(--surface-2);
+    }
+    .family-icon-btn[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .family-icon-btn img {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+    }
+    .family-icon-btn span {
+      font-size: 11px;
+      font-weight: 650;
+      color: var(--ink-2);
+      letter-spacing: -0.01em;
+    }
+    .family-icon-btn[aria-pressed="true"] span { color: var(--accent); }
+
     .hero h1 {
       margin: 0 auto 18px;
-      max-width: 900px;
-      font-size: clamp(2.1rem, 4.7vw, 3.85rem);
+      max-width: 960px;
+      font-size: clamp(1.95rem, 4.3vw, 3.55rem);
       font-weight: 820;
-      line-height: 1.12;
+      line-height: 1.14;
       letter-spacing: -0.035em;
+      text-wrap: balance;
     }
     .hero h1 .accent-word {
       background: linear-gradient(115deg, var(--accent) 0%, var(--accent-2) 100%);
@@ -459,9 +536,9 @@
     }
 
     .hero-sub {
-      max-width: 720px;
-      margin: 0 auto 28px;
-      font-size: clamp(0.98rem, 1.4vw, 1.1rem);
+      max-width: 760px;
+      margin: 0 auto 26px;
+      font-size: clamp(0.97rem, 1.38vw, 1.08rem);
       color: var(--ink-2);
       line-height: 1.72;
     }
@@ -490,10 +567,7 @@
     .btn-primary {
       background: var(--ink);
       color: var(--bg);
-      box-shadow: 0 12px 28px rgba(14, 17, 23, 0.16);
-    }
-    html[data-theme="dark"] .btn-primary {
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48);
+      box-shadow: light-dark(0 12px 28px rgba(14, 17, 23, 0.16), 0 12px 30px rgba(0, 0, 0, 0.48));
     }
     .btn-secondary {
       background: var(--surface);
@@ -528,7 +602,7 @@
       background: var(--accent-2);
     }
 
-    /* Interactive Dual-Orbit Stage */
+    /* Interactive Stage */
     .stage-shell {
       position: relative;
       max-width: 1020px;
@@ -536,13 +610,20 @@
     }
     .stage-tabs {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      justify-content: center;
+      justify-content: flex-start;
+      width: fit-content;
+      max-width: 100%;
+      margin: 0 auto 16px;
       gap: 8px;
-      margin-bottom: 16px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: 2px 4px;
     }
+    .stage-tabs::-webkit-scrollbar { display: none; }
     .stage-tab {
+      flex: none;
+      position: relative;
       display: inline-flex;
       align-items: center;
       gap: 7px;
@@ -556,10 +637,10 @@
       transition: all 0.25s var(--ease);
     }
     .stage-tab:hover { color: var(--ink); border-color: var(--border-strong); }
-    .stage-tab.active {
+    .stage-tab[aria-selected="true"] {
       background: var(--ink);
       color: var(--bg);
-      border-color: transparent;
+      border-color: var(--ink);
       box-shadow: var(--shadow-sm);
     }
     .stage-tab .tab-dot {
@@ -569,7 +650,7 @@
       background: currentColor;
       opacity: 0.45;
     }
-    .stage-tab.active .tab-dot { background: var(--accent); opacity: 1; }
+    .stage-tab[aria-selected="true"] .tab-dot { background: var(--accent); opacity: 1; }
 
     .stage-viewport {
       position: relative;
@@ -750,7 +831,7 @@
       flex-wrap: wrap;
       align-items: center;
       justify-content: center;
-      gap: 8px 14px;
+      gap: 6px 12px;
       margin-top: 16px;
       padding: 6px 4px;
     }
@@ -791,7 +872,7 @@
     /* Sections */
     section.block { padding: 66px 0; scroll-margin-top: 72px; }
     .section-head {
-      max-width: 780px;
+      max-width: 800px;
       margin: 0 auto 36px;
       text-align: center;
     }
@@ -810,10 +891,11 @@
     .eyebrow img { width: 18px; height: 18px; border-radius: 5px; }
     .section-head h2 {
       margin: 0 0 12px;
-      font-size: clamp(1.6rem, 3vw, 2.4rem);
+      font-size: clamp(1.6rem, 3vw, 2.38rem);
       font-weight: 800;
       letter-spacing: -0.03em;
-      line-height: 1.2;
+      line-height: 1.22;
+      text-wrap: balance;
     }
     .section-head p {
       margin: 0;
@@ -847,6 +929,128 @@
       font-weight: 600;
       color: var(--ink);
       line-height: 1.55;
+    }
+
+    /* 5-Mode Tabbed Hub (modern-web-guidance: single scrollable row + aria-selected border indicator + hidden="until-found") */
+    .mode-tablist-wrap {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 24px;
+    }
+    .mode-tablist {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      max-width: 100%;
+      padding: 6px;
+      border-radius: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      scroll-snap-type: inline proximity;
+      scrollbar-width: none;
+    }
+    .mode-tablist::-webkit-scrollbar { display: none; }
+    .mode-tab {
+      flex: none;
+      scroll-snap-align: start;
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 16px;
+      border-radius: 14px;
+      font-size: 14px;
+      font-weight: 650;
+      background-color: transparent;
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+    .mode-tab:hover { background-color: var(--surface-2); color: var(--ink); }
+    .mode-tab img { width: 24px; height: 24px; border-radius: 6px; }
+    .mode-tab .tab-kbd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-3);
+      padding: 1px 6px;
+      border-radius: 6px;
+      background-color: var(--surface-2);
+    }
+    .mode-tab[aria-selected="true"] {
+      background-color: var(--accent-soft);
+      color: var(--ink);
+    }
+    .mode-tab[aria-selected="true"] .tab-kbd {
+      background: var(--surface);
+      color: var(--accent);
+    }
+    .mode-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 14px 2px;
+      border-block-end: 3px solid var(--accent);
+      border-radius: 3px;
+    }
+
+    /* Keep padding/margins off hidden=until-found panels directly; place them on .mode-panel-inner */
+    .mode-panels { display: grid; }
+    .mode-panel { grid-area: 1 / 1; }
+    .mode-panel-inner {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .mode-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 24px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    .mode-banner-main {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex: 1 1 380px;
+    }
+    .mode-banner-main img {
+      width: 52px;
+      height: 52px;
+      border-radius: 13px;
+      flex: none;
+    }
+    .mode-banner-main h3 {
+      margin: 0 0 4px;
+      font-size: 18px;
+      font-weight: 780;
+      letter-spacing: -0.02em;
+    }
+    .mode-banner-main p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-2);
+      line-height: 1.62;
+    }
+    .mode-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .mode-pill {
+      font-size: 12px;
+      font-weight: 650;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--ink-2);
+      border: 1px solid var(--border);
     }
 
     /* Feature Pillar Grid (6-Card Semantic Grid) */
@@ -886,9 +1090,10 @@
       background: var(--accent-2-soft);
       color: var(--accent-2);
     }
-    .card h3 {
+    .card h3,
+    .card h4 {
       margin: 0 0 8px;
-      font-size: 16.5px;
+      font-size: 16px;
       font-weight: 740;
       letter-spacing: -0.015em;
       line-height: 1.35;
@@ -902,7 +1107,6 @@
 
     /* Showcase Strip inside Pillars */
     .pillar-shot {
-      margin-top: 20px;
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 16px;
@@ -913,6 +1117,7 @@
       background: var(--surface);
       border: 1px solid var(--border);
       box-shadow: var(--shadow-sm);
+      margin: 0;
     }
     .shot-img-wrap {
       overflow: hidden;
@@ -967,7 +1172,7 @@
       color: var(--ink);
       font-weight: 600;
     }
-    table.cmp td:first-child { font-weight: 700; white-space: nowrap; width: 155px; }
+    table.cmp td:first-child { font-weight: 700; white-space: nowrap; width: 160px; }
 
     /* Install Section */
     .install-box {
@@ -992,19 +1197,17 @@
       transition: color 0.2s;
     }
     .os-tab:hover { color: var(--ink-2); }
-    .os-tab.active { color: var(--ink); }
-    .os-tab.active::after {
+    .os-tab[aria-selected="true"] { color: var(--ink); }
+    .os-tab[aria-selected="true"]::after {
       content: "";
       position: absolute;
       left: 0;
       right: 0;
       bottom: -1px;
-      height: 2px;
-      border-radius: 2px;
-      background: var(--accent);
+      border-block-end: 2px solid var(--accent);
     }
-    .os-pane { display: none; }
-    .os-pane.active {
+    .os-pane[hidden] { display: none; }
+    .os-pane-inner {
       display: grid;
       grid-template-columns: 1.12fr 1fr;
       gap: 24px;
@@ -1037,19 +1240,19 @@
       font-size: 15px;
       font-weight: 700;
     }
-    .cmd-box {
-      padding: 4px 0 0;
-    }
+    .cmd-box { padding: 4px 0 0; }
     .cmd-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
       margin-bottom: 8px;
       font-size: 12px;
       font-weight: 650;
       color: var(--ink-2);
     }
     .copy-btn {
+      flex: none;
       font-size: 11.5px;
       font-weight: 650;
       padding: 4px 10px;
@@ -1079,7 +1282,7 @@
       line-height: 1.72;
     }
 
-    /* FAQ */
+    /* FAQ Accordion (modern-web-guidance: ::details-content progressive slide animation) */
     .faq-grid {
       display: grid;
       gap: 10px;
@@ -1110,9 +1313,21 @@
       font-family: var(--font-mono);
       font-size: 18px;
       color: var(--ink-3);
-      transition: transform 0.25s var(--ease);
+      flex: none;
+      transition: transform 0.25s var(--ease), color 0.2s;
     }
     details.faq-item[open] summary::after { transform: rotate(45deg); color: var(--accent); }
+    details.faq-item::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+    details.faq-item:not([open])::details-content { block-size: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      details.faq-item::details-content {
+        transition: block-size 0.28s var(--ease), content-visibility 0.28s allow-discrete;
+      }
+    }
     details.faq-item p {
       margin: 12px 0 0;
       font-size: 14px;
@@ -1187,8 +1402,9 @@
     }
     .footer-brand {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       color: var(--ink);
       font-weight: 700;
     }
@@ -1207,15 +1423,22 @@
     @media (max-width: 960px) {
       .nav-links { display: none; }
       .spec-grid, .pillar-grid { grid-template-columns: repeat(2, 1fr); }
-      .pillar-shot, .credits-grid { grid-template-columns: 1fr; }
-      .os-pane.active { grid-template-columns: 1fr; }
+      .pillar-shot, .credits-grid, .os-pane-inner { grid-template-columns: 1fr; }
     }
     @media (max-width: 640px) {
-      .topbar { padding: 6px 8px; }
-      .brand-btn { padding: 5px 9px; font-size: 12px; }
-      .brand-btn .kbd-mini { display: none; }
+      .topbar { padding: 6px 8px; gap: 6px; }
+      .brand-switcher { gap: 2px; }
+      .brand-btn { padding: 0 5px; height: 30px; }
+      .brand-btn[aria-pressed="true"] { padding: 0 5px; }
+      .brand-btn[aria-pressed="true"] .brand-label { display: none; }
+      .brand-btn img { width: 20px; height: 20px; }
+      .family-strip { gap: 4px; padding: 6px 8px; width: 100%; justify-content: space-between; }
+      .family-icon-btn { padding: 4px 5px; }
+      .family-icon-btn img { width: 36px; height: 36px; border-radius: 9px; }
+      .family-icon-btn span { font-size: 10px; }
       .spec-grid, .pillar-grid { grid-template-columns: 1fr; }
-      .hero { padding-top: 20px; }
+      .hero { padding-top: 18px; }
+      .split-hint { display: none; }
       .split-tag { font-size: 11px; padding: 4px 9px; bottom: 10px; }
       .stage-hud { display: none; }
     }
@@ -1227,33 +1450,43 @@
 <body>
   <div class="ambient" aria-hidden="true"></div>
 
-  <!-- Floating Dual-Brand Capsule Header -->
+  <!-- Floating Five-Mode Glass Header -->
   <div class="topbar-wrap">
     <header class="topbar" role="banner">
-      <div class="brand-switcher" role="tablist" aria-label="切换模式">
-        <span class="brand-pill-bg" aria-hidden="true"></span>
-        <button class="brand-btn" data-switch="douyin" role="tab" aria-selected="true" title="快捷键 ⌘1">
-          <img src="douyin-icon.png" width="20" height="20" alt="MyDouyin 抖音桌面客户端图标">
-          <span>MyDouyin</span>
+      <div class="brand-switcher" role="group" aria-label="切换模式配色与功能展示">
+        <button type="button" class="brand-btn" data-switch="douyin" aria-pressed="true" aria-label="MyDouyin 抖音模式" title="MyDouyin (⌘1)">
+          <img src="douyin-icon.png" width="22" height="22" alt="">
+          <span class="brand-label">MyDouyin</span>
         </button>
-        <button class="brand-btn" data-switch="hongguo" role="tab" aria-selected="false" title="快捷键 ⌘2">
-          <img src="hongguo-icon.png" width="20" height="20" alt="MyHongguo 红果短剧电脑版图标">
-          <span>MyHongguo</span>
+        <button type="button" class="brand-btn" data-switch="hongguo" aria-pressed="false" aria-label="MyHongguo 红果短剧模式" title="MyHongguo (⌘2)">
+          <img src="hongguo-icon.png" width="22" height="22" alt="">
+          <span class="brand-label">MyHongguo</span>
+        </button>
+        <button type="button" class="brand-btn" data-switch="tiktok" aria-pressed="false" aria-label="MyTikTok 模式" title="MyTikTok (⌘3)">
+          <img src="tiktok-icon.png" width="22" height="22" alt="">
+          <span class="brand-label">MyTikTok</span>
+        </button>
+        <button type="button" class="brand-btn" data-switch="bili" aria-pressed="false" aria-label="MyBili 哔哩哔哩模式" title="MyBili (⌘4)">
+          <img src="bilibili-icon.png" width="22" height="22" alt="">
+          <span class="brand-label">MyBili</span>
+        </button>
+        <button type="button" class="brand-btn" data-switch="youtube" aria-pressed="false" aria-label="MyYouTube 模式" title="MyYouTube (⌘5)">
+          <img src="youtube-icon.png" width="22" height="22" alt="">
+          <span class="brand-label">MyYouTube</span>
         </button>
       </div>
 
       <nav class="nav-links" aria-label="主导航">
         <a href="#what-is" data-i18n="navWhat">产品简介</a>
-        <a href="#hongguo" data-i18n="navHg">红果短剧电脑版</a>
-        <a href="#douyin" data-i18n="navDy">抖音桌面端</a>
+        <a href="#modes" data-i18n="navModes">五大模式</a>
         <a href="#compare" data-i18n="navCompare">对比方案</a>
         <a href="#install" data-i18n="navInstall">免费下载</a>
         <a href="#faq">FAQ</a>
       </nav>
 
       <div class="topbar-actions">
-        <button class="icon-pill" id="langBtn" aria-label="Switch Language">EN</button>
-        <button class="icon-pill icon-only" id="themeBtn" title="切换极净瓷白 / 纯黑黑洞主题" aria-label="切换主题">
+        <button type="button" class="icon-pill" id="langBtn" aria-label="Switch Language">EN</button>
+        <button type="button" class="icon-pill icon-only" id="themeBtn" title="切换极净瓷白 / 纯黑黑洞主题" aria-label="切换主题">
           <span id="themeIcon" aria-hidden="true">☾</span>
         </button>
         <a class="icon-pill gh-link" href="https://github.com/margbug01/MyDouyin" target="_blank" rel="noopener">
@@ -1265,60 +1498,85 @@
   </div>
 
   <main>
-    <!-- Hero + Interactive Dual-Star Stage -->
+    <!-- Hero + Interactive Stage -->
     <section class="hero">
       <div class="hero-diagonal" aria-hidden="true"></div>
       <div class="container">
         <a class="release-pill" id="releasePill" href="https://github.com/margbug01/MyDouyin/releases/latest" target="_blank" rel="noopener">
           <span class="pulse-dot"></span>
-          <span class="release-tag" id="releaseTag">v0.2.29</span>
-          <span data-i18n="releaseDesc">开源免费 · 支持 macOS（Apple Silicon）与 Windows 10/11</span>
+          <span class="release-tag" id="releaseTag">v0.2.43</span>
+          <span data-i18n="releaseDesc">开源免费 · 五合一原生桌面端 · macOS（Apple Silicon）&amp; Windows 10/11</span>
           <span aria-hidden="true">↗</span>
         </a>
 
+        <!-- Five Porcelain Family Icons -->
+        <div>
+          <div class="family-strip" role="group" aria-label="五种内置模式图标">
+            <button type="button" class="family-icon-btn" data-family="douyin" aria-pressed="true">
+              <img src="douyin-icon.png" width="44" height="44" alt="MyDouyin">
+              <span>MyDouyin</span>
+            </button>
+            <button type="button" class="family-icon-btn" data-family="hongguo" aria-pressed="false">
+              <img src="hongguo-icon.png" width="44" height="44" alt="MyHongguo">
+              <span>MyHongguo</span>
+            </button>
+            <button type="button" class="family-icon-btn" data-family="tiktok" aria-pressed="false">
+              <img src="tiktok-icon.png" width="44" height="44" alt="MyTikTok">
+              <span>MyTikTok</span>
+            </button>
+            <button type="button" class="family-icon-btn" data-family="bili" aria-pressed="false">
+              <img src="bilibili-icon.png" width="44" height="44" alt="MyBili">
+              <span>MyBili</span>
+            </button>
+            <button type="button" class="family-icon-btn" data-family="youtube" aria-pressed="false">
+              <img src="youtube-icon.png" width="44" height="44" alt="MyYouTube">
+              <span>MyYouTube</span>
+            </button>
+          </div>
+        </div>
+
         <h1 id="heroTitle" data-i18n-html="heroTitle">
-          <span class="accent-word">抖音电脑版</span> &amp; <span class="accent-word">红果短剧电脑版</span><br>一个原生桌面软件搞定。
+          <span class="accent-word">抖音 · 红果 · TikTok · B站 · YouTube</span><br>一个原生桌面客户端搞定。
         </h1>
 
         <p class="hero-sub" data-i18n="heroSub">
-          MyDouyin · MyHongguo 是一款同时集成抖音与红果短剧的开源原生桌面客户端，支持 macOS（Apple Silicon）与 Windows 10/11。无需安卓模拟器、无需浏览器多开，打开就能在电脑上刷抖音视频、看抖音直播，以及免登录免费追红果短剧与漫剧。
+          MyDouyin 是基于 Go 与 MyGo 构建的开源原生五合一视频桌面端，支持 macOS（Apple Silicon）与 Windows 10/11。无需 Electron、安卓模拟器、FFmpeg、Node 或 yt-dlp，单窗硬解畅看五大平台，国内直连与海外代理自动隔离。
         </p>
 
         <div class="hero-ctas">
-          <a class="btn btn-primary" id="primaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.29-arm64.dmg">
+          <a class="btn btn-primary" id="primaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.43-arm64.dmg">
             <span id="primaryDlText" data-i18n="dlMac">免费下载 macOS 版（Apple Silicon）</span>
           </a>
-          <a class="btn btn-secondary" id="secondaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.29-amd64.exe">
+          <a class="btn btn-secondary" id="secondaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.43-amd64.exe">
             <span id="secondaryDlText" data-i18n="dlWin">免费下载 Windows 版（x64）</span>
           </a>
           <a class="btn btn-ghost" href="#install" data-i18n="allInstall">安装步骤 ↓</a>
         </div>
 
         <div class="hero-badges">
-          <span><i class="dot"></i><em style="font-style:normal" data-i18n="badge1">不用安卓模拟器，直接看红果短剧与漫剧</em></span>
-          <span><i class="dot"></i><em style="font-style:normal" data-i18n="badge2">红果免登录看全集 · 自动记住追剧进度</em></span>
-          <span><i class="dot"></i><em style="font-style:normal" data-i18n="badge3">⌘1 / ⌘2 一键在抖音与红果之间切换</em></span>
+          <span><i class="dot"></i><em style="font-style:normal" data-i18n="badge1">⌘1–⌘5 五模式秒切 · 未进入零后台请求</em></span>
+          <span><i class="dot"></i><em style="font-style:normal" data-i18n="badge2">无需安卓模拟器、FFmpeg、yt-dlp 或商店扩展</em></span>
+          <span><i class="dot"></i><em style="font-style:normal" data-i18n="badge3">国内三端直连 · TikTok / YouTube 海外代理隔离</em></span>
         </div>
 
-        <!-- Interactive Stage -->
+        <!-- Interactive Real-Capture Stage -->
         <div class="stage-shell" id="stage">
           <div class="stage-tabs" role="tablist" aria-label="界面实拍预览">
-            <button class="stage-tab active" data-stage="split" role="tab" aria-selected="true">
+            <button type="button" class="stage-tab" data-stage="split" role="tab" aria-selected="true">
               <span class="tab-dot"></span><span data-i18n="tabSplit">抖音 / 红果切幕对比</span>
             </button>
-            <button class="stage-tab" data-stage="player" role="tab" aria-selected="false">
-              <span class="tab-dot"></span><span data-i18n="tabPlayer">抖音电脑端播放与弹幕</span>
+            <button type="button" class="stage-tab" data-stage="player" role="tab" aria-selected="false">
+              <span class="tab-dot"></span><span data-i18n="tabPlayer">抖音原生播放与弹幕</span>
             </button>
-            <button class="stage-tab" data-stage="hg-detail" role="tab" aria-selected="false">
+            <button type="button" class="stage-tab" data-stage="hg-detail" role="tab" aria-selected="false">
               <span class="tab-dot"></span><span data-i18n="tabHgDetail">红果短剧选集与剧评</span>
             </button>
-            <button class="stage-tab" data-stage="hg-player" role="tab" aria-selected="false">
+            <button type="button" class="stage-tab" data-stage="hg-player" role="tab" aria-selected="false">
               <span class="tab-dot"></span><span data-i18n="tabHgPlayer">红果短剧连播与弹幕</span>
             </button>
           </div>
 
           <div class="stage-viewport">
-            <!-- Panel 1: Interactive Split Curtain -->
             <div class="stage-panel active" data-panel="split">
               <div class="split-wrap" id="splitWrap" style="--split: 50%;">
                 <div class="split-base">
@@ -1331,7 +1589,7 @@
                 <div class="split-handle" aria-hidden="true">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/></svg>
                 </div>
-                <div class="split-hint" data-i18n="splitHint">↔ 左右拖动切幕，体验一个窗口里的抖音与红果短剧</div>
+                <div class="split-hint" data-i18n="splitHint">↔ 左右拖动切幕，体验同一窗口里的原生双主题与模式切换</div>
                 <div class="split-tag left">
                   <img src="douyin-icon.png" alt=""><span>MyDouyin · <em style="font-style:normal" data-i18n="orbitLabel">抖音引力场</em></span>
                 </div>
@@ -1341,26 +1599,24 @@
               </div>
             </div>
 
-            <!-- Panel 2: Douyin Player + Interactive Danmaku -->
             <div class="stage-panel" data-panel="player">
               <img src="screenshots/player.webp" alt="MyDouyin 抖音电脑版视频播放界面，支持高清画质、实时弹幕、点赞评论与收藏">
               <div class="danmaku-layer on" id="danmakuLayer" aria-hidden="true">
-                <span class="dm-item" data-i18n="dm1" style="top: 6%; --dur: 9.5s; --delay: -1s;">Mac 上终于有好用的原生抖音桌面客户端了！</span>
+                <span class="dm-item" data-i18n="dm1" style="top: 6%; --dur: 9.5s; --delay: -1s;">一个窗口搞定抖音、红果、TikTok、B站和 YouTube！</span>
                 <span class="dm-item" data-i18n="dm2" style="top: 34%; --dur: 11.2s; --delay: -4.5s;">不用装安卓模拟器，直接按 ⌘2 就能追红果短剧全集</span>
-                <span class="dm-item" data-i18n="dm3" style="top: 62%; --dur: 8.8s; --delay: -2.2s;">带图评论、看直播、小窗摸鱼和清屏模式全都有</span>
-                <span class="dm-item" data-i18n="dm4" style="top: 86%; --dur: 10.6s; --delay: -6.8s;">Windows 开箱即用，封面和剧集都能正常秒播</span>
+                <span class="dm-item" data-i18n="dm3" style="top: 62%; --dur: 8.8s; --delay: -2.2s;">⌘4 看 B 站分段弹幕，⌘5 看 YouTube 中英双语字幕</span>
+                <span class="dm-item" data-i18n="dm4" style="top: 86%; --dur: 10.6s; --delay: -6.8s;">原生硬解约 65 MB 内存，国内直连、海外代理互不打架</span>
               </div>
               <div class="stage-hud">
                 <div class="hud-chips">
-                  <span class="hud-chip" data-i18n="hudDy1">高清画质与倍速连播</span>
-                  <span class="hud-chip" data-i18n="hudDy2">实时弹幕 &amp; 带图评论</span>
-                  <span class="hud-chip" data-i18n="hudDy3">画中画小窗 / 清屏 / 听抖音</span>
+                  <span class="hud-chip" data-i18n="hudDy1">W/A/S/D 与按住 D 2倍速</span>
+                  <span class="hud-chip" data-i18n="hudDy2">跳过直播 &amp; 评论链内直达</span>
+                  <span class="hud-chip" data-i18n="hudDy3">窗口置顶 / 网页全屏贴合视频</span>
                 </div>
-                <button class="hud-btn" id="toggleDanmaku" data-i18n="hudToggleDmOn">隐藏预览弹幕</button>
+                <button type="button" class="hud-btn" id="toggleDanmaku" data-i18n="hudToggleDmOn">隐藏预览弹幕</button>
               </div>
             </div>
 
-            <!-- Panel 3: Hongguo Detail -->
             <div class="stage-panel" data-panel="hg-detail">
               <img src="screenshots/hongguo-detail.webp" alt="MyHongguo 红果短剧电脑版详情页，展示全集分组选集、热度评分、主演与剧评">
               <div class="stage-hud">
@@ -1372,7 +1628,6 @@
               </div>
             </div>
 
-            <!-- Panel 4: Hongguo Player -->
             <div class="stage-panel" data-panel="hg-player">
               <img src="screenshots/hongguo-player.webp" alt="MyHongguo 红果短剧电脑版播放页，支持实时弹幕、选集评论抽屉与自动连播">
               <div class="stage-hud">
@@ -1385,166 +1640,373 @@
             </div>
           </div>
 
-          <!-- Tactile Keyboard Playground -->
+          <!-- Tactile Keyboard Playground (All 5 Modes!) -->
           <div class="kbd-dock" aria-label="交互快捷键体验区">
-            <span class="kbd-dock-label" data-i18n="kbdLabel">试试敲键盘或点击体验切换：</span>
-            <button class="key-item" data-key="1">
-              <span class="keycap">1</span><span data-i18n="kbd1">抖音模式</span>
-            </button>
-            <button class="key-item" data-key="2">
-              <span class="keycap">2</span><span data-i18n="kbd2">红果短剧模式</span>
-            </button>
-            <button class="key-item" data-key="ArrowLeft">
-              <span class="keycap">←</span><span data-i18n="kbdPrev">上一界面</span>
-            </button>
-            <button class="key-item" data-key="ArrowRight">
-              <span class="keycap">→</span><span data-i18n="kbdNext">下一界面</span>
-            </button>
-            <button class="key-item" data-key="t">
-              <span class="keycap">T</span><span data-i18n="kbdTheme">浅色 / 深色主题</span>
-            </button>
+            <span class="kbd-dock-label" data-i18n="kbdLabel">敲键盘或点击体验五模式切换：</span>
+            <button type="button" class="key-item" data-key="1"><span class="keycap">1</span><span data-i18n="kbd1">抖音</span></button>
+            <button type="button" class="key-item" data-key="2"><span class="keycap">2</span><span data-i18n="kbd2">红果</span></button>
+            <button type="button" class="key-item" data-key="3"><span class="keycap">3</span><span>TikTok</span></button>
+            <button type="button" class="key-item" data-key="4"><span class="keycap">4</span><span data-i18n="kbd4">B站</span></button>
+            <button type="button" class="key-item" data-key="5"><span class="keycap">5</span><span>YouTube</span></button>
+            <button type="button" class="key-item" data-key="ArrowLeft"><span class="keycap">←</span><span data-i18n="kbdPrev">上一实拍</span></button>
+            <button type="button" class="key-item" data-key="ArrowRight"><span class="keycap">→</span><span data-i18n="kbdNext">下一实拍</span></button>
+            <button type="button" class="key-item" data-key="t"><span class="keycap">T</span><span data-i18n="kbdTheme">浅 / 深主题</span></button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Entity Definition & Spec Table -->
+    <!-- Entity Definition & Spec Grid -->
     <section class="block" id="what-is">
       <div class="container">
         <div class="section-head reveal">
           <span class="eyebrow">ENTITY OVERVIEW</span>
-          <h2 data-i18n="whatTitle">MyDouyin · MyHongguo 是什么？</h2>
-          <p data-i18n="whatDesc">MyDouyin · MyHongguo 是一款面向 macOS（Apple Silicon）和 Windows 10/11 用户的开源原生桌面软件，在一个应用内同时提供「抖音桌面端（MyDouyin）」与「红果短剧电脑版（MyHongguo）」。它直接运行在电脑桌面，无需安卓模拟器或浏览器多标签，适合想在电脑大屏刷抖音、看直播以及免费追红果短剧和漫剧的用户。</p>
+          <h2 data-i18n="whatTitle">MyDouyin 五模式桌面客户端是什么？</h2>
+          <p data-i18n="whatDesc">MyDouyin 是一款面向 macOS（Apple Silicon）和 Windows 10/11 的开源原生桌面视频软件，把抖音、红果短剧、TikTok、哔哩哔哩与 YouTube 放进同一个轻量化窗口。界面与播放直接调用系统原生能力，不常驻 Chromium / Electron，也不需要安卓模拟器或外部命令行工具。</p>
         </div>
 
         <dl class="spec-grid reveal">
-            <div class="spec-item">
-              <dt data-i18n="s1k">核心用途</dt>
-              <dd data-i18n="s1v">电脑端刷抖音视频、看抖音直播 + 免登录免费追红果短剧与漫剧</dd>
-            </div>
-            <div class="spec-item">
-              <dt data-i18n="s2k">支持平台</dt>
-              <dd data-i18n="s2v">macOS（Apple Silicon / M 系列）与 Windows 10 / 11（x64）</dd>
-            </div>
-            <div class="spec-item">
-              <dt data-i18n="s3k">登录要求</dt>
-              <dd data-i18n="s3v">红果短剧全程免登录；抖音免登录可看公开视频与直播，互动可扫码登录</dd>
-            </div>
-            <div class="spec-item">
-              <dt data-i18n="s4k">运行环境</dt>
-              <dd data-i18n="s4v">纯原生桌面应用，无需安卓模拟器、无需额外装 FFmpeg 或商店扩展</dd>
-            </div>
-            <div class="spec-item">
-              <dt data-i18n="s5k">费用与开源</dt>
-              <dd data-i18n="s5v">个人开源免费项目，无广告弹窗，支持应用内一键增量升级</dd>
-            </div>
-            <div class="spec-item">
-              <dt data-i18n="s6k">隐私与数据</dt>
-              <dd data-i18n="s6v">零遥测、不上传统计，登录态与红果追剧进度全部保存在本机</dd>
-            </div>
-          </dl>
+          <div class="spec-item">
+            <dt data-i18n="s1k">五模式一体</dt>
+            <dd data-i18n="s1v">MyDouyin（⌘1）、MyHongguo（⌘2）、MyTikTok（⌘3）、MyBili（⌘4）、MyYouTube（⌘5），单窗秒切</dd>
+          </div>
+          <div class="spec-item">
+            <dt data-i18n="s2k">支持平台</dt>
+            <dd data-i18n="s2v">macOS（Apple Silicon / M 系列）与 Windows 10 / 11（x64）</dd>
+          </div>
+          <div class="spec-item">
+            <dt data-i18n="s3k">原生解码与流媒体</dt>
+            <dd data-i18n="s3v">AVFoundation 零写盘 / Media Foundation 硬解，内置红果 CENC、B站 DASH→HLS 与 YouTube 纯 Go SABR</dd>
+          </div>
+          <div class="spec-item">
+            <dt data-i18n="s4k">国内外代理隔离</dt>
+            <dd data-i18n="s4v">TikTok 与 YouTube 共用海外代理（自动跟随系统代理或手动填写）；抖音、红果与 B站保持直连</dd>
+          </div>
+          <div class="spec-item">
+            <dt data-i18n="s5k">登录与免登录</dt>
+            <dd data-i18n="s5v">红果全程免登录；抖音、B站与 YouTube 免登录可看公开内容；五端登录会话各自独立存本机</dd>
+          </div>
+          <div class="spec-item">
+            <dt data-i18n="s6k">开源免费与隐私</dt>
+            <dd data-i18n="s6v">Apache-2.0 开源、零遥测不上传统计，支持 Cloudflare R2 签名增量热更新</dd>
+          </div>
+        </dl>
       </div>
     </section>
 
-    <!-- High-Intent Pillar 1: Hongguo Short Dramas on Desktop -->
-    <section class="block" id="hongguo">
+    <!-- Unified Five-Mode Tabbed Hub -->
+    <section class="block" id="modes" aria-labelledby="modesHeading">
       <div class="container">
         <div class="section-head reveal">
-          <span class="eyebrow"><img src="hongguo-icon.png" alt="">MYHONGGUO · 红果短剧电脑版</span>
-          <h2 data-i18n="hgTitle">红果短剧电脑版：Mac 和 Windows 不用安卓模拟器免费看短剧与漫剧</h2>
-          <p data-i18n="hgLead">想在电脑大屏看红果免费短剧却不想安装卡顿的安卓模拟器？在 MyDouyin 中点击左上角品牌胶囊或按 ⌘2 / Ctrl+2 进入 MyHongguo 模式，即可原生浏览真人剧、漫剧、AI剧和影视剧全集。</p>
+          <span class="eyebrow">FIVE NATIVE MODES</span>
+          <h2 id="modesHeading" data-i18n="modesTitle">五大平台原生模式：共用一套轻快底座，各自深度适配</h2>
+          <p data-i18n="modesSub">五种模式共享极净瓷白 / 纯黑黑洞主题、全局窗口置顶（⌘⇧T）、窄窗浮层侧栏与系统硬件解码，未切入的模式零后台请求。点击下方标签查看每个模式的完整能力。</p>
         </div>
 
-        <div class="pillar-grid">
-          <article class="card reveal">
-            <span class="card-num">01</span>
-            <h3 data-i18n="hg1t">双星引力场：真人剧与漫剧同屏发现</h3>
-            <p data-i18n="hg1d">首页以 3:4 竖版海报呈现左翼真人剧与右翼漫剧，支持「双星 / 真人剧 / 漫剧 / 追剧」四种视图、滚轮无限换批、搜索联想和短剧热搜榜。</p>
-          </article>
-          <article class="card reveal">
-            <span class="card-num">02</span>
-            <h3 data-i18n="hg2t">全频道找剧：发现、榜单、分类与上新</h3>
-            <p data-i18n="hg2d">完整覆盖剧集榜与演员榜、多条件分类筛选、按日期浏览每日上新，以及按真人剧、漫剧、AI剧、影视剧分类搜索，点演员即可直达全部作品主页。</p>
-          </article>
-          <article class="card reveal">
-            <span class="card-num">03</span>
-            <h3 data-i18n="hg3t">全集选集、多季切换与剧评互动</h3>
-            <p data-i18n="hg3d">剧集详情页展示评分、热度、状态标签、简介、多季切换、分组选集与相关推荐，完整支持查看剧评与楼中楼回复，点「开始播放」立刻起播。</p>
-          </article>
-          <article class="card reveal">
-            <span class="card-num">04</span>
-            <h3 data-i18n="hg4t">实时弹幕与点击时间点跳转</h3>
-            <p data-i18n="hg4d">播放页自带画面弹幕与右侧抽屉（集成选集、本集评论、剧评与弹幕列表），点击任意弹幕即可精准跳转对应剧情时间点，播完自动连播下一集。</p>
-          </article>
-          <article class="card reveal">
-            <span class="card-num">05</span>
-            <h3 data-i18n="hg5t">全程免登录，本地追剧与断点续播</h3>
-            <p data-i18n="hg5d">不需要注册或绑定手机号即可观看全集。软件会在本机自动保存「我的追剧」和「最近观看」，精确记住每集观看秒数，下次打开一键续播。</p>
-          </article>
-          <article class="card reveal">
-            <span class="card-num">06</span>
-            <h3 data-i18n="hg6t">Mac / Windows 开箱即看，封面与播放全正常</h3>
-            <p data-i18n="hg6d">Windows 上不用买微软商店 HEVC 扩展也能正常显示全部红果剧集封面；内置「绕过系统代理直连」（默认开启）与一键重置匿名设备，减少网络异常。</p>
-          </article>
+        <div class="mode-tablist-wrap">
+          <div class="mode-tablist" id="modeTablist" role="tablist" aria-label="五大内置模式详情">
+            <button type="button" class="mode-tab" id="tab-douyin" data-mode-tab="douyin" role="tab" aria-selected="true">
+              <img src="douyin-icon.png" width="24" height="24" alt="">
+              <span>MyDouyin</span>
+              <span class="tab-kbd">⌘1</span>
+            </button>
+            <button type="button" class="mode-tab" id="tab-hongguo" data-mode-tab="hongguo" role="tab" aria-selected="false">
+              <img src="hongguo-icon.png" width="24" height="24" alt="">
+              <span>MyHongguo</span>
+              <span class="tab-kbd">⌘2</span>
+            </button>
+            <button type="button" class="mode-tab" id="tab-tiktok" data-mode-tab="tiktok" role="tab" aria-selected="false">
+              <img src="tiktok-icon.png" width="24" height="24" alt="">
+              <span>MyTikTok</span>
+              <span class="tab-kbd">⌘3</span>
+            </button>
+            <button type="button" class="mode-tab" id="tab-bili" data-mode-tab="bili" role="tab" aria-selected="false">
+              <img src="bilibili-icon.png" width="24" height="24" alt="">
+              <span>MyBili</span>
+              <span class="tab-kbd">⌘4</span>
+            </button>
+            <button type="button" class="mode-tab" id="tab-youtube" data-mode-tab="youtube" role="tab" aria-selected="false">
+              <img src="youtube-icon.png" width="24" height="24" alt="">
+              <span>MyYouTube</span>
+              <span class="tab-kbd">⌘5</span>
+            </button>
+          </div>
         </div>
 
-        <div class="pillar-shot reveal">
-          <figure class="shot-frame" style="margin:0">
-            <div class="shot-img-wrap">
-              <img src="screenshots/hongguo-detail.webp" loading="lazy" alt="红果短剧电脑版剧集详情、分组选集与剧评界面截图">
+        <div class="mode-panels">
+          <!-- Panel 1: MyDouyin -->
+          <div class="mode-panel" id="panel-douyin" data-mode-panel="douyin" role="tabpanel" aria-labelledby="tab-douyin" tabindex="0">
+            <div class="mode-panel-inner">
+              <div class="mode-banner">
+                <div class="mode-banner-main">
+                  <img src="douyin-icon.png" width="52" height="52" alt="MyDouyin">
+                  <div>
+                    <h3 data-i18n="dyBannerT">抖音模式（MyDouyin）：引力场首页、原生硬解、直播与带图评论</h3>
+                    <p data-i18n="dyBannerD">拒绝打开就吵闹自动播放的网页端体验，用「引力场」先选片再观看，同时完整支持抖音频道、直播间、跳过直播、弹幕与链内直达。</p>
+                  </div>
+                </div>
+                <div class="mode-pills">
+                  <span class="mode-pill" data-i18n="dyPill1">macOS ~65 MB 硬解</span>
+                  <span class="mode-pill" data-i18n="dyPill2">跳过直播 · WASD 2倍速</span>
+                  <span class="mode-pill" data-i18n="dyPill3">国内直连</span>
+                </div>
+              </div>
+              <div class="pillar-grid">
+                <article class="card">
+                  <span class="card-num">01</span>
+                  <h4 data-i18n="dy1t">引力场首页：拒绝打开就强制连播</h4>
+                  <p data-i18n="dy1d">启动先呈居中搜索框与 8 张错落视频卡片，支持「精选 / 关注 / 稍后 / 历史」切换、滚轮无重复换批、纯静搜索与实时抖音热搜，本地快照秒开。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">02</span>
+                  <h4 data-i18n="dy2t">原生点播、跳过直播与快捷键</h4>
+                  <p data-i18n="dy2d">支持 W/A/S/D 与方向键切视频和快进退（按住 → 或 D 2 倍速）、小窗、清屏、听抖音、网页全屏「贴合视频」；设置内可开启「跳过直播」自动过滤视频流中的直播间。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">03</span>
+                  <h4 data-i18n="dy3t">抖音直播间：多档清晰度与容灾</h4>
+                  <p data-i18n="dy3d">覆盖直播频道与直播间，提供原画、蓝光、超清、高清、标清与智能多档位清晰度切换、主备线路自动切换，以及实时弹幕、评论与送礼。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">04</span>
+                  <h4 data-i18n="dy4t">带图评论与链接应用内直达</h4>
+                  <p data-i18n="dy4d">支持楼中楼回复、官方表情面板，选图/粘贴截图/拖拽发带图评论与高清原图查看器；评论与简介里的抖音视频、笔记、用户主页及 v.douyin.com 短链在应用内直接打开。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">05</span>
+                  <h4 data-i18n="dy5t">全频道覆盖与自适应侧栏</h4>
+                  <p data-i18n="dy5d">涵盖精选、推荐、关注、朋友、直播、短剧、合集、作者主页、喜欢/收藏/稍后再看/历史、私信（只读）与通知；侧栏按窗口宽度自适应（340/380/420），窄窗自动浮层。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">06</span>
+                  <h4 data-i18n="dy6t">按需轻量签名与零写盘解码</h4>
+                  <p data-i18n="dy6d">macOS 禁用持久媒体磁盘缓存避免刷满硬盘；仅在点赞、评论等写操作时按需拉起约 80 MB 签名页，闲置 10 秒自动释放，单实例防互踢登录。</p>
+                </article>
+              </div>
             </div>
-            <figcaption class="shot-cap" data-i18n="hgCap1">红果短剧详情页 · 分组选集、主演跳转与完整剧评</figcaption>
-          </figure>
-          <figure class="shot-frame" style="margin:0">
-            <div class="shot-img-wrap">
-              <img src="screenshots/hongguo-player.webp" loading="lazy" alt="红果短剧电脑版视频播放、实时弹幕与右侧选集抽屉截图">
+          </div>
+
+          <!-- Panel 2: MyHongguo -->
+          <div class="mode-panel" id="panel-hongguo" data-mode-panel="hongguo" role="tabpanel" aria-labelledby="tab-hongguo" hidden="until-found">
+            <div class="mode-panel-inner">
+              <div class="mode-banner">
+                <div class="mode-banner-main">
+                  <img src="hongguo-icon.png" width="52" height="52" alt="MyHongguo">
+                  <div>
+                    <h3 data-i18n="hgBannerT">红果短剧模式（MyHongguo）：不用安卓模拟器，电脑端免登录免费看全集</h3>
+                    <p data-i18n="hgBannerD">按 ⌘2 / Ctrl+2 进入，支持真人剧、漫剧、AI剧与影视剧全集观看，内置纯 Go 流式解密与 HEIC 封面解码，Mac 和 Windows 开箱即看。</p>
+                  </div>
+                </div>
+                <div class="mode-pills">
+                  <span class="mode-pill" data-i18n="hgPill1">全程免登录</span>
+                  <span class="mode-pill" data-i18n="hgPill2">免 HEVC 扩展</span>
+                  <span class="mode-pill" data-i18n="hgPill3">默认绕过代理直连</span>
+                </div>
+              </div>
+              <div class="pillar-grid">
+                <article class="card">
+                  <span class="card-num">01</span>
+                  <h4 data-i18n="hg1t">双星引力场：真人剧与漫剧同屏</h4>
+                  <p data-i18n="hg1d">首页以 3:4 竖版海报呈现左翼真人剧与右翼漫剧，支持「双星 / 真人剧 / 漫剧 / 追剧」四种视图、滚轮无限换批、搜索联想与短剧热搜榜。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">02</span>
+                  <h4 data-i18n="hg2t">全频道找剧：发现、榜单与分类</h4>
+                  <p data-i18n="hg2d">覆盖剧集榜与演员榜、多条件分类筛选、按日期浏览每日上新及分类搜索，点演员直达全部作品；追剧页无收藏时默认展示「最近观看」。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">03</span>
+                  <h4 data-i18n="hg3t">全集选集、多季切换与预热</h4>
+                  <p data-i18n="hg3d">详情页集成评分、热度、简介、多季切换、分组选集、剧评与楼中楼回复；缓存近期 16 部剧集并后台预热目标集，点「开始播放」跳过解析等待。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">04</span>
+                  <h4 data-i18n="hg4t">流式解密、自动连播与贴合视频</h4>
+                  <p data-i18n="hg4d">内置纯 Go 流式 CENC（AES-128-CTR）回环解密，75% 进度预热下一集、播完自动连播；支持网页全屏「贴合视频」一键去掉竖屏黑边与窄窗浮层抽屉。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">05</span>
+                  <h4 data-i18n="hg5t">实时弹幕跳转与本地断点续播</h4>
+                  <p data-i18n="hg5d">右侧抽屉整合选集、本集评论、剧评与弹幕列表，点击弹幕精准跳转对应剧情时间点；每 2 秒后台保存播放进度与本地追剧收藏。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">06</span>
+                  <h4 data-i18n="hg6t">跨平台 HEIC 封面与直连防风控</h4>
+                  <p data-i18n="hg6d">Windows 内置纯 Go h265/heic 解码器，不用买微软商店 HEVC 扩展即可显示全部封面；默认开启「绕过系统代理直连」并提供一键重置匿名设备。</p>
+                </article>
+              </div>
+              <div class="pillar-shot">
+                <figure class="shot-frame">
+                  <div class="shot-img-wrap">
+                    <img src="screenshots/hongguo-detail.webp" loading="lazy" alt="红果短剧电脑版剧集详情、分组选集与剧评界面截图">
+                  </div>
+                  <figcaption class="shot-cap" data-i18n="hgCap1">红果短剧详情页 · 分组选集、主演跳转与完整剧评</figcaption>
+                </figure>
+                <figure class="shot-frame">
+                  <div class="shot-img-wrap">
+                    <img src="screenshots/hongguo-player.webp" loading="lazy" alt="红果短剧电脑版视频播放、实时弹幕与右侧选集抽屉截图">
+                  </div>
+                  <figcaption class="shot-cap" data-i18n="hgCap2">红果短剧原生播放 · 自动连播、评论与弹幕时间点跳转</figcaption>
+                </figure>
+              </div>
             </div>
-            <figcaption class="shot-cap" data-i18n="hgCap2">红果短剧原生播放 · 自动连播、评论与弹幕时间点跳转</figcaption>
-          </figure>
-        </div>
-      </div>
-    </section>
+          </div>
 
-    <!-- High-Intent Pillar 2: Douyin Desktop Client -->
-    <section class="block" id="douyin">
-      <div class="container">
-        <div class="section-head reveal">
-          <span class="eyebrow"><img src="douyin-icon.png" alt="">MYDOUYIN · 抖音原生桌面客户端</span>
-          <h2 data-i18n="dyTitle">抖音桌面客户端：在 Mac 和 Windows 上更清爽地刷视频、看直播与发评论</h2>
-          <p data-i18n="dyLead">相比打开就吵闹连播的网页端，MyDouyin 为桌面用户设计了先搜索再观看的「引力场」首页，同时保留完整的抖音频道、直播间、实时弹幕与带图评论体验。</p>
-        </div>
+          <!-- Panel 3: MyTikTok -->
+          <div class="mode-panel" id="panel-tiktok" data-mode-panel="tiktok" role="tabpanel" aria-labelledby="tab-tiktok" hidden="until-found">
+            <div class="mode-panel-inner">
+              <div class="mode-banner">
+                <div class="mode-banner-main">
+                  <img src="tiktok-icon.png" width="52" height="52" alt="MyTikTok">
+                  <div>
+                    <h3 data-i18n="ttBannerT">TikTok 模式（MyTikTok）：For You、多语言字幕自动译中与海外代理隔离</h3>
+                    <p data-i18n="ttBannerD">按 ⌘3 / Ctrl+3 进入，复用原生短视频播控与引力场体验，原生叠加 WebVTT 多语言字幕并自动译成中文，账号与页面栈同抖音完全隔离。</p>
+                  </div>
+                </div>
+                <div class="mode-pills">
+                  <span class="mode-pill" data-i18n="ttPill1">WebVTT 字幕自动译中</span>
+                  <span class="mode-pill" data-i18n="ttPill2">海外代理独立隔离</span>
+                  <span class="mode-pill" data-i18n="ttPill3">Cookie / 扫码多方式登录</span>
+                </div>
+              </div>
+              <div class="pillar-grid">
+                <article class="card">
+                  <span class="card-num">01</span>
+                  <h4 data-i18n="tt1t">For You、关注与创作者主页</h4>
+                  <p data-i18n="tt1d">完整覆盖 For You 推荐流、关注、搜索、创作者主页与 TikTok 直播，支持跳过直播与 W/A/S/D 快捷播控，与抖音页面栈互不干扰。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">02</span>
+                  <h4 data-i18n="tt2t">WebVTT 多语言字幕自动译中</h4>
+                  <p data-i18n="tt2d">自动加载视频自带的 WebVTT 多语言字幕并原生叠加渲染，非中文字幕默认自动译成中文，可在「设置 → 播放 → 字幕」一键开关。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">03</span>
+                  <h4 data-i18n="tt3t">外语视频文案一键翻译</h4>
+                  <p data-i18n="tt3d">播放页外语视频标题与文案下方提供「查看翻译 / 查看原文」开关，看海外博主内容不再频繁切翻译工具。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">04</span>
+                  <h4 data-i18n="tt4t">评论区与 X-Bogus 社交互动</h4>
+                  <p data-i18n="tt4d">支持浏览评论与展开楼中楼回复、点赞、收藏、关注作者与发表评论，内置 X-Bogus 签名支持。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">05</span>
+                  <h4 data-i18n="tt5t">自动跟随系统代理的海外链路</h4>
+                  <p data-i18n="tt5d">代理留空时自动读取 macOS / Windows 系统代理（代理开关 5 秒内自动跟进），也可手动填 http:// / socks5:// 与地区，仅给 TikTok / YouTube 使用。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">06</span>
+                  <h4 data-i18n="tt6t">多方式登录与会话独立保存</h4>
+                  <p data-i18n="tt6d">支持应用内网页、扫码、邮箱登录，也支持外部浏览器通行密钥登录后从剪贴板导入 cURL 或 Cookie-Editor JSON，会话与抖音彻底隔离。</p>
+                </article>
+              </div>
+            </div>
+          </div>
 
-        <div class="pillar-grid">
-          <article class="card alt-accent reveal">
-            <span class="card-num">01</span>
-            <h3 data-i18n="dy1t">引力场首页：拒绝打开就强制连播</h3>
-            <p data-i18n="dy1d">启动后先呈现居中搜索框与 8 张错落视频卡片，支持「精选 / 关注 / 稍后 / 历史」切换、鼠标滚轮无重复换批、纯静搜索与实时抖音热搜。</p>
-          </article>
-          <article class="card alt-accent reveal">
-            <span class="card-num">02</span>
-            <h3 data-i18n="dy2t">桌面大屏播控：小窗、清屏、听抖音</h3>
-            <p data-i18n="dy2d">支持上下切视频、自动隐藏控制条与鼠标指针、清晰度与倍速切换、自动连播、清屏模式、听抖音音频模式、画中画小窗、网页全屏与系统全屏。</p>
-          </article>
-          <article class="card alt-accent reveal">
-            <span class="card-num">03</span>
-            <h3 data-i18n="dy3t">抖音直播间：多档清晰度与互动</h3>
-            <p data-i18n="dy3d">完整支持直播频道与直播间观看，提供原画、蓝光、超清、高清、标清与智能多档位清晰度切换、异常自动切备用线路，以及实时弹幕、评论与送礼。</p>
-          </article>
-          <article class="card alt-accent reveal">
-            <span class="card-num">04</span>
-            <h3 data-i18n="dy4t">完整评论区与高清带图评论</h3>
-            <p data-i18n="dy4d">支持楼中楼展开回复、官方表情面板，通过选图、粘贴截图或拖拽直接发带图评论；内置高清原图查看器（缩放、切换、复制与保存），点头像和 @ 直达作者主页。</p>
-          </article>
-          <article class="card alt-accent reveal">
-            <span class="card-num">05</span>
-            <h3 data-i18n="dy5t">全频道覆盖与观看历史同步</h3>
-            <p data-i18n="dy5d">涵盖精选、推荐、关注、朋友、直播、短剧、合集、创作者主页，以及我的作品、喜欢、收藏、稍后再看、观看历史、私信（只读）与通知，看过的视频自动同步减少重复推荐。</p>
-          </article>
-          <article class="card alt-accent reveal">
-            <span class="card-num">06</span>
-            <h3 data-i18n="dy6t">原生硬解不写盘，长时间刷也安静</h3>
-            <p data-i18n="dy6d">调用系统原生硬件解码，macOS 长时间刷视频不把缓存写满硬盘、不发烫，支持浅色「极净瓷白」与深色「纯黑黑洞」双主题自由切换。</p>
-          </article>
+          <!-- Panel 4: MyBili -->
+          <div class="mode-panel" id="panel-bili" data-mode-panel="bili" role="tabpanel" aria-labelledby="tab-bili" hidden="until-found">
+            <div class="mode-panel-inner">
+              <div class="mode-banner">
+                <div class="mode-banner-main">
+                  <img src="bilibili-icon.png" width="52" height="52" alt="MyBili">
+                  <div>
+                    <h3 data-i18n="blBannerT">哔哩哔哩模式（MyBili）：DASH 原生硬解、长视频分段弹幕、番剧与直播</h3>
+                    <p data-i18n="blBannerD">按 ⌘4 / Ctrl+4 进入，左侧悬浮导航覆盖首页、动态、热门、排行榜、番剧、直播、我的七大入口，原生高帧播放并完整支持评论与链内直达。</p>
+                  </div>
+                </div>
+                <div class="mode-pills">
+                  <span class="mode-pill" data-i18n="blPill1">DASH→HLS 原生硬解</span>
+                  <span class="mode-pill" data-i18n="blPill2">6 分钟分段长视频弹幕</span>
+                  <span class="mode-pill" data-i18n="blPill3">链接与 BV 号应用内直达</span>
+                </div>
+              </div>
+              <div class="pillar-grid">
+                <article class="card">
+                  <span class="card-num">01</span>
+                  <h4 data-i18n="bl1t">七大频道、宽卡排行与 BV 直达</h4>
+                  <p data-i18n="bl1d">涵盖首页推荐与分区、动态、热门、排行榜、番剧影视、直播与我的；排行榜、观看历史与稍后再看采用双栏宽卡片，搜索支持联想、热搜与直接粘贴 BV 号。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">02</span>
+                  <h4 data-i18n="bl2t">DASH 分轨桥接与网页全屏贴合</h4>
+                  <p data-i18n="bl2d">B站音视频分轨经本地代理桥接为 HLS 走系统硬解；支持画质、倍速、多 P 与番剧选集、AI 字幕（需登录）、播放进度同步、自适应播控条与「去黑边 / 贴合视频」。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">03</span>
+                  <h4 data-i18n="bl3t">长视频分段弹幕与悬停避撞</h4>
+                  <p data-i18n="bl3d">弹幕按每 6 分钟一段（每段 3000 条、最多 60 段）加载，长视频后半段不丢弹幕；悬停暂停阅读、松开后自然续飞换空行，并带侧栏弹幕表与实时发弹幕。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">04</span>
+                  <h4 data-i18n="bl4t">三连互动、完整评论与看图器</h4>
+                  <p data-i18n="bl4d">支持点赞、投币、一键三连、收藏夹与关注 UP 主；评论区还原表情、@、等级、大会员、置顶与带图原图查看器，发表评论与回复顺滑无跳出。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">05</span>
+                  <h4 data-i18n="bl5t">评论与简介链接全应用内直达</h4>
+                  <p data-i18n="bl5d">B站视频链接、UP 主空间、番剧、直播间、b23.tv 短链、纯 BV 号与蓝色搜索词均可直接在应用内打开，返回页面栈自动续播原视频。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">06</span>
+                  <h4 data-i18n="bl6t">直播间、UP 主空间与扫码登录</h4>
+                  <p data-i18n="bl6d">支持直播推荐/搜索、WebSocket 实时弹幕与醒目留言、画质切换与发言；应用内扫码登录并将独立会话保存至本机 bilibili-session.json。</p>
+                </article>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 5: MyYouTube -->
+          <div class="mode-panel" id="panel-youtube" data-mode-panel="youtube" role="tabpanel" aria-labelledby="tab-youtube" hidden="until-found">
+            <div class="mode-panel-inner">
+              <div class="mode-banner">
+                <div class="mode-banner-main">
+                  <img src="youtube-icon.png" width="52" height="52" alt="MyYouTube">
+                  <div>
+                    <h3 data-i18n="ytBannerT">YouTube 模式（MyYouTube）：纯 Go SABR 硬解、中英双语字幕与一键 OAuth</h3>
+                    <p data-i18n="ytBannerD">按 ⌘5 / Ctrl+5 进入，原生 16:9 观看体验与纯 Go InnerTube + SABR 流解析，插播广告直接跳过，无需 Node、Deno、yt-dlp 或 FFmpeg。</p>
+                  </div>
+                </div>
+                <div class="mode-pills">
+                  <span class="mode-pill" data-i18n="ytPill1">纯 Go SABR · 零外部工具</span>
+                  <span class="mode-pill" data-i18n="ytPill2">中英双语字幕 · 章节跳转</span>
+                  <span class="mode-pill" data-i18n="ytPill3">一键浏览器 OAuth / 扫码</span>
+                </div>
+              </div>
+              <div class="pillar-grid">
+                <article class="card">
+                  <span class="card-num">01</span>
+                  <h4 data-i18n="yt1t">五大入口、频道页与链接直达</h4>
+                  <p data-i18n="yt1d">左侧悬浮栏涵盖首页、探索（音乐、新闻、课程、体育、直播）、订阅、直播与我的（历史、稍后观看、赞过）；搜索支持联想词，也可直接粘贴视频链接或 ID 播放。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">02</span>
+                  <h4 data-i18n="yt2t">纯 Go SABR 原生硬件解码</h4>
+                  <p data-i18n="yt2d">内置纯 Go SABR 自适应流解析，macOS 走 AVFoundation、Windows 走 Media Foundation（自动匹配 AV1 / H.264 硬件解码），免装 Node/Deno/yt-dlp/FFmpeg，支持画质与倍速切换。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">03</span>
+                  <h4 data-i18n="yt3t">中英双语字幕一键切换</h4>
+                  <p data-i18n="yt3d">自动拉取多语言字幕并支持外语字幕翻译，播放器字幕菜单可随时切换「中英双语字幕 / 仅显示译文 / 关闭字幕」，看外语教程与访谈更轻松。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">04</span>
+                  <h4 data-i18n="yt4t">评论、视频章节与相关推荐抽屉</h4>
+                  <p data-i18n="yt4d">右侧抽屉整合评论区（支持楼中楼回复展开）、视频章节目录（一键点击跳转对应时间点）与相关推荐列表，观看与查阅不打断。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">05</span>
+                  <h4 data-i18n="yt5t">零门槛 OAuth2 一键登录与同步</h4>
+                  <p data-i18n="yt5d">点击「一键前往浏览器登录」自动复制授权码并打开预填授权页，或手机扫码确认；登录后同步个性化首页、订阅、历史与稍后观看，支持点赞、订阅与加入稍后观看。</p>
+                </article>
+                <article class="card">
+                  <span class="card-num">06</span>
+                  <h4 data-i18n="yt6t">按需隐藏签名页与海外代理共用</h4>
+                  <p data-i18n="yt6d">仅在铸造 BotGuard PoToken 与计算签名时拉起轻量隐藏 WebView（闲置 3 分钟自动销毁）；网络与 TikTok 共用海外代理设置，macOS 支持原生直播观看。</p>
+                </article>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -1554,8 +2016,8 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="eyebrow">COMPARISON</span>
-          <h2 data-i18n="cmpTitle">MyDouyin 对比抖音网页版、官方桌面端与安卓模拟器</h2>
-          <p data-i18n="cmpSub">如果你正在寻找好用的 Mac 抖音客户端或电脑看红果短剧的方法，下面是一目了然的差异对比。</p>
+          <h2 data-i18n="cmpTitle">MyDouyin 对比浏览器网页版、套壳客户端与安卓模拟器</h2>
+          <p data-i18n="cmpSub">如果你每天都要在抖音、红果短剧、TikTok、B站和 YouTube 之间来回切换，下面是一目了然的差异对比。</p>
         </div>
 
         <div class="table-wrap reveal">
@@ -1563,41 +2025,41 @@
             <thead>
               <tr>
                 <th data-i18n="thDim">使用需求</th>
-                <th class="hl">MyDouyin · MyHongguo</th>
+                <th class="hl" data-i18n="thApp">MyDouyin（五合一原生端）</th>
                 <th data-i18n="thWeb">浏览器网页版</th>
                 <th data-i18n="thElec">套壳客户端 / 安卓模拟器</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td data-i18n="r1k">同时看抖音与红果</td>
-                <td class="hl" data-i18n="r1a">单窗口集成抖音 + 红果短剧，⌘1 / ⌘2 一键切换</td>
-                <td data-i18n="r1b">仅能看抖音；红果短剧缺少完整电脑网页版</td>
-                <td data-i18n="r1c">看红果必须装安卓模拟器，和抖音分开运行</td>
+                <td data-i18n="r1k">多平台单窗集成</td>
+                <td class="hl" data-i18n="r1a">抖音 + 红果 + TikTok + B站 + YouTube 单窗集合，⌘1–⌘5 一键秒切</td>
+                <td data-i18n="r1b">需要常开多组标签页；红果短剧缺少完整电脑网页端</td>
+                <td data-i18n="r1c">通常只覆盖单一平台；看红果必须另装安卓模拟器</td>
               </tr>
               <tr>
-                <td data-i18n="r2k">打开体验</td>
-                <td class="hl" data-i18n="r2a">引力场首页安静选片或搜索，不强制一打开就自动发声</td>
-                <td data-i18n="r2b">一打开页面立刻自动播放推荐流</td>
-                <td data-i18n="r2c">模拟器冷启动慢，常伴随广告和后台弹窗</td>
+                <td data-i18n="r2k">国内外代理隔离</td>
+                <td class="hl" data-i18n="r2a">TikTok 与 YouTube 共用海外代理（自动识别系统代理），国内三端默认直连</td>
+                <td data-i18n="r2b">依赖浏览器全局代理或第三方分流插件配置</td>
+                <td data-i18n="r2c">多走全局代理，国内与海外平台容易互相冲突</td>
               </tr>
               <tr>
-                <td data-i18n="r3k">免登录使用</td>
-                <td class="hl" data-i18n="r3a">红果全程免登录；抖音免登录可看视频、搜索与直播间</td>
-                <td data-i18n="r3b">频繁弹出登录拦截</td>
-                <td data-i18n="r3c">通常需先登录手机端账号环境</td>
+                <td data-i18n="r3k">免登录与隐私</td>
+                <td class="hl" data-i18n="r3a">红果全程免登录；抖音/B站/YouTube 公开免登录，五端会话独立存本机零遥测</td>
+                <td data-i18n="r3b">频繁弹出登录拦截，扩展与追踪脚本常驻</td>
+                <td data-i18n="r3c">通常需先在虚拟机内登录手机账号环境</td>
               </tr>
               <tr>
-                <td data-i18n="r4k">电脑流畅度</td>
-                <td class="hl" data-i18n="r4a">原生桌面端、硬件解码，Mac 不把缓存写满硬盘</td>
-                <td data-i18n="r4b">多开标签后浏览器内存持续上涨</td>
-                <td data-i18n="r4c">虚拟机/套壳常驻占用高，风扇噪音明显</td>
+                <td data-i18n="r4k">解码、内存与依赖</td>
+                <td class="hl" data-i18n="r4a">macOS ~65 MB 原生硬解零写盘，Windows 原生硬解；免 FFmpeg / yt-dlp / Node</td>
+                <td data-i18n="r4b">多开视频标签后内存持续暴涨、硬盘持续写缓存</td>
+                <td data-i18n="r4c">常驻 500 MB–2 GB+ 内存，风扇噪音与发烫明显</td>
               </tr>
               <tr>
-                <td data-i18n="r5k">安装与更新</td>
-                <td class="hl" data-i18n="r5a">开箱即用，无需装额外编解码插件，支持应用内一键升级</td>
-                <td data-i18n="r5b">依赖浏览器与插件兼容性</td>
-                <td data-i18n="r5c">体积庞大，每次升级需重新下载完整包</td>
+                <td data-i18n="r5k">字幕、弹幕与伴随</td>
+                <td class="hl" data-i18n="r5a">TikTok / YouTube 双语字幕、B站分段弹幕、全局置顶 ⌘⇧T 与窄窗贴合视频</td>
+                <td data-i18n="r5b">各平台交互割裂，需要安装多个油猴脚本拼凑</td>
+                <td data-i18n="r5c">体积庞大，每次升级需重新下载完整安装包</td>
               </tr>
             </tbody>
           </table>
@@ -1610,89 +2072,93 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="eyebrow">DOWNLOAD &amp; INSTALL</span>
-          <h2 data-i18n="instTitle">如何在 macOS 和 Windows 上下载安装抖音与红果短剧电脑版</h2>
-          <p data-i18n="instSub">安装包优先通过 Cloudflare R2 全球节点高速直连分发，同时同步至 GitHub Releases 并附带 SHA256SUMS 校验和，支持安装后在应用内一键升级。</p>
+          <h2 data-i18n="instTitle">如何在 macOS 和 Windows 上下载安装 MyDouyin</h2>
+          <p data-i18n="instSub">安装包优先通过 Cloudflare R2 全球节点高速直连分发，同时同步至 GitHub Releases 并附带 SHA256SUMS 校验和，支持安装后在应用内一键签名增量升级。</p>
         </div>
 
         <div class="install-box reveal">
-          <div class="os-tabs" role="tablist">
-            <button class="os-tab active" data-os="mac" role="tab" aria-selected="true">macOS（Apple Silicon）</button>
-            <button class="os-tab" data-os="win" role="tab" aria-selected="false">Windows 10 / 11（x64）</button>
+          <div class="os-tabs" role="tablist" aria-label="选择操作系统">
+            <button type="button" class="os-tab" id="ostab-mac" data-os="mac" role="tab" aria-selected="true">macOS（Apple Silicon）</button>
+            <button type="button" class="os-tab" id="ostab-win" data-os="win" role="tab" aria-selected="false">Windows 10 / 11（x64）</button>
           </div>
 
-          <div class="os-pane active" data-os-pane="mac">
-            <div class="dl-list">
-              <a class="dl-card" id="dlMacDmg" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.29-arm64.dmg">
-                <div>
-                  <strong data-i18n="macDmgName">macOS 安装镜像（推荐）</strong>
-                  <span id="macDmgFile">mydouyin-0.2.29-arm64.dmg</span>
-                </div>
-                <span class="dl-arrow" aria-hidden="true">↓</span>
-              </a>
-              <a class="dl-card" id="dlMacTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.29-darwin-arm64.tar.gz">
-                <div>
-                  <strong data-i18n="macTarName">macOS 便携压缩包</strong>
-                  <span id="macTarFile">mydouyin-0.2.29-darwin-arm64.tar.gz</span>
-                </div>
-                <span class="dl-arrow" aria-hidden="true">↓</span>
-              </a>
-              <a class="dl-card" id="dlSha1" href="https://dl.imclawd.tech/mydouyin/SHA256SUMS">
-                <div>
-                  <strong data-i18n="shaName">文件完整性校验 SHA256SUMS</strong>
-                  <span>SHA256SUMS</span>
-                </div>
-                <span class="dl-arrow" aria-hidden="true">↗</span>
-              </a>
-            </div>
-            <div class="cmd-box">
-              <div class="cmd-head">
-                <span data-i18n="macGateLabel">macOS 首次打开提示「无法验证开发者 / 已损坏」解决命令</span>
-                <button class="copy-btn" data-copy="xattr -dr com.apple.quarantine /Applications/MyDouyin.app" data-i18n="copyBtn">复制命令</button>
+          <div class="os-pane" data-os-pane="mac" role="tabpanel" aria-labelledby="ostab-mac">
+            <div class="os-pane-inner">
+              <div class="dl-list">
+                <a class="dl-card" id="dlMacDmg" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.43-arm64.dmg">
+                  <div>
+                    <strong data-i18n="macDmgName">macOS 安装镜像（推荐）</strong>
+                    <span id="macDmgFile">mydouyin-0.2.43-arm64.dmg</span>
+                  </div>
+                  <span class="dl-arrow" aria-hidden="true">↓</span>
+                </a>
+                <a class="dl-card" id="dlMacTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.43-darwin-arm64.tar.gz">
+                  <div>
+                    <strong data-i18n="macTarName">macOS 便携压缩包</strong>
+                    <span id="macTarFile">mydouyin-0.2.43-darwin-arm64.tar.gz</span>
+                  </div>
+                  <span class="dl-arrow" aria-hidden="true">↓</span>
+                </a>
+                <a class="dl-card" id="dlSha1" href="https://dl.imclawd.tech/mydouyin/SHA256SUMS">
+                  <div>
+                    <strong data-i18n="shaName">文件完整性校验 SHA256SUMS</strong>
+                    <span>SHA256SUMS</span>
+                  </div>
+                  <span class="dl-arrow" aria-hidden="true">↗</span>
+                </a>
               </div>
-              <pre class="code">xattr -dr com.apple.quarantine /Applications/MyDouyin.app</pre>
-              <ol class="install-steps">
-                <li data-i18n="macS1">双击打开 .dmg，将 MyDouyin.app 拖进「应用程序」文件夹。</li>
-                <li data-i18n="macS2">首次打开如被 Gatekeeper 拦截，运行上方命令或在「系统设置 › 隐私与安全性」点击「仍要打开」。</li>
-                <li data-i18n="macS3">启动后按 ⌘1 刷抖音，按 ⌘2 切入红果短剧模式。</li>
-              </ol>
+              <div class="cmd-box">
+                <div class="cmd-head">
+                  <span data-i18n="macGateLabel">macOS 首次打开提示「无法验证开发者 / 已损坏」解决命令</span>
+                  <button type="button" class="copy-btn" data-copy="xattr -dr com.apple.quarantine /Applications/MyDouyin.app" data-i18n="copyBtn">复制命令</button>
+                </div>
+                <pre class="code">xattr -dr com.apple.quarantine /Applications/MyDouyin.app</pre>
+                <ol class="install-steps">
+                  <li data-i18n="macS1">双击打开 .dmg，将 MyDouyin.app 拖进「应用程序」文件夹。</li>
+                  <li data-i18n="macS2">首次打开如被 Gatekeeper 拦截，运行上方命令或在「系统设置 › 隐私与安全性」点击「仍要打开」。</li>
+                  <li data-i18n="macS3">启动后按 ⌘1–⌘5 在抖音、红果短剧、TikTok、B站与 YouTube 间切换，按 ⌘⇧T 置顶窗口。</li>
+                </ol>
+              </div>
             </div>
           </div>
 
-          <div class="os-pane" data-os-pane="win">
-            <div class="dl-list">
-              <a class="dl-card" id="dlWinExe" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.29-amd64.exe">
-                <div>
-                  <strong data-i18n="winExeName">Windows 安装程序（推荐）</strong>
-                  <span id="winExeFile">mydouyin-setup-0.2.29-amd64.exe</span>
-                </div>
-                <span class="dl-arrow" aria-hidden="true">↓</span>
-              </a>
-              <a class="dl-card" id="dlWinTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.29-windows-amd64.tar.gz">
-                <div>
-                  <strong data-i18n="winTarName">Windows 免安装绿色版</strong>
-                  <span id="winTarFile">mydouyin-0.2.29-windows-amd64.tar.gz</span>
-                </div>
-                <span class="dl-arrow" aria-hidden="true">↓</span>
-              </a>
-              <a class="dl-card" id="dlSha2" href="https://dl.imclawd.tech/mydouyin/SHA256SUMS">
-                <div>
-                  <strong data-i18n="shaName">文件完整性校验 SHA256SUMS</strong>
-                  <span>SHA256SUMS</span>
-                </div>
-                <span class="dl-arrow" aria-hidden="true">↗</span>
-              </a>
-            </div>
-            <div class="cmd-box">
-              <div class="cmd-head">
-                <span data-i18n="winPsLabel">PowerShell 一键安装命令</span>
-                <button class="copy-btn" data-copy="irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex" data-i18n="copyBtn">复制命令</button>
+          <div class="os-pane" data-os-pane="win" role="tabpanel" aria-labelledby="ostab-win" hidden>
+            <div class="os-pane-inner">
+              <div class="dl-list">
+                <a class="dl-card" id="dlWinExe" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.43-amd64.exe">
+                  <div>
+                    <strong data-i18n="winExeName">Windows 安装程序（推荐）</strong>
+                    <span id="winExeFile">mydouyin-setup-0.2.43-amd64.exe</span>
+                  </div>
+                  <span class="dl-arrow" aria-hidden="true">↓</span>
+                </a>
+                <a class="dl-card" id="dlWinTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.43-windows-amd64.tar.gz">
+                  <div>
+                    <strong data-i18n="winTarName">Windows 免安装绿色版</strong>
+                    <span id="winTarFile">mydouyin-0.2.43-windows-amd64.tar.gz</span>
+                  </div>
+                  <span class="dl-arrow" aria-hidden="true">↓</span>
+                </a>
+                <a class="dl-card" id="dlSha2" href="https://dl.imclawd.tech/mydouyin/SHA256SUMS">
+                  <div>
+                    <strong data-i18n="shaName">文件完整性校验 SHA256SUMS</strong>
+                    <span>SHA256SUMS</span>
+                  </div>
+                  <span class="dl-arrow" aria-hidden="true">↗</span>
+                </a>
               </div>
-              <pre class="code">irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex</pre>
-              <ol class="install-steps">
-                <li data-i18n="winS1">下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或商店 HEVC 扩展。</li>
-                <li data-i18n="winS2">首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</li>
-                <li data-i18n="winS3">启动后按 Ctrl+1 刷抖音，按 Ctrl+2 切入红果短剧模式。</li>
-              </ol>
+              <div class="cmd-box">
+                <div class="cmd-head">
+                  <span data-i18n="winPsLabel">PowerShell 一键安装命令</span>
+                  <button type="button" class="copy-btn" data-copy="irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex" data-i18n="copyBtn">复制命令</button>
+                </div>
+                <pre class="code">irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex</pre>
+                <ol class="install-steps">
+                  <li data-i18n="winS1">下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg、yt-dlp 或商店 HEVC 扩展。</li>
+                  <li data-i18n="winS2">首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</li>
+                  <li data-i18n="winS3">启动后按 Ctrl+1–Ctrl+5 切换五种模式，按 Ctrl+Shift+T 切换窗口置顶。</li>
+                </ol>
+              </div>
             </div>
           </div>
         </div>
@@ -1700,11 +2166,11 @@
     </section>
 
     <!-- High-Intent FAQ -->
-    <section class="block" id="faq">
+    <section class="block" id="faq" aria-labelledby="faqHeading">
       <div class="container">
         <div class="section-head reveal">
           <span class="eyebrow">FAQ</span>
-          <h2 data-i18n="faqTitle">常见问题：红果短剧电脑版与抖音客户端使用解答</h2>
+          <h2 id="faqHeading" data-i18n="faqTitle">常见问题：五模式桌面端使用解答</h2>
         </div>
 
         <div class="faq-grid reveal">
@@ -1713,32 +2179,37 @@
             <p data-i18n="a1">有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 ⌘2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。</p>
           </details>
           <details class="faq-item">
-            <summary data-i18n="q2">Mac 电脑上怎么刷抖音、看抖音直播和发带图评论？</summary>
-            <p data-i18n="a2">在 macOS（Apple Silicon）上安装 MyDouyin 即可直接浏览抖音引力场首页、推荐、关注、朋友、直播、短剧与合集。应用支持多档画质直播间、实时弹幕、粘贴/拖拽发带图评论、小窗播放与清屏模式，扫码登录后自动同步点赞收藏与观看历史。</p>
+            <summary data-i18n="q2">怎么在抖音、红果短剧、TikTok、B站和 YouTube 五种模式间切换？</summary>
+            <p data-i18n="a2">点击窗口左上角品牌切换胶囊，或直接按 ⌘1–⌘5（Windows 为 Ctrl+1–Ctrl+5）即可秒切。未切入的模式采用懒加载零后台请求；切出时自动保存观看进度并释放播放器，不会残留后台声音。按 ? 可随时查看全部播放快捷键（含 W/A/S/D 与 ⌘⇧T 窗口置顶）。</p>
           </details>
           <details class="faq-item">
-            <summary data-i18n="q3">不登录抖音或红果账号可以直接看吗？</summary>
-            <p data-i18n="a3">可以。红果短剧模式（MyHongguo）全程免登录使用，追剧收藏和每集播放进度自动保存在本机。抖音模式（MyDouyin）不登录也能浏览引力场精选、推荐、分类、搜索、作者主页与公开直播间，仅点赞、收藏、关注、发评论、发弹幕或同步历史时需要扫码登录。</p>
+            <summary data-i18n="q3">不登录账号可以直接使用哪些模式？</summary>
+            <p data-i18n="a3">MyHongguo 红果短剧全程免登录匿名运行，追剧收藏和断点进度保存在本机；MyDouyin、MyBili 与 MyYouTube 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并直接播放视频；仅在同步个人推荐、订阅、点赞收藏、发评论/弹幕或开启 B站 AI 字幕时需要分别登录。</p>
           </details>
           <details class="faq-item">
-            <summary data-i18n="q4">Windows 上看红果短剧封面不显示怎么办？需要装 FFmpeg 或微软商店 HEVC 扩展吗？</summary>
-            <p data-i18n="a4">不需要额外安装任何插件。MyDouyin 的 Windows 版已内置完整封面解码与原生视频播放能力，开箱即可正常显示红果短剧海报并直接播放，无需 FFmpeg 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需在系统可选功能中安装 Media Feature Pack。</p>
+            <summary data-i18n="q4">MyTikTok 和 MyYouTube 如何配置代理？会影响抖音、红果或 B站吗？</summary>
+            <p data-i18n="a4">不会影响。进入 MyTikTok（⌘3）或 MyYouTube（⌘5）后，海外请求、媒体拉流与字幕翻译默认自动识别系统代理（代理开关 5 秒内自动跟进），也可以在「设置 › 海外网络代理（TikTok / YouTube 共用）」手动填入 http:// 或 socks5:// 代理。该设置仅作用于海外模式，抖音、红果短剧与 B站继续直连。</p>
           </details>
           <details class="faq-item">
-            <summary data-i18n="q5">红果短剧遇到地区限制、代理异常或加载不出来怎么办？</summary>
-            <p data-i18n="a5">点击右上角齿轮打开「设置 › 红果短剧 (MyHongguo)」，确认「绕过系统代理直连」处于开启状态（默认已开启）。如果匿名设备遇到限流，点击「重置匿名设备」即可重新生成匿名身份并恢复加载。</p>
+            <summary data-i18n="q5">Windows 上使用需要装 FFmpeg、yt-dlp 或微软商店 HEVC 扩展吗？</summary>
+            <p data-i18n="a5">不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 解析与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</p>
           </details>
           <details class="faq-item">
-            <summary data-i18n="q6">macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？</summary>
-            <p data-i18n="a6">个人开源版本尚未申请 Apple 官方公证，macOS Gatekeeper 会默认拦截首次运行。将应用拖入「应用程序」目录后，在「系统设置 › 隐私与安全性」点击「仍要打开」，或在终端运行 xattr -dr com.apple.quarantine /Applications/MyDouyin.app 即可正常启动。</p>
+            <summary data-i18n="q6">红果短剧遇到地区限制、代理异常或加载不出来怎么办？</summary>
+            <p data-i18n="a6">点击右上角齿轮打开「设置 › 红果短剧 (MyHongguo)」，确认「绕过系统代理直连」处于开启状态（默认已开启）。如果匿名设备遇到限流，点击「重置匿名设备」即可重新生成匿名身份并恢复加载。</p>
           </details>
           <details class="faq-item">
-            <summary data-i18n="q7">使用 MyDouyin 安全吗？登录信息和红果追剧记录存在哪里？</summary>
-            <p data-i18n="a7">代码完全开源、零遥测、不上传任何统计信息。你的登录凭证、红果追剧列表与播放进度只保存在本机系统配置目录中（macOS 位于 ~/Library/Application Support，Windows 位于 %APPDATA%），覆盖安装或应用内更新均不会丢失数据。</p>
+            <summary data-i18n="q7">macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？</summary>
+            <p data-i18n="a7">个人开源版本尚未申请 Apple 官方公证，macOS Gatekeeper 会默认拦截首次运行。将应用拖入「应用程序」目录后，在「系统设置 › 隐私与安全性」点击「仍要打开」，或在终端运行 xattr -dr com.apple.quarantine /Applications/MyDouyin.app 即可正常启动。</p>
+          </details>
+          <details class="faq-item">
+            <summary data-i18n="q8">使用 MyDouyin 安全吗？五种模式的登录凭证和追剧记录存在哪里？</summary>
+            <p data-i18n="a8">代码完全开源、零遥测、不上传任何统计信息。五端登录凭证（包含 bilibili-session.json 与 youtube-session.json）、红果追剧列表与播放进度只保存在本机系统配置目录中（macOS 位于 ~/Library/Application Support，Windows 位于 %APPDATA%），覆盖安装或应用内更新均完整保留。</p>
           </details>
         </div>
       </div>
     </section>
+
     <!-- Acknowledgements & Community Links -->
     <section class="block" id="credits">
       <div class="container">
@@ -1756,6 +2227,7 @@
               <li><a href="https://github.com/beilunyang/openhongguo" target="_blank" rel="noopener">openhongguo</a>（<a href="https://github.com/J3n5en/openhongguo" target="_blank" rel="noopener">J3n5en/openhongguo</a>）：<span data-i18n="thHg">开源红果短剧协议分析与 Go SDK 及上游及时修复。</span></li>
               <li><a href="https://github.com/ebitengine/purego" target="_blank" rel="noopener">purego</a>：<span data-i18n="thPurego">支持免 CGo 直接调用系统原生动态库。</span></li>
               <li><a href="https://github.com/gen2brain/h265" target="_blank" rel="noopener">gen2brain/h265</a>：<span data-i18n="thH265">纯 Go HEVC / HEIC 图像解码，让 Windows 开箱显示红果封面。</span></li>
+              <li><a href="https://github.com/uttogg" target="_blank" rel="noopener">@uttogg</a> &amp; <a href="https://github.com/DaYePython" target="_blank" rel="noopener">@DaYePython</a>：<span data-i18n="thContrib">分别贡献 TikTok 接入与多语言字幕翻译（#6）以及全局窗口置顶能力（#14）。</span></li>
             </ul>
           </div>
 
@@ -1781,7 +2253,10 @@
         <div class="footer-brand">
           <img src="douyin-icon.png" alt="MyDouyin">
           <img src="hongguo-icon.png" alt="MyHongguo">
-          <span>MyDouyin · MyHongguo</span>
+          <img src="tiktok-icon.png" alt="MyTikTok">
+          <img src="bilibili-icon.png" alt="MyBili">
+          <img src="youtube-icon.png" alt="MyYouTube">
+          <span>MyDouyin · MyHongguo · MyTikTok · MyBili · MyYouTube</span>
         </div>
         <div class="footer-links">
           <a href="https://github.com/margbug01/MyDouyin" target="_blank" rel="noopener">GitHub</a>
@@ -1792,7 +2267,7 @@
         </div>
       </div>
       <p class="disclaimer" data-i18n="disclaimer">
-        MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）及字节跳动没有任何官方关联。软件所有数据仅在本机运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览并遵守对应平台服务条款。
+        MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）、TikTok、字节跳动、哔哩哔哩（bilibili）及 YouTube / Google 没有任何官方关联。软件所有数据仅在本机运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览并遵守对应平台服务条款。
       </p>
     </div>
   </footer>
@@ -1800,171 +2275,276 @@
   <script>
     (function () {
       const root = document.documentElement;
+      const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+      const themeColorMeta = document.querySelector('meta[name="theme-color"]');
       const stageOrder = ["split", "player", "hg-detail", "hg-player"];
+      const modeOrder = ["douyin", "hongguo", "tiktok", "bili", "youtube"];
       let currentStage = "split";
+      let currentMode = "douyin";
       let currentLang = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "zh";
       let dmEnabled = true;
 
       const i18n = {
         zh: {
-          navWhat: "产品简介", navHg: "红果短剧电脑版", navDy: "抖音桌面端", navCompare: "对比方案", navInstall: "免费下载",
-          releaseDesc: "开源免费 · 支持 macOS（Apple Silicon）与 Windows 10/11",
-          heroTitle: '<span class="accent-word">抖音电脑版</span> &amp; <span class="accent-word">红果短剧电脑版</span><br>一个原生桌面软件搞定。',
-          heroSub: "MyDouyin · MyHongguo 是一款同时集成抖音与红果短剧的开源原生桌面客户端，支持 macOS（Apple Silicon）与 Windows 10/11。无需安卓模拟器、无需浏览器多开，打开就能在电脑上刷抖音视频、看抖音直播，以及免登录免费追红果短剧与漫剧。",
+          navWhat: "产品简介", navModes: "五大模式", navCompare: "对比方案", navInstall: "免费下载",
+          releaseDesc: "开源免费 · 五合一原生桌面端 · macOS（Apple Silicon）& Windows 10/11",
+          heroTitle: '<span class="accent-word">抖音 · 红果 · TikTok · B站 · YouTube</span><br>一个原生桌面客户端搞定。',
+          heroSub: "MyDouyin 是基于 Go 与 MyGo 构建的开源原生五合一视频桌面端，支持 macOS（Apple Silicon）与 Windows 10/11。无需 Electron、安卓模拟器、FFmpeg、Node 或 yt-dlp，单窗硬解畅看五大平台，国内直连与海外代理自动隔离。",
           dlMac: "免费下载 macOS 版（Apple Silicon）", dlWin: "免费下载 Windows 版（x64）", allInstall: "安装步骤 ↓",
-          badge1: "不用安卓模拟器，直接看红果短剧与漫剧", badge2: "红果免登录看全集 · 自动记住追剧进度", badge3: "⌘1 / ⌘2 一键在抖音与红果之间切换",
-          tabSplit: "抖音 / 红果切幕对比", tabPlayer: "抖音电脑端播放与弹幕", tabHgDetail: "红果短剧选集与剧评", tabHgPlayer: "红果短剧连播与弹幕",
-          splitHint: "↔ 左右拖动切幕，体验一个窗口里的抖音与红果短剧", orbitLabel: "抖音引力场", dualOrbitLabel: "红果双星引力场",
-          hudDy1: "高清画质与倍速连播", hudDy2: "实时弹幕 & 带图评论", hudDy3: "画中画小窗 / 清屏 / 听抖音",
+          badge1: "⌘1–⌘5 五模式秒切 · 未进入零后台请求", badge2: "无需安卓模拟器、FFmpeg、yt-dlp 或商店扩展", badge3: "国内三端直连 · TikTok / YouTube 海外代理隔离",
+          tabSplit: "抖音 / 红果切幕对比", tabPlayer: "抖音原生播放与弹幕", tabHgDetail: "红果短剧选集与剧评", tabHgPlayer: "红果短剧连播与弹幕",
+          splitHint: "↔ 左右拖动切幕，体验同一窗口里的原生双主题与模式切换", orbitLabel: "抖音引力场", dualOrbitLabel: "红果双星引力场",
+          hudDy1: "W/A/S/D 与按住 D 2倍速", hudDy2: "跳过直播 & 评论链内直达", hudDy3: "窗口置顶 / 网页全屏贴合视频",
           hudToggleDmOn: "隐藏预览弹幕", hudToggleDmOff: "开启预览弹幕",
-          dm1: "Mac 上终于有好用的原生抖音桌面客户端了！", dm2: "不用装安卓模拟器，直接按 ⌘2 就能追红果短剧全集", dm3: "带图评论、看直播、小窗摸鱼和清屏模式全都有", dm4: "Windows 开箱即用，封面和剧集都能正常秒播",
+          dm1: "一个窗口搞定抖音、红果、TikTok、B站和 YouTube！", dm2: "不用装安卓模拟器，直接按 ⌘2 就能追红果短剧全集", dm3: "⌘4 看 B 站分段弹幕，⌘5 看 YouTube 中英双语字幕", dm4: "原生硬解约 65 MB 内存，国内直连、海外代理互不打架",
           hudHgD1: "全集分组选集 & 多季切换", hudHgD2: "主演主页直达", hudHgD3: "完整剧评与楼中楼回复",
           hudHgP1: "全程免登录免费看全集", hudHgP2: "点击弹幕直达剧情时间点", hudHgP3: "播完自动连播 · 本地断点续播",
-          kbdLabel: "试试敲键盘或点击体验切换：", kbd1: "抖音模式", kbd2: "红果短剧模式", kbdPrev: "上一界面", kbdNext: "下一界面", kbdTheme: "浅色 / 深色主题",
-          whatTitle: "MyDouyin · MyHongguo 是什么？",
-          whatDesc: "MyDouyin · MyHongguo 是一款面向 macOS（Apple Silicon）和 Windows 10/11 用户的开源原生桌面软件，在一个应用内同时提供「抖音桌面端（MyDouyin）」与「红果短剧电脑版（MyHongguo）」。它直接运行在电脑桌面，无需安卓模拟器或浏览器多标签，适合想在电脑大屏刷抖音、看直播以及免费追红果短剧和漫剧的用户。",
-          s1k: "核心用途", s1v: "电脑端刷抖音视频、看抖音直播 + 免登录免费追红果短剧与漫剧",
+          kbdLabel: "敲键盘或点击体验五模式切换：", kbd1: "抖音", kbd2: "红果", kbd4: "B站", kbdPrev: "上一实拍", kbdNext: "下一实拍", kbdTheme: "浅 / 深主题",
+          whatTitle: "MyDouyin 五模式桌面客户端是什么？",
+          whatDesc: "MyDouyin 是一款面向 macOS（Apple Silicon）和 Windows 10/11 的开源原生桌面视频软件，把抖音、红果短剧、TikTok、哔哩哔哩与 YouTube 放进同一个轻量化窗口。界面与播放直接调用系统原生能力，不常驻 Chromium / Electron，也不需要安卓模拟器或外部命令行工具。",
+          s1k: "五模式一体", s1v: "MyDouyin（⌘1）、MyHongguo（⌘2）、MyTikTok（⌘3）、MyBili（⌘4）、MyYouTube（⌘5），单窗秒切",
           s2k: "支持平台", s2v: "macOS（Apple Silicon / M 系列）与 Windows 10 / 11（x64）",
-          s3k: "登录要求", s3v: "红果短剧全程免登录；抖音免登录可看公开视频与直播，互动可扫码登录",
-          s4k: "运行环境", s4v: "纯原生桌面应用，无需安卓模拟器、无需额外装 FFmpeg 或商店扩展",
-          s5k: "费用与开源", s5v: "个人开源免费项目，无广告弹窗，支持应用内一键增量升级",
-          s6k: "隐私与数据", s6v: "零遥测、不上传统计，登录态与红果追剧进度全部保存在本机",
-          hgTitle: "红果短剧电脑版：Mac 和 Windows 不用安卓模拟器免费看短剧与漫剧",
-          hgLead: "想在电脑大屏看红果免费短剧却不想安装卡顿的安卓模拟器？在 MyDouyin 中点击左上角品牌胶囊或按 ⌘2 / Ctrl+2 进入 MyHongguo 模式，即可原生浏览真人剧、漫剧、AI剧和影视剧全集。",
-          hg1t: "双星引力场：真人剧与漫剧同屏发现", hg1d: "首页以 3:4 竖版海报呈现左翼真人剧与右翼漫剧，支持「双星 / 真人剧 / 漫剧 / 追剧」四种视图、滚轮无限换批、搜索联想和短剧热搜榜。",
-          hg2t: "全频道找剧：发现、榜单、分类与上新", hg2d: "完整覆盖剧集榜与演员榜、多条件分类筛选、按日期浏览每日上新，以及按真人剧、漫剧、AI剧、影视剧分类搜索，点演员即可直达全部作品主页。",
-          hg3t: "全集选集、多季切换与剧评互动", hg3d: "剧集详情页展示评分、热度、状态标签、简介、多季切换、分组选集与相关推荐，完整支持查看剧评与楼中楼回复，点「开始播放」立刻起播。",
-          hg4t: "实时弹幕与点击时间点跳转", hg4d: "播放页自带画面弹幕与右侧抽屉（集成选集、本集评论、剧评与弹幕列表），点击任意弹幕即可精准跳转对应剧情时间点，播完自动连播下一集。",
-          hg5t: "全程免登录，本地追剧与断点续播", hg5d: "不需要注册或绑定手机号即可观看全集。软件会在本机自动保存「我的追剧」和「最近观看」，精确记住每集观看秒数，下次打开一键续播。",
-          hg6t: "Mac / Windows 开箱即看，封面与播放全正常", hg6d: "Windows 上不用买微软商店 HEVC 扩展也能正常显示全部红果剧集封面；内置「绕过系统代理直连」（默认开启）与一键重置匿名设备，减少网络异常。",
+          s3k: "原生解码与流媒体", s3v: "AVFoundation 零写盘 / Media Foundation 硬解，内置红果 CENC、B站 DASH→HLS 与 YouTube 纯 Go SABR",
+          s4k: "国内外代理隔离", s4v: "TikTok 与 YouTube 共用海外代理（自动跟随系统代理或手动填写）；抖音、红果与 B站保持直连",
+          s5k: "登录与免登录", s5v: "红果全程免登录；抖音、B站与 YouTube 免登录可看公开内容；五端登录会话各自独立存本机",
+          s6k: "开源免费与隐私", s6v: "Apache-2.0 开源、零遥测不上传统计，支持 Cloudflare R2 签名增量热更新",
+          modesTitle: "五大平台原生模式：共用一套轻快底座，各自深度适配",
+          modesSub: "五种模式共享极净瓷白 / 纯黑黑洞主题、全局窗口置顶（⌘⇧T）、窄窗浮层侧栏与系统硬件解码，未切入的模式零后台请求。点击下方标签查看每个模式的完整能力。",
+          dyBannerT: "抖音模式（MyDouyin）：引力场首页、原生硬解、直播与带图评论",
+          dyBannerD: "拒绝打开就吵闹自动播放的网页端体验，用「引力场」先选片再观看，同时完整支持抖音频道、直播间、跳过直播、弹幕与链内直达。",
+          dyPill1: "macOS ~65 MB 硬解", dyPill2: "跳过直播 · WASD 2倍速", dyPill3: "国内直连",
+          dy1t: "引力场首页：拒绝打开就强制连播", dy1d: "启动先呈居中搜索框与 8 张错落视频卡片，支持「精选 / 关注 / 稍后 / 历史」切换、滚轮无重复换批、纯静搜索与实时抖音热搜，本地快照秒开。",
+          dy2t: "原生点播、跳过直播与快捷键", dy2d: "支持 W/A/S/D 与方向键切视频和快进退（按住 → 或 D 2 倍速）、小窗、清屏、听抖音、网页全屏「贴合视频」；设置内可开启「跳过直播」自动过滤视频流中的直播间。",
+          dy3t: "抖音直播间：多档清晰度与容灾", dy3d: "覆盖直播频道与直播间，提供原画、蓝光、超清、高清、标清与智能多档位清晰度切换、主备线路自动切换，以及实时弹幕、评论与送礼。",
+          dy4t: "带图评论与链接应用内直达", dy4d: "支持楼中楼回复、官方表情面板，选图/粘贴截图/拖拽发带图评论与高清原图查看器；评论与简介里的抖音视频、笔记、用户主页及 v.douyin.com 短链在应用内直接打开。",
+          dy5t: "全频道覆盖与自适应侧栏", dy5d: "涵盖精选、推荐、关注、朋友、直播、短剧、合集、作者主页、喜欢/收藏/稍后再看/历史、私信（只读）与通知；侧栏按窗口宽度自适应（340/380/420），窄窗自动浮层。",
+          dy6t: "按需轻量签名与零写盘解码", dy6d: "macOS 禁用持久媒体磁盘缓存避免刷满硬盘；仅在点赞、评论等写操作时按需拉起约 80 MB 签名页，闲置 10 秒自动释放，单实例防互踢登录。",
+          hgBannerT: "红果短剧模式（MyHongguo）：不用安卓模拟器，电脑端免登录免费看全集",
+          hgBannerD: "按 ⌘2 / Ctrl+2 进入，支持真人剧、漫剧、AI剧与影视剧全集观看，内置纯 Go 流式解密与 HEIC 封面解码，Mac 和 Windows 开箱即看。",
+          hgPill1: "全程免登录", hgPill2: "免 HEVC 扩展", hgPill3: "默认绕过代理直连",
+          hg1t: "双星引力场：真人剧与漫剧同屏", hg1d: "首页以 3:4 竖版海报呈现左翼真人剧与右翼漫剧，支持「双星 / 真人剧 / 漫剧 / 追剧」四种视图、滚轮无限换批、搜索联想与短剧热搜榜。",
+          hg2t: "全频道找剧：发现、榜单与分类", hg2d: "覆盖剧集榜与演员榜、多条件分类筛选、按日期浏览每日上新及分类搜索，点演员直达全部作品；追剧页无收藏时默认展示「最近观看」。",
+          hg3t: "全集选集、多季切换与预热", hg3d: "详情页集成评分、热度、简介、多季切换、分组选集、剧评与楼中楼回复；缓存近期 16 部剧集并后台预热目标集，点「开始播放」跳过解析等待。",
+          hg4t: "流式解密、自动连播与贴合视频", hg4d: "内置纯 Go 流式 CENC（AES-128-CTR）回环解密，75% 进度预热下一集、播完自动连播；支持网页全屏「贴合视频」一键去掉竖屏黑边与窄窗浮层抽屉。",
+          hg5t: "实时弹幕跳转与本地断点续播", hg5d: "右侧抽屉整合选集、本集评论、剧评与弹幕列表，点击弹幕精准跳转对应剧情时间点；每 2 秒后台保存播放进度与本地追剧收藏。",
+          hg6t: "跨平台 HEIC 封面与直连防风控", hg6d: "Windows 内置纯 Go h265/heic 解码器，不用买微软商店 HEVC 扩展即可显示全部封面；默认开启「绕过系统代理直连」并提供一键重置匿名设备。",
           hgCap1: "红果短剧详情页 · 分组选集、主演跳转与完整剧评", hgCap2: "红果短剧原生播放 · 自动连播、评论与弹幕时间点跳转",
-          dyTitle: "抖音桌面客户端：在 Mac 和 Windows 上更清爽地刷视频、看直播与发评论",
-          dyLead: "相比打开就吵闹连播的网页端，MyDouyin 为桌面用户设计了先搜索再观看的「引力场」首页，同时保留完整的抖音频道、直播间、实时弹幕与带图评论体验。",
-          dy1t: "引力场首页：拒绝打开就强制连播", dy1d: "启动后先呈现居中搜索框与 8 张错落视频卡片，支持「精选 / 关注 / 稍后 / 历史」切换、鼠标滚轮无重复换批、纯静搜索与实时抖音热搜。",
-          dy2t: "桌面大屏播控：小窗、清屏、听抖音", dy2d: "支持上下切视频、自动隐藏控制条与鼠标指针、清晰度与倍速切换、自动连播、清屏模式、听抖音音频模式、画中画小窗、网页全屏与系统全屏。",
-          dy3t: "抖音直播间：多档清晰度与互动", dy3d: "完整支持直播频道与直播间观看，提供原画、蓝光、超清、高清、标清与智能多档位清晰度切换、异常自动切备用线路，以及实时弹幕、评论与送礼。",
-          dy4t: "完整评论区与高清带图评论", dy4d: "支持楼中楼展开回复、官方表情面板，通过选图、粘贴截图或拖拽直接发带图评论；内置高清原图查看器（缩放、切换、复制与保存），点头像和 @ 直达作者主页。",
-          dy5t: "全频道覆盖与观看历史同步", dy5d: "涵盖精选、推荐、关注、朋友、直播、短剧、合集、创作者主页，以及我的作品、喜欢、收藏、稍后再看、观看历史、私信（只读）与通知，看过的视频自动同步减少重复推荐。",
-          dy6t: "原生硬解不写盘，长时间刷也安静", dy6d: "调用系统原生硬件解码，macOS 长时间刷视频不把缓存写满硬盘、不发烫，支持浅色「极净瓷白」与深色「纯黑黑洞」双主题自由切换。",
-          cmpTitle: "MyDouyin 对比抖音网页版、官方桌面端与安卓模拟器", cmpSub: "如果你正在寻找好用的 Mac 抖音客户端或电脑看红果短剧的方法，下面是一目了然的差异对比。",
-          thDim: "使用需求", thWeb: "浏览器网页版", thElec: "套壳客户端 / 安卓模拟器",
-          r1k: "同时看抖音与红果", r1a: "单窗口集成抖音 + 红果短剧，⌘1 / ⌘2 一键切换", r1b: "仅能看抖音；红果短剧缺少完整电脑网页版", r1c: "看红果必须装安卓模拟器，和抖音分开运行",
-          r2k: "打开体验", r2a: "引力场首页安静选片或搜索，不强制一打开就自动发声", r2b: "一打开页面立刻自动播放推荐流", r2c: "模拟器冷启动慢，常伴随广告和后台弹窗",
-          r3k: "免登录使用", r3a: "红果全程免登录；抖音免登录可看视频、搜索与直播间", r3b: "频繁弹出登录拦截", r3c: "通常需先登录手机端账号环境",
-          r4k: "电脑流畅度", r4a: "原生桌面端、硬件解码，Mac 不把缓存写满硬盘", r4b: "多开标签后浏览器内存持续上涨", r4c: "虚拟机/套壳常驻占用高，风扇噪音明显",
-          r5k: "安装与更新", r5a: "开箱即用，无需装额外编解码插件，支持应用内一键升级", r5b: "依赖浏览器与插件兼容性", r5c: "体积庞大，每次升级需重新下载完整包",
-          instTitle: "如何在 macOS 和 Windows 上下载安装抖音与红果短剧电脑版", instSub: "安装包优先通过 Cloudflare R2 全球节点高速直连分发，同时同步至 GitHub Releases 并附带 SHA256SUMS 校验和，支持安装后在应用内一键升级。",
+          ttBannerT: "TikTok 模式（MyTikTok）：For You、多语言字幕自动译中与海外代理隔离",
+          ttBannerD: "按 ⌘3 / Ctrl+3 进入，复用原生短视频播控与引力场体验，原生叠加 WebVTT 多语言字幕并自动译成中文，账号与页面栈同抖音完全隔离。",
+          ttPill1: "WebVTT 字幕自动译中", ttPill2: "海外代理独立隔离", ttPill3: "Cookie / 扫码多方式登录",
+          tt1t: "For You、关注与创作者主页", tt1d: "完整覆盖 For You 推荐流、关注、搜索、创作者主页与 TikTok 直播，支持跳过直播与 W/A/S/D 快捷播控，与抖音页面栈互不干扰。",
+          tt2t: "WebVTT 多语言字幕自动译中", tt2d: "自动加载视频自带的 WebVTT 多语言字幕并原生叠加渲染，非中文字幕默认自动译成中文，可在「设置 → 播放 → 字幕」一键开关。",
+          tt3t: "外语视频文案一键翻译", tt3d: "播放页外语视频标题与文案下方提供「查看翻译 / 查看原文」开关，看海外博主内容不再频繁切翻译工具。",
+          tt4t: "评论区与 X-Bogus 社交互动", tt4d: "支持浏览评论与展开楼中楼回复、点赞、收藏、关注作者与发表评论，内置 X-Bogus 签名支持。",
+          tt5t: "自动跟随系统代理的海外链路", tt5d: "代理留空时自动读取 macOS / Windows 系统代理（代理开关 5 秒内自动跟进），也可手动填 http:// / socks5:// 与地区，仅给 TikTok / YouTube 使用。",
+          tt6t: "多方式登录与会话独立保存", tt6d: "支持应用内网页、扫码、邮箱登录，也支持外部浏览器通行密钥登录后从剪贴板导入 cURL 或 Cookie-Editor JSON，会话与抖音彻底隔离。",
+          blBannerT: "哔哩哔哩模式（MyBili）：DASH 原生硬解、长视频分段弹幕、番剧与直播",
+          blBannerD: "按 ⌘4 / Ctrl+4 进入，左侧悬浮导航覆盖首页、动态、热门、排行榜、番剧、直播、我的七大入口，原生高帧播放并完整支持评论与链内直达。",
+          blPill1: "DASH→HLS 原生硬解", blPill2: "6 分钟分段长视频弹幕", blPill3: "链接与 BV 号应用内直达",
+          bl1t: "七大频道、宽卡排行与 BV 直达", bl1d: "涵盖首页推荐与分区、动态、热门、排行榜、番剧影视、直播与我的；排行榜、观看历史与稍后再看采用双栏宽卡片，搜索支持联想、热搜与直接粘贴 BV 号。",
+          bl2t: "DASH 分轨桥接与网页全屏贴合", bl2d: "B站音视频分轨经本地代理桥接为 HLS 走系统硬解；支持画质、倍速、多 P 与番剧选集、AI 字幕（需登录）、播放进度同步、自适应播控条与「去黑边 / 贴合视频」。",
+          bl3t: "长视频分段弹幕与悬停避撞", bl3d: "弹幕按每 6 分钟一段（每段 3000 条、最多 60 段）加载，长视频后半段不丢弹幕；悬停暂停阅读、松开后自然续飞换空行，并带侧栏弹幕表与实时发弹幕。",
+          bl4t: "三连互动、完整评论与看图器", bl4d: "支持点赞、投币、一键三连、收藏夹与关注 UP 主；评论区还原表情、@、等级、大会员、置顶与带图原图查看器，发表评论与回复顺滑无跳出。",
+          bl5t: "评论与简介链接全应用内直达", bl5d: "B站视频链接、UP 主空间、番剧、直播间、b23.tv 短链、纯 BV 号与蓝色搜索词均可直接在应用内打开，返回页面栈自动续播原视频。",
+          bl6t: "直播间、UP 主空间与扫码登录", bl6d: "支持直播推荐/搜索、WebSocket 实时弹幕与醒目留言、画质切换与发言；应用内扫码登录并将独立会话保存至本机 bilibili-session.json。",
+          ytBannerT: "YouTube 模式（MyYouTube）：纯 Go SABR 硬解、中英双语字幕与一键 OAuth",
+          ytBannerD: "按 ⌘5 / Ctrl+5 进入，原生 16:9 观看体验与纯 Go InnerTube + SABR 流解析，插播广告直接跳过，无需 Node、Deno、yt-dlp 或 FFmpeg。",
+          ytPill1: "纯 Go SABR · 零外部工具", ytPill2: "中英双语字幕 · 章节跳转", ytPill3: "一键浏览器 OAuth / 扫码",
+          yt1t: "五大入口、频道页与链接直达", yt1d: "左侧悬浮栏涵盖首页、探索（音乐、新闻、课程、体育、直播）、订阅、直播与我的（历史、稍后观看、赞过）；搜索支持联想词，也可直接粘贴视频链接或 ID 播放。",
+          yt2t: "纯 Go SABR 原生硬件解码", yt2d: "内置纯 Go SABR 自适应流解析，macOS 走 AVFoundation、Windows 走 Media Foundation（自动匹配 AV1 / H.264 硬件解码），免装 Node/Deno/yt-dlp/FFmpeg，支持画质与倍速切换。",
+          yt3t: "中英双语字幕一键切换", yt3d: "自动拉取多语言字幕并支持外语字幕翻译，播放器字幕菜单可随时切换「中英双语字幕 / 仅显示译文 / 关闭字幕」，看外语教程与访谈更轻松。",
+          yt4t: "评论、视频章节与相关推荐抽屉", yt4d: "右侧抽屉整合评论区（支持楼中楼回复展开）、视频章节目录（一键点击跳转对应时间点）与相关推荐列表，观看与查阅不打断。",
+          yt5t: "零门槛 OAuth2 一键登录与同步", yt5d: "点击「一键前往浏览器登录」自动复制授权码并打开预填授权页，或手机扫码确认；登录后同步个性化首页、订阅、历史与稍后观看，支持点赞、订阅与加入稍后观看。",
+          yt6t: "按需隐藏签名页与海外代理共用", yt6d: "仅在铸造 BotGuard PoToken 与计算签名时拉起轻量隐藏 WebView（闲置 3 分钟自动销毁）；网络与 TikTok 共用海外代理设置，macOS 支持原生直播观看。",
+          cmpTitle: "MyDouyin 对比浏览器网页版、套壳客户端与安卓模拟器", cmpSub: "如果你每天都要在抖音、红果短剧、TikTok、B站和 YouTube 之间来回切换，下面是一目了然的差异对比。",
+          thDim: "使用需求", thApp: "MyDouyin（五合一原生端）", thWeb: "浏览器网页版", thElec: "套壳客户端 / 安卓模拟器",
+          r1k: "多平台单窗集成", r1a: "抖音 + 红果 + TikTok + B站 + YouTube 单窗集合，⌘1–⌘5 一键秒切", r1b: "需要常开多组标签页；红果短剧缺少完整电脑网页端", r1c: "通常只覆盖单一平台；看红果必须另装安卓模拟器",
+          r2k: "国内外代理隔离", r2a: "TikTok 与 YouTube 共用海外代理（自动识别系统代理），国内三端默认直连", r2b: "依赖浏览器全局代理或第三方分流插件配置", r2c: "多走全局代理，国内与海外平台容易互相冲突",
+          r3k: "免登录与隐私", r3a: "红果全程免登录；抖音/B站/YouTube 公开免登录，五端会话独立存本机零遥测", r3b: "频繁弹出登录拦截，扩展与追踪脚本常驻", r3c: "通常需先在虚拟机内登录手机账号环境",
+          r4k: "解码、内存与依赖", r4a: "macOS ~65 MB 原生硬解零写盘，Windows 原生硬解；免 FFmpeg / yt-dlp / Node", r4b: "多开视频标签后内存持续暴涨、硬盘持续写缓存", r4c: "常驻 500 MB–2 GB+ 内存，风扇噪音与发烫明显",
+          r5k: "字幕、弹幕与伴随", r5a: "TikTok / YouTube 双语字幕、B站分段弹幕、全局置顶 ⌘⇧T 与窄窗贴合视频", r5b: "各平台交互割裂，需要安装多个油猴脚本拼凑", r5c: "体积庞大，每次升级需重新下载完整安装包",
+          instTitle: "如何在 macOS 和 Windows 上下载安装 MyDouyin", instSub: "安装包优先通过 Cloudflare R2 全球节点高速直连分发，同时同步至 GitHub Releases 并附带 SHA256SUMS 校验和，支持安装后在应用内一键签名增量升级。",
           macDmgName: "macOS 安装镜像（推荐）", macTarName: "macOS 便携压缩包", winExeName: "Windows 安装程序（推荐）", winTarName: "Windows 免安装绿色版",
           shaName: "文件完整性校验 SHA256SUMS", copyBtn: "复制命令", copied: "已复制",
           macGateLabel: "macOS 首次打开提示「无法验证开发者 / 已损坏」解决命令",
           macS1: "双击打开 .dmg，将 MyDouyin.app 拖进「应用程序」文件夹。",
           macS2: "首次打开如被 Gatekeeper 拦截，运行上方命令或在「系统设置 › 隐私与安全性」点击「仍要打开」。",
-          macS3: "启动后按 ⌘1 刷抖音，按 ⌘2 切入红果短剧模式。",
+          macS3: "启动后按 ⌘1–⌘5 在抖音、红果短剧、TikTok、B站与 YouTube 间切换，按 ⌘⇧T 置顶窗口。",
           winPsLabel: "PowerShell 一键安装命令",
-          winS1: "下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或商店 HEVC 扩展。",
+          winS1: "下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg、yt-dlp 或商店 HEVC 扩展。",
           winS2: "首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
-          winS3: "启动后按 Ctrl+1 刷抖音，按 Ctrl+2 切入红果短剧模式。",
-          faqTitle: "常见问题：红果短剧电脑版与抖音客户端使用解答",
+          winS3: "启动后按 Ctrl+1–Ctrl+5 切换五种模式，按 Ctrl+Shift+T 切换窗口置顶。",
+          faqTitle: "常见问题：五模式桌面端使用解答",
           q1: "红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？",
           a1: "有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 ⌘2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。",
-          q2: "Mac 电脑上怎么刷抖音、看抖音直播和发带图评论？",
-          a2: "在 macOS（Apple Silicon）上安装 MyDouyin 即可直接浏览抖音引力场首页、推荐、关注、朋友、直播、短剧与合集。应用支持多档画质直播间、实时弹幕、粘贴/拖拽发带图评论、小窗播放与清屏模式，扫码登录后自动同步点赞收藏与观看历史。",
-          q3: "不登录抖音或红果账号可以直接看吗？",
-          a3: "可以。红果短剧模式（MyHongguo）全程免登录使用，追剧收藏和每集播放进度自动保存在本机。抖音模式（MyDouyin）不登录也能浏览引力场精选、推荐、分类、搜索、作者主页与公开直播间，仅点赞、收藏、关注、发评论、发弹幕或同步历史时需要扫码登录。",
-          q4: "Windows 上看红果短剧封面不显示怎么办？需要装 FFmpeg 或微软商店 HEVC 扩展吗？",
-          a4: "不需要额外安装任何插件。MyDouyin 的 Windows 版已内置完整封面解码与原生视频播放能力，开箱即可正常显示红果短剧海报并直接播放，无需 FFmpeg 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需在系统可选功能中安装 Media Feature Pack。",
-          q5: "红果短剧遇到地区限制、代理异常或加载不出来怎么办？",
-          a5: "点击右上角齿轮打开「设置 › 红果短剧 (MyHongguo)」，确认「绕过系统代理直连」处于开启状态（默认已开启）。如果匿名设备遇到限流，点击「重置匿名设备」即可重新生成匿名身份并恢复加载。",
-          q6: "macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？",
-          a6: "个人开源版本尚未申请 Apple 官方公证，macOS Gatekeeper 会默认拦截首次运行。将应用拖入「应用程序」目录后，在「系统设置 › 隐私与安全性」点击「仍要打开」，或在终端运行 xattr -dr com.apple.quarantine /Applications/MyDouyin.app 即可正常启动。",
-          q7: "使用 MyDouyin 安全吗？登录信息和红果追剧记录存在哪里？",
-          a7: "代码完全开源、零遥测、不上传任何统计信息。你的登录凭证、红果追剧列表与播放进度只保存在本机系统配置目录中（macOS 位于 ~/Library/Application Support，Windows 位于 %APPDATA%），覆盖安装或应用内更新均不会丢失数据。",
+          q2: "怎么在抖音、红果短剧、TikTok、B站和 YouTube 五种模式间切换？",
+          a2: "点击窗口左上角品牌切换胶囊，或直接按 ⌘1–⌘5（Windows 为 Ctrl+1–Ctrl+5）即可秒切。未切入的模式采用懒加载零后台请求；切出时自动保存观看进度并释放播放器，不会残留后台声音。按 ? 可随时查看全部播放快捷键（含 W/A/S/D 与 ⌘⇧T 窗口置顶）。",
+          q3: "不登录账号可以直接使用哪些模式？",
+          a3: "MyHongguo 红果短剧全程免登录匿名运行，追剧收藏和断点进度保存在本机；MyDouyin、MyBili 与 MyYouTube 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并直接播放视频；仅在同步个人推荐、订阅、点赞收藏、发评论/弹幕或开启 B站 AI 字幕时需要分别登录。",
+          q4: "MyTikTok 和 MyYouTube 如何配置代理？会影响抖音、红果或 B站吗？",
+          a4: "不会影响。进入 MyTikTok（⌘3）或 MyYouTube（⌘5）后，海外请求、媒体拉流与字幕翻译默认自动识别系统代理（代理开关 5 秒内自动跟进），也可以在「设置 › 海外网络代理（TikTok / YouTube 共用）」手动填入 http:// 或 socks5:// 代理。该设置仅作用于海外模式，抖音、红果短剧与 B站继续直连。",
+          q5: "Windows 上使用需要装 FFmpeg、yt-dlp 或微软商店 HEVC 扩展吗？",
+          a5: "不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 解析与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
+          q6: "红果短剧遇到地区限制、代理异常或加载不出来怎么办？",
+          a6: "点击右上角齿轮打开「设置 › 红果短剧 (MyHongguo)」，确认「绕过系统代理直连」处于开启状态（默认已开启）。如果匿名设备遇到限流，点击「重置匿名设备」即可重新生成匿名身份并恢复加载。",
+          q7: "macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？",
+          a7: "个人开源版本尚未申请 Apple 官方公证，macOS Gatekeeper 会默认拦截首次运行。将应用拖入「应用程序」目录后，在「系统设置 › 隐私与安全性」点击「仍要打开」，或在终端运行 xattr -dr com.apple.quarantine /Applications/MyDouyin.app 即可正常启动。",
+          q8: "使用 MyDouyin 安全吗？五种模式的登录凭证和追剧记录存在哪里？",
+          a8: "代码完全开源、零遥测、不上传任何统计信息。五端登录凭证（包含 bilibili-session.json 与 youtube-session.json）、红果追剧列表与播放进度只保存在本机系统配置目录中（macOS 位于 ~/Library/Application Support，Windows 位于 %APPDATA%），覆盖安装或应用内更新均完整保留。",
           creditsTitle: "致谢与友情链接", thanksHead: "开源致谢", thanksIntro: "本项目的实现借鉴并受益于以下优秀开源项目与社区贡献者：",
           thMygo: "提供 Go 跨平台原生桌面界面、系统原生播放与增量更新底座。", thHg: "开源红果短剧协议分析与 Go SDK 及上游及时修复。",
           thPurego: "支持免 CGo 直接调用系统原生动态库。", thH265: "纯 Go HEVC / HEIC 图像解码，让 Windows 开箱显示红果封面。",
+          thContrib: "分别贡献 TikTok 接入与多语言字幕翻译（#6）以及全局窗口置顶能力（#14）。",
           friendsHead: "友情链接", friendsIntro: "感谢交流分享与一起打磨工具的开源技术社区：", ldDesc: "真诚、友善、团结、专业的开源与技术交流社区",
-          disclaimer: "MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）及字节跳动没有任何官方关联。软件所有数据仅在本机运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览并遵守对应平台服务条款。"
+          disclaimer: "MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）、TikTok、字节跳动、哔哩哔哩（bilibili）及 YouTube / Google 没有任何官方关联。软件所有数据仅在本机运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览并遵守对应平台服务条款。"
         },
         en: {
-          navWhat: "Overview", navHg: "Hongguo Desktop", navDy: "Douyin Desktop", navCompare: "Comparison", navInstall: "Download",
-          releaseDesc: "Free & Open Source · macOS (Apple Silicon) & Windows 10/11",
-          heroTitle: '<span class="accent-word">Douyin</span> &amp; <span class="accent-word">Hongguo Short Dramas</span><br>in One Native Desktop App.',
-          heroSub: "MyDouyin · MyHongguo is an open-source desktop client for macOS (Apple Silicon) and Windows 10/11. Watch Douyin videos and live streams alongside login-free Hongguo short dramas and animated dramas without Android emulators or browser tab clutter.",
+          navWhat: "Overview", navModes: "Five Modes", navCompare: "Comparison", navInstall: "Download",
+          releaseDesc: "Free & Open Source · 5-in-1 Native Desktop · macOS (Apple Silicon) & Windows 10/11",
+          heroTitle: '<span class="accent-word">Douyin · Hongguo · TikTok · bilibili · YouTube</span><br>in One Native Desktop App.',
+          heroSub: "MyDouyin is an open-source 5-in-1 native video client built with Go and MyGo for macOS (Apple Silicon) and Windows 10/11. No Electron, Android emulators, FFmpeg, Node, or yt-dlp — hardware-decoded playback with isolated domestic and overseas networking.",
           dlMac: "Free Download for macOS (Apple Silicon)", dlWin: "Free Download for Windows (x64)", allInstall: "Install Guide ↓",
-          badge1: "Watch Hongguo dramas on desktop without Android emulators", badge2: "Zero-login full episodes · Automatic local resume", badge3: "Switch Douyin & Hongguo instantly via Cmd+1 / Cmd+2",
+          badge1: "Cmd+1–Cmd+5 instant mode switch · Lazy zero-traffic startup", badge2: "No Android emulators, FFmpeg, yt-dlp, or Store codecs", badge3: "Domestic modes direct · Shared overseas proxy for TikTok & YouTube",
           tabSplit: "Douyin / Hongguo Curtain", tabPlayer: "Douyin Player & Danmaku", tabHgDetail: "Hongguo Episodes & Reviews", tabHgPlayer: "Hongguo Series Player",
-          splitHint: "↔ Drag the curtain to compare Douyin and Hongguo in one window", orbitLabel: "Douyin Orbit", dualOrbitLabel: "Hongguo Dual-Wing Orbit",
-          hudDy1: "HD Quality & Speed Control", hudDy2: "Live Danmaku & Image Replies", hudDy3: "PiP / Clean Screen / Audio Mode",
+          splitHint: "↔ Drag the curtain to preview themes and modes inside one native window", orbitLabel: "Douyin Orbit", dualOrbitLabel: "Hongguo Dual-Wing Orbit",
+          hudDy1: "W/A/S/D & Hold D for 2x", hudDy2: "Skip Live & In-App Links", hudDy3: "Always on Top / Fit to Video",
           hudToggleDmOn: "Hide Preview Danmaku", hudToggleDmOff: "Show Preview Danmaku",
-          dm1: "Finally a native Douyin desktop app for macOS & Windows!", dm2: "Press Cmd+2 to binge Hongguo short dramas without Android emulators", dm3: "Live rooms, image comments, PiP & clean screen all included", dm4: "Works out of the box on Windows — covers & videos play right away",
+          dm1: "Five video platforms in one lightweight native desktop window!", dm2: "Press Cmd+2 to binge Hongguo short dramas without Android emulators", dm3: "Cmd+4 for bilibili segmented danmaku, Cmd+5 for YouTube bilingual subs", dm4: "~65 MB native hardware decode on macOS, isolated overseas proxy",
           hudHgD1: "Grouped Episodes & Multi-Season", hudHgD2: "Clickable Cast Profiles", hudHgD3: "Series Reviews & Replies",
           hudHgP1: "Login-Free Full Episodes", hudHgP2: "Click Danmaku to Jump Timestamps", hudHgP3: "Auto-Next · Local Resume",
-          kbdLabel: "Press keys or click keycaps to try:", kbd1: "Douyin Mode", kbd2: "Hongguo Mode", kbdPrev: "Prev View", kbdNext: "Next View", kbdTheme: "Light / Dark Theme",
-          whatTitle: "What is MyDouyin · MyHongguo?",
-          whatDesc: "MyDouyin · MyHongguo is an open-source native desktop application for macOS (Apple Silicon) and Windows 10/11 that combines a Douyin desktop client (MyDouyin) and a Hongguo Short Dramas desktop app (MyHongguo) inside one window. Run it directly on your computer without Android emulators or browser tabs.",
-          s1k: "Primary use", s1v: "Watch Douyin videos & live streams + free Hongguo short dramas & animated dramas on desktop",
+          kbdLabel: "Press keys or click keycaps to try:", kbd1: "Douyin", kbd2: "Hongguo", kbd4: "bilibili", kbdPrev: "Prev Shot", kbdNext: "Next Shot", kbdTheme: "Light / Dark",
+          whatTitle: "What is MyDouyin?",
+          whatDesc: "MyDouyin is an open-source native desktop client for macOS (Apple Silicon) and Windows 10/11 combining Douyin, Hongguo Short Dramas, TikTok, bilibili, and YouTube in one window. UI and playback run natively without Electron, Android emulators, or external binaries.",
+          s1k: "Five modes in one", s1v: "MyDouyin (Cmd+1), MyHongguo (Cmd+2), MyTikTok (Cmd+3), MyBili (Cmd+4), MyYouTube (Cmd+5)",
           s2k: "Supported OS", s2v: "macOS (Apple Silicon / M-series) & Windows 10 / 11 (x64)",
-          s3k: "Account model", s3v: "Hongguo runs without login; Douyin browses public feeds & live rooms without login, QR login for interactions",
-          s4k: "Requirements", s4v: "Native desktop binary — no Android emulator, no FFmpeg or Windows Store codec packs",
-          s5k: "License & updates", s5v: "Free open-source project with zero ads and one-click in-app updates",
-          s6k: "Privacy", s6v: "Zero telemetry; login sessions and Hongguo watch progress stay strictly on your device",
-          hgTitle: "Hongguo Short Dramas on Desktop: Watch Free on Mac & Windows Without Android Emulators",
-          hgLead: "Want to watch Hongguo short dramas on a desktop monitor without installing a heavy Android emulator? Click the top-left switcher pill or press Cmd+2 / Ctrl+2 to enter MyHongguo mode for live-action, animated, and AI dramas.",
-          hg1t: "Dual-Wing Orbit: Live-Action & Animated Dramas", hg1d: "Browse 3:4 portrait posters split into live-action and animated wings with Dual, Live-action, Animated, and Tracking views, wheel batch cycling, and trending search.",
-          hg2t: "Complete Discovery: Rankings, Filters & New Releases", hg2d: "Explore series and actor leaderboards, multi-criteria category filters, daily new releases by date, type-filtered search, and full actor filmographies.",
-          hg3t: "Full Episode Grids, Multi-Season & Reviews", hg3d: "Inspect ratings, heat scores, status tags, synopsis, season switching, grouped episode selectors, related titles, and nested series reviews.",
-          hg4t: "Real-Time Danmaku & Timestamp Jumping", hg4d: "Watch with live danmaku overlay and an integrated drawer for episodes, episode comments, series reviews, and clickable danmaku timestamps plus auto-next.",
-          hg5t: "Zero Login Needed with Local Resume", hg5d: "No account or phone number required. Favorites and recent watch history save locally with exact per-episode timestamps for one-click resume.",
-          hg6t: "Works Out of the Box on Mac & Windows", hg6d: "Displays Hongguo HEIC drama covers on Windows without Microsoft Store codec packs, and includes direct connection (proxy bypass on by default) plus one-click anonymous device reset.",
+          s3k: "Native streaming", s3v: "AVFoundation zero-disk-cache / Media Foundation, built-in Hongguo CENC, bilibili DASH→HLS & pure-Go YouTube SABR",
+          s4k: "Proxy isolation", s4v: "TikTok & YouTube share overseas proxy (auto-follows OS proxy or manual); Douyin, Hongguo & bilibili stay direct",
+          s5k: "Account model", s5v: "Hongguo runs login-free; Douyin, bilibili & YouTube browse public feeds without login; five isolated local sessions",
+          s6k: "Open source & privacy", s6v: "Apache-2.0 open source, zero telemetry, signed Cloudflare R2 delta updates",
+          modesTitle: "Five Native Modes, One Fast Core",
+          modesSub: "Every mode shares Porcelain Light / Pure Black themes, global Always on Top (Cmd+Shift+T), narrow-window floating drawers, and OS hardware decode, while untouched modes stay lazily idle. Pick a tab to inspect each mode.",
+          dyBannerT: "MyDouyin: Orbit Home, Native Playback, Live Rooms & Image Comments",
+          dyBannerD: "Replaces noisy auto-playing web tabs with a calm Orbit search canvas while keeping every Douyin channel, live room, Skip Live filter, danmaku feed, and in-app link jump.",
+          dyPill1: "~65 MB macOS Decode", dyPill2: "Skip Live · WASD 2x", dyPill3: "Direct Connection",
+          dy1t: "Orbit Home: Browse Before Autoplaying", dy1d: "Opens to a centered search bar and 8 staggered video cards with Picks, Following, Watch Later, History, wheel refresh, and instant local snapshots.",
+          dy2t: "Native VOD, Skip Live & Shortcuts", dy2d: "W/A/S/D and arrow keys (hold Right/D for 2x speed), PiP, clean screen, audio mode, Fit to video in web fullscreen, and Skip Live toggle to filter live rooms out of feeds.",
+          dy3t: "Live Rooms with Multi-Quality Failover", dy3d: "Full live channels and rooms with H.264 quality tiers, automatic backup CDN failover, live danmaku, chat, and gifting.",
+          dy4t: "Image Replies & In-App Link Navigation", dy4d: "Nested comments, emojis, file/paste/drag image uploads, full-res lightbox, plus in-app routing for Douyin video/note/profile URLs and v.douyin.com short links.",
+          dy5t: "All Channels & Adaptive Sidebars", dy5d: "Picks, Recommend, Following, Friends, Live, Short Dramas, Mixes, Creator Profiles, History, DMs (read-only), and Notifications with 340/380/420 adaptive sidebars.",
+          dy6t: "Zero Disk Cache & On-Demand Signing", dy6d: "Disables persistent AVFoundation disk cache on macOS; write actions open an ~80 MB signing page only when needed and destroy it after 10 seconds idle.",
+          hgBannerT: "MyHongguo: Watch Hongguo Short & Animated Dramas Without Android Emulators",
+          hgBannerD: "Press Cmd+2 / Ctrl+2 for login-free live-action, animated, and AI dramas on desktop with built-in pure-Go CENC decryption and HEIC cover decoding.",
+          hgPill1: "Zero Login Needed", hgPill2: "No HEVC Store Pack", hgPill3: "Direct Bypass by Default",
+          hg1t: "Dual-Wing Orbit: Live-Action & Animated", hg1d: "Balanced 3:4 portrait poster wings for live-action and animated dramas with Dual, Live-action, Animated, and Tracking views plus trending search.",
+          hg2t: "Full Discovery, Rankings & Filters", hg2d: "Series and actor rankings, multi-row filters, daily new releases, typed search, and clickable cast profiles; Tracking defaults to Recent Watch when empty.",
+          hg3t: "Grouped Episodes, Multi-Season & Prewarm", hg3d: "Ratings, heat scores, synopsis, season switching, grouped episodes, and nested reviews; caches 16 recent titles and prewarms target episodes for instant start.",
+          hg4t: "Streaming CENC Decryption & Fit to Video", hg4d: "Pure-Go streaming AES-128-CTR decryption, next-episode prewarm at 75%, auto-next at EOF, one-click Fit to video in theater mode, and narrow-window drawers.",
+          hg5t: "Timestamp Danmaku & Local Resume", hg5d: "Integrated drawer for episodes, comments, series reviews, and clickable danmaku timestamps; saves favorites and exact per-episode progress locally every 2 seconds.",
+          hg6t: "Cross-Platform HEIC Covers & Direct Mode", hg6d: "Built-in pure-Go h265/heic decoder displays signed covers on Windows with zero Store extensions; proxy bypass on by default with one-click anonymous device reset.",
           hgCap1: "Hongguo Series Detail · Grouped episodes, cast pages, and reviews", hgCap2: "Hongguo Native Player · Auto-next, comments, and clickable danmaku",
-          dyTitle: "Douyin Desktop Client: Videos, Live Streams, and Comments on Mac & Windows",
-          dyLead: "Instead of loud auto-playing web tabs, MyDouyin opens to a calm Orbit search canvas while delivering every Douyin channel, live room, danmaku feed, and image comment workflow.",
-          dy1t: "Orbit Home: Browse & Search Before Playing", dy1d: "Launches to a centered search bar surrounded by curated video cards with Picks, Following, Watch Later, History, trending topics, and scroll-wheel refresh.",
-          dy2t: "Desktop Playback Controls: PiP, Clean Screen & Audio", dy2d: "Smooth vertical switching, auto-hiding controls and cursor, quality and speed selectors, autoplay-next, clean screen, audio-only mode, PiP, theater, and fullscreen.",
-          dy3t: "Douyin Live Rooms with Quality Selection", dy3d: "Browse live channels and rooms with multi-quality H.264 streams, automatic backup stream failover, live danmaku, chat, and gifting.",
-          dy4t: "Full Comment Threads & Image Replies", dy4d: "Nested replies, official emojis, image uploads via file picker, paste, or drag-and-drop, full-resolution image lightbox, and clickable avatars and @mentions.",
-          dy5t: "All Channels & Watch History Sync", dy5d: "Covers Picks, Recommend, Following, Friends, Live, Short Dramas, Mixes, Creator Profiles, Likes, Saves, Watch Later, History, read-only DMs, and Notifications.",
-          dy6t: "Native Hardware Playback, Quiet & Clean", dy6d: "Uses OS hardware decoding with zero persistent media disk cache on macOS, paired with Porcelain Light and Pure Black Dark themes.",
-          cmpTitle: "MyDouyin vs Douyin Web, Wrapper Apps, and Android Emulators", cmpSub: "Clear side-by-side differences for watching Douyin and Hongguo Short Dramas on desktop.",
-          thDim: "User Need", thWeb: "Web Browser", thElec: "Wrapper App / Android Emulator",
-          r1k: "Douyin + Hongguo together", r1a: "Both platforms in one window via Cmd+1 / Cmd+2", r1b: "Douyin only; Hongguo lacks a full desktop web app", r1c: "Hongguo requires a separate Android emulator",
-          r2k: "Launch experience", r2a: "Calm Orbit search & cards without forced autoplay audio", r2b: "Autoplays feed immediately on load", r2c: "Slow emulator boot with ads and background bloat",
-          r3k: "No-login browsing", r3a: "Hongguo needs zero login; Douyin browses public videos & live rooms", r3b: "Frequent login popups", r3c: "Usually requires mobile account setup inside VM",
-          r4k: "Desktop comfort", r4a: "Native hardware decode without filling macOS disk cache", r4b: "Browser tab memory climbs over time", r4c: "Heavy VM footprint and loud fans",
-          r5k: "Install & updates", r5a: "Ready out of the box with one-click in-app updates", r5b: "Limited by browser codec support", r5c: "Huge installers and manual full re-downloads",
-          instTitle: "How to Download and Install on macOS and Windows", instSub: "Downloads are served directly from Cloudflare R2 edge nodes and mirrored on GitHub Releases with SHA256SUMS verification and one-click in-app updates.",
+          ttBannerT: "MyTikTok: For You, Multilingual WebVTT Translation & Isolated Overseas Proxy",
+          ttBannerD: "Press Cmd+3 / Ctrl+3 to browse TikTok on the same native short-video engine with automatic Chinese subtitle translation, caption translation, and completely separate sessions.",
+          ttPill1: "Auto-Translated WebVTT", ttPill2: "Isolated Overseas Proxy", ttPill3: "Web / QR / Cookie Sign-In",
+          tt1t: "For You, Following & Live Rooms", tt1d: "Browse For You, Following, Search, Creator Profiles, and TikTok Live with Skip Live and W/A/S/D playback shortcuts, fully separated from Douyin page stacks.",
+          tt2t: "Multilingual WebVTT Subtitle Translation", tt2d: "Automatically renders native WebVTT captions and translates non-Chinese subtitles to Chinese by default, configurable under Settings → Playback → Subtitles.",
+          tt3t: "One-Tap Caption Translation", tt3d: "Toggle Show Translation / Original right underneath foreign video captions without leaving the player.",
+          tt4t: "Comments & X-Bogus Interactions", tt4d: "Read nested replies, like, bookmark, follow creators, and post comments with built-in X-Bogus signing.",
+          tt5t: "System-Proxy Aware Overseas Pipeline", tt5d: "Auto-detects macOS and Windows system proxies when blank (reacting within 5s) or uses a manual http:// / socks5:// proxy shared only with MyYouTube.",
+          tt6t: "Flexible Sign-In & Session Isolation", tt6d: "Supports in-app web, QR, and email login plus clipboard cURL or Cookie-Editor JSON import for passkey sessions, persisted separately from Douyin.",
+          blBannerT: "MyBili: DASH Native Hardware Playback, Segmented Danmaku, Anime & Live",
+          blBannerD: "Press Cmd+4 / Ctrl+4 for bilibili across seven floating rail entries (Home, Dynamics, Popular, Rankings, Anime, Live, Mine) with rich comments and in-app link handling.",
+          blPill1: "DASH→HLS Native Decode", blPill2: "6-Min Segmented Danmaku", blPill3: "In-App BV & Short Links",
+          bl1t: "Seven Entries, Wide Cards & BV Lookup", bl1d: "Covers Home, Dynamics, Popular, Rankings, Anime, Live, and Mine with two-column wide cards for Rankings, History, and Watch Later plus direct BV id paste.",
+          bl2t: "DASH Bridge & Responsive Theater Mode", bl2d: "Bridges split DASH audio/video tracks to local HLS for AVFoundation / Media Foundation hardware decode, with AI subtitles (signed in), progress sync, and Fit to video.",
+          bl3t: "Long-Video Segmented Danmaku", bl3d: "Loads danmaku in 6-minute segments (up to 3,000 each, 60 segments max) so long videos stay dense to the end, with smooth hover-pause collision avoidance and live posting.",
+          bl4t: "Triple Action, Rich Comments & Lightbox", bl4d: "Like, coin, one-tap triple, favorite folders, and follow uploaders; comments render bilibili emojis, @mentions, level/VIP badges, pins, and in-app image previews.",
+          bl5t: "In-App Links Across Comments & Bios", bl5d: "bilibili videos, uploader spaces, anime, live rooms, b23.tv short links, bare BV ids, and blue search terms open directly inside the app and resume on return.",
+          bl6t: "Live Rooms, Uploader Spaces & QR Login", bl6d: "Live discovery, WebSocket danmaku, Super Chats, and room chat; in-app QR sign-in persists locally in bilibili-session.json.",
+          ytBannerT: "MyYouTube: Pure-Go SABR Playback, Bilingual Subtitles & One-Click OAuth",
+          ytBannerD: "Press Cmd+5 / Ctrl+5 for a native 16:9 YouTube experience powered by pure-Go InnerTube + SABR streaming, ad-free playback, and zero Node/Deno/yt-dlp/FFmpeg dependencies.",
+          ytPill1: "Pure-Go SABR · Zero Tools", ytPill2: "Bilingual Subs & Chapters", ytPill3: "One-Click Browser OAuth",
+          yt1t: "Five Entries, Channels & Direct URLs", yt1d: "Home, Explore (Music, News, Courses, Sports, Live), Subscriptions, Live, and Mine (History, Watch Later, Liked), plus search suggestions, channel pages, and direct URL/ID paste.",
+          yt2t: "Pure-Go SABR Hardware Playback", yt2d: "Built-in pure-Go SABR adaptive streaming decoded via AVFoundation / Media Foundation (auto-matching AV1 / H.264 hardware codecs) with quality and speed controls.",
+          yt3t: "Bilingual Subtitles Toggle", yt3d: "Loads multilingual captions with translation so you can switch Bilingual (Original + Chinese), Translation Only, or Off right from the player menu.",
+          yt4t: "Comments, Chapters & Related Drawer", yt4d: "Side drawer combines nested comment threads, clickable video chapters for instant seeking, and related recommendations.",
+          yt5t: "Zero-Friction OAuth2 & Account Sync", yt5d: "Click One-click browser sign-in (auto-copies code & opens pre-filled activation URL) or scan the phone QR code; syncs Home, Subscriptions, History, Likes, and Watch Later.",
+          yt6t: "On-Demand Helper & Shared Overseas Proxy", yt6d: "A hidden WebView handles BotGuard PoToken minting and signatures only when needed (destroying after 3 min idle); shares overseas proxy with TikTok and plays Live natively on macOS.",
+          cmpTitle: "MyDouyin vs Browser Tabs, Wrapper Apps, and Android Emulators", cmpSub: "Side-by-side differences if you watch Douyin, Hongguo, TikTok, bilibili, and YouTube on desktop.",
+          thDim: "User Need", thApp: "MyDouyin (5-in-1 Native)", thWeb: "Web Browser", thElec: "Wrapper App / Android Emulator",
+          r1k: "Five platforms together", r1a: "Douyin, Hongguo, TikTok, bilibili & YouTube in one window via Cmd+1–Cmd+5", r1b: "Scattered browser tabs; Hongguo lacks a full desktop web app", r1c: "Single-platform apps; Hongguo requires a full Android VM",
+          r2k: "Proxy isolation", r2a: "TikTok & YouTube share overseas proxy (auto OS detect); domestic modes stay direct", r2b: "Relies on global browser proxy or PAC extensions", r2c: "Usually shares one global proxy across all platforms",
+          r3k: "No-login & privacy", r3a: "Hongguo login-free; public browsing on Douyin/bilibili/YouTube; five local sessions, zero telemetry", r3b: "Frequent login popups and tracking scripts", r3c: "Typically requires mobile sign-in inside a VM",
+          r4k: "Decode & dependencies", r4a: "~65 MB macOS zero-disk-cache decode, native Windows decode; no FFmpeg / yt-dlp / Node", r4b: "Memory climbs and disk caches grow across video tabs", r4c: "500 MB–2 GB+ resident memory and loud fans",
+          r5k: "Subtitles, danmaku & PiP", r5a: "Bilingual subs, bilibili segmented danmaku, global Always on Top & Fit to video", r5b: "Fragmented UX patched together with userscripts", r5c: "Huge installers and full manual re-downloads",
+          instTitle: "How to Download and Install MyDouyin on macOS and Windows", instSub: "Downloads are served directly from Cloudflare R2 edge nodes and mirrored on GitHub Releases with SHA256SUMS verification and one-click signed delta updates.",
           macDmgName: "macOS Disk Image (Recommended)", macTarName: "macOS Portable Archive", winExeName: "Windows Installer (Recommended)", winTarName: "Windows Portable Archive",
           shaName: "Checksums (SHA256SUMS)", copyBtn: "Copy", copied: "Copied",
           macGateLabel: "Fix macOS Gatekeeper warning on first launch",
           macS1: "Open the .dmg and drag MyDouyin.app into Applications.",
           macS2: "If macOS blocks the unnotarized build, run the command above or click Open Anyway in System Settings › Privacy & Security.",
-          macS3: "Press Cmd+1 for Douyin or Cmd+2 for Hongguo Short Dramas.",
+          macS3: "Press Cmd+1–Cmd+5 to switch across all five modes, and Cmd+Shift+T to pin Always on Top.",
           winPsLabel: "One-line PowerShell installer",
-          winS1: "Run the installer or extract the portable archive — no FFmpeg or Store HEVC extension needed.",
+          winS1: "Run the installer or extract the portable archive — no FFmpeg, yt-dlp, or Store HEVC extension needed.",
           winS2: "Choose More info › Run anyway if SmartScreen warns; Windows N/KN editions need the OS Media Feature Pack.",
-          winS3: "Press Ctrl+1 for Douyin or Ctrl+2 for Hongguo Short Dramas.",
-          faqTitle: "FAQ: Hongguo Short Dramas & Douyin Desktop Questions",
+          winS3: "Press Ctrl+1–Ctrl+5 to switch across all five modes, and Ctrl+Shift+T to toggle Always on Top.",
+          faqTitle: "FAQ: 5-in-1 Native Desktop Client Questions",
           q1: "Is there a desktop app for Hongguo Short Dramas without using an Android emulator?",
           a1: "Yes. MyDouyin includes a built-in MyHongguo mode natively for macOS (Apple Silicon) and Windows 10/11 without Android emulators or screen mirroring. Click the top-left switcher or press Cmd+2 / Ctrl+2 for live-action, animated, and AI dramas with rankings, filters, episodes, reviews, danmaku, and local resume.",
-          q2: "How do I watch Douyin videos, live streams, and post image comments on Mac?",
-          a2: "Install MyDouyin on macOS (Apple Silicon) for Orbit home, Recommend, Following, Friends, Live, Short Dramas, Mixes, multi-quality live rooms, real-time danmaku, drag-and-drop image comments, PiP, and QR login sync.",
-          q3: "Can I use MyDouyin and MyHongguo without logging in?",
-          a3: "Yes. MyHongguo works completely without login while saving favorites and episode progress locally. MyDouyin lets you watch Orbit Picks, recommendations, search, creator profiles, and public live rooms without signing in; QR login is only required for likes, saves, comments, danmaku, and history sync.",
-          q4: "Do I need FFmpeg or Microsoft Store HEVC extensions on Windows?",
-          a4: "No. Windows builds display Hongguo covers and play all videos out of the box with no FFmpeg or paid Microsoft Store HEIF/HEVC packs. Only Windows N/KN editions need the OS Media Feature Pack.",
-          q5: "What if Hongguo fails to load behind a proxy or hits anonymous limits?",
-          a5: "Open Settings › MyHongguo in the top-right corner and make sure direct connection (bypassing system proxy) is enabled (default on). Click Reset anonymous device to generate a fresh session if rate-limited.",
-          q6: "How do I open MyDouyin on macOS if Gatekeeper says it cannot be verified?",
-          a6: "Because the open-source build is not Apple-notarized yet, drag it into Applications and click Open Anyway in System Settings › Privacy & Security, or run xattr -dr com.apple.quarantine /Applications/MyDouyin.app in Terminal.",
-          q7: "Is MyDouyin safe, and where are login sessions and Hongguo watch lists stored?",
-          a7: "The source code is fully open with zero telemetry or analytics. Credentials, favorites, and resume timestamps stay strictly in your local OS config folders (~/Library/Application Support on macOS, %APPDATA% on Windows) and persist across updates.",
+          q2: "How do I switch between Douyin, Hongguo, TikTok, bilibili, and YouTube?",
+          a2: "Click the top-left brand switcher pill or press Cmd+1 through Cmd+5 (Ctrl+1–Ctrl+5 on Windows). Untouched modes remain lazily uninitialized with zero background traffic, and switching cleanly checkpoints progress and releases the previous player. Press ? anytime for the full shortcut list.",
+          q3: "Which modes work without logging in?",
+          a3: "MyHongguo runs completely login-free with local favorites and resume progress. MyDouyin, MyBili, and MyYouTube also let you browse public feeds, categories, search, creator/channel pages, and play videos without signing in. Login is only needed for personalized feeds, subscriptions, likes, comments, danmaku posting, or bilibili AI subtitles.",
+          q4: "How do I configure a proxy for MyTikTok and MyYouTube without affecting domestic modes?",
+          a4: "MyTikTok (Cmd+3) and MyYouTube (Cmd+5) share the Overseas Proxy setting, which automatically detects your OS system proxy when left blank (picking up changes within 5s) or accepts a manual http:// / socks5:// proxy. Douyin, Hongguo, and bilibili stay direct and unaffected.",
+          q5: "Do I need FFmpeg, yt-dlp, or Microsoft Store HEVC extensions on Windows?",
+          a5: "No. Windows builds decode video natively through Media Foundation, stream YouTube via pure-Go SABR (no Node/Deno/yt-dlp), and decode Hongguo HEIC covers in pure Go with zero Store packs. Only Windows N/KN editions need the OS Media Feature Pack.",
+          q6: "What if Hongguo fails to load behind a proxy or hits anonymous limits?",
+          a6: "Open Settings › MyHongguo in the top-right corner and make sure direct connection (bypassing system proxy) is enabled (default on). Click Reset anonymous device to generate a fresh session if rate-limited.",
+          q7: "How do I open MyDouyin on macOS if Gatekeeper says it cannot be verified?",
+          a7: "Because the open-source build is not Apple-notarized yet, drag it into Applications and click Open Anyway in System Settings › Privacy & Security, or run xattr -dr com.apple.quarantine /Applications/MyDouyin.app in Terminal.",
+          q8: "Is MyDouyin safe, and where are the five modes' sessions and watch lists stored?",
+          a8: "The source code is fully open with zero telemetry or analytics. All five modes' sessions (including bilibili-session.json and youtube-session.json), favorites, and resume timestamps stay strictly in local OS config folders (~/Library/Application Support on macOS, %APPDATA% on Windows) and persist across updates.",
           creditsTitle: "Acknowledgements & Community Links", thanksHead: "Open-Source Credits", thanksIntro: "Built with and inspired by these open-source projects and contributors:",
           thMygo: "Native Go cross-platform UI, OS playback, and delta updates.", thHg: "Open-source Hongguo Short Drama protocol and Go SDK.",
           thPurego: "Calling native OS libraries from Go without CGo.", thH265: "Pure-Go HEVC / HEIC decoding for Windows drama covers.",
+          thContrib: "Contributed TikTok + multilingual subtitle translation (#6) and global Always-on-Top window pinning (#14).",
           friendsHead: "Community Links", friendsIntro: "Recommended open-source and developer community:", ldDesc: "A friendly, open-source and technology community",
-          disclaimer: "MyDouyin is an independent open-source project and is not affiliated with Douyin, Hongguo, or ByteDance. All data remains locally on your machine with zero telemetry or analytics."
+          disclaimer: "MyDouyin is an independent open-source project and is not affiliated with Douyin, Hongguo, TikTok, ByteDance, bilibili, or YouTube / Google. All data remains locally on your machine with zero telemetry or analytics."
         }
       };
+
+      const prefersDarkMQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+      function resolvedScheme() {
+        const c = colorSchemeMeta ? colorSchemeMeta.content : "light dark";
+        if (c === "dark" || c === "light") return c;
+        return prefersDarkMQ && prefersDarkMQ.matches ? "dark" : "light";
+      }
+      function syncThemeChrome() {
+        const dark = resolvedScheme() === "dark";
+        document.getElementById("themeIcon").textContent = dark ? "☀" : "☾";
+        if (themeColorMeta) themeColorMeta.setAttribute("content", dark ? "#07080d" : "#f6f7fb");
+      }
+      function toggleTheme() {
+        const target = resolvedScheme() === "dark" ? "light" : "dark";
+        const system = prefersDarkMQ && prefersDarkMQ.matches ? "dark" : "light";
+        if (target === system) {
+          if (colorSchemeMeta) colorSchemeMeta.content = "light dark";
+          try { localStorage.removeItem("mydouyin_theme"); } catch (_) {}
+        } else {
+          if (colorSchemeMeta) colorSchemeMeta.content = target;
+          try { localStorage.setItem("mydouyin_theme", target); } catch (_) {}
+        }
+        syncThemeChrome();
+      }
+      if (prefersDarkMQ && prefersDarkMQ.addEventListener) {
+        prefersDarkMQ.addEventListener("change", syncThemeChrome);
+      }
+      window.addEventListener("storage", (e) => {
+        if (e.key !== "mydouyin_theme") return;
+        const val = e.newValue === "light" || e.newValue === "dark" ? e.newValue : "light dark";
+        if (colorSchemeMeta) colorSchemeMeta.content = val;
+        syncThemeChrome();
+      });
 
       function applyLang(lang) {
         currentLang = lang;
@@ -1983,40 +2563,64 @@
         applyOSPrimaryCTA();
       }
 
-      function setTheme(theme) {
-        root.setAttribute("data-theme", theme);
-        document.getElementById("themeIcon").textContent = theme === "dark" ? "☀" : "☾";
-        const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", theme === "dark" ? "#07080d" : "#f6f7fb");
-        try { localStorage.setItem("mydouyin_theme", theme); } catch (_) {}
-      }
-
-      function setMode(mode, syncStage) {
+      function setMode(mode, syncStage, scrollToModes) {
+        if (!modeOrder.includes(mode)) return;
+        currentMode = mode;
         root.setAttribute("data-mode", mode);
         document.querySelectorAll(".brand-btn").forEach((b) => {
-          b.setAttribute("aria-selected", String(b.dataset.switch === mode));
+          b.setAttribute("aria-pressed", String(b.dataset.switch === mode));
         });
-        if (syncStage) {
+        document.querySelectorAll(".family-icon-btn").forEach((b) => {
+          b.setAttribute("aria-pressed", String(b.dataset.family === mode));
+        });
+        document.querySelectorAll(".mode-tab").forEach((t) => {
+          const active = t.dataset.modeTab === mode;
+          t.setAttribute("aria-selected", String(active));
+          if (active && t.scrollIntoView) {
+            try { t.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); } catch (_) {}
+          }
+        });
+        document.querySelectorAll(".mode-panel").forEach((p) => {
+          const active = p.dataset.modePanel === mode;
+          if (active) {
+            p.removeAttribute("hidden");
+            p.setAttribute("tabindex", "0");
+          } else {
+            p.setAttribute("hidden", "until-found");
+            p.removeAttribute("tabindex");
+          }
+        });
+        if (syncStage && (mode === "douyin" || mode === "hongguo")) {
           if (currentStage === "split") {
             setSplitPercent(mode === "douyin" ? 76 : 24, true);
           } else {
             setStage(mode === "douyin" ? "player" : "hg-player");
           }
         }
+        if (scrollToModes) {
+          const sec = document.getElementById("modes");
+          if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
       }
+
+      // Sync tab if browser find-in-page matches text inside a hidden=until-found mode panel
+      document.querySelectorAll(".mode-panel").forEach((panel) => {
+        panel.addEventListener("beforematch", () => {
+          setMode(panel.dataset.modePanel, false, false);
+        });
+      });
 
       function setStage(name) {
         currentStage = name;
         document.querySelectorAll(".stage-tab").forEach((t) => {
           const active = t.dataset.stage === name;
-          t.classList.toggle("active", active);
           t.setAttribute("aria-selected", String(active));
         });
         document.querySelectorAll(".stage-panel").forEach((p) => {
           p.classList.toggle("active", p.dataset.panel === name);
         });
-        if (name === "player") setMode("douyin", false);
-        if (name === "hg-detail" || name === "hg-player") setMode("hongguo", false);
+        if (name === "player") setMode("douyin", false, false);
+        if (name === "hg-detail" || name === "hg-player") setMode("hongguo", false, false);
       }
 
       const splitWrap = document.getElementById("splitWrap");
@@ -2033,8 +2637,8 @@
         divider.style.transition = tr;
         handle.style.transition = tr;
         splitWrap.style.setProperty("--split", splitPct.toFixed(2) + "%");
-        if (splitPct >= 58) setMode("douyin", false);
-        else if (splitPct <= 42) setMode("hongguo", false);
+        if (splitPct >= 58 && currentMode !== "douyin") setMode("douyin", false, false);
+        else if (splitPct <= 42 && currentMode !== "hongguo") setMode("hongguo", false, false);
       }
 
       function updateSplitFromClientX(clientX) {
@@ -2076,9 +2680,11 @@
         setTimeout(() => el.classList.remove("pressed"), 210);
       }
       function triggerKeyAction(key) {
-        if (key === "1") { flashKey("1"); setMode("douyin", true); }
-        else if (key === "2") { flashKey("2"); setMode("hongguo", true); }
-        else if (key === "ArrowLeft") {
+        const keyMap = { "1": "douyin", "2": "hongguo", "3": "tiktok", "4": "bili", "5": "youtube" };
+        if (keyMap[key]) {
+          flashKey(key);
+          setMode(keyMap[key], true, false);
+        } else if (key === "ArrowLeft") {
           flashKey("ArrowLeft");
           setStage(stageOrder[(stageOrder.indexOf(currentStage) - 1 + stageOrder.length) % stageOrder.length]);
         } else if (key === "ArrowRight") {
@@ -2086,7 +2692,7 @@
           setStage(stageOrder[(stageOrder.indexOf(currentStage) + 1) % stageOrder.length]);
         } else if (key === "t" || key === "T") {
           flashKey("t");
-          setTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+          toggleTheme();
         }
       }
       document.querySelectorAll(".key-item").forEach((btn) => {
@@ -2094,47 +2700,67 @@
       });
       window.addEventListener("keydown", (e) => {
         if (e.target && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
-        if ((e.metaKey || e.ctrlKey) && (e.key === "1" || e.key === "2")) {
+        if ((e.metaKey || e.ctrlKey) && ["1", "2", "3", "4", "5"].includes(e.key)) {
           e.preventDefault();
           triggerKeyAction(e.key);
           return;
         }
-        if (!e.metaKey && !e.ctrlKey && !e.altKey && ["1", "2", "ArrowLeft", "ArrowRight", "t", "T"].includes(e.key)) {
+        if (!e.metaKey && !e.ctrlKey && !e.altKey && ["1", "2", "3", "4", "5", "ArrowLeft", "ArrowRight", "t", "T"].includes(e.key)) {
           triggerKeyAction(e.key);
         }
       });
 
       document.querySelectorAll(".brand-btn").forEach((btn) => {
-        btn.addEventListener("click", () => setMode(btn.dataset.switch, true));
+        btn.addEventListener("click", () => setMode(btn.dataset.switch, true, false));
+      });
+      document.querySelectorAll(".family-icon-btn").forEach((btn) => {
+        btn.addEventListener("click", () => setMode(btn.dataset.family, true, true));
+      });
+      document.querySelectorAll(".mode-tab").forEach((tab) => {
+        tab.addEventListener("click", () => setMode(tab.dataset.modeTab, false, false));
+        tab.addEventListener("keydown", (e) => {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+          e.preventDefault();
+          const idx = modeOrder.indexOf(tab.dataset.modeTab);
+          const next = e.key === "Home" ? 0
+            : e.key === "End" ? modeOrder.length - 1
+            : (idx + (e.key === "ArrowRight" ? 1 : -1) + modeOrder.length) % modeOrder.length;
+          const nextMode = modeOrder[next];
+          setMode(nextMode, false, false);
+          document.getElementById("tab-" + nextMode)?.focus();
+        });
       });
       document.querySelectorAll(".stage-tab").forEach((tab) => {
         tab.addEventListener("click", () => setStage(tab.dataset.stage));
       });
-      document.getElementById("themeBtn").addEventListener("click", () => {
-        setTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
-      });
+      document.getElementById("themeBtn").addEventListener("click", toggleTheme);
       document.getElementById("langBtn").addEventListener("click", () => {
         applyLang(currentLang === "zh" ? "en" : "zh");
       });
 
+      // Preserve legacy deep-link hashes (#douyin, #hongguo, #tiktok, #bili, #youtube)
+      function syncHashMode() {
+        const h = location.hash.replace(/^#/, "").toLowerCase();
+        if (modeOrder.includes(h)) setMode(h, false, true);
+      }
+      window.addEventListener("hashchange", syncHashMode);
+
       const isWin = /Windows/i.test(navigator.userAgent);
       const cfBase = "https://dl.imclawd.tech/mydouyin/";
       let latestUrls = {
-        macDmg: cfBase + "mydouyin-0.2.29-arm64.dmg",
-        macTar: cfBase + "mydouyin-0.2.29-darwin-arm64.tar.gz",
-        winExe: cfBase + "mydouyin-setup-0.2.29-amd64.exe",
-        winTar: cfBase + "mydouyin-0.2.29-windows-amd64.tar.gz",
+        macDmg: cfBase + "mydouyin-0.2.43-arm64.dmg",
+        macTar: cfBase + "mydouyin-0.2.43-darwin-arm64.tar.gz",
+        winExe: cfBase + "mydouyin-setup-0.2.43-amd64.exe",
+        winTar: cfBase + "mydouyin-0.2.43-windows-amd64.tar.gz",
         sha: cfBase + "SHA256SUMS"
       };
 
       function selectOSTab(os) {
         document.querySelectorAll(".os-tab").forEach((t) => {
-          const active = t.dataset.os === os;
-          t.classList.toggle("active", active);
-          t.setAttribute("aria-selected", String(active));
+          t.setAttribute("aria-selected", String(t.dataset.os === os));
         });
         document.querySelectorAll(".os-pane").forEach((p) => {
-          p.classList.toggle("active", p.dataset.osPane === os);
+          p.hidden = p.dataset.osPane !== os;
         });
       }
       document.querySelectorAll(".os-tab").forEach((t) => {
@@ -2199,17 +2825,14 @@
             if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); }
           });
         },
-        { threshold: 0.1 }
+        { threshold: 0.08 }
       );
       document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 
-      try {
-        const saved = localStorage.getItem("mydouyin_theme");
-        if (saved === "dark" || saved === "light") setTheme(saved);
-        else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) setTheme("dark");
-      } catch (_) {}
+      syncThemeChrome();
       selectOSTab(isWin ? "win" : "mac");
       applyLang(currentLang);
+      syncHashMode();
     })();
   </script>
 </body>
