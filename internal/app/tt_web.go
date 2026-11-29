@@ -170,7 +170,7 @@ func (w *ttWeb) use() func() {
 }
 
 const ttPageReadyJS = `
-if (!location.hostname.endsWith("tiktok.com") || document.readyState !== "complete") return "wait";
+if (!location.hostname.endsWith("tiktok.com") || document.readyState === "loading") return "wait";
 if (location.pathname.includes("/hk/")) return "reload";
 for (const v of document.querySelectorAll("video")) { try { v.pause(); v.muted = true; } catch {} }
 const isHooked = (fn) => typeof fn === "function" && !Function.prototype.toString.call(fn).includes("[native code]");
