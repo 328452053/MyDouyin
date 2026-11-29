@@ -1318,21 +1318,13 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		row.Children(func() {
 			a.biliStage(c, b, bp, false)
 			if bp.drawerOpen {
-				a.theaterSide(c, "bili-theater-drawer", 380, func() { a.biliDrawer(c, b, bp, 380) })
+				a.theaterSide(c, "bili-theater-drawer", sideW(winW), func() { a.biliDrawer(c, b, bp, sideW(winW)) })
 			}
 		})
 		return
 	}
 
 	inset := biliPageInset(winW)
-	// Room for 相关推荐's covers to read at a glance, as bilibili.com's.
-	sideW := float32(380)
-	switch {
-	case winW >= 1500:
-		sideW = 420
-	case winW > 0 && winW < 1200:
-		sideW = 340
-	}
 
 	ui.Row(c.Key("bili-player-row")).Grow(1).MinHeight(0).Padding(6, inset, 16, inset).Gap(18).AlignItems(ui.Stretch).Children(func() {
 		// Left Main Watch Column: Title+Stats -> 16:9 Stage -> Danmaku Bar -> Action Bar + Synopsis
@@ -1345,7 +1337,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 
 		// Right Sidebar Column: UP Card / Bangumi Card -> 选集 / 评论 / 相关推荐 / 弹幕
 		if bp.drawerOpen {
-			a.biliDrawer(c, b, bp, sideW)
+			a.biliDrawer(c, b, bp, sideW(winW))
 		}
 	})
 }

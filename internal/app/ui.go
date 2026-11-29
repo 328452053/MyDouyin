@@ -244,7 +244,8 @@ func (a *app) view(c *ui.Context) {
 			ui.Row(c.Key("theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.stage(c, p)
 				if a.sheet != nil {
-					a.theaterSide(c, "theater-comments", sheetW, func() { a.commentPanel(c, a.sheet) })
+					w, _ := c.Size()
+					a.theaterSide(c, "theater-comments", sideW(w), func() { a.commentPanel(c, a.sheet) })
 				}
 			})
 			return
@@ -2219,12 +2220,24 @@ func (a *app) copyLink(v dy.Video) {
 // copyText writes text to the clipboard; a test puts its own.
 var copyText = func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) }
 
-// sheetW is how wide the panel of a video's comments and 相关推荐 is.
-const sheetW = 360
+// sideW is how wide a player's side panel is in a window winW wide, 抖音's
+// 评论 and 相关推荐 as B 站's: room for its covers to read at a glance, as
+// bilibili.com's.
+func sideW(winW float32) float32 {
+	switch {
+	case winW >= 1500:
+		return 420
+	case winW > 0 && winW < 1200:
+		return 340
+	}
+	return 380
+}
 
 // commentPanel is the comments of the video beside it, loaded a page at a time.
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
-	ui.Column(c.Key("comments")).Width(sheetW).Radius(12).Clip().Background(pal.raised).Children(func() {
+	winW, _ := c.Size()
+	panelW := sideW(winW)
+	ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
 		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
 			tab := func(label string, on bool) bool {
 				b := ui.ButtonBase(c.Key(label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
@@ -2261,7 +2274,7 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 		if sh.related {
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 				listFoot(c)
-				a.relatedList(c, sh)
+				a.relatedList(c, sh, panelW)
 			})
 			return
 		}
@@ -2610,11 +2623,12 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 }
 
 // relatedList is the 相关推荐 tab: the videos Douyin relates to the one
-// playing, in rows as B 站's (sideRow), each of which plays it.
-func (a *app) relatedList(c *ui.Context, sh *sheet) {
+// playing, in rows as B 站's (sideRow) in a panel panelW wide, each of which
+// plays it.
+func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
 		for i, v := range sh.rel {
-			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), sheetW, false, func() {
+			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, false, func() {
 				ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
 			})
 			if b.Hovered() {
