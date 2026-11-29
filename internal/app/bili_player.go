@@ -1619,6 +1619,12 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	if alpha <= 0.01 && !active {
 		return
 	}
+	hasMulti := len(bp.detail.Pages) > 1 || (bp.pgc != nil && len(bp.pgc.Episodes) > 1)
+	hasSubs := len(bp.subtitles) > 0 || bp.needLoginSubtitle
+	show := fitBar(w-onOff(a.canFit(), fitButtonW, 0), biliBarBase, []float32{
+		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: 61, biliBarDanmaku: 36, biliBarQuality: 82,
+		biliBarSpeed: 49, biliBarSubtitle: onOff(hasSubs, float32(49), 0), biliBarDanmakuSet: 34, biliBarClear: 73,
+	})
 	col := ui.Column(c.Key("bili-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -1635,8 +1641,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			if iconButton(c.Key("bili-toggle"), icon, 16, white, label).Clicked() {
 				a.biliTogglePlay()
 			}
-			hasMulti := len(bp.detail.Pages) > 1 || (bp.pgc != nil && len(bp.pgc.Episodes) > 1)
-			if hasMulti {
+			if hasMulti && show[biliBarNav] {
 				curIdx, total := bp.partIdx, len(bp.detail.Pages)
 				if bp.pgc != nil && len(bp.pgc.Episodes) > 1 {
 					curIdx, total = bp.pgcEpIdx, len(bp.pgc.Episodes)
@@ -1661,25 +1666,34 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			}
 			ui.Text(c, biliClock(shown)+" / "+biliClock(dur)).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 4).SingleLine()
 
-			if chip(c.Key("bili-dm"), "弹", !a.dmOff).Label(onOff(a.dmOff, "开启弹幕", "关闭弹幕")).Clicked() {
+			if show[biliBarDanmaku] && chip(c.Key("bili-dm"), "弹", !a.dmOff).Label(onOff(a.dmOff, "开启弹幕", "关闭弹幕")).Clicked() {
 				a.dmOff = !a.dmOff
 				if !a.dmOff && !bp.dmLoaded && !bp.dmLoading {
 					a.biliLoadDanmaku(bp, bp.currentCID(), dur)
 				}
 			}
-			a.danmakuSettingsButton(c, "bili-dm-set", &bp.dmSettingsOpen, func() {
-				bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
-			})
+			if show[biliBarDanmakuSet] {
+				a.danmakuSettingsButton(c, "bili-dm-set", &bp.dmSettingsOpen, func() {
+					bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
+				})
+			}
 
 			ui.Box(c).Grow(1)
 
-			if (w == 0 || w >= 640) && toggleChip(c.Key("bili-clear"), "清屏", a.clear).Clicked() {
+			if show[biliBarClear] && toggleChip(c.Key("bili-clear"), "清屏", a.clear).Clicked() {
 				a.clear = !a.clear
 			}
-			a.biliSubtitleMenu(c, bp)
-			a.biliQualityMenu(c, bp)
-			a.biliSpeedMenu(c, bp)
+			if show[biliBarSubtitle] {
+				a.biliSubtitleMenu(c, bp)
+			}
+			if show[biliBarQuality] {
+				a.biliQualityMenu(c, bp)
+			}
+			if show[biliBarSpeed] {
+				a.biliSpeedMenu(c, bp)
+			}
 			a.biliVolumeButton(c, bp)
+			a.fitButton(c, "bili-fit", bp.pl.vp, w)
 
 			if iconButton(c.Key("bili-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
@@ -1688,12 +1702,31 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			if iconButton(c.Key("bili-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.setFullScreen(!full)
 			}
-			if chip(c.Key("bili-drawer-toggle"), onOff(bp.drawerOpen, "收起栏", "展开栏"), bp.drawerOpen).Label("切换侧栏").Clicked() {
+			if show[biliBarDrawer] && chip(c.Key("bili-drawer-toggle"), onOff(bp.drawerOpen, "收起栏", "展开栏"), bp.drawerOpen).Label("切换侧栏").Clicked() {
 				bp.drawerOpen = !bp.drawerOpen
 			}
 		})
 	})
 }
+
+// The items of the B 站 player's bar that give way when it is too narrow for
+// all of them, as hgBarItem: in this order, the first kept longest. Play, the
+// time, the volume, 网页全屏 and 全屏 always show.
+const (
+	biliBarDrawer = iota // the comments and the parts beside, or over, the video
+	biliBarNav           // 上一集 and 下一集
+	biliBarDanmaku
+	biliBarQuality
+	biliBarSpeed
+	biliBarSubtitle
+	biliBarDanmakuSet
+	biliBarClear
+)
+
+// biliBarBase is what the bar always shows, the time as long as an hour's
+// (measured 2026-11-29): padding, play, time, volume, the two fills, gaps, the
+// least room between.
+const biliBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
 
 func (a *app) biliProgress(c *ui.Context, bp *biliPlayer, at, dur time.Duration) {
 	bar := ui.Box(c.Key("bili-progress")).Height(18).Margin(0, 12).Cursor(ui.CursorPointer).Label("进度")

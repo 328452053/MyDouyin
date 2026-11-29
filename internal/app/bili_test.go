@@ -1441,3 +1441,42 @@ func TestBiliDASHCoreMediaFallbackAndQualityRetention(t *testing.T) {
 		t.Fatalf("expected AcceptQualities preserved on stream failure, got %d", len(a.bili.player.pb.AcceptQualities))
 	}
 }
+
+// In a narrow 网页全屏 the player's bar gives up what it has no room for and
+// stays inside the window, its 切换侧栏 kept, as 红果's.
+func TestBiliPlayerNarrowTheaterBar(t *testing.T) {
+	svc := &stubBiliService{
+		recommendFn: func(context.Context, int) ([]bili.Video, error) {
+			return []bili.Video{{AID: 100, BVID: "BV1narrow001", CID: 1001, Title: "窄窗口视频", Duration: 3 * time.Minute}}, nil
+		},
+		detailFn: func(_ context.Context, bvid string) (bili.VideoDetail, error) {
+			return bili.VideoDetail{Video: bili.Video{AID: 100, BVID: bvid, CID: 1001, Title: "窄窗口视频", Duration: 3 * time.Minute},
+				Pages: []bili.Page{{CID: 1001, Index: 1, Part: "一", Duration: 3 * time.Minute}, {CID: 1002, Index: 2, Part: "二", Duration: 3 * time.Minute}}}, nil
+		},
+	}
+	a, tt, _ := newBiliTestApp(t, svc)
+	a.switchMode(modeBili)
+	tt.Frame()
+	waitUntil(t, a, tt, "home loaded", func() bool { return a.bili.homeList(0).loaded })
+	if err := tt.Click("窄窗口视频"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, a, tt, "player ready", func() bool { return a.bili.player != nil && a.bili.player.pl.vp != nil && a.bili.player.detailLoaded })
+	a.bili.player.paused, a.bili.player.drawerOpen, a.theater = true, false, true
+
+	const w = 400
+	tt.SetSize(w, 700)
+	tt.Frame()
+	tt.Frame()
+	tt.Move(60, 400)
+	tt.Frame()
+	for _, name := range []string{"切换侧栏", "全屏", "音量"} {
+		ai, ok := tt.Access(name)
+		if !ok {
+			t.Fatalf("%s gone from a %d px bar", name, w)
+		}
+		if ai.Bounds.X+ai.Bounds.W > w {
+			t.Fatalf("%s at %+v, past the window's %d px", name, ai.Bounds, w)
+		}
+	}
+}

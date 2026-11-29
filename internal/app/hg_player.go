@@ -1757,16 +1757,24 @@ const (
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P).
 var hgBarWidth = [hgBarItems]float32{70, 49, 49, 36, 49, 76, 34, 73}
 
-// hgBarFit is which items a bar w wide shows, as barFit; before the bar is
-// laid out (w 0) all show.
-func hgBarFit(w float32) (show [hgBarItems]bool) {
-	room := w - (20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8) // padding, play, time, volume, the two fills, gaps, the least room between
-	for it := range hgBarItems {
-		if w > 0 && room < hgBarWidth[it] {
+// hgBarFit is which items a bar w wide shows.
+func hgBarFit(w float32) []bool {
+	return fitBar(w, 20+32+88+33+32+32+5*4+8, hgBarWidth[:]) // padding, play, time, volume, the two fills, gaps, the least room between
+}
+
+// fitBar is which of a bar's items show in w: as many as fit after base,
+// what always shows, in their order, the first kept longest. widths are each
+// one's with the gap before it, 0 for one the bar has not now. Before the bar
+// is laid out (w 0) all show.
+func fitBar(w, base float32, widths []float32) []bool {
+	show := make([]bool, len(widths))
+	room := w - base
+	for i, iw := range widths {
+		if w > 0 && room < iw {
 			break
 		}
-		room -= hgBarWidth[it]
-		show[it] = true
+		room -= iw
+		show[i] = true
 	}
 	return show
 }

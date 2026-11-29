@@ -940,44 +940,51 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 			if !wantControls {
 				bar.PassThrough()
 			}
+			show := fitBar(bounds.W-onOff(a.canFit(), fitButtonW, 0), biliLiveBarBase, []float32{
+				biliLiveBarDrawer: 63, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
+			})
 			bar.Children(func() {
 				if iconButton(c.Key("blive-toggle"), onOff(lp.paused, iconPlay, iconPause), 16, white, onOff(lp.paused, "继续", "暂停")).Clicked() {
 					a.biliToggleLivePlay()
 				}
-				if iconButton(c.Key("blive-reload"), iconRefresh, 15, white, "刷新直播流").Clicked() {
+				if show[biliLiveBarReload] && iconButton(c.Key("blive-reload"), iconRefresh, 15, white, "刷新直播流").Clicked() {
 					a.biliLoadLiveStream(lp)
 				}
-				if chip(c.Key("blive-dm"), "弹", !a.dmOff).Clicked() {
+				if show[biliLiveBarDanmaku] && chip(c.Key("blive-dm"), "弹", !a.dmOff).Clicked() {
 					a.dmOff = !a.dmOff
 				}
-				a.danmakuSettingsButton(c, "blive-dm-set", &lp.dmSettingsOpen, func() {
-					lp.qualityOpen, lp.volumeOpen = false, false
-				})
+				if show[biliLiveBarDanmakuSet] {
+					a.danmakuSettingsButton(c, "blive-dm-set", &lp.dmSettingsOpen, func() {
+						lp.qualityOpen, lp.volumeOpen = false, false
+					})
+				}
 				ui.Box(c).Grow(1)
-				if toggleChip(c.Key("blive-clear"), "清屏", a.clear).Clicked() {
+				if show[biliLiveBarClear] && toggleChip(c.Key("blive-clear"), "清屏", a.clear).Clicked() {
 					a.clear = !a.clear
 				}
-				// Live quality selector
-				qLabel := biliFirstNonEmpty(lp.pb.QualityLabel, "画质")
-				qBtn := chip(c.Key("blive-q"), qLabel, lp.pb.Quality > 0)
-				if qBtn.Clicked() {
-					lp.qualityOpen = !lp.qualityOpen
-					if lp.qualityOpen {
-						lp.volumeOpen, lp.dmSettingsOpen = false, false
-					}
-				}
-				barMenu(c, "blive-q-menu", qBtn, &lp.qualityOpen, 112, func() {
-					for _, opt := range lp.pb.AcceptQualities {
-						if choice(c, opt.Label, opt.QN == lp.pb.Quality).Clicked() {
-							lp.qualityOpen = false
-							lp.wantQN = opt.QN
-							a.toast = "直播清晰度：" + opt.Label
-							a.biliLoadLiveStream(lp)
+				if show[biliLiveBarQuality] { // Live quality selector
+					qLabel := biliFirstNonEmpty(lp.pb.QualityLabel, "画质")
+					qBtn := chip(c.Key("blive-q"), qLabel, lp.pb.Quality > 0)
+					if qBtn.Clicked() {
+						lp.qualityOpen = !lp.qualityOpen
+						if lp.qualityOpen {
+							lp.volumeOpen, lp.dmSettingsOpen = false, false
 						}
 					}
-				})
+					barMenu(c, "blive-q-menu", qBtn, &lp.qualityOpen, 112, func() {
+						for _, opt := range lp.pb.AcceptQualities {
+							if choice(c, opt.Label, opt.QN == lp.pb.Quality).Clicked() {
+								lp.qualityOpen = false
+								lp.wantQN = opt.QN
+								a.toast = "直播清晰度：" + opt.Label
+								a.biliLoadLiveStream(lp)
+							}
+						}
+					})
+				}
 				// Volume slider popover (consistent with VOD player)
 				a.biliLiveVolumeButton(c, lp)
+				a.fitButton(c, "blive-fit", lp.pl.vp, bounds.W)
 				if iconButton(c.Key("blive-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, "网页全屏").Clicked() {
 					a.toggleTheater()
 				}
@@ -985,13 +992,29 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				if iconButton(c.Key("blive-full"), onOff(full, iconShrink, iconExpand), 16, white, "全屏").Clicked() {
 					a.setFullScreen(!full)
 				}
-				if chip(c.Key("blive-drawer-toggle"), onOff(lp.drawerOpen, "收起栏", "展开栏"), lp.drawerOpen).Clicked() {
+				if show[biliLiveBarDrawer] && chip(c.Key("blive-drawer-toggle"), onOff(lp.drawerOpen, "收起栏", "展开栏"), lp.drawerOpen).Label("切换侧栏").Clicked() {
 					lp.drawerOpen = !lp.drawerOpen
 				}
 			})
 		}
 	})
 }
+
+// The items of the live bar that give way when it is too narrow, as
+// biliBarNav's: in this order, the first kept longest. Play, the volume,
+// 网页全屏 and 全屏 always show.
+const (
+	biliLiveBarDrawer = iota
+	biliLiveBarDanmaku
+	biliLiveBarQuality
+	biliLiveBarReload
+	biliLiveBarDanmakuSet
+	biliLiveBarClear
+)
+
+// biliLiveBarBase is what the live bar always shows: padding, play, volume,
+// the two fills, gaps, the least room between.
+const biliLiveBarBase = 24 + 32 + 33 + 32 + 32 + 4*6 + 8
 
 func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 	icon := iconVolume
