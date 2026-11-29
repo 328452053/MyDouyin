@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/bili"
 	"douyin/internal/media"
 	"douyin/internal/yt"
 )
@@ -722,8 +723,7 @@ func (a *app) ytLoadComments(yp *ytPlayer, reset bool) {
 }
 
 func (a *app) ytToggleReplies(yp *ytPlayer, cm yt.Comment) {
-	y := a.yt
-	if y == nil || y.svc == nil || yp == nil || yp.comments == nil || cm.ReplyToken == "" {
+	if yp == nil || yp.comments == nil || cm.ReplyToken == "" {
 		return
 	}
 	th := yp.comments.threads[cm.ID]
@@ -732,10 +732,19 @@ func (a *app) ytToggleReplies(yp *ytPlayer, cm yt.Comment) {
 		yp.comments.threads[cm.ID] = th
 	}
 	th.open = !th.open
-	if !th.open || th.loaded || th.loading {
+	if th.open && !th.loaded {
+		a.ytLoadReplies(yp, th)
+	}
+}
+
+// ytLoadReplies loads th's next page of replies.
+func (a *app) ytLoadReplies(yp *ytPlayer, th *ytReplyThread) {
+	y := a.yt
+	if y == nil || y.svc == nil || th.loading || th.cont == "" {
 		return
 	}
 	th.loading = true
+	th.err = ""
 	th.gen++
 	gen := th.gen
 	tok := th.cont
@@ -761,7 +770,7 @@ func (a *app) ytToggleReplies(yp *ytPlayer, cm yt.Comment) {
 				}
 			}
 			th.cont = page.Continuation
-			th.hasMore = page.HasMore
+			th.hasMore = page.HasMore && page.Continuation != ""
 		})
 	}()
 }
@@ -887,25 +896,21 @@ func (a *app) ytPlayerView(c *ui.Context, y *ytApp, p *ytPage) {
 		ui.Row(c.Key("yt-player-row")).Grow(1).AlignItems(ui.Stretch).Children(func() {
 			a.ytStage(c, y, yp)
 			if yp.drawerOpen {
-				a.theaterSide(c, "yt-theater-drawer", 360, func() { a.ytDrawer(c, y, yp, 360) })
+				a.theaterSide(c, "yt-theater-drawer", sideW(winW), func() { a.ytDrawer(c, y, yp, sideW(winW)) })
 			}
 		})
 		return
 	}
 
 	inset := biliPageInset(winW)
-	sideW := float32(360)
-	if winW > 0 && winW < 1200 {
-		sideW = 330
-	}
-
 	ui.Row(c.Key("yt-player-row")).Grow(1).MinHeight(0).Padding(6, inset, 16, inset).Gap(18).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c.Key("yt-watch-main")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			a.ytWatchHeader(c, yp)
 			a.ytStage(c, y, yp)
-			a.ytWatchBelowStage(c, y, yp, winH)
+			a.ytWatchFoot(c, yp, winH)
 		})
 		if yp.drawerOpen {
-			a.ytDrawer(c, y, yp, sideW)
+			a.ytDrawer(c, y, yp, sideW(winW))
 		}
 	})
 }
@@ -1237,7 +1242,7 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 			for _, sp := range speeds {
 				on := math.Abs(a.playSpeed()-sp) < 0.01
 				lbl := fmt.Sprintf("%.2gx", sp)
-				btn := ui.ButtonBase(c.Key("ytsp:"+lbl)).Height(28).PaddingX(10).Radius(6).Center().FocusRing(false).Label(lbl)
+				btn := ui.ButtonBase(c.Key("ytsp:" + lbl)).Height(28).PaddingX(10).Radius(6).Center().FocusRing(false).Label(lbl)
 				if on {
 					btn.Background(pal.accent.Alpha(0.25))
 				} else if btn.Hovered() {
@@ -1328,7 +1333,7 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 				vol = 0
 			}
 			const knob, track = 12, 4
-			sl := ui.SliderBase(c.Key("yt-vol-slider"), &vol, 0, 1).FillWidth().Height(knob+8).PaddingX(knob/2).Step(0.01).
+			sl := ui.SliderBase(c.Key("yt-vol-slider"), &vol, 0, 1).FillWidth().Height(knob + 8).PaddingX(knob / 2).Step(0.01).
 				FocusRing(false).Label("音量大小")
 			if sl.Changed() {
 				a.setVolume(vol, vol <= 0.001)
@@ -1346,7 +1351,11 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 	return hovered
 }
 
-func ytBelowStageMaxHeight(winH float32, descOpen bool) float32 {
+// watchFootMaxHeight is how tall what reads under a player's stage, its
+// description and buttons, grows in a window winH tall, B 站's and
+// YouTube's: a long description, opened, scrolls there rather than crushing
+// the stage.
+func watchFootMaxHeight(winH float32, descOpen bool) float32 {
 	if winH <= 0 {
 		if descOpen {
 			return 320
@@ -1360,138 +1369,65 @@ func ytBelowStageMaxHeight(winH float32, descOpen bool) float32 {
 	return min(float32(260), max(float32(170), avail*0.34))
 }
 
-func (a *app) ytWatchBelowStage(c *ui.Context, y *ytApp, yp *ytPlayer, winH float32) {
-	maxH := ytBelowStageMaxHeight(winH, yp.descOpen)
-	ui.Scroll(c.Key("yt-below-stage:"+yp.video.ID)).MaxHeight(maxH).Shrink(0).FillWidth().
-		AlignItems(ui.Stretch).Padding(12, barGutter+2, 8, 2).Gap(10).TrackScroll(&yp.belowScroll).Children(func() {
-		ui.Text(c, ytFirstNonEmpty(yp.detail.Title, yp.video.Title, yp.video.ID)).FontSize(18).FontWeight(700).TextColor(pal.strong).MaxLines(2)
-
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			// Channel button
-			chBtn := ui.ButtonBase(c.Key("yt-watch-ch")).Row().Gap(8).AlignItems(ui.Center).FocusRing(false).Label("频道主页")
-			chBtn.Children(func() {
-				a.ytAvatar(c, y, yp.detail.AuthorAvatar, yp.detail.Author, 34)
-				ui.Column(c).Gap(1).Children(func() {
-					ui.Text(c, ytFirstNonEmpty(yp.detail.Author, "YouTube 频道")).FontSize(13.5).FontWeight(600).
-						TextColor(onOff(chBtn.Hovered(), pal.accent, pal.strong)).SingleLine()
-					if yp.detail.SubCountText != "" {
-						ui.Text(c, yp.detail.SubCountText).FontSize(11.5).TextColor(pal.faint).SingleLine()
-					}
+// ytWatchHeader is the title over the stage and how the video has done, as
+// B 站's (biliWatchHeader).
+func (a *app) ytWatchHeader(c *ui.Context, yp *ytPlayer) {
+	ui.Column(c.Key("yt-watch-head")).Padding(0, 2, 10, 2).Gap(5).Children(func() {
+		ui.Text(c, ytFirstNonEmpty(yp.detail.Title, yp.video.Title, yp.video.ID)).FontSize(18.5).FontWeight(700).
+			TextColor(pal.strong).SingleLine()
+		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
+			if v := ytFirstNonEmpty(yp.detail.ViewText, yp.video.ViewText); v != "" {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconPlay).Size(10, 10).TextColor(pal.faint)
+					ui.Text(c, v).FontSize(12).TextColor(pal.faint).SingleLine()
 				})
+			}
+			if p := ytFirstNonEmpty(yp.detail.PublishText, yp.video.PublishText); p != "" {
+				ui.Text(c, p).FontSize(12).TextColor(pal.faint).SingleLine()
+			}
+		})
+	})
+}
+
+// ytWatchFoot reads under the stage as B 站's does (biliWatchToolbarAndDesc):
+// what the video is about, then what to do with it. A long description,
+// opened, scrolls in the room watchFootMaxHeight leaves.
+func (a *app) ytWatchFoot(c *ui.Context, yp *ytPlayer, winH float32) {
+	ui.Scroll(c.Key("yt-below-stage:"+yp.video.ID)).MaxHeight(watchFootMaxHeight(winH, yp.descOpen)).Shrink(0).FillWidth().
+		AlignItems(ui.Stretch).Padding(16, 2, 0, 2).Gap(14).TrackScroll(&yp.belowScroll).Children(func() {
+		if desc := strings.TrimSpace(yp.detail.FullDescription); desc != "" {
+			btn := ui.ButtonBase(c.Key("yt-desc-toggle")).Column().FillWidth().AlignItems(ui.Stretch).FocusRing(false).Label("简介")
+			btn.Children(func() {
+				lines := onOff(yp.descOpen, 0, 2)
+				if biliLinkPattern.MatchString(desc) { // its links open where they point, as a comment's
+					a.biliCommentRuns(c, nil, bili.Comment{Content: desc}, 13, lines)
+					return
+				}
+				ui.Text(c, desc).FontSize(13).TextColor(onOff(btn.Hovered(), pal.text, pal.muted)).MaxLines(lines)
 			})
-			if chBtn.Clicked() && yp.detail.ChannelID != "" {
-				a.ytOpenChannel(yp.detail.ChannelID, yp.detail.Author, yp.detail.AuthorAvatar)
+			if btn.Clicked() {
+				yp.descOpen = !yp.descOpen
+				yp.belowScroll.Y = 0
 			}
-
-			// Subscribe pill
-			if yp.detail.ChannelID != "" {
-				subLbl := onOff(yp.detail.Subscribed, "已订阅", "订阅")
-				subBtn := ui.ButtonBase(c.Key("yt-sub-action")).Height(32).PaddingX(14).Radius(16).Center().FocusRing(false).Label(subLbl)
-				if yp.detail.Subscribed {
-					subBtn.Background(pal.pillBg).Border(1, pal.pillBorder)
-				} else {
-					subBtn.Background(onOff(subBtn.Hovered(), pal.accent.Alpha(0.88), pal.accent))
-				}
-				subBtn.Children(func() {
-					ui.Text(c, subLbl).FontSize(12.5).FontWeight(600).TextColor(onOff(yp.detail.Subscribed, pal.text, white)).SingleLine()
-				})
-				if subBtn.Clicked() {
-					a.ytToggleSubscribe(yp)
-				}
-			}
-
-			ui.Spacer(c)
-
-			// Like / Watch Later / Browser / Sidebar buttons
-			likeLbl := "赞"
-			if yp.detail.LikesText != "" {
-				likeLbl = "赞 " + yp.detail.LikesText
-			}
-			if a.ytActionPill(c, "yt-like-btn", likeLbl, yp.detail.Liked) {
+		}
+		ui.Row(c.Key("yt-watch-actions")).Gap(4).AlignItems(ui.Center).Children(func() {
+			if watchStat(c, "yt-act-like", onOff(yp.detail.Liked, iconThumbFill, iconThumb), "点赞",
+				ytFirstNonEmpty(yp.detail.LikesText, "点赞"), yp.detail.Liked, yp.likeBusy).Clicked() {
 				a.ytToggleLike(yp)
 			}
-			if a.ytActionPill(c, "yt-wl-btn", "稍后观看", false) {
+			ui.Box(c).Width(1).Height(22).Margin(0, 8).Background(pal.hairline)
+			if watchQuiet(c, "yt-act-later", iconLater, "稍后观看").Clicked() {
 				a.ytAddToWatchLater(yp)
 			}
-			if a.ytActionPill(c, "yt-ext-btn", "浏览器打开", false) {
+			if watchQuiet(c, "yt-act-browser", iconGlobe, "浏览器打开").Clicked() {
 				u := "https://www.youtube.com/watch?v=" + yp.video.ID
 				go func() { _ = openExternalBrowser(u) }()
 			}
-			if !yp.drawerOpen {
-				if a.ytActionPill(c, "yt-open-drawer", "展开侧栏", false) {
-					yp.drawerOpen = true
-				}
+			ui.Spacer(c)
+			if !yp.drawerOpen && openSideButton(c, "yt-open-drawer") {
+				yp.drawerOpen = true
 			}
 		})
-
-		// Collapsible description card (scrollable within yt-below-stage when expanded)
-		metaParts := []string{}
-		if yp.detail.ViewText != "" {
-			metaParts = append(metaParts, yp.detail.ViewText)
-		}
-		if yp.detail.PublishText != "" {
-			metaParts = append(metaParts, yp.detail.PublishText)
-		}
-		desc := strings.TrimSpace(yp.detail.FullDescription)
-		if len(metaParts) > 0 || desc != "" {
-			hasMoreDesc := strings.Count(desc, "\n") >= 2 || len([]rune(desc)) > 90
-			if !yp.descOpen {
-				btn := ui.ButtonBase(c.Key("yt-desc-card")).Column().FillWidth().Padding(10, 12).Gap(4).Radius(10).
-					AlignItems(ui.Stretch).FocusRing(false).Background(pal.pillBg).Label("视频简介")
-				btn.Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if len(metaParts) > 0 {
-							ui.Text(c, strings.Join(metaParts, " · ")).FontSize(12).FontWeight(600).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-						} else {
-							ui.Spacer(c)
-						}
-						if hasMoreDesc {
-							ui.Text(c, "展开全部").FontSize(11.5).FontWeight(500).TextColor(onOff(btn.Hovered(), pal.accent, pal.muted)).SingleLine()
-						}
-					})
-					if desc != "" {
-						ui.Text(c, desc).FontSize(12.5).TextColor(pal.muted).MaxLines(2)
-					}
-				})
-				if btn.Clicked() {
-					yp.descOpen = true
-				}
-			} else {
-				ui.Column(c.Key("yt-desc-card-open")).FillWidth().Padding(10, 12).Gap(6).Radius(10).
-					AlignItems(ui.Stretch).Background(pal.pillBg).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if len(metaParts) > 0 {
-							ui.Text(c, strings.Join(metaParts, " · ")).FontSize(12).FontWeight(600).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-						} else {
-							ui.Spacer(c)
-						}
-						collapseTop := ui.ButtonBase(c.Key("yt-desc-collapse-top")).Padding(2, 8).Radius(6).FocusRing(false).Label("收起简介")
-						collapseTop.Background(onOff(collapseTop.Hovered(), pal.pillHoverBg, ui.Transparent)).Children(func() {
-							ui.Text(c, "收起").FontSize(12).FontWeight(600).TextColor(pal.accent).SingleLine()
-						})
-						if collapseTop.Clicked() {
-							yp.descOpen = false
-							yp.belowScroll.Y = 0
-						}
-					})
-					if desc != "" {
-						ui.Text(c, desc).FontSize(12.5).TextColor(pal.muted)
-					}
-					if hasMoreDesc {
-						ui.Row(c).Justify(ui.End).Padding(2, 0, 0, 0).Children(func() {
-							collapseBot := ui.ButtonBase(c.Key("yt-desc-collapse-bottom")).Padding(3, 10).Radius(6).FocusRing(false).Label("收起简介")
-							collapseBot.Background(onOff(collapseBot.Hovered(), pal.pillHoverBg, pal.hover)).Children(func() {
-								ui.Text(c, "收起简介").FontSize(12).FontWeight(600).TextColor(pal.text).SingleLine()
-							})
-							if collapseBot.Clicked() {
-								yp.descOpen = false
-								yp.belowScroll.Y = 0
-							}
-						})
-					}
-				})
-			}
-		}
 	})
 }
 
@@ -1508,33 +1444,60 @@ func (a *app) ytActionPill(c *ui.Context, key, label string, active bool) bool {
 	return btn.Clicked()
 }
 
+// ytDrawer is the side panel as B 站's (biliDrawer): the channel, then the
+// chapters, comments and related videos under tabs, apart by hairlines.
 func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
-	ui.Column(c.Key("yt-drawer")).Width(width).MinHeight(0).Radius(10).Clip().
+	ui.Column(c.Key("yt-drawer")).Width(width).MinHeight(0).Radius(12).Clip().
 		Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-		// Tabs header
-		ui.Row(c.Key("yt-drawer-tabs")).Height(42).PaddingX(12).Gap(14).AlignItems(ui.Center).
-			Border(0, pal.hairline).Children(func() {
-			if a.ytDrawerTabBtn(c, "yt-tab-rel", "推荐", yp.drawerTab == ytDrawerTabRelated) {
-				yp.drawerTab = ytDrawerTabRelated
+		ui.Row(c.Key("yt-drawer-head")).Padding(12, 12, 12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+			name := ytFirstNonEmpty(yp.detail.Author, yp.video.Author, "YouTube 频道")
+			ch := ui.ButtonBase(c.Key("yt-watch-ch")).Row().Grow(1).Shrink(1).MinWidth(0).Gap(10).
+				AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label("频道主页")
+			ch.Children(func() {
+				a.ytAvatar(c, y, yp.detail.AuthorAvatar, name, 34)
+				ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+					ui.Text(c, name).FontSize(14).FontWeight(600).
+						TextColor(onOff(ch.Hovered(), pal.accent, pal.strong)).SingleLine()
+					if yp.detail.SubCountText != "" {
+						ui.Text(c, yp.detail.SubCountText).FontSize(12).TextColor(pal.muted).SingleLine()
+					}
+				})
+			})
+			if ch.Clicked() && yp.detail.ChannelID != "" {
+				a.ytOpenChannel(yp.detail.ChannelID, yp.detail.Author, yp.detail.AuthorAvatar)
 			}
-			cmLbl := "评论"
-			if yp.comments != nil && yp.comments.total != "" {
-				cmLbl = "评论 " + yp.comments.total
+			if yp.detail.ChannelID != "" && followPill(c, "yt-sub-action", onOff(yp.detail.Subscribed, "已订阅", "+ 订阅"), yp.detail.Subscribed, yp.subBusy) {
+				a.ytToggleSubscribe(yp)
 			}
-			if a.ytDrawerTabBtn(c, "yt-tab-cm", cmLbl, yp.drawerTab == ytDrawerTabComments) {
-				yp.drawerTab = ytDrawerTabComments
-				if yp.comments != nil && !yp.comments.loaded && !yp.comments.loading && yp.comments.token != "" {
-					a.ytLoadComments(yp, true)
-				}
-			}
-			if len(yp.detail.Chapters) > 0 {
-				if a.ytDrawerTabBtn(c, "yt-tab-ch", fmt.Sprintf("章节 %d", len(yp.detail.Chapters)), yp.drawerTab == ytDrawerTabChapters) {
-					yp.drawerTab = ytDrawerTabChapters
-				}
-			}
-			ui.Spacer(c)
-			if iconButton(c.Key("yt-close-drawer"), iconClose, 13, pal.muted, "收起侧栏").Clicked() {
+			if iconButton(c.Key("yt-close-drawer"), iconClose, 14, pal.muted, "收起侧栏").Clicked() {
 				yp.drawerOpen = false
+			}
+		})
+		ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
+
+		type tabSpec struct {
+			idx        int
+			key, label string
+		}
+		var tabs []tabSpec
+		if n := len(yp.detail.Chapters); n > 0 {
+			tabs = append(tabs, tabSpec{ytDrawerTabChapters, "ch", fmt.Sprintf("章节 %d", n)})
+		} else if yp.drawerTab == ytDrawerTabChapters {
+			yp.drawerTab = ytDrawerTabComments
+		}
+		cmLbl := "评论"
+		if yp.comments != nil && yp.comments.total != "" {
+			cmLbl = "评论 " + yp.comments.total
+		}
+		tabs = append(tabs, tabSpec{ytDrawerTabComments, "cm", cmLbl}, tabSpec{ytDrawerTabRelated, "rel", "相关推荐"})
+		ui.Row(c.Key("yt-drawer-tabs")).Height(42).PaddingX(14).Gap(18).AlignItems(ui.Center).Children(func() {
+			for _, tb := range tabs {
+				if a.biliUnderlineTab(c, "yt-dtab:"+tb.key, tb.label, yp.drawerTab == tb.idx) {
+					yp.drawerTab = tb.idx
+					if tb.idx == ytDrawerTabComments && yp.comments != nil && !yp.comments.loaded && !yp.comments.loading && yp.comments.token != "" {
+						a.ytLoadComments(yp, true)
+					}
+				}
 			}
 		})
 		ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
@@ -1543,26 +1506,18 @@ func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 		case ytDrawerTabComments:
 			a.ytDrawerComments(c, y, yp)
 		case ytDrawerTabChapters:
-			a.ytDrawerChapters(c, yp)
+			a.ytDrawerChapters(c, yp, width)
 		default:
-			a.ytDrawerRelated(c, y, yp)
+			a.ytDrawerRelated(c, y, yp, width)
 		}
 	})
 }
 
-func (a *app) ytDrawerTabBtn(c *ui.Context, key, label string, active bool) bool {
-	btn := ui.ButtonBase(c.Key(key)).Height(36).PaddingX(4).Center().FocusRing(false).Label(label)
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(onOff(active, 700, 500)).
-			TextColor(onOff(active, pal.accent, pal.muted)).SingleLine()
-	})
-	return btn.Clicked()
-}
-
-func (a *app) ytDrawerRelated(c *ui.Context, y *ytApp, yp *ytPlayer) {
+// ytDrawerRelated is 相关推荐 in rows as B 站's (sideRow).
+func (a *app) ytDrawerRelated(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 	items := yp.detail.Related
 	if len(items) == 0 {
-		ui.Column(c).Grow(1).Center().Children(func() {
+		ui.Column(c.Key("yt-rel-empty")).Grow(1).Center().Padding(20).Children(func() {
 			ui.Text(c, "暂无相关推荐").FontSize(12.5).TextColor(pal.faint)
 		})
 		return
@@ -1570,39 +1525,27 @@ func (a *app) ytDrawerRelated(c *ui.Context, y *ytApp, yp *ytPlayer) {
 	yp.relatedList.KeepOffset = true
 	ui.List(c.Key("yt-rel-list"), &yp.relatedList, len(items), func(i int) {
 		v := items[i]
-		row := ui.ButtonBase(c.Key("ytrel:"+v.ID)).Row().FillWidth().Padding(8, 10).Gap(10).
-			AlignItems(ui.Start).FocusRing(false).Label(v.Title)
-		if row.Hovered() {
-			row.Background(pal.hover)
+		var cover *ui.Bitmap
+		if y.img != nil && v.Cover != "" {
+			cover = y.img.getSized(v.Cover, thumbEdge)
 		}
-		row.Children(func() {
-			ui.Box(c).Size(128, 72).Radius(6).Clip().Background(pal.well).Shrink(0).Children(func() {
-				if y.img != nil && v.Cover != "" {
-					if bmp := y.img.getSized(v.Cover, 256); bmp != nil {
-						ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
-					}
-				}
-				if v.DurationText != "" {
-					ui.Box(c).Absolute().Right(4).Bottom(4).Padding(1, 4).Radius(4).Background(ui.RGBA(0, 0, 0, 0.78)).Children(func() {
-						ui.Text(c, v.DurationText).FontSize(10).FontWeight(600).TextColor(white)
-					})
-				}
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, v.Title).FontSize(12.5).FontWeight(500).TextColor(pal.text).MaxLines(2)
-				ui.Text(c, v.Author).FontSize(11.5).TextColor(pal.faint).SingleLine()
-				if v.ViewText != "" {
-					ui.Text(c, v.ViewText).FontSize(11).TextColor(pal.faint).SingleLine()
-				}
-			})
-		})
-		if row.Clicked() {
+		if sideRow(c, "ytrel:"+v.ID, v.Title, true, cover, v.DurationText, width, false, func() {
+			ui.Text(c, v.Author).FontSize(12).TextColor(pal.faint).SingleLine()
+			if v.ViewText != "" {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconPlay).Size(10, 10).TextColor(pal.faint)
+					ui.Text(c, v.ViewText).FontSize(12).TextColor(pal.faint).SingleLine()
+				})
+			}
+		}).Clicked() {
 			a.ytOpenVideo(v)
 		}
-	}).Grow(1)
+	}).Grow(1).Padding(4, 8, 12, 8)
 }
 
-func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer) {
+// ytDrawerChapters are the chapters as B 站's 选集 without covers: the title,
+// and where it starts under it; the one playing tinted.
+func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer, width float32) {
 	chaps := yp.detail.Chapters
 	curSec := int(yp.at().Seconds())
 	yp.chapList.KeepOffset = true
@@ -1613,23 +1556,13 @@ func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer) {
 			nextStart = chaps[i+1].StartSec
 		}
 		active := curSec >= ch.StartSec && curSec < nextStart
-		row := ui.ButtonBase(c.Key(fmt.Sprintf("ytch:%d", i))).Row().FillWidth().Padding(9, 12).Gap(10).
-			AlignItems(ui.Center).FocusRing(false).Label(ch.Title)
-		if active {
-			row.Background(pal.accent.Alpha(0.14))
-		} else if row.Hovered() {
-			row.Background(pal.hover)
-		}
-		row.Children(func() {
-			ui.Text(c, formatClock(time.Duration(ch.StartSec)*time.Second)).FontSize(12).FontWeight(600).
-				TextColor(onOff(active, pal.accent, pal.muted)).Width(50).SingleLine()
-			ui.Text(c, ch.Title).FontSize(12.5).FontWeight(onOff(active, 600, 400)).
-				TextColor(onOff(active, pal.accent, pal.text)).Grow(1).MaxLines(2)
-		})
-		if row.Clicked() {
+		if sideRow(c, fmt.Sprintf("ytch:%d", i), ch.Title, false, nil, "", width, active, func() {
+			ui.Text(c, formatClock(time.Duration(ch.StartSec)*time.Second)).FontSize(12).
+				TextColor(onOff(active, pal.accent, pal.faint)).SingleLine()
+		}).Clicked() {
 			yp.seekMedia(time.Duration(ch.StartSec) * time.Second)
 		}
-	}).Grow(1)
+	}).Grow(1).Padding(4, 8, 12, 8)
 }
 
 func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
@@ -1644,12 +1577,12 @@ func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			a.ytLoadComments(yp, false)
 		}
 		if i == n {
-			ui.Column(c.Key("yt-cm-foot")).Padding(14, 12).AlignItems(ui.Center).Children(func() {
+			ui.Column(c.Key("yt-cm-foot")).Padding(12, 14, 20, 14).AlignItems(ui.Center).Gap(6).Children(func() {
 				switch {
 				case cf.err != "":
-					ui.Text(c, cf.err).FontSize(12).TextColor(pal.faint)
+					ui.Text(c, cf.err).FontSize(12).TextColor(pal.faint).TextAlign(ui.Center)
 				case cf.loading:
-					ui.Text(c, "载入评论中…").FontSize(12).TextColor(pal.faint)
+					ui.Text(c, "正在加载评论…").FontSize(12).TextColor(pal.faint)
 				case n == 0:
 					ui.Text(c, "暂无评论").FontSize(12).TextColor(pal.faint)
 				case !cf.hasMore:
@@ -1658,59 +1591,104 @@ func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			})
 			return
 		}
-		cm := cf.items[i]
-		ui.Column(c.Key("ytcm:"+cm.ID)).Padding(10, 12).Gap(6).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-				a.ytAvatar(c, y, cm.Avatar, cm.Author, 28)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, cm.Author).FontSize(12).FontWeight(600).TextColor(pal.text).SingleLine()
-						if cm.TimeText != "" {
-							ui.Text(c, cm.TimeText).FontSize(11).TextColor(pal.faint).SingleLine()
-						}
-					})
-					ui.Text(c, cm.Text).FontSize(12.5).TextColor(pal.text)
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						if cm.Likes != "" && cm.Likes != "0" {
-							ui.Text(c, "👍 "+cm.Likes).FontSize(11).TextColor(pal.faint)
-						}
-						if cm.ReplyToken != "" {
-							th := cf.threads[cm.ID]
-							open := th != nil && th.open
-							lbl := fmt.Sprintf("查看回复 (%d)", max(1, cm.ReplyCount))
-							if open {
-								lbl = "收起回复"
-							}
-							rbtn := ui.ButtonBase(c.Key("ytrep:"+cm.ID)).Padding(2, 6).Radius(4).FocusRing(false).Label(lbl)
-							rbtn.Children(func() {
-								ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(pal.accent)
-							})
-							if rbtn.Clicked() {
-								a.ytToggleReplies(yp, cm)
-							}
-						}
-					})
-					if th := cf.threads[cm.ID]; th != nil && th.open {
-						ui.Column(c).Padding(6, 0, 2, 10).Gap(6).Children(func() {
-							if th.loading {
-								ui.Text(c, "载入回复中…").FontSize(11.5).TextColor(pal.faint)
-							}
-							for _, rep := range th.items {
-								ui.Column(c.Key("ytri:"+rep.ID)).Gap(2).Children(func() {
-									ui.Row(c).Gap(6).Children(func() {
-										ui.Text(c, rep.Author).FontSize(11.5).FontWeight(600).TextColor(pal.muted).SingleLine()
-										ui.Text(c, rep.TimeText).FontSize(10.5).TextColor(pal.faint).SingleLine()
-									})
-									ui.Text(c, rep.Text).FontSize(12).TextColor(pal.text)
-								})
-							}
-						})
-					}
+		a.ytCommentItem(c, y, yp, cf.items[i])
+	}).Grow(1)
+}
+
+// ytCommentItem is a comment as B 站's (biliCommentItem), in the scale every
+// comment list draws in: who wrote it, what, when and its likes, then its
+// replies.
+func (a *app) ytCommentItem(c *ui.Context, y *ytApp, yp *ytPlayer, cm yt.Comment) {
+	ui.Column(c.Key("ytcm:"+cm.ID)).Padding(14, cmPadX, 0, cmPadX).Children(func() {
+		ui.Row(c).Gap(cmGap).AlignItems(ui.Start).Children(func() {
+			a.ytAvatar(c, y, cm.Avatar, cm.Author, cmAvatar)
+			ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+				ytCommenterLine(c, yp, cm, cmText-2)
+				a.ytCommentText(c, cm.Text, cmText)
+				ytCommentMeta(c, cm)
+				a.ytCommentReplies(c, y, yp, cm)
+			})
+		})
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(14, 0, 0, cmAvatar+cmGap)
+	})
+}
+
+// ytCommenterLine is who wrote cm, marked when it is the channel's own or
+// pinned.
+func ytCommenterLine(c *ui.Context, yp *ytPlayer, cm yt.Comment, size float32) {
+	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, ytFirstNonEmpty(cm.Author, "YouTube 用户")).FontSize(size).FontWeight(600).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
+		if cm.ChannelID != "" && cm.ChannelID == yp.detail.ChannelID {
+			biliTag(c, "作者", white, pal.accent)
+		}
+		if cm.Pinned {
+			biliTag(c, "置顶", pal.accent, pal.accent.Alpha(0.14))
+		}
+	})
+}
+
+func (a *app) ytCommentText(c *ui.Context, text string, size float32) {
+	if biliLinkPattern.MatchString(text) {
+		a.biliCommentRuns(c, nil, bili.Comment{Content: text}, size, 0)
+		return
+	}
+	ui.Text(c, text).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text)
+}
+
+// ytCommentMeta is when cm was written and its likes, as B 站's meta line.
+func ytCommentMeta(c *ui.Context, cm yt.Comment) {
+	ui.Row(c).Height(26).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, cm.TimeText).FontSize(cmSmall).TextColor(pal.faint).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		if cm.Likes != "" && cm.Likes != "0" {
+			ui.Row(c).Gap(4).PaddingX(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconThumb).Size(14, 14).TextColor(pal.faint)
+				ui.Text(c, cm.Likes).FontSize(cmSmall).TextColor(pal.faint)
+			})
+		}
+	})
+}
+
+// ytCommentReplies are the replies to cm once opened, in a tinted box as
+// B 站's thread, a page at a time.
+func (a *app) ytCommentReplies(c *ui.Context, y *ytApp, yp *ytPlayer, cm yt.Comment) {
+	if cm.ReplyToken == "" {
+		return
+	}
+	th := yp.comments.threads[cm.ID]
+	if th == nil || !th.open {
+		if biliTextButton(c, "ytrep:"+cm.ID, fmt.Sprintf("共 %d 条回复 ›", max(1, cm.ReplyCount))) {
+			a.ytToggleReplies(yp, cm)
+		}
+		return
+	}
+	ui.Column(c.Key("ytth:"+cm.ID)).Margin(4, 0, 0, 0).Padding(12, 12, 8, 12).Gap(14).Radius(8).
+		Background(pal.hover).Children(func() {
+		for _, rep := range th.items {
+			ui.Row(c.Key("ytri:" + rep.ID)).Gap(10).AlignItems(ui.Start).Children(func() {
+				a.ytAvatar(c, y, rep.Avatar, rep.Author, cmReplyAvatar)
+				ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					ytCommenterLine(c, yp, rep, cmReplyText-2)
+					a.ytCommentText(c, rep.Text, cmReplyText)
+					ytCommentMeta(c, rep)
 				})
 			})
-			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
+		}
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			switch {
+			case th.loading:
+				ui.Text(c, "正在加载回复…").FontSize(cmLink).TextColor(pal.faint)
+			case th.err != "":
+				ui.Text(c, th.err).FontSize(cmLink).TextColor(pal.accent).Shrink(1)
+			case th.hasMore && th.cont != "":
+				if biliTextButton(c, "ytmore:"+cm.ID, "加载更多回复") {
+					a.ytLoadReplies(yp, th)
+				}
+			}
+			if biliTextButton(c, "ytrep:"+cm.ID, "收起回复") {
+				a.ytToggleReplies(yp, cm)
+			}
 		})
-	}).Grow(1)
+	})
 }
 
 func formatClock(d time.Duration) string {

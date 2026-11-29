@@ -19,24 +19,24 @@ import (
 type stubYTService struct {
 	mu sync.Mutex
 
-	homeFn      func(ctx context.Context, cont string) (yt.FeedPage, error)
-	topicFn     func(ctx context.Context, channelID, cont string) (yt.FeedPage, error)
-	subsFn      func(ctx context.Context, cont string) (yt.FeedPage, error)
-	libraryFn   func(ctx context.Context, browseID, cont string) (yt.FeedPage, error)
-	searchFn    func(ctx context.Context, query, cont string) (yt.FeedPage, error)
-	suggestFn   func(ctx context.Context, query string) ([]string, error)
-	watchFn     func(ctx context.Context, videoID string) (*yt.WatchSession, error)
-	commentsFn  func(ctx context.Context, token string) (yt.CommentPage, error)
-	channelFn   func(ctx context.Context, channelID, cont string) (yt.ChannelInfo, error)
-	fetchSubFn  func(ctx context.Context, track yt.SubtitleTrack) ([]yt.SubtitleCue, error)
-	transSubFn  func(ctx context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error)
-	setLikedFn    func(ctx context.Context, videoID string, like bool) error
-	setSubFn      func(ctx context.Context, channelID string, sub bool) error
-	watchLatFn    func(ctx context.Context, videoID string) error
-	startLoginFn  func(ctx context.Context) (yt.DeviceAuthCode, error)
-	pollLoginFn   func(ctx context.Context, deviceCode string) (yt.DeviceAuthPollResult, error)
-	logoutFn      func() error
-	accountFn     func(ctx context.Context) (yt.Account, error)
+	homeFn       func(ctx context.Context, cont string) (yt.FeedPage, error)
+	topicFn      func(ctx context.Context, channelID, cont string) (yt.FeedPage, error)
+	subsFn       func(ctx context.Context, cont string) (yt.FeedPage, error)
+	libraryFn    func(ctx context.Context, browseID, cont string) (yt.FeedPage, error)
+	searchFn     func(ctx context.Context, query, cont string) (yt.FeedPage, error)
+	suggestFn    func(ctx context.Context, query string) ([]string, error)
+	watchFn      func(ctx context.Context, videoID string) (*yt.WatchSession, error)
+	commentsFn   func(ctx context.Context, token string) (yt.CommentPage, error)
+	channelFn    func(ctx context.Context, channelID, cont string) (yt.ChannelInfo, error)
+	fetchSubFn   func(ctx context.Context, track yt.SubtitleTrack) ([]yt.SubtitleCue, error)
+	transSubFn   func(ctx context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error)
+	setLikedFn   func(ctx context.Context, videoID string, like bool) error
+	setSubFn     func(ctx context.Context, channelID string, sub bool) error
+	watchLatFn   func(ctx context.Context, videoID string) error
+	startLoginFn func(ctx context.Context) (yt.DeviceAuthCode, error)
+	pollLoginFn  func(ctx context.Context, deviceCode string) (yt.DeviceAuthPollResult, error)
+	logoutFn     func() error
+	accountFn    func(ctx context.Context) (yt.Account, error)
 
 	hasSession bool
 	account    yt.Account
@@ -260,10 +260,12 @@ func (s *stubYTService) SetProxy(raw string) error {
 	return nil
 }
 
-func (s *stubYTService) MediaClient() *http.Client                           { return nil }
-func (s *stubYTService) MediaHeaders() map[string]string                     { return map[string]string{"Origin": "https://www.youtube.com"} }
-func (s *stubYTService) Image(context.Context, string) ([]byte, error)       { return nil, nil }
-func (s *stubYTService) FetchText(context.Context, string) (string, error)   { return "", nil }
+func (s *stubYTService) MediaClient() *http.Client { return nil }
+func (s *stubYTService) MediaHeaders() map[string]string {
+	return map[string]string{"Origin": "https://www.youtube.com"}
+}
+func (s *stubYTService) Image(context.Context, string) ([]byte, error)     { return nil, nil }
+func (s *stubYTService) FetchText(context.Context, string) (string, error) { return "", nil }
 func (s *stubYTService) WaaCreate(context.Context) (*yt.BotGuardChallenge, error) {
 	return &yt.BotGuardChallenge{}, nil
 }
@@ -796,24 +798,24 @@ func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
 	})
 	tt.Frame()
 
-	// Collapsed state: click the description card to expand.
+	// Collapsed state: click the description, as B 站's, to expand.
 	if a.yt.player.descOpen {
 		t.Fatal("expected description collapsed initially")
 	}
-	if err := tt.Click("视频简介"); err != nil {
-		t.Fatalf("click 视频简介: %v", err)
+	if err := tt.Click("简介"); err != nil {
+		t.Fatalf("click 简介: %v", err)
 	}
 	tt.Frame()
 
 	if !a.yt.player.descOpen {
-		t.Fatal("expected description expanded after clicking 视频简介")
+		t.Fatal("expected description expanded after clicking 简介")
 	}
 
-	subRect, ok := tt.Find("9.38万位订阅者")
+	subRect, ok := tt.Find("简介")
 	if !ok {
-		t.Fatalf("expected channel sub count rendered inside below-stage, texts=%q", tt.Texts())
+		t.Fatalf("expected the description under the stage, texts=%q", tt.Texts())
 	}
-	// Channel row sits below yt-stage + title, so subRect.Y proves yt-stage was not crushed!
+	// The description sits below yt-stage, so subRect.Y proves yt-stage was not crushed.
 	if subRect.Y < 360 {
 		t.Fatalf("expected yt-stage preserved above below-stage (subRect.Y >= 360), got Y=%.1f", subRect.Y)
 	}
@@ -837,14 +839,14 @@ func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
 	}
 	t.Logf("below-stage verified: subRect.Y=%.1f scrollY=%.1f scrollMaxY=%.1f", subRect.Y, a.yt.player.belowScroll.Y, a.yt.player.belowScroll.MaxY)
 
-	// Scroll back to top and collapse via the collapse button.
+	// Scroll back to top and collapse by clicking the description again.
 	a.yt.player.belowScroll.Y = 0
 	tt.Frame()
-	if err := tt.Click("收起"); err != nil {
-		t.Fatalf("click 收起: %v", err)
+	if err := tt.Click("简介"); err != nil {
+		t.Fatalf("click 简介: %v", err)
 	}
 	tt.Frame()
 	if a.yt.player.descOpen {
-		t.Fatal("expected description collapsed after clicking 收起")
+		t.Fatal("expected description collapsed after clicking 简介 again")
 	}
 }

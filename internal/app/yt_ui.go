@@ -643,7 +643,7 @@ func (a *app) ytAvatar(c *ui.Context, y *ytApp, url, name string, size float32) 
 			}
 		}
 		ch := "Y"
-		if r := []rune(strings.TrimSpace(name)); len(r) > 0 {
+		if r := []rune(strings.TrimLeft(strings.TrimSpace(name), "@")); len(r) > 0 { // a handle's first letter, not its @
 			ch = strings.ToUpper(string(r[0]))
 		}
 		ui.Text(c, ch).FontSize(size * 0.42).FontWeight(600).TextColor(pal.muted)
