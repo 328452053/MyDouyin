@@ -6,6 +6,10 @@
   <img src="docs/hongguo-icon.png" width="80" height="80" alt="MyHongguo 红果短剧桌面模式图标">
   &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="docs/tiktok-icon.png" width="80" height="80" alt="MyTikTok 桌面模式图标">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/bilibili-icon.png" width="80" height="80" alt="MyBili 哔哩哔哩桌面模式图标">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/youtube-icon.png" width="80" height="80" alt="MyYouTube 桌面模式图标">
 </p>
 
 # MyDouyin · MyHongguo · MyTikTok

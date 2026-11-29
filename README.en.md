@@ -6,6 +6,10 @@
   <img src="docs/hongguo-icon.png" width="80" height="80" alt="MyHongguo short drama mode icon">
   &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="docs/tiktok-icon.png" width="80" height="80" alt="MyTikTok desktop mode icon">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/bilibili-icon.png" width="80" height="80" alt="MyBili desktop mode icon">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/youtube-icon.png" width="80" height="80" alt="MyYouTube desktop mode icon">
 </p>
 
 # MyDouyin · MyHongguo · MyTikTok
