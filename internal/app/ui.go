@@ -113,18 +113,19 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key4, func() { a.switchMode(modeBili) })
 	}
 	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
-		c.OnShortcut(0, ui.KeyDown, func() { a.step(1) })
-		c.OnShortcut(0, ui.KeyUp, func() { a.step(-1) })
+		letters := !modalOpen && !textFocused
+		onArrow(c, ui.KeyDown, letters, func() { a.step(1) })
+		onArrow(c, ui.KeyUp, letters, func() { a.step(-1) })
 	}
 	if a.hgPlaying() && !modalOpen && !textFocused {
-		c.OnShortcut(0, ui.KeyDown, func() { a.hgStepEpisode(1) })
-		c.OnShortcut(0, ui.KeyUp, func() { a.hgStepEpisode(-1) })
+		onArrow(c, ui.KeyDown, true, func() { a.hgStepEpisode(1) })
+		onArrow(c, ui.KeyUp, true, func() { a.hgStepEpisode(-1) })
 	}
 	if a.biliPlaying() && !modalOpen && !textFocused {
-		c.OnShortcut(0, ui.KeyLeft, func() { a.biliSeekRelative(-5 * time.Second) })
-		c.OnShortcut(0, ui.KeyRight, func() { a.biliSeekRelative(5 * time.Second) })
-		c.OnShortcut(0, ui.KeyDown, func() { a.biliStepPart(1) })
-		c.OnShortcut(0, ui.KeyUp, func() { a.biliStepPart(-1) })
+		onArrow(c, ui.KeyLeft, true, func() { a.biliSeekRelative(-5 * time.Second) })
+		onArrow(c, ui.KeyRight, true, func() { a.biliSeekRelative(5 * time.Second) })
+		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
+		onArrow(c, ui.KeyUp, true, func() { a.biliStepPart(-1) })
 	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
 	a.playerKeys(c, modalOpen || textFocused)

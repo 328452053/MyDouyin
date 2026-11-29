@@ -77,10 +77,10 @@ var windowKeys = []playerKey{
 
 // seekKeys are the keys the view and playerKeys take themselves, listed.
 var seekKeys = []playerKey{
-	{name: "↑ / ↓", what: "上一个/下一个（红果：上一集/下一集）"},
+	{name: "↑ / ↓  或  W / S", what: "上一个/下一个（红果：上一集/下一集）"},
 	{name: "空格", what: "播放/暂停"},
-	{name: "←", what: "后退 5 秒，按住连续后退"},
-	{name: "→", what: "前进 5 秒，按住 2 倍速播放"},
+	{name: "←  或  A", what: "后退 5 秒，按住连续后退"},
+	{name: "→  或  D", what: "前进 5 秒，按住 2 倍速播放"},
 	{name: "?", what: "快捷键列表"},
 }
 
@@ -104,10 +104,23 @@ var keyGroups = []struct {
 	{"窗口", appKeys},
 }
 
+// wasd are the letters Douyin's web player takes as the arrows, though its
+// list under ? leaves them out.
+var wasd = map[ui.Key]ui.Key{ui.KeyUp: ui.KeyW, ui.KeyLeft: ui.KeyA, ui.KeyDown: ui.KeyS, ui.KeyRight: ui.KeyD}
+
+// onArrow runs f on arrow, and on its letter in wasd too when typing cannot
+// take the letter.
+func onArrow(c *ui.Context, arrow ui.Key, letters bool, f func()) {
+	c.OnShortcut(0, arrow, f)
+	if letters {
+		c.OnShortcut(0, wasd[arrow], f)
+	}
+}
+
 // boostRate is what a held → plays at.
 const boostRate = 2
 
-// forward is → held: let go of before the keyboard repeats it, the video
+// forward is → (or D) held: let go of before the keyboard repeats it, the video
 // goes on 5 s; held on, it plays at boostRate until let go of, as Douyin's.
 type forward struct {
 	held, boosted bool
@@ -157,7 +170,7 @@ func (a *app) seekBy() func(d time.Duration) {
 // a dialog or a text field, and ends a held → once it is let go of.
 func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	seek := a.seekBy()
-	if a.fwd.held && !c.KeyDown(ui.KeyRight) {
+	if a.fwd.held && !c.KeyDown(ui.KeyRight) && !c.KeyDown(ui.KeyD) {
 		switch {
 		case a.fwd.boosted:
 			a.fwd.boosted = false
@@ -193,13 +206,13 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	if seek == nil {
 		return
 	}
-	c.OnShortcut(0, ui.KeyLeft, func() {
+	onArrow(c, ui.KeyLeft, true, func() {
 		if now := time.Now(); !c.ShortcutRepeated() || now.Sub(a.fwd.backAt) >= backEvery {
 			a.fwd.backAt = now
 			seek(-5 * time.Second)
 		}
 	})
-	c.OnShortcut(0, ui.KeyRight, func() {
+	onArrow(c, ui.KeyRight, true, func() {
 		switch {
 		case !c.ShortcutRepeated():
 			a.fwd.held = true
