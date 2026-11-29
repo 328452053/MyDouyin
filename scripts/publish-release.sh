@@ -67,6 +67,7 @@ fi
 # Collect publishable files from the release output directory (both root and platform subdirs).
 immutable_files=()
 mutable_files=()
+github_files=() # unversioned build output (MyDouyin.exe): GitHub Release only
 all_files=()
 
 collect_file() {
@@ -80,7 +81,14 @@ collect_file() {
       all_files+=("$f")
       ;;
     *.dmg|*.exe|*.tar.gz|*.delta|*.zip)
-      immutable_files+=("$f")
+      # R2 caches these for a year as immutable, which only a name that
+      # changes every release can bear. The bare build, as MyDouyin.exe,
+      # keeps its name: on R2 it would stay the version first cached, and
+      # nothing (updater, install scripts, README) fetches it from there.
+      case "$base" in
+        *[0-9].[0-9]*) immutable_files+=("$f") ;;
+        *) github_files+=("$f") ;;
+      esac
       all_files+=("$f")
       ;;
   esac
@@ -144,6 +152,7 @@ upload_r2_file() {
 printf 'Publishing MyDouyin %s from %s\n' "$tag" "$release_dir"
 printf '  Immutable files: %d\n' "${#immutable_files[@]}"
 printf '  Mutable files:   %d\n' "${#mutable_files[@]}"
+printf '  GitHub only:     %d\n' "${#github_files[@]}"
 
 if [[ $github_only -eq 0 ]]; then
   command -v wrangler >/dev/null 2>&1 || die "wrangler not found (install via brew install cloudflare-wrangler)"
