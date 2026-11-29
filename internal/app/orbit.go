@@ -481,14 +481,6 @@ func (a *app) chrome(c *ui.Context, p *page) {
 	a.topRight(c)
 }
 
-func pinTooltipForOS(goos string, pinned bool) string {
-	action := onOff(pinned, "取消置顶", "窗口置顶")
-	if goos == "darwin" {
-		return action + " (⌘⇧T)"
-	}
-	return action + " (Ctrl+Shift+T)"
-}
-
 func (a *app) pinButton(c *ui.Context) ui.Element {
 	pinned := a.alwaysOnTop
 	label := onOff(pinned, "取消置顶", "窗口置顶")
@@ -503,7 +495,7 @@ func (a *app) pinButton(c *ui.Context) ui.Element {
 		bg = ui.RGBA(128, 128, 128, 0.2)
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	return b.Children(func() { pressedIcon(c, b, icon, 16) }).Tooltip(pinTooltipForOS(runtime.GOOS, pinned))
+	return b.Children(func() { pressedIcon(c, b, icon, 16) }).Tooltip(label + " (" + pinKeyName + ")")
 }
 
 func (a *app) topRight(c *ui.Context) {

@@ -82,7 +82,6 @@ func (a *app) picViewerDialog(c *ui.Context) {
 	stageH := max(float32(260), winH-150)
 
 	ui.DialogBase(c.Key("comment-pic-viewer"), &v.open, func(back, panel ui.Element) {
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, a.toggleAlwaysOnTop)
 		if panel.OverlayShortcut(0, ui.KeyLeft) {
 			v.step(-1)
 		}

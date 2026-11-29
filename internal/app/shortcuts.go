@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -83,6 +84,15 @@ var seekKeys = []playerKey{
 	{name: "?", what: "快捷键列表"},
 }
 
+// The window's own keys, which view registers, named as this OS has them.
+var (
+	pinKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
+	appKeys    = []playerKey{
+		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3", "Ctrl + 1 / 2 / 3"), what: "切换抖音 / 红果短剧 / TikTok"},
+		{name: pinKeyName, what: "窗口置顶"},
+	}
+)
+
 // keyGroups are the tables as 快捷键 lists them.
 var keyGroups = []struct {
 	title string
@@ -91,6 +101,7 @@ var keyGroups = []struct {
 	{"播放", append(append([]playerKey{}, seekKeys...), windowKeys...)},
 	{"抖音 / TikTok", douyinKeys},
 	{"红果短剧", hgKeys},
+	{"窗口", appKeys},
 }
 
 // boostRate is what a held → plays at.

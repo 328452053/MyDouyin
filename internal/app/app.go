@@ -313,23 +313,22 @@ type app struct {
 	dmSprites      dmSpriteCache           // cached GPU canvases for flying bullet comments
 	dmSettingsOpen bool                    // the bar's danmaku style popover
 
-	quality          string  // the definition chosen, "" or "智能" for Douyin's pick
-	liveQuality      string  // the live room definition chosen, "" or "智能" for live default
-	volume           float64 // 0 to 1
-	muted            bool
-	clear            bool // 清屏: the video alone, without its text, rail or bullet comments
-	theater          bool // 网页全屏: the video fills the window, the dock and bars away
-	qualityOpen      bool // the bar's menus
-	speedOpen        bool
-	volumeOpen       bool
-	pip              *mygo.Window // 小窗, which shows the current video over other windows
-	pipOn            bool
-	alwaysOnTop      bool       // 窗口置顶: session-only, resets to false on restart
-	applyAlwaysOnTop func(bool) // test hook; nil falls back to a.win.SetAlwaysOnTop
-	dmText           string     // the bullet comment being written
-	dmBox            ui.Handle
-	later            map[string]bool // the videos in 稍后再看, by ID, as far as known
-	laterBusy        map[string]bool // those with a change on its way
+	quality     string  // the definition chosen, "" or "智能" for Douyin's pick
+	liveQuality string  // the live room definition chosen, "" or "智能" for live default
+	volume      float64 // 0 to 1
+	muted       bool
+	clear       bool // 清屏: the video alone, without its text, rail or bullet comments
+	theater     bool // 网页全屏: the video fills the window, the dock and bars away
+	qualityOpen bool // the bar's menus
+	speedOpen   bool
+	volumeOpen  bool
+	pip         *mygo.Window // 小窗, which shows the current video over other windows
+	pipOn       bool
+	alwaysOnTop bool   // 窗口置顶: session-only, resets to false on restart
+	dmText      string // the bullet comment being written
+	dmBox       ui.Handle
+	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
+	laterBusy   map[string]bool // those with a change on its way
 	// sendDanmaku and setLater write to Douyin; a test puts its own.
 	sendDanmaku func(id string, at time.Duration, text string) error
 	setLater    func(id string, on bool) error
@@ -983,25 +982,17 @@ func (a *app) setPip(on bool) {
 // syncAlwaysOnTop applies the main window's always-on-top state without
 // changing workspace visibility (stays on the current macOS Space).
 func (a *app) syncAlwaysOnTop() {
-	if a.applyAlwaysOnTop != nil {
-		a.applyAlwaysOnTop(a.alwaysOnTop)
-		return
-	}
 	if a.win != nil {
 		a.win.SetAlwaysOnTop(a.alwaysOnTop)
 	}
 }
 
-// setAlwaysOnTop sets the session-only always-on-top state on the main window
-// and queues a confirmation toast.
-func (a *app) setAlwaysOnTop(on bool) {
-	a.alwaysOnTop = on
-	a.syncAlwaysOnTop()
-	a.toast = onOff(on, "已置顶窗口", "已取消置顶")
-}
-
+// toggleAlwaysOnTop pins the main window over the others, or not, for this
+// session.
 func (a *app) toggleAlwaysOnTop() {
-	a.setAlwaysOnTop(!a.alwaysOnTop)
+	a.alwaysOnTop = !a.alwaysOnTop
+	a.syncAlwaysOnTop()
+	a.toast = onOff(a.alwaysOnTop, "已置顶窗口", "已取消置顶")
 }
 
 // setSpeed plays every video at s, and the ones to come.

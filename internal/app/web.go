@@ -823,7 +823,6 @@ func (a *app) loginPanel(c *ui.Context) {
 	l := &a.login
 	verify := l.verify && a.web.v != nil
 	ui.DialogBase(c.Key("login"), &a.loginOpen, func(back, panel ui.Element) {
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, a.toggleAlwaysOnTop)
 		back.Background(ui.RGBA(0, 0, 0, 0.55))
 		panel.Radius(16).Clip().Background(pal.popover).Border(1, pal.popoverBd).
 			Shadow(0, 10, 30, -6, pal.cardShadow).Label("扫码登录抖音")

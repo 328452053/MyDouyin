@@ -95,7 +95,6 @@ func (a *app) commentGroupDialog(c *ui.Context) {
 	}
 	d := a.group.data
 	ui.DialogBase(c.Key("comment-group"), &a.group.open, func(back, panel ui.Element) {
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, a.toggleAlwaysOnTop)
 		back.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(380).Padding(18, 20).Gap(12).Radius(14).Background(pal.raised).Label("群聊邀请")
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
