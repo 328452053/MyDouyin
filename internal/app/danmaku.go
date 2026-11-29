@@ -325,7 +325,6 @@ type dmBadge struct {
 	pxW, pxH      int
 	bakedNow      time.Time
 	bakedPass     uint32
-	drawnAt       time.Time
 }
 
 type dmBadgeKey struct {
@@ -370,7 +369,7 @@ func (b *dmBadge) paint(p *ui.Painter, x, textH float32, tint ui.Color, now time
 	pxW := max(1, int(math.Ceil(float64(dipW*scale))))
 	pxH := max(1, int(math.Ceil(float64(dipH*scale))))
 	stalePass := b.cv != nil && !now.IsZero() && b.bakedNow.Equal(now) && b.bakedPass < pass
-	if b.cv == nil || b.scale != scale || b.pxW != pxW || b.pxH != pxH || stalePass || dmIdle(b.drawnAt, now) {
+	if b.cv == nil || b.scale != scale || b.pxW != pxW || b.pxH != pxH || stalePass {
 		if b.cv == nil || b.pxW != pxW || b.pxH != pxH {
 			b.cv = ui.NewCanvas(pxW, pxH)
 		}
@@ -386,7 +385,6 @@ func (b *dmBadge) paint(p *ui.Painter, x, textH float32, tint ui.Color, now time
 			})
 		})
 	}
-	b.drawnAt = now
 	dst := ui.Rect{
 		X: x + dmBadgeGap - dmBadgePad,
 		Y: (textH-b.h)/2 - dmBadgePad,
@@ -773,21 +771,6 @@ type dmSprite struct {
 	used        uint64
 	bakedNow    time.Time
 	bakedPass   uint32
-	drawnAt     time.Time
-}
-
-// dmIdleRebake is how long a cached canvas may go undrawn before it bakes
-// again. MyGo's Metal renderer frees canvas textures once the window renders
-// nothing for 2s, and draws them again later from the glyphs they were baked
-// with, which the glyph atlas may have moved or dropped since: a comment that
-// comes back, as a repeated 了 does, would show pieces of other glyphs. The
-// window can render nothing while the view still paints (the player rebuilds
-// every 500ms through a lull between comments), so the wait is each canvas's
-// own, from when a frame last drew it.
-const dmIdleRebake = 1500 * time.Millisecond
-
-func dmIdle(drawnAt, now time.Time) bool {
-	return !drawnAt.IsZero() && now.Sub(drawnAt) >= dmIdleRebake
 }
 
 type dmSpriteCache struct {
@@ -817,8 +800,8 @@ func (a *app) beginDanmakuFrame(now time.Time) {
 		c.framePass = 0
 	case now.Equal(c.frameNow):
 		// Same-frame recovery repaint (e.g. after MyGo's glyph atlas MakeRoom):
-		// canvases baked in an earlier pass of this frame hold stale atlas UVs
-		// and have not been presented yet, so they must re-bake before present.
+		// canvases baked in an earlier pass of this frame lack the glyphs the
+		// full atlas left out, so they must re-bake before present.
 		c.framePass++
 	default:
 		c.frameNow = now
@@ -851,8 +834,7 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 	c.seq++
 	sp := c.m[sh]
 	stalePass := sp != nil && !c.frameNow.IsZero() && sp.bakedNow.Equal(c.frameNow) && sp.bakedPass < c.framePass
-	idle := sp != nil && dmIdle(sp.drawnAt, c.frameNow)
-	needBake := sp == nil || sp.sh != sh || sp.scale != scale || stalePass || idle
+	needBake := sp == nil || sp.sh != sh || sp.scale != scale || stalePass
 	if !needBake && sp.picsMissing > 0 {
 		for i, u := range sh.pics {
 			if i < len(sp.picsReady) && !sp.picsReady[i] && a.img.getSized(u, emojiEdge) != nil {
@@ -862,7 +844,7 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 		}
 	}
 	if !needBake {
-		sp.used, sp.drawnAt = c.seq, c.frameNow
+		sp.used = c.seq
 		return sp
 	}
 	dipW := float32(math.Ceil(float64(sh.w))) + 2*dmSpritePad
@@ -870,7 +852,7 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 	pxW := max(1, int(math.Ceil(float64(dipW*scale))))
 	pxH := max(1, int(math.Ceil(float64(dipH*scale))))
 	var cv *ui.Canvas
-	if (stalePass || idle) && sp.cv != nil && sp.pxW == pxW && sp.pxH == pxH {
+	if stalePass && sp.cv != nil && sp.pxW == pxW && sp.pxH == pxH {
 		cv = sp.cv
 	} else {
 		cv = ui.NewCanvas(pxW, pxH)
@@ -913,7 +895,6 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 		used:        c.seq,
 		bakedNow:    c.frameNow,
 		bakedPass:   c.framePass,
-		drawnAt:     c.frameNow,
 	}
 	if c.m == nil {
 		c.m = make(map[*dmShaped]*dmSprite, 32)
@@ -1110,7 +1091,7 @@ func (a *app) danmakuSettingsButton(c *ui.Context, key string, open *bool, onOpe
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "弹幕设置").FontSize(13).FontWeight(700).TextColor(white).Grow(1)
 				if st != defaultDanmakuStyle {
-					r := ui.ButtonBase(c.Key(key+"-reset")).Height(22).PaddingX(7).Radius(6).Center().FocusRing(false).Label("重置弹幕设置")
+					r := ui.ButtonBase(c.Key(key + "-reset")).Height(22).PaddingX(7).Radius(6).Center().FocusRing(false).Label("重置弹幕设置")
 					if r.Hovered() {
 						r.Background(vid.hover)
 					}
@@ -1157,7 +1138,7 @@ func (a *app) danmakuSettingsButton(c *ui.Context, key string, open *bool, onOpe
 				a.setDanmakuStyle(st)
 			})
 			ui.Text(c, "倍速播放时自动保持弹幕阅读速度").FontSize(11).TextColor(vid.faint)
-			ui.Row(c.Key(key+"-filter")).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key(key + "-filter")).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "过滤").FontSize(11.5).FontWeight(600).TextColor(vid.muted).Grow(1)
 				if dmToggle(c, key+"-merge", "合并重复", "合并重复弹幕", !a.dmMergeOff).Clicked() {
 					a.dmMergeOff = !a.dmMergeOff
@@ -1202,7 +1183,7 @@ func dmOptionButtons[T comparable](c *ui.Context, key, title string, choices []d
 	ui.Row(c).Gap(4).Children(func() {
 		for i, ch := range choices {
 			on := ch.val == cur
-			b := ui.ButtonBase(c.Key(key+":"+strconv.Itoa(i))).Grow(1).Height(26).Radius(6).Center().FocusRing(false).Label(title + "：" + ch.label)
+			b := ui.ButtonBase(c.Key(key + ":" + strconv.Itoa(i))).Grow(1).Height(26).Radius(6).Center().FocusRing(false).Label(title + "：" + ch.label)
 			switch {
 			case on:
 				b.Background(vid.accent)

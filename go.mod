@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/beilunyang/openhongguo v0.4.1
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v0.10.1-0.20261117192005-fc0ae412ccd7
 	github.com/gen2brain/h265 v0.2.7
 	golang.org/x/image v0.46.0
 	golang.org/x/net v0.59.0
