@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,6 +206,11 @@ func newHGPlayerTestEnv(t *testing.T, svc *playerStubHGService, dur time.Duratio
 			mu.Unlock()
 			return players{vp: fp}, nil
 		},
+	})
+	t.Cleanup(func() {
+		if a.hg != nil && a.hg.hist != nil {
+			_ = a.hg.hist.Flush()
+		}
 	})
 	return a, newTester(a), &opened, &mu
 }
@@ -1325,5 +1331,139 @@ func TestLiveHongguoCENCPlayback(t *testing.T) {
 	t.Logf("AVFoundation WaitReady: %dx%d", w, h)
 	if w <= 0 || h <= 0 {
 		t.Fatalf("invalid frame size %dx%d", w, h)
+	}
+}
+
+func TestHGPlayerForwardsServiceMediaClientToStreamOptions(t *testing.T) {
+	wantClient := &http.Client{}
+	svc := &playerStubHGService{
+		stubHGService: stubHGService{mediaClient: wantClient},
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID,
+				Duration:  60 * time.Second,
+				ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{
+					{Definition: "1080p", Codec: "bytevc1", URL: "https://cdn.example/ep1.mp4", Height: 1080},
+				},
+			}, nil
+		},
+	}
+
+	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 60*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+
+	series := hg.Series{ID: "ser-direct", Title: "直连测试", EpisodeCount: 1}
+	eps := []hg.Episode{{ID: "ep-1", Index: 1, Duration: 60 * time.Second}}
+	a.hgOpenPlayer(series, eps, 0)
+	tt.Frame()
+
+	waitUntil(t, a, tt, "episode opened", func() bool {
+		return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*opened) == 0 {
+		t.Fatal("expected stream open call")
+	}
+	if (*opened)[0].opts.Client != wantClient {
+		t.Fatalf("StreamOptions.Client = %p, want service MediaClient %p", (*opened)[0].opts.Client, wantClient)
+	}
+}
+
+func TestHGPlayerAutoRecoversOnceOnPlaybackNetworkErrorAndStopsOnCodecError(t *testing.T) {
+	var resolves atomic.Int32
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			n := resolves.Add(1)
+			url := "https://cdn.example/ep1-first.mp4"
+			if n > 1 {
+				url = "https://cdn.example/ep1-fresh.mp4"
+			}
+			return hg.Playback{
+				EpisodeID: epID,
+				Duration:  90 * time.Second,
+				ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{
+					{Definition: "1080p", Codec: "bytevc1", URL: url, Height: 1080},
+				},
+			}, nil
+		},
+	}
+
+	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+
+	series := hg.Series{ID: "ser-recover", Title: "自动恢复测试", EpisodeCount: 1}
+	eps := []hg.Episode{{ID: "ep-1", Index: 1, Duration: 90 * time.Second}}
+	a.hgOpenPlayer(series, eps, 0)
+	tt.Frame()
+
+	waitUntil(t, a, tt, "initial playback ready", func() bool {
+		return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+
+	mu.Lock()
+	vp1 := (*opened)[0].player
+	mu.Unlock()
+	vp1.setPos(25 * time.Second)
+	tt.Frame()
+
+	// Simulate async Media Foundation network failure during playback.
+	vp1.setErr(errors.New("video: Media Foundation could not play the video (error 2, 0xc00d0001)"))
+	tt.Frame()
+
+	waitUntil(t, a, tt, "fresh resolve recovery completed", func() bool {
+		mu.Lock()
+		n := len(*opened)
+		mu.Unlock()
+		return n >= 2 && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+
+	mu.Lock()
+	second := (*opened)[1]
+	mu.Unlock()
+	if second.url != "https://cdn.example/ep1-fresh.mp4" {
+		t.Fatalf("recovery opened %q, want fresh URL", second.url)
+	}
+	if resolves.Load() != 2 {
+		t.Fatalf("resolve calls = %d, want 2", resolves.Load())
+	}
+
+	// A second network error on the same episode must NOT loop; it surfaces the error banner.
+	second.player.setErr(errors.New("video: Media Foundation could not play the video (error 2, 0xc00d0001)"))
+	tt.Frame()
+	tt.Frame()
+	if resolves.Load() != 2 {
+		t.Fatalf("unexpected retry loop: resolve calls = %d, want 2", resolves.Load())
+	}
+	if !tt.HasText("HEVC") {
+		t.Fatalf("expected error banner mentioning HEVC/network guidance, got texts=%q", tt.Texts())
+	}
+
+	// Codec-unsupported error (missing Windows HEVC extension) must show guidance immediately without auto-retrying.
+	a.hgRetryPlayback()
+	tt.Frame()
+	waitUntil(t, a, tt, "manual retry ready", func() bool {
+		mu.Lock()
+		n := len(*opened)
+		mu.Unlock()
+		return n >= 3 && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+	beforeCodec := resolves.Load()
+	mu.Lock()
+	vp3 := (*opened)[2].player
+	mu.Unlock()
+	vp3.setErr(errors.New("video: Media Foundation could not play the video (error 4, 0xc00d5212)"))
+	tt.Frame()
+	tt.Frame()
+	if resolves.Load() != beforeCodec {
+		t.Fatalf("codec error should not trigger auto-retry: resolves %d -> %d", beforeCodec, resolves.Load())
+	}
+	if !tt.HasText("HEVC 视频扩展") {
+		t.Fatalf("expected HEVC extension guidance banner, got texts=%q", tt.Texts())
 	}
 }

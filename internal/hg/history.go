@@ -31,10 +31,15 @@ type historyFile struct {
 }
 
 type HistoryStore struct {
-	mu      sync.RWMutex
-	path    string
-	entries map[string]WatchEntry
-	now     func() time.Time
+	mu       sync.RWMutex
+	saveMu   sync.Mutex
+	path     string
+	entries  map[string]WatchEntry
+	now      func() time.Time
+	dirty    bool
+	saving   bool
+	saveDone chan struct{}
+	writeFn  func(path string, data []byte) error
 }
 
 func NewHistoryStore(path string) (*HistoryStore, error) {
@@ -42,6 +47,7 @@ func NewHistoryStore(path string) (*HistoryStore, error) {
 		path:    path,
 		entries: map[string]WatchEntry{},
 		now:     time.Now,
+		writeFn: atomicWriteFile,
 	}
 	if path == "" {
 		return s, nil
@@ -70,6 +76,20 @@ func NewHistoryStore(path string) (*HistoryStore, error) {
 }
 
 func (s *HistoryStore) RecordProgress(series Series, ep Episode, pos time.Duration) error {
+	if err := s.recordProgressMemory(series, ep, pos, false); err != nil {
+		return err
+	}
+	return s.flushOnce()
+}
+
+// RecordProgressAsync updates in-memory watch progress immediately and flushes
+// to disk on a single coalesced background writer so UI-thread checkpoints
+// never stall on filesystem or antivirus I/O.
+func (s *HistoryStore) RecordProgressAsync(series Series, ep Episode, pos time.Duration) error {
+	return s.recordProgressMemory(series, ep, pos, true)
+}
+
+func (s *HistoryStore) recordProgressMemory(series Series, ep Episode, pos time.Duration, async bool) error {
 	if series.ID == "" {
 		return fmt.Errorf("hg: missing series id")
 	}
@@ -95,12 +115,30 @@ func (s *HistoryStore) RecordProgress(series Series, ep Episode, pos time.Durati
 	}
 	s.entries[series.ID] = entry
 	s.pruneLocked()
-	return s.saveLocked()
+	if async {
+		s.scheduleSaveLocked()
+	} else {
+		s.dirty = true
+	}
+	return nil
 }
 
 func (s *HistoryStore) ClearEpisodePosition(seriesID, episodeID string) error {
-	if seriesID == "" || episodeID == "" {
+	if !s.clearEpisodePositionMemory(seriesID, episodeID, false) {
 		return nil
+	}
+	return s.flushOnce()
+}
+
+// ClearEpisodePositionAsync clears an episode's saved resume position in memory
+// immediately and schedules a coalesced background flush to disk.
+func (s *HistoryStore) ClearEpisodePositionAsync(seriesID, episodeID string) {
+	s.clearEpisodePositionMemory(seriesID, episodeID, true)
+}
+
+func (s *HistoryStore) clearEpisodePositionMemory(seriesID, episodeID string, async bool) bool {
+	if seriesID == "" || episodeID == "" {
+		return false
 	}
 
 	s.mu.Lock()
@@ -108,7 +146,7 @@ func (s *HistoryStore) ClearEpisodePosition(seriesID, episodeID string) error {
 
 	entry, ok := s.entries[seriesID]
 	if !ok {
-		return nil
+		return false
 	}
 	changed := false
 	if _, has := entry.Positions[episodeID]; has {
@@ -120,10 +158,15 @@ func (s *HistoryStore) ClearEpisodePosition(seriesID, episodeID string) error {
 		changed = true
 	}
 	if !changed {
-		return nil
+		return false
 	}
 	s.entries[seriesID] = entry
-	return s.saveLocked()
+	if async {
+		s.scheduleSaveLocked()
+	} else {
+		s.dirty = true
+	}
+	return true
 }
 
 func (s *HistoryStore) ToggleFavorite(series Series) (bool, error) {
@@ -132,8 +175,6 @@ func (s *HistoryStore) ToggleFavorite(series Series) (bool, error) {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	entry := s.entries[series.ID]
 	entry.SeriesID = series.ID
 	mergeSeriesMeta(&entry, series)
@@ -149,10 +190,14 @@ func (s *HistoryStore) ToggleFavorite(series Series) (bool, error) {
 		s.entries[series.ID] = entry
 		s.pruneLocked()
 	}
-	if err := s.saveLocked(); err != nil {
+	s.dirty = true
+	favorited := entry.Favorited
+	s.mu.Unlock()
+
+	if err := s.flushOnce(); err != nil {
 		return false, err
 	}
-	return entry.Favorited, nil
+	return favorited, nil
 }
 
 func (s *HistoryStore) IsFavorited(seriesID string) bool {
@@ -205,10 +250,9 @@ func (s *HistoryStore) RemoveHistory(seriesID string) error {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	entry, ok := s.entries[seriesID]
 	if !ok {
+		s.mu.Unlock()
 		return nil
 	}
 	if entry.Favorited {
@@ -220,7 +264,118 @@ func (s *HistoryStore) RemoveHistory(seriesID string) error {
 	} else {
 		delete(s.entries, seriesID)
 	}
-	return s.saveLocked()
+	s.dirty = true
+	s.mu.Unlock()
+
+	return s.flushOnce()
+}
+
+// Flush waits for any in-flight asynchronous save and writes any remaining
+// dirty state to disk synchronously.
+func (s *HistoryStore) Flush() error {
+	if s == nil || s.path == "" {
+		return nil
+	}
+	for {
+		s.mu.Lock()
+		done := s.saveDone
+		dirty := s.dirty
+		s.mu.Unlock()
+		if done != nil {
+			<-done
+			continue
+		}
+		if !dirty {
+			return nil
+		}
+		return s.flushOnce()
+	}
+}
+
+func (s *HistoryStore) scheduleSaveLocked() {
+	if s.path == "" {
+		return
+	}
+	s.dirty = true
+	if s.saving {
+		return
+	}
+	s.saving = true
+	done := make(chan struct{})
+	s.saveDone = done
+	go s.flushLoop(done)
+}
+
+func (s *HistoryStore) flushLoop(done chan struct{}) {
+	defer close(done)
+	for {
+		err := s.flushOnce()
+		s.mu.Lock()
+		// A failed write leaves dirty set and stops here instead of spinning
+		// on a disk that keeps refusing: the next checkpoint or Flush retries.
+		if err != nil || !s.dirty {
+			s.saving = false
+			s.saveDone = nil
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+	}
+}
+
+// flushOnce serializes disk writes under saveMu before snapshotting entries
+// under mu so an older snapshot can never overwrite a newer one.
+func (s *HistoryStore) flushOnce() error {
+	if s.path == "" {
+		return nil
+	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	s.mu.Lock()
+	entries := make([]WatchEntry, 0, len(s.entries))
+	for _, entry := range s.entries {
+		entries = append(entries, cloneWatchEntry(entry))
+	}
+	s.dirty = false
+	writeFn := s.writeFn
+	s.mu.Unlock()
+
+	sortEntriesNewestFirst(entries)
+	data, err := json.Marshal(historyFile{Entries: entries})
+	if err != nil {
+		return err
+	}
+	if writeFn == nil {
+		writeFn = atomicWriteFile
+	}
+	if err := writeFn(s.path, data); err != nil {
+		s.mu.Lock()
+		s.dirty = true // still owed to disk
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func atomicWriteFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".hg-history-*")
+	if err != nil {
+		return err
+	}
+	tmpName := f.Name()
+	defer os.Remove(tmpName)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 func (s *HistoryStore) pruneLocked() {
@@ -237,39 +392,6 @@ func (s *HistoryStore) pruneLocked() {
 	for _, drop := range nonFav[maxNonFavoriteHistory:] {
 		delete(s.entries, drop.SeriesID)
 	}
-}
-
-func (s *HistoryStore) saveLocked() error {
-	if s.path == "" {
-		return nil
-	}
-	entries := make([]WatchEntry, 0, len(s.entries))
-	for _, entry := range s.entries {
-		entries = append(entries, cloneWatchEntry(entry))
-	}
-	sortEntriesNewestFirst(entries)
-
-	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(historyFile{Entries: entries})
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".hg-history-*")
-	if err != nil {
-		return err
-	}
-	tmpName := f.Name()
-	defer os.Remove(tmpName)
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, s.path)
 }
 
 func mergeSeriesMeta(entry *WatchEntry, series Series) {

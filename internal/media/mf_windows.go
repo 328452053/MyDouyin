@@ -6,6 +6,7 @@
 //     paired with an in-memory loopback HTTP/HLS header proxy (proxy.go).
 //   - Local File / VideoDecoder / AudioDecoder use Windows' built-in
 //     IMFSourceReader (mfreadwrite.dll + mfplat.dll).
+//
 // Zero external FFmpeg executables or DLLs are required.
 package media
 
@@ -157,15 +158,13 @@ func (w *WarmVideo) OpenContext(ctx context.Context, _ bool) (*Live, error) {
 	w.release = nil
 	w.mu.Unlock()
 
-	vp, err := video.OpenURL(pu)
+	vp, err := openVideoURL(pu)
 	if err != nil {
 		if rel != nil {
 			rel()
 		}
 		return nil, err
 	}
-	vp.SetMuted(true)
-	vp.Pause()
 	return &Live{
 		vp:      vp,
 		release: rel,
@@ -236,7 +235,7 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 		if _, err := validateHTTPHeaders(opts.Headers); err != nil {
 			return nil, err
 		}
-		vp, err = video.Open(norm)
+		vp, err = openVideoFile(norm)
 		if err != nil {
 			return nil, err
 		}
@@ -245,15 +244,13 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 		if err != nil {
 			return nil, err
 		}
-		vp, err = video.OpenURL(proxyURL)
+		vp, err = openVideoURL(proxyURL)
 		if err != nil {
 			rel()
 			return nil, err
 		}
 		release = rel
 	}
-	vp.SetMuted(true)
-	vp.Pause()
 	return &Live{
 		vp:      vp,
 		release: release,
@@ -469,6 +466,75 @@ func (l *Live) Snapshot() (*image.RGBA, error) {
 	return nil, errors.New("media: Windows video renders directly in the window")
 }
 
+var mtaAnchorOnce sync.Once
+
+// ensureMTAAnchor keeps at least one OS thread initialized in the process COM
+// MTA so Media Foundation engines created on short-lived MTA workers never lose
+// their apartment when a worker exits.
+func ensureMTAAnchor() {
+	mtaAnchorOnce.Do(func() {
+		ready := make(chan struct{})
+		go func() {
+			runtime.LockOSThread()
+			procCoInitializeEx.Call(0, 0) // COINIT_MULTITHREADED
+			close(ready)
+			select {}
+		}()
+		<-ready
+	})
+}
+
+// runInMTA runs fn on a locked OS thread initialized into the process MTA.
+// mygo/ui/video's newEngine calls CoInitializeEx(COINIT_APARTMENTTHREADED);
+// entering MTA first makes that call return RPC_E_CHANGED_MODE and keeps
+// IMFMediaEngine in the MTA instead of a dead background STA with no Win32
+// message loop.
+func runInMTA(fn func()) {
+	ensureMTAAnchor()
+	done := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(done)
+		hr, _, _ := procCoInitializeEx.Call(0, 0) // COINIT_MULTITHREADED
+		if hr == 0 || hr == 1 {                   // S_OK or S_FALSE
+			defer procCoUninitialize.Call()
+		}
+		fn()
+	}()
+	<-done
+}
+
+func openVideoURL(pu string) (*ui.VideoPlayer, error) {
+	var (
+		vp  *ui.VideoPlayer
+		err error
+	)
+	runInMTA(func() {
+		vp, err = video.OpenURL(pu)
+		if err == nil {
+			vp.SetMuted(true)
+			vp.Pause()
+		}
+	})
+	return vp, err
+}
+
+func openVideoFile(path string) (*ui.VideoPlayer, error) {
+	var (
+		vp  *ui.VideoPlayer
+		err error
+	)
+	runInMTA(func() {
+		vp, err = video.Open(path)
+		if err == nil {
+			vp.SetMuted(true)
+			vp.Pause()
+		}
+	})
+	return vp, err
+}
+
 func (l *Live) Close() error {
 	l.mu.Lock()
 	if l.closed {
@@ -476,18 +542,24 @@ func (l *Live) Close() error {
 		return nil
 	}
 	l.closed = true
-	// Under mu: a cancel closes from a goroutine of its own, while the one
-	// opening may still set the player up through l.
-	if l.vp != nil {
-		l.vp.Close()
-		l.vp = nil
-	}
+	// Detach under mu so concurrent setup/control calls immediately become no-ops.
+	vp := l.vp
+	l.vp = nil
 	rel := l.release
 	l.release = nil
 	l.mu.Unlock()
 
+	// Cancel the loopback proxy route first so a read the engine is blocked
+	// on fails at once, then shut the engine down here, on the caller's
+	// thread: the UI thread for a player it showed. mygo's VideoPlayer has no
+	// lock, and the frame after this still sweeps the old player (unseen ->
+	// Pause), so closing it from another goroutine could free the engine
+	// under that Pause.
 	if rel != nil {
 		rel()
+	}
+	if vp != nil {
+		vp.Close()
 	}
 	return nil
 }
@@ -503,12 +575,12 @@ type mfGUID struct {
 
 // PROPVARIANT for VT_I8 (signed 64-bit integer) / VT_UI8 (unsigned 64-bit).
 type propVariant struct {
-	vt   uint16
-	r1   uint16
-	r2   uint16
-	r3   uint16
-	val  int64
-	pad  int64
+	vt  uint16
+	r1  uint16
+	r2  uint16
+	r3  uint16
+	val int64
+	pad int64
 }
 
 var (
@@ -520,6 +592,7 @@ var (
 	dllMFReadWrite = syscall.NewLazyDLL("mfreadwrite.dll")
 
 	procCoInitializeEx              = dllOle32.NewProc("CoInitializeEx")
+	procCoUninitialize              = dllOle32.NewProc("CoUninitialize")
 	procPropVariantClear            = dllOle32.NewProc("PropVariantClear")
 	procMFStartup                   = dllMFPlat.NewProc("MFStartup")
 	procMFCreateAttributes          = dllMFPlat.NewProc("MFCreateAttributes")
@@ -529,18 +602,18 @@ var (
 	guidNull = mfGUID{}
 
 	// Verified against Windows SDK mfapi.h / mfidl.h / mfreadwrite.h.
-	mfMTMajorType          = mfGUID{0x48eba18e, 0xf8c9, 0x4687, [8]byte{0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f}}
-	mfMTSubtype            = mfGUID{0xf7e34c9a, 0x42e8, 0x4714, [8]byte{0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5}}
-	mfMTFrameSize          = mfGUID{0x1652c33d, 0xd6b2, 0x4012, [8]byte{0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d}}
+	mfMTMajorType = mfGUID{0x48eba18e, 0xf8c9, 0x4687, [8]byte{0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f}}
+	mfMTSubtype   = mfGUID{0xf7e34c9a, 0x42e8, 0x4714, [8]byte{0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5}}
+	mfMTFrameSize = mfGUID{0x1652c33d, 0xd6b2, 0x4012, [8]byte{0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d}}
 	// MF_MT_MINIMUM_DISPLAY_APERTURE: the picture without the rows a decoder
 	// pads it with to whole macroblocks (an MFVideoArea).
 	mfMTMinimumDisplayAperture = mfGUID{0xd7388766, 0x18fe, 0x48c6, [8]byte{0xa1, 0x77, 0xee, 0x89, 0x48, 0x67, 0xc8, 0xc4}}
-	mfMTFrameRate          = mfGUID{0xc459a2e8, 0x3d2c, 0x4e44, [8]byte{0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0xb0}}
-	mfMTDefaultStride      = mfGUID{0x644b4e48, 0x1e02, 0x4516, [8]byte{0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6}}
-	mfMTAudioSamplesPerSec = mfGUID{0x5faeeae7, 0x0290, 0x4c31, [8]byte{0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba}}
-	mfMTAudioNumChannels   = mfGUID{0x37e48bf5, 0x645e, 0x4c5b, [8]byte{0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a}}
-	mfMTAudioBitsPerSample = mfGUID{0xf2deb57f, 0x40fa, 0x4764, [8]byte{0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69}}
-	mfPDDuration           = mfGUID{0x6c990d33, 0xbb8e, 0x477a, [8]byte{0x85, 0x98, 0x0d, 0x5d, 0x96, 0xfc, 0xd8, 0x8a}}
+	mfMTFrameRate              = mfGUID{0xc459a2e8, 0x3d2c, 0x4e44, [8]byte{0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0xb0}}
+	mfMTDefaultStride          = mfGUID{0x644b4e48, 0x1e02, 0x4516, [8]byte{0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6}}
+	mfMTAudioSamplesPerSec     = mfGUID{0x5faeeae7, 0x0290, 0x4c31, [8]byte{0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba}}
+	mfMTAudioNumChannels       = mfGUID{0x37e48bf5, 0x645e, 0x4c5b, [8]byte{0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a}}
+	mfMTAudioBitsPerSample     = mfGUID{0xf2deb57f, 0x40fa, 0x4764, [8]byte{0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69}}
+	mfPDDuration               = mfGUID{0x6c990d33, 0xbb8e, 0x477a, [8]byte{0x85, 0x98, 0x0d, 0x5d, 0x96, 0xfc, 0xd8, 0x8a}}
 
 	mfSourceReaderEnableVideoProcessing = mfGUID{0xfb394f3d, 0xccf1, 0x42ee, [8]byte{0xbb, 0xb3, 0xf9, 0xb8, 0x45, 0xd5, 0x68, 0x1d}}
 
@@ -562,13 +635,13 @@ const (
 	vtAttrSetGUID   = 24
 
 	// IMFSourceReader (inherits IUnknown: 0..2)
-	vtSRSetStreamSelection         = 4
-	vtSRGetNativeMediaType         = 5
-	vtSRGetCurrentMediaType        = 6
-	vtSRSetCurrentMediaType        = 7
-	vtSRSetCurrentPosition         = 8
-	vtSRReadSample                 = 9
-	vtSRGetPresentationAttribute   = 12
+	vtSRSetStreamSelection       = 4
+	vtSRGetNativeMediaType       = 5
+	vtSRGetCurrentMediaType      = 6
+	vtSRSetCurrentMediaType      = 7
+	vtSRSetCurrentPosition       = 8
+	vtSRReadSample               = 9
+	vtSRGetPresentationAttribute = 12
 
 	// IMFSample (inherits IMFAttributes: 0..32)
 	vtSampleGetDuration            = 37
@@ -730,14 +803,14 @@ func Open(path string) (*File, error) {
 func (f *File) Close() {}
 
 type VideoDecoder struct {
-	mu      sync.Mutex
-	f       *File
-	reader  uintptr
-	w, h    int   // the size of the pictures the reader puts out now
-	rows    int   // the rows of each in its buffer, the decoder's padding with them
-	stride  int32
-	at      time.Duration
-	closed  bool
+	mu     sync.Mutex
+	f      *File
+	reader uintptr
+	w, h   int // the size of the pictures the reader puts out now
+	rows   int // the rows of each in its buffer, the decoder's padding with them
+	stride int32
+	at     time.Duration
+	closed bool
 }
 
 func (f *File) Video() (*VideoDecoder, error) {

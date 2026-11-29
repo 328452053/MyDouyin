@@ -21,6 +21,7 @@ import (
 	"github.com/beilunyang/openhongguo/adapters/httptransport"
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
+	"github.com/egoist/mygo/ui/video"
 )
 
 func TestNewNoNetworkAndProfilePaths(t *testing.T) {
@@ -484,6 +485,54 @@ func TestClassifyError(t *testing.T) {
 			wantOpenSetting: true,
 		},
 		{
+			name:      "mf missing hevc codec",
+			err:       errors.New("video: Media Foundation could not play the video (error 4, 0xc00d5212)"),
+			wantKind:  ErrKindCodecUnsupported,
+			wantRetry: true,
+		},
+		{
+			name:      "mf decode error",
+			err:       errors.New("video: Media Foundation could not play the video (error 3, 0xc00d36b4)"),
+			wantKind:  ErrKindCodecUnsupported,
+			wantRetry: true,
+		},
+		{
+			// What mygo's loadMediaFoundation returns on a Windows N without its
+			// Media Feature Pack: mfplat.dll is not there to load.
+			name:     "mf platform missing",
+			err:      fmt.Errorf("%w: %v", video.ErrUnsupported, errors.New("Failed to load mfplat.dll: The specified module could not be found.")),
+			wantKind: ErrKindCodecUnsupported,
+		},
+		{
+			// An expired CDN address: MF reports the HTTP 404 as FACILITY_HTTP under
+			// "source not supported", which is no codec problem and is worth a fresh resolve.
+			name:            "mf http 404 from cdn",
+			err:             errors.New("video: Media Foundation could not play the video (error 4, 0x80190194)"),
+			wantKind:        ErrKindNetwork,
+			wantRetry:       true,
+			wantOpenSetting: true,
+		},
+		{
+			name:      "mf source error with no codec hresult",
+			err:       errors.New("video: Media Foundation could not play the video (error 4, 0xc00d36c4)"),
+			wantKind:  ErrKindOther,
+			wantRetry: true,
+		},
+		{
+			name:            "mf network error",
+			err:             errors.New("video: Media Foundation could not play the video (error 2, 0xc00d0001)"),
+			wantKind:        ErrKindNetwork,
+			wantRetry:       true,
+			wantOpenSetting: true,
+		},
+		{
+			name:            "no picture stall",
+			err:             errors.New("media: the stream sent no picture for 20 s"),
+			wantKind:        ErrKindNetwork,
+			wantRetry:       true,
+			wantOpenSetting: true,
+		},
+		{
 			name:     "other",
 			err:      errors.New("unexpected boom"),
 			wantKind: ErrKindOther,
@@ -731,5 +780,283 @@ func TestUpcomingSeriesAndSeasonsBoundary(t *testing.T) {
 	}
 	if !seasons[1].IsUpcoming() || seasons[1].Current || seasons[1].DisplayStatus() != "待上线" {
 		t.Fatalf("season[1] = %+v, want upcoming 待上线", seasons[1])
+	}
+}
+
+func TestMediaClientRespectsDirectAndReconfigure(t *testing.T) {
+	var proxyHits atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("via-proxy"))
+	}))
+	defer proxySrv.Close()
+
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("direct"))
+	}))
+	defer targetSrv.Close()
+
+	t.Setenv("HTTP_PROXY", proxySrv.URL)
+	t.Setenv("http_proxy", proxySrv.URL)
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+
+	c, err := New(Config{Direct: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := c.MediaClient()
+	if mc == nil {
+		t.Fatal("MediaClient() = nil, want non-nil")
+	}
+	if mc.Timeout != 0 {
+		t.Fatalf("MediaClient().Timeout = %v, want 0 (unbounded stream body)", mc.Timeout)
+	}
+	// Direct client must bypass HTTP_PROXY even for non-loopback hostnames and hit target directly.
+	if resp, err := mc.Get(targetSrv.URL + "/ep.mp4"); err != nil {
+		t.Fatalf("direct MediaClient.Get(target) error = %v", err)
+	} else {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(body) != "direct" || proxyHits.Load() != 0 {
+			t.Fatalf("direct MediaClient hit proxy: body=%q proxyHits=%d", string(body), proxyHits.Load())
+		}
+	}
+	if tr, ok := mc.Transport.(*http.Transport); !ok || tr.Proxy != nil {
+		t.Fatal("direct MediaClient Transport.Proxy is non-nil, want nil")
+	}
+
+	// Reconfiguring to Direct: false must switch MediaClient to honor HTTP_PROXY.
+	if err := c.Reconfigure(Config{Direct: false}); err != nil {
+		t.Fatalf("Reconfigure(Direct: false) error = %v", err)
+	}
+	resp, err := c.MediaClient().Get("http://hg-media-proxy-check.invalid/ep.mp4")
+	if err != nil {
+		t.Fatalf("non-direct MediaClient.Get through proxy error = %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "via-proxy" || proxyHits.Load() != 1 {
+		t.Fatalf("non-direct MediaClient response = (%q, proxyHits=%d), want (via-proxy, 1)", string(body), proxyHits.Load())
+	}
+}
+
+func TestResolvePlaybackRemoteFallbackSurvivesSlowLocalTimeout(t *testing.T) {
+	dir := t.TempDir()
+	stop := make(chan struct{})
+	signerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"headers":{"x-medusa":"remote-fast-ok","x-gorgon":"rg","x-helios":"rh","x-khronos":"1795580000"}}`))
+	}))
+	defer signerSrv.Close()
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "device_register"):
+			_, _ = w.Write([]byte(`{"device_id":7100000000000001,"install_id":7200000000000001,"device_id_str":"7100000000000001","install_id_str":"7200000000000001"}`))
+		case strings.Contains(r.URL.Path, "video_model"):
+			if r.Header.Get("X-Medusa") == "remote-fast-ok" {
+				_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{"video_model":"{\"status\":10,\"video_id\":\"v1\",\"media_type\":\"video\",\"video_duration\":60,\"url_expire\":1999999999,\"video_list\":[{\"main_url\":\"https://cdn.example/remote-fast.mp4\",\"video_meta\":{\"definition\":\"720p\",\"quality\":\"normal\",\"codec_type\":\"h264\",\"vwidth\":720,\"vheight\":1280,\"bitrate\":1000000,\"size\":1000000}}]}"}}`))
+				return
+			}
+			// Simulate built-in V5/legacy stalling past the local attempt budget.
+			select {
+			case <-r.Context().Done():
+			case <-stop:
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer func() {
+		close(stop)
+		apiSrv.Close()
+	}()
+
+	tr := newDirectTransport()
+	c, err := New(Config{ProfileDir: dir, SignerURL: signerSrv.URL, Direct: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.sdk, err = sdk.NewClient(sdk.Options{
+		Transport:      tr,
+		ProfileStore:   newProfileStore(filepath.Join(dir, defaultProfileFile)),
+		APIOrigin:      apiSrv.URL,
+		RegisterOrigin: apiSrv.URL,
+		DeviceResets:   sdk.Int(0),
+		RetryAttempts:  1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.remoteSDK, err = sdk.NewClient(sdk.Options{
+		Transport:      tr,
+		ProfileStore:   newProfileStore(filepath.Join(dir, remoteProfileFile)),
+		APIOrigin:      apiSrv.URL,
+		RegisterOrigin: apiSrv.URL,
+		SignerURL:      signerSrv.URL,
+		DeviceResets:   sdk.Int(0),
+		RetryAttempts:  1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	pb, err := c.ResolvePlayback(ctx, "7100000000000201")
+	if err != nil {
+		t.Fatalf("ResolvePlayback should fall back to remote signer when local stalls, got err = %v", err)
+	}
+	if len(pb.Streams) != 1 || pb.Streams[0].URL != "https://cdn.example/remote-fast.mp4" {
+		t.Fatalf("unexpected streams = %+v", pb.Streams)
+	}
+}
+
+func TestCorruptedDeviceProfileAutoRecovers(t *testing.T) {
+	dir := t.TempDir()
+	profilePath := filepath.Join(dir, defaultProfileFile)
+	if err := os.WriteFile(profilePath, []byte(`{"device_id": broken`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "device_register"):
+			_, _ = w.Write([]byte(`{"device_id":7100000000000099,"install_id":7200000000000099,"device_id_str":"7100000000000099","install_id_str":"7200000000000099"}`))
+		case strings.Contains(r.URL.Path, "video_model"):
+			_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{"video_model":"{\"status\":10,\"video_id\":\"v1\",\"media_type\":\"video\",\"video_duration\":60,\"url_expire\":1999999999,\"video_list\":[{\"main_url\":\"https://cdn.example/recovered.mp4\",\"video_meta\":{\"definition\":\"720p\",\"quality\":\"normal\",\"codec_type\":\"h264\",\"vwidth\":720,\"vheight\":1280,\"bitrate\":1000000,\"size\":1000000}}]}"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer apiSrv.Close()
+
+	c, err := New(Config{ProfileDir: dir, Direct: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.sdk, err = sdk.NewClient(sdk.Options{
+		Transport:      newDirectTransport(),
+		ProfileStore:   newProfileStore(profilePath),
+		APIOrigin:      apiSrv.URL,
+		RegisterOrigin: apiSrv.URL,
+		DeviceResets:   sdk.Int(0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pb, err := c.ResolvePlayback(context.Background(), "7100000000000201")
+	if err != nil {
+		t.Fatalf("ResolvePlayback with corrupted device profile failed: %v", err)
+	}
+	if len(pb.Streams) != 1 || pb.Streams[0].URL != "https://cdn.example/recovered.mp4" {
+		t.Fatalf("unexpected streams after recovery: %+v", pb.Streams)
+	}
+	// Verify the healed file is now valid JSON and loads cleanly.
+	if _, err := filestore.New(profilePath).Load(context.Background()); err != nil {
+		t.Fatalf("reloading recovered profile failed: %v", err)
+	}
+}
+
+func TestHistoryStoreRecordProgressAsyncDoesNotBlockAndCoalesces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hongguo-history.json")
+	store, err := NewHistoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	firstWriteStarted := make(chan struct{})
+	releaseFirstWrite := make(chan struct{})
+	var writes atomic.Int32
+	store.writeFn = func(p string, data []byte) error {
+		if writes.Add(1) == 1 {
+			close(firstWriteStarted)
+			<-releaseFirstWrite
+		}
+		return atomicWriteFile(p, data)
+	}
+
+	series := Series{ID: "ser-async", Title: "异步落盘测试"}
+	ep := Episode{ID: "ep-1", Index: 1}
+
+	start := time.Now()
+	if err := store.RecordProgressAsync(series, ep, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	<-firstWriteStarted
+
+	// While the first disk write is blocked (simulating antivirus/slow disk),
+	// subsequent checkpoints must return immediately and coalesce into one follow-up write.
+	for _, pos := range []time.Duration{12 * time.Second, 14 * time.Second, 20 * time.Second} {
+		callStart := time.Now()
+		if err := store.RecordProgressAsync(series, ep, pos); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(callStart); took > 100*time.Millisecond {
+			t.Fatalf("RecordProgressAsync blocked for %v while disk write was stalled", took)
+		}
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("total async checkpoints took %v", took)
+	}
+
+	// In-memory read immediately reflects the latest position.
+	if entry, ok := store.Get(series.ID); !ok || entry.Position != 20*time.Second {
+		t.Fatalf("in-memory position = %v (ok=%v), want 20s", entry.Position, ok)
+	}
+
+	close(releaseFirstWrite)
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+
+	reloaded, err := NewHistoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry, ok := reloaded.Get(series.ID); !ok || entry.Position != 20*time.Second {
+		t.Fatalf("reloaded position = %v (ok=%v), want 20s", entry.Position, ok)
+	}
+	if n := writes.Load(); n != 2 {
+		t.Fatalf("disk writes = %d, want 2 (1 initial + 1 coalesced)", n)
+	}
+}
+
+// A write the disk refuses (antivirus, a full disk) keeps the progress owed
+// to disk: the next Flush writes it instead of finding nothing to do.
+func TestHistoryStoreFailedWriteIsRetriedByFlush(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hongguo-history.json")
+	store, err := NewHistoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writes atomic.Int32
+	store.writeFn = func(p string, data []byte) error {
+		if writes.Add(1) == 1 {
+			return errors.New("disk refused the write")
+		}
+		return atomicWriteFile(p, data)
+	}
+
+	series := Series{ID: "ser-retry", Title: "写盘失败重试"}
+	if err := store.RecordProgressAsync(series, Episode{ID: "ep-3", Index: 3}, 42*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+
+	reloaded, err := NewHistoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry, ok := reloaded.Get(series.ID); !ok || entry.Position != 42*time.Second {
+		t.Fatalf("reloaded position = %v (ok=%v), want 42s after the failed write", entry.Position, ok)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -101,6 +102,7 @@ type hgPlayer struct {
 	loadGen         int
 	errInfo         hg.ErrorInfo
 	dashUnsupported bool
+	autoRetried     bool
 
 	paused     bool
 	resume     time.Duration
@@ -201,11 +203,11 @@ func (hp *hgPlayer) closePrefetch() {
 	hp.prefetchGen++
 }
 
-func hgStartPrewarm(pb hg.Playback, quality string) (string, *media.WarmVideo) {
+func hgStartPrewarm(pb hg.Playback, quality string, client *http.Client) (string, *media.WarmVideo) {
 	if strings.TrimSpace(pb.AudioURL) != "" {
 		return "", nil
 	}
-	var opts media.StreamOptions
+	opts := media.StreamOptions{Client: client}
 	if pb.Protected {
 		key, err := hg.DecodeKeyHex(pb.KeyHex)
 		if err != nil {
@@ -644,6 +646,7 @@ func (a *app) hgPlayEpisode(idx int) {
 	hp.pb = hg.Playback{}
 	hp.errInfo = hg.ErrorInfo{}
 	hp.dashUnsupported = false
+	hp.autoRetried = false
 	hp.finished = false
 	hp.paused = false
 	hp.dragging = false
@@ -703,6 +706,7 @@ func (a *app) hgRetryPlayback() {
 	hp.releasePlayer()
 	hp.errInfo = hg.ErrorInfo{}
 	hp.dashUnsupported = false
+	hp.autoRetried = false
 	hp.finished = false
 	a.hgLoadEpisodeStream(hp, ep, nil, nil, "", pos)
 }
@@ -742,6 +746,7 @@ func (a *app) hgSetQuality(q string) {
 	hp.releasePlayer()
 	hp.errInfo = hg.ErrorInfo{}
 	hp.dashUnsupported = false
+	hp.autoRetried = false
 	a.hgLoadEpisodeStream(hp, ep, cachedPB, nil, "", pos)
 }
 
@@ -778,6 +783,7 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season) {
 	hp.pb = hg.Playback{}
 	hp.errInfo = hg.ErrorInfo{}
 	hp.dashUnsupported = false
+	hp.autoRetried = false
 	hp.finished = false
 	hp.resume = 0
 	hp.lastAt = 0
@@ -894,7 +900,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			if strings.TrimSpace(pb.AudioURL) != "" {
 				return players{}, true, nil
 			}
-			var opts media.StreamOptions
+			opts := media.StreamOptions{Client: svc.MediaClient()}
 			if pb.Protected {
 				key, err := hg.DecodeKeyHex(pb.KeyHex)
 				if err != nil {
@@ -1021,7 +1027,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			hp.paused = false
 			hp.playMedia(a.loudness(), a.muted)
 			if h.hist != nil && hp.series.ID != "" {
-				_ = h.hist.RecordProgress(hp.series, ep, startPos)
+				_ = h.hist.RecordProgressAsync(hp.series, ep, startPos)
 				hp.savedAt = time.Now()
 			}
 		})
@@ -1077,7 +1083,7 @@ func (a *app) hgCheckpoint(force bool) {
 	pos := hp.currentPos()
 	hp.resume = pos
 	hp.savedAt = now
-	_ = h.hist.RecordProgress(hp.series, ep, pos)
+	_ = h.hist.RecordProgressAsync(hp.series, ep, pos)
 }
 
 // hgStopPlayer checkpoints progress, releases active media, clears hp, and exits theater.
@@ -1177,7 +1183,7 @@ func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 			warm    *media.WarmVideo
 		)
 		if err == nil && prewarm {
-			warmURL, warm = hgStartPrewarm(pb, quality)
+			warmURL, warm = hgStartPrewarm(pb, quality, svc.MediaClient())
 		}
 		a.post(func() {
 			if a.hg != h || h.player != hp || hp.prefetchGen != gen {
@@ -1213,7 +1219,41 @@ func (a *app) hgTick(hp *hgPlayer, at, dur time.Duration) {
 		hp.lastAt = at
 		return
 	}
-	if hp.paused || hp.finished {
+	if hp.finished {
+		return
+	}
+	// On Windows Media Foundation, OpenURL returns before network/decode runs.
+	// When playback fails asynchronously with a recoverable network/stall error,
+	// trigger one fresh ResolvePlayback reload from the current position instead
+	// of stranding the user on an expired or dead CDN edge.
+	if !hp.loading {
+		if perr := hp.pl.vp.Err(); perr != nil && !errors.Is(perr, io.EOF) {
+			if !hp.autoRetried && hg.ClassifyError(perr).Kind == hg.ErrKindNetwork {
+				hp.autoRetried = true
+				curIdx := hp.epIdx
+				pos := hp.resume
+				if cur := hp.currentPos(); cur > 0 {
+					pos = cur
+				}
+				a.post(func() {
+					if a.hg != h || h.player != hp || hp.epIdx != curIdx || hp.loading {
+						return
+					}
+					ep, ok := hp.currentEpisode()
+					if !ok {
+						return
+					}
+					hp.releasePlayer()
+					hp.errInfo = hg.ErrorInfo{}
+					hp.dashUnsupported = false
+					hp.finished = false
+					a.hgLoadEpisodeStream(hp, ep, nil, nil, "", pos)
+				})
+			}
+			return
+		}
+	}
+	if hp.paused {
 		return
 	}
 
@@ -1221,7 +1261,7 @@ func (a *app) hgTick(hp *hgPlayer, at, dur time.Duration) {
 	if hp.ended(at, dur) {
 		hp.finished = true
 		if ep, ok := hp.currentEpisode(); ok && h.hist != nil && hp.series.ID != "" {
-			_ = h.hist.ClearEpisodePosition(hp.series.ID, ep.ID)
+			h.hist.ClearEpisodePositionAsync(hp.series.ID, ep.ID)
 		}
 		if hp.epIdx+1 < len(hp.episodes) {
 			nextIdx := hp.epIdx + 1

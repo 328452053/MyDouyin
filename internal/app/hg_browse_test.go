@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -36,6 +37,7 @@ type stubHGService struct {
 	seriesCommentsFn func(ctx context.Context, seriesID, cursor string) (hg.CommentPage, error)
 	seriesRepliesFn  func(ctx context.Context, seriesID, commentID, cursor string) (hg.CommentPage, error)
 	resetFn          func(ctx context.Context) error
+	mediaClient      *http.Client
 
 	discoverCalls []string
 	hotCalls      int
@@ -250,6 +252,7 @@ func (s *stubHGService) ResetDevice(ctx context.Context) error {
 }
 
 func (s *stubHGService) Image(context.Context, string) ([]byte, error) { return nil, nil }
+func (s *stubHGService) MediaClient() *http.Client                     { return s.mediaClient }
 func (s *stubHGService) Reconfigure(hg.Config) error                   { return nil }
 
 func newHGTestApp(t *testing.T, svc hg.Service) (*app, *ui.Tester) {

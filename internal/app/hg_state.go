@@ -1200,7 +1200,7 @@ func (a *app) hgPrefetchDetailTargetEpisode(p *hgPage) {
 			warm    *media.WarmVideo
 		)
 		if err == nil && prewarm {
-			warmURL, warm = hgStartPrewarm(pb, quality)
+			warmURL, warm = hgStartPrewarm(pb, quality, svc.MediaClient())
 		}
 		a.post(func() {
 			if a.hg != h || p.prefetchGen != gen || p.prefetchEpID != epID {

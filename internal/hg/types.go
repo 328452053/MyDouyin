@@ -3,6 +3,7 @@ package hg
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -307,5 +308,6 @@ type Service interface {
 	ListSeriesReplies(ctx context.Context, seriesID, commentID, cursor string) (CommentPage, error)
 	ResetDevice(ctx context.Context) error
 	Image(ctx context.Context, rawURL string) ([]byte, error)
+	MediaClient() *http.Client
 	Reconfigure(cfg Config) error
 }

@@ -3,9 +3,11 @@ package hg
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -19,6 +21,7 @@ import (
 	"github.com/beilunyang/openhongguo/adapters/memstore"
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
+	"golang.org/x/net/http/httpproxy"
 )
 
 const (
@@ -40,13 +43,14 @@ type Client struct {
 	remoteSDK         *sdk.Client
 	imgClient         *http.Client
 	commentClient     *http.Client
+	mediaClient       *http.Client
 	commentOrigin     string
 	commentDeviceID   string
 	commentIID        string
 }
 
 func New(cfg Config) (*Client, error) {
-	sc, remoteSC, imgClient, commentClient, pPath, rPath, err := buildRuntime(cfg)
+	sc, remoteSC, imgClient, commentClient, mediaClient, pPath, rPath, err := buildRuntime(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -58,12 +62,13 @@ func New(cfg Config) (*Client, error) {
 		remoteSDK:         remoteSC,
 		imgClient:         imgClient,
 		commentClient:     commentClient,
+		mediaClient:       mediaClient,
 		commentOrigin:     defaultCommentOrigin,
 	}, nil
 }
 
 func (c *Client) Reconfigure(cfg Config) error {
-	sc, remoteSC, imgClient, commentClient, pPath, rPath, err := buildRuntime(cfg)
+	sc, remoteSC, imgClient, commentClient, mediaClient, pPath, rPath, err := buildRuntime(cfg)
 	if err != nil {
 		return err
 	}
@@ -75,6 +80,7 @@ func (c *Client) Reconfigure(cfg Config) error {
 	c.remoteSDK = remoteSC
 	c.imgClient = imgClient
 	c.commentClient = commentClient
+	c.mediaClient = mediaClient
 	if c.commentOrigin == "" {
 		c.commentOrigin = defaultCommentOrigin
 	}
@@ -103,16 +109,22 @@ func (c *Client) imageClient() *http.Client {
 	return hc
 }
 
-func buildRuntime(cfg Config) (*sdk.Client, *sdk.Client, *http.Client, *http.Client, string, string, error) {
+// MediaClient returns an HTTP client for video stream fetches through the
+// loopback proxy, honoring cfg.Direct without a total request timeout.
+func (c *Client) MediaClient() *http.Client {
+	c.mu.RLock()
+	hc := c.mediaClient
+	c.mu.RUnlock()
+	return hc
+}
+
+func buildRuntime(cfg Config) (*sdk.Client, *sdk.Client, *http.Client, *http.Client, *http.Client, string, string, error) {
 	signerURL := strings.TrimSpace(cfg.SignerURL)
 	signerToken := strings.TrimSpace(cfg.SignerToken)
 	localPath, remotePath := resolveProfilePaths(cfg)
 
 	newStore := func(p string) sdk.ProfileStore {
-		if p == "" {
-			return memstore.New()
-		}
-		return filestore.New(p)
+		return newProfileStore(p)
 	}
 
 	var transport sdk.Transport
@@ -128,7 +140,7 @@ func buildRuntime(cfg Config) (*sdk.Client, *sdk.Client, *http.Client, *http.Cli
 		RetryAttempts: 2,
 	})
 	if err != nil {
-		return nil, nil, nil, nil, "", "", err
+		return nil, nil, nil, nil, nil, "", "", err
 	}
 
 	var remoteSC *sdk.Client
@@ -141,13 +153,14 @@ func buildRuntime(cfg Config) (*sdk.Client, *sdk.Client, *http.Client, *http.Cli
 			RetryAttempts: 2,
 		})
 		if err != nil {
-			return nil, nil, nil, nil, "", "", err
+			return nil, nil, nil, nil, nil, "", "", err
 		}
 	}
 
 	imgClient := newImageHTTPClient(cfg.Direct)
 	commentClient := newCommentHTTPClient(cfg.Direct)
-	return localSC, remoteSC, imgClient, commentClient, localPath, remotePath, nil
+	mediaClient := newMediaHTTPClient(cfg.Direct)
+	return localSC, remoteSC, imgClient, commentClient, mediaClient, localPath, remotePath, nil
 }
 
 func resolveProfilePaths(cfg Config) (localPath, remotePath string) {
@@ -160,6 +173,44 @@ func resolveProfilePaths(cfg Config) (localPath, remotePath string) {
 		remotePath = filepath.Join(dir, remoteProfileFile)
 	}
 	return localPath, remotePath
+}
+
+type resilientProfileStore struct {
+	inner *filestore.Store
+}
+
+func newProfileStore(path string) sdk.ProfileStore {
+	if path == "" {
+		return memstore.New()
+	}
+	return &resilientProfileStore{inner: filestore.New(path)}
+}
+
+func (s *resilientProfileStore) Load(ctx context.Context) (*sdk.DeviceProfile, error) {
+	p, err := s.inner.Load(ctx)
+	if err == nil || errors.Is(err, sdk.ErrProfileNotFound) || ctx.Err() != nil {
+		return p, err
+	}
+	if isCorruptJSONError(err) {
+		if rerr := s.inner.Reset(ctx); rerr == nil {
+			return nil, sdk.ErrProfileNotFound
+		}
+	}
+	return nil, err
+}
+
+func (s *resilientProfileStore) Save(ctx context.Context, p *sdk.DeviceProfile) error {
+	return s.inner.Save(ctx, p)
+}
+
+func (s *resilientProfileStore) Reset(ctx context.Context) error {
+	return s.inner.Reset(ctx)
+}
+
+func isCorruptJSONError(err error) bool {
+	var syn *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	return errors.As(err, &syn) || errors.As(err, &typ) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func newDirectTransport() sdk.Transport {
@@ -183,6 +234,25 @@ func newImageHTTPClient(direct bool) *http.Client {
 		Timeout:   15 * time.Second,
 		Transport: tr,
 	}
+}
+
+func newMediaHTTPClient(direct bool) *http.Client {
+	tr := &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   15 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ResponseHeaderTimeout: 20 * time.Second,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       60 * time.Second,
+	}
+	if !direct {
+		tr.Proxy = func(r *http.Request) (*url.URL, error) {
+			return httpproxy.FromEnvironment().ProxyFunc()(r.URL)
+		}
+	}
+	return &http.Client{Transport: tr}
 }
 
 func cloneDefaultHTTPTransport() *http.Transport {
@@ -558,10 +628,27 @@ func resolvePlaybackWith(ctx context.Context, sc *sdk.Client, episodeID string) 
 	return pb, nil
 }
 
+const maxLocalBudgetWithRemote = 10 * time.Second
+
 func (c *Client) ResolvePlayback(ctx context.Context, episodeID string) (Playback, error) {
 	localSC, remoteSC := c.playbackClients()
-	pb, err := resolvePlaybackWith(ctx, localSC, episodeID)
-	if err != nil && remoteSC != nil && shouldFallbackToRemoteSigner(err) && ctx.Err() == nil {
+	localCtx := ctx
+	var localCancel context.CancelFunc
+	if remoteSC != nil {
+		budget := maxLocalBudgetWithRemote
+		if deadline, ok := ctx.Deadline(); ok {
+			if half := time.Until(deadline) / 2; half > 0 && half < budget {
+				budget = half
+			}
+		}
+		localCtx, localCancel = context.WithTimeout(ctx, budget)
+	}
+	pb, err := resolvePlaybackWith(localCtx, localSC, episodeID)
+	if localCancel != nil {
+		localCancel()
+	}
+	if err != nil && remoteSC != nil && ctx.Err() == nil &&
+		(shouldFallbackToRemoteSigner(err) || errors.Is(err, context.DeadlineExceeded)) {
 		if rpb, rerr := resolvePlaybackWith(ctx, remoteSC, episodeID); rerr == nil {
 			pb, err = rpb, nil
 		} else {

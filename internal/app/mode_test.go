@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,6 +76,7 @@ func (f *fakeHGService) ListSeriesReplies(context.Context, string, string, strin
 	return hg.CommentPage{}, nil
 }
 func (f *fakeHGService) Image(context.Context, string) ([]byte, error) { return nil, nil }
+func (f *fakeHGService) MediaClient() *http.Client                     { return nil }
 
 func (f *fakeHGService) Reconfigure(cfg hg.Config) error {
 	f.mu.Lock()
