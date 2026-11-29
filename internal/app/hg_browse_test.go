@@ -1004,3 +1004,29 @@ func TestHGDetailUpcomingSeasonSwitchAndNewReleaseNote(t *testing.T) {
 		}
 	}
 }
+
+// Watching without tapping 追剧 must still leave the drama findable: the 追剧
+// page opens on 最近观看 while 我的追剧 is empty, and a tab the user picks sticks.
+func TestHGTrackOpensOnRecentWithoutFavorites(t *testing.T) {
+	a, tt := newHGTestApp(t, &stubHGService{})
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	s := hg.Series{ID: "watched-only", Title: "只看没追的剧", EpisodeCount: 10}
+	if err := a.hg.hist.RecordProgress(s, hg.Episode{ID: "ep-3", Index: 3}, 40*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	a.hgSelectRoot(hgRootTrack)
+	tt.Frame()
+	if !tt.HasText("只看没追的剧") {
+		t.Fatalf("watched drama not shown on 追剧 page: %q", tt.Texts())
+	}
+
+	if err := tt.Click("我的追剧"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("只看没追的剧") {
+		t.Fatalf("picking 我的追剧 should show favorites only: %q", tt.Texts())
+	}
+}

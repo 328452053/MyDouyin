@@ -227,8 +227,9 @@ type hgApp struct {
 	newResult *hgSeriesList
 
 	// Track (favorites & watch history)
-	trackTab  int // 0 = 我的追剧, 1 = 最近观看
-	trackList ui.ListState
+	trackTab    int  // 0 = 我的追剧, 1 = 最近观看
+	trackPicked bool // the user tapped a tab; until then an empty 我的追剧 yields to 最近观看
+	trackList   ui.ListState
 
 	// Search & suggest
 	query        string

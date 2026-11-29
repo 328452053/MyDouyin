@@ -652,20 +652,24 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		recentLabel = fmt.Sprintf("最近观看 (%d)", len(recent))
 	}
 
+	tab := h.trackTab
+	if !h.trackPicked && len(favs) == 0 && len(recent) > 0 {
+		tab = 1
+	}
 	ui.Row(c.Key("hg-track-tabs")).Height(42).PaddingX(24).Gap(24).AlignItems(ui.Center).Children(func() {
-		if a.hgUnderlineTab(c, "track-fav", favLabel, h.trackTab == 0) {
-			h.trackTab = 0
+		if a.hgUnderlineTab(c, "track-fav", favLabel, tab == 0) {
+			tab, h.trackTab, h.trackPicked = 0, 0, true
 			h.trackList = ui.ListState{}
 		}
-		if a.hgUnderlineTab(c, "track-recent", recentLabel, h.trackTab == 1) {
-			h.trackTab = 1
+		if a.hgUnderlineTab(c, "track-recent", recentLabel, tab == 1) {
+			tab, h.trackTab, h.trackPicked = 1, 1, true
 			h.trackList = ui.ListState{}
 		}
 	})
 
 	entries := favs
 	emptyText := "还没有追剧收藏，在剧集详情页点击「追剧」即可加入"
-	if h.trackTab == 1 {
+	if tab == 1 {
 		entries = recent
 		emptyText = "暂无观看历史"
 	}
@@ -679,11 +683,11 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 
 	h.trackList.Key = func(row int) any {
 		if row < len(entries) {
-			return fmt.Sprintf("%d:%s", h.trackTab, entries[row].SeriesID)
+			return fmt.Sprintf("%d:%s", tab, entries[row].SeriesID)
 		}
 		return row
 	}
-	ui.List(c.Key(fmt.Sprintf("hg-track-list:%d", h.trackTab)), &h.trackList, len(entries), func(row int) {
+	ui.List(c.Key(fmt.Sprintf("hg-track-list:%d", tab)), &h.trackList, len(entries), func(row int) {
 		e := entries[row]
 		ui.Box(c).Padding(5, 24+barGutter, 5, 24).Children(func() {
 			card := ui.Row(c.Key("track-item:"+e.SeriesID)).FillWidth().Padding(12, 14).Gap(14).Radius(12).
@@ -745,7 +749,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 							a.hgOpenDetail(s)
 						}
 					}
-					if h.trackTab == 0 {
+					if tab == 0 {
 						if ui.Button(c.Key("track-unfav:"+e.SeriesID), "取消追剧").Clicked() {
 							a.hgToggleFavorite(hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount})
 						}
