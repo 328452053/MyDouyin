@@ -261,6 +261,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 	a.hgSignerURLFocused, a.hgSignerTokenFocused = urlFocused, tokFocused
 	_, winH := c.Size()
 	ui.DialogBase(c.Key("settings"), &a.settingsOpen, func(back, panel ui.Element) {
+		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, a.toggleAlwaysOnTop)
 		back.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(720).Height(min(520, winH-48)).Radius(14).Clip().Background(pal.popover).
 			Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Label("设置")

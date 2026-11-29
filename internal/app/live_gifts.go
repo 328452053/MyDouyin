@@ -76,6 +76,7 @@ func (a *app) confirmLiveGift(chat *liveRoomView) {
 func (a *app) liveGiftDialog(c *ui.Context, chat *liveRoomView, author string) {
 	p := &chat.gifts
 	ui.DialogBase(c.Key("live-gifts"), &p.open, func(back, panel ui.Element) {
+		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, a.toggleAlwaysOnTop)
 		back.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(380).Padding(18, 20).Gap(12).Radius(14).Background(pal.raised).Label("直播送礼")
 		ui.Row(c).AlignItems(ui.Center).Children(func() {

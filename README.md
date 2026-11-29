@@ -64,6 +64,7 @@
 在 MyDouyin 中切换三大模式只需一次点击或一组快捷键：点击窗口左上角的品牌切换胶囊，或按下 `⌘1` / `⌘2` / `⌘3`（Windows 为 `Ctrl+1` / `Ctrl+2` / `Ctrl+3`），即可在 **MyDouyin**、**MyHongguo** 与 **MyTikTok** 之间切换。
 
 - 三种模式共享「极净瓷白」浅色主题与「纯黑黑洞」深色主题，各自拥有独立品牌图标与顶栏标题，且 macOS 与 Windows 顶栏品牌位置统一对齐。
+- 顶栏右上角提供全局**窗口置顶**图钉按钮（覆盖抖音、红果短剧与 TikTok 三种模式），开启后以强调色高亮显示；置顶状态仅在当前会话生效，重启应用后自动恢复默认，且支持在任意界面与网页全屏下按 `⌘⇧T`（macOS） / `Ctrl+Shift+T`（Windows/Linux）一键切换。
 - 切换模式时自动保存当前观看进度并释放退出模式的播放器，避免后台音频残留或双播放器占内存；在 MyDouyin 与 MyTikTok 间切换时，两边的页面栈、视频状态与账号会话各自独立保留。
 - 红果与 TikTok 服务均采用懒初始化策略，仅在切入对应模式时才初始化，日常只用抖音不会触发其他平台的请求。
 
@@ -169,6 +170,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 | 切换到抖音模式（MyDouyin） | `⌘1`（macOS） / `Ctrl+1`（Windows） |
 | 切换到红果短剧模式（MyHongguo） | `⌘2`（macOS） / `Ctrl+2`（Windows） |
 | 切换到 TikTok 模式（MyTikTok） | `⌘3`（macOS） / `Ctrl+3`（Windows） |
+| 切换窗口置顶（支持网页全屏） | `⌘⇧T`（macOS） / `Ctrl+Shift+T`（Windows/Linux） |
 | 播放 / 暂停当前视频或短剧 | `Space`（空格） |
 | 切换上一条 / 下一条视频，或上一集 / 下一集 | `↑` / `↓` |
 | 关闭弹窗 / 退出大图预览或全屏 / 返回上一页 | `Esc` |
