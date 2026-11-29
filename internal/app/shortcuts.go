@@ -116,7 +116,7 @@ func (a *app) rate() float64 {
 
 // shownVideo is the short video the player shows, nil over covers.
 func (a *app) shownVideo() *slot {
-	if a.mode == modeHongguo || len(a.pages) == 0 {
+	if a.mode != modeDouyin && a.mode != modeTikTok || len(a.pages) == 0 {
 		return nil
 	}
 	p := a.cur()
