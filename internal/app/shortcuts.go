@@ -88,7 +88,7 @@ var seekKeys = []playerKey{
 var (
 	pinKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
 	appKeys    = []playerKey{
-		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3", "Ctrl + 1 / 2 / 3"), what: "切换抖音 / 红果短剧 / TikTok"},
+		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4", "Ctrl + 1 / 2 / 3 / 4"), what: "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩"},
 		{name: pinKeyName, what: "窗口置顶"},
 	}
 )

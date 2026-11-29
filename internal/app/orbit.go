@@ -519,7 +519,7 @@ func (a *app) topRight(c *ui.Context) {
 		if a.pinButton(c).Clicked() {
 			a.toggleAlwaysOnTop()
 		}
-		if a.mode != modeHongguo {
+		if a.isShortVideo() {
 			if !a.isTikTok() {
 				if iconButton(c.Key("dm"), iconChat, 16, onOff(a.dms != nil, pal.strong, pal.muted), onOff(a.dms != nil, "收起私信", "私信")).Clicked() {
 					if a.dms != nil {
@@ -568,6 +568,31 @@ func (a *app) topRight(c *ui.Context) {
 				})
 				if b.Clicked() {
 					a.openActiveLogin()
+				}
+			}
+		} else if a.mode == modeBili && a.bili != nil {
+			b := a.bili
+			if b.signedIn {
+				btn := ui.ButtonBase(c.Key("bili-account")).Height(32).Padding(0, 11, 0, 5).Gap(7).Radius(16).
+					AlignItems(ui.Center).FocusRing(false).Label(biliFirstNonEmpty(b.account.Name, "B站账号"))
+				on := b.accountOpen
+				btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
+					Border(1, onOff(on || b.account.IsVIP(), pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
+					a.biliAvatar(c, b, b.account.Avatar, b.account.Name, 22)
+					ui.Text(c, biliFirstNonEmpty(b.account.Name, "已登录")).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(nameW)
+				})
+				if btn.Clicked() {
+					b.accountOpen = !b.accountOpen
+				}
+			} else if b.svc != nil {
+				btn := ui.ButtonBase(c.Key("bili-login")).Height(32).PaddingX(12).Gap(6).Radius(16).
+					AlignItems(ui.Center).FocusRing(false).Label("登录")
+				btn.Background(onOff(btn.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder).Children(func() {
+					ui.Icon(c, iconUser).Size(14, 14).TextColor(pal.text)
+					ui.Text(c, "登录").FontSize(12.5).FontWeight(500).TextColor(pal.text)
+				})
+				if btn.Clicked() {
+					a.biliOpenLogin()
 				}
 			}
 		}

@@ -95,7 +95,7 @@ func OpenNativeWithOptions(ctx context.Context, url string, opts StreamOptions, 
 }
 
 func openStreamOptions(ctx context.Context, url string, opts StreamOptions, vod, pixels bool) (*Live, error) {
-	if len(opts.DecryptKey) == 0 && opts.Client == nil { // AVFoundation fetches it itself
+	if len(opts.DecryptKey) == 0 && opts.Client == nil && opts.DASH == nil { // AVFoundation fetches it itself
 		return openStream(url, opts.Headers, vod, pixels)
 	}
 	proxyURL, release, err := localProxy.registerOptions(ctx, url, opts, vod)
@@ -378,10 +378,38 @@ func (l *Live) ready() (int, int, error) {
 func itemError(item objc.ID) error {
 	if item != 0 {
 		if nserr := item.Send(sel("error")); nserr != 0 {
+			var parts []string
 			if desc := nserr.Send(sel("localizedDescription")); desc != 0 {
 				if msg := objc.Send[string](desc, sel("UTF8String")); msg != "" {
-					return errors.New("media: " + msg)
+					parts = append(parts, msg)
 				}
+			}
+			if uiDict := nserr.Send(sel("userInfo")); uiDict != 0 {
+				if under := uiDict.Send(sel("objectForKey:"), nsString("NSUnderlyingError")); under != 0 {
+					if uDesc := under.Send(sel("localizedDescription")); uDesc != 0 {
+						if uMsg := objc.Send[string](uDesc, sel("UTF8String")); uMsg != "" && (len(parts) == 0 || uMsg != parts[0]) {
+							parts = append(parts, uMsg)
+						}
+					}
+				}
+			}
+			if elog := item.Send(sel("errorLog")); elog != 0 {
+				if evs := elog.Send(sel("events")); evs != 0 {
+					if last := evs.Send(sel("lastObject")); last != 0 {
+						if cmt := last.Send(sel("errorComment")); cmt != 0 {
+							if s := objc.Send[string](cmt, sel("UTF8String")); s != "" {
+								parts = append(parts, s)
+							}
+						}
+					}
+				}
+			}
+			if len(parts) > 0 {
+				msg := parts[0]
+				for _, p := range parts[1:] {
+					msg += " (" + p + ")"
+				}
+				return errors.New("media: " + msg)
 			}
 		}
 	}

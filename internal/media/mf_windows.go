@@ -214,15 +214,22 @@ func OpenNativeWithOptions(ctx context.Context, source string, opts StreamOption
 }
 
 func openStreamOptions(ctx context.Context, source string, opts StreamOptions, vod bool) (*Live, error) {
-	if source == "" {
+	if source == "" && opts.DASH == nil {
 		return nil, errors.New("media: empty stream address")
 	}
 	if len(opts.DecryptKey) != 0 && len(opts.DecryptKey) != 16 {
 		return nil, errors.New("media: decrypt key must be 16 bytes")
 	}
-	norm, isLocal, err := normalizeLocalSource(source)
-	if err != nil {
-		return nil, err
+	var (
+		norm    string
+		isLocal bool
+		err     error
+	)
+	if opts.DASH == nil {
+		norm, isLocal, err = normalizeLocalSource(source)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var (
 		vp      *ui.VideoPlayer

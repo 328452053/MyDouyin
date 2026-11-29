@@ -127,15 +127,64 @@ var (
 var (
 	douyinAccent  = ui.Hex("#fe2c55")
 	hongguoAccent = ui.Hex("#ff4d3d")
+	biliAccent    = ui.Hex("#fb7299")
 )
 
 // paletteFor returns the window palette for the given appearance and app mode
 // without mutating lightPal or darkPal.
 func paletteFor(dark bool, mode appMode) palette {
 	p := onOff(dark, darkPal, lightPal)
-	if mode == modeHongguo {
+	switch mode {
+	case modeHongguo:
 		p.accent = hongguoAccent
-	} else {
+	case modeBili:
+		if dark {
+			p.bgHex = "#121318"
+			p.bg = ui.Hex("#121318")
+			p.raised = ui.Hex("#1a1c23")
+			p.popover = ui.Hex("#21232c")
+			p.well = ui.Hex("#1e2028")
+			p.text = ui.Hex("#f1f2f5")
+			p.strong = white
+			p.muted = ui.Hex("#a2a7b2")
+			p.faint = ui.Hex("#6f7582")
+			p.hairline = ui.RGBA(255, 255, 255, 0.08)
+			p.hover = ui.RGBA(255, 255, 255, 0.06)
+			p.press = ui.RGBA(255, 255, 255, 0.10)
+			p.searchTint = ui.Hex("#22252f")
+			p.searchFocus = ui.Hex("#282b36")
+			p.searchBorder = ui.RGBA(255, 255, 255, 0.10)
+			p.focusBorder = biliAccent.Alpha(0.7)
+			p.pillBg = ui.Hex("#22252f")
+			p.pillHoverBg = ui.Hex("#2c303d")
+			p.pillBorder = ui.RGBA(255, 255, 255, 0.08)
+			p.cardBorder = ui.RGBA(255, 255, 255, 0.07)
+			p.cardHoverBd = ui.RGBA(255, 255, 255, 0.22)
+		} else {
+			p.bgHex = "#ffffff"
+			p.bg = ui.Hex("#ffffff")
+			p.raised = ui.Hex("#ffffff")
+			p.popover = ui.Hex("#ffffff")
+			p.well = ui.Hex("#f1f2f3")
+			p.text = ui.Hex("#18191c")
+			p.strong = ui.Hex("#18191c")
+			p.muted = ui.Hex("#61666d")
+			p.faint = ui.Hex("#9499a0")
+			p.hairline = ui.Hex("#e3e5e7")
+			p.hover = ui.Hex("#f1f2f3")
+			p.press = ui.Hex("#e3e5e7")
+			p.searchTint = ui.Hex("#f1f2f3")
+			p.searchFocus = ui.Hex("#ffffff")
+			p.searchBorder = ui.Hex("#e3e5e7")
+			p.focusBorder = biliAccent.Alpha(0.75)
+			p.pillBg = ui.Hex("#f6f7f8")
+			p.pillHoverBg = ui.Hex("#e3e5e7")
+			p.pillBorder = ui.Hex("#e3e5e7")
+			p.cardBorder = ui.Hex("#e3e5e7")
+			p.cardHoverBd = ui.Hex("#c9ccd0")
+		}
+		p.accent = biliAccent
+	default:
 		p.accent = douyinAccent
 	}
 	return p

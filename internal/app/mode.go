@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/bili"
 	"douyin/internal/hg"
 )
 
@@ -21,6 +22,7 @@ const (
 	modeDouyin appMode = iota
 	modeHongguo
 	modeTikTok
+	modeBili
 )
 
 func (m appMode) String() string {
@@ -29,6 +31,8 @@ func (m appMode) String() string {
 		return "hongguo"
 	case modeTikTok:
 		return "tiktok"
+	case modeBili:
+		return "bilibili"
 	}
 	return "douyin"
 }
@@ -39,8 +43,16 @@ func parseAppMode(s string) appMode {
 		return modeHongguo
 	case "tiktok":
 		return modeTikTok
+	case "bilibili", "bili":
+		return modeBili
 	}
 	return modeDouyin
+}
+
+// isShortVideo reports whether the shared Douyin/TikTok short-video surface
+// owns the active window state.
+func (a *app) isShortVideo() bool {
+	return a.mode == modeDouyin || a.mode == modeTikTok
 }
 
 func (a *app) windowTitle() string {
@@ -49,6 +61,8 @@ func (a *app) windowTitle() string {
 		return "MyHongguo"
 	case modeTikTok:
 		return "MyTikTok"
+	case modeBili:
+		return "MyBili"
 	}
 	return "MyDouyin"
 }
@@ -59,6 +73,8 @@ func (a *app) brandLogo() *ui.Bitmap {
 		return hongguoLogo
 	case modeTikTok:
 		return tiktokLogo
+	case modeBili:
+		return biliLogo
 	}
 	return logo
 }
@@ -213,9 +229,71 @@ func (a *app) hgClose() {
 	a.hg = nil
 }
 
-// switchMode transitions cleanly between MyDouyin, MyHongguo and MyTikTok,
-// releasing active media from the outgoing mode and lazily initializing the
-// target mode.
+func (a *app) biliDir() string {
+	if a.settingsFile == "" {
+		return ""
+	}
+	return filepath.Dir(a.settingsFile)
+}
+
+func (a *app) biliConfig() bili.Config {
+	return bili.Config{
+		ProfileDir: a.biliDir(),
+		Direct:     true,
+	}
+}
+
+// ensureBili lazily creates the MyBili state and pure-Go Bilibili client on
+// first entry into MyBili mode.
+func (a *app) ensureBili() *biliApp {
+	if a.bili != nil {
+		return a.bili
+	}
+	cfg := a.biliConfig()
+	b := newBiliApp(cfg)
+	newSvc := a.newBiliService
+	if newSvc == nil {
+		newSvc = func(c bili.Config) bili.Service {
+			return bili.New(c)
+		}
+	}
+	b.svc = newSvc(cfg)
+	b.initImages(a)
+	a.bili = b
+	return b
+}
+
+// biliSuspend releases active Bilibili media playback when leaving MyBili mode,
+// keeping the player page on the stack so returning resumes cleanly.
+func (a *app) biliSuspend() {
+	if a.bili != nil {
+		a.biliCloseLogin()
+		a.bili.accountOpen = false
+		if a.bili.player != nil {
+			bp := a.bili.player
+			if bp.pl.vp != nil && !bp.finished {
+				bp.resume = bp.currentPos()
+				a.biliReportProgress(bp, bp.resume, true)
+			}
+			bp.releasePlayer()
+		}
+		if a.bili.live != nil {
+			a.bili.live.closeAll()
+		}
+	}
+	a.mainVideo.hide()
+	a.mainVideo.player = nil
+}
+
+// biliClose cleans up Bilibili resources on window close.
+func (a *app) biliClose() {
+	a.biliSuspend()
+	a.bili = nil
+}
+
+// switchMode transitions cleanly between MyDouyin, MyHongguo, MyTikTok and
+// MyBili, releasing active media from the outgoing mode and lazily initializing
+// the target mode.
 func (a *app) switchMode(next appMode) {
 	a.brandMenuOpen = false
 	if next == a.mode {
@@ -238,7 +316,8 @@ func (a *app) switchMode(next appMode) {
 		a.setFullScreen(false)
 	}
 
-	if a.mode != modeHongguo {
+	switch {
+	case a.isShortVideo():
 		if len(a.pages) > 0 {
 			a.cur().paused = a.paused
 		}
@@ -255,8 +334,10 @@ func (a *app) switchMode(next appMode) {
 		}
 		a.mainVideo.hide()
 		a.mainVideo.player = nil
-	} else {
+	case a.mode == modeHongguo:
 		a.hgSuspend()
+	case a.mode == modeBili:
+		a.biliSuspend()
 	}
 
 	if (a.mode == modeTikTok) != (next == modeTikTok) {
@@ -270,6 +351,9 @@ func (a *app) switchMode(next appMode) {
 	case modeHongguo:
 		a.ensureHG()
 		a.hgEnsureActiveLoaded()
+	case modeBili:
+		a.ensureBili()
+		a.biliEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -277,7 +361,7 @@ func (a *app) switchMode(next appMode) {
 	default:
 		a.startDouyinServices()
 	}
-	if next != modeHongguo && len(a.pages) > 0 {
+	if a.isShortVideo() && len(a.pages) > 0 {
 		a.paused = a.cur().paused
 		a.fill()
 	}
@@ -365,6 +449,13 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			title:    "MyTikTok",
 			subtitle: "For You · 字幕翻译 · 直播",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘3", "Ctrl+3"),
+		},
+		{
+			mode:     modeBili,
+			icon:     biliLogo,
+			title:    "MyBili",
+			subtitle: "B站首页 · 热门 · 弹幕",
+			hint:     onOff(runtime.GOOS == "darwin", "⌘4", "Ctrl+4"),
 		},
 	}
 

@@ -41,6 +41,7 @@ type StreamOptions struct {
 	Headers    map[string]string
 	DecryptKey []byte // optional 16-byte AES-128-CTR (cenc) key
 	Client     *http.Client
+	DASH       *DASHSource // optional split-track DASH stream bridged to HLS
 }
 
 type proxyRoute struct {
@@ -48,6 +49,7 @@ type proxyRoute struct {
 	headers map[string]string
 	client  *http.Client // fetches source upstream
 	plan    *cencPlan
+	dash    *dashPlan
 	ctx     context.Context
 	cancel  context.CancelFunc
 
@@ -253,9 +255,11 @@ func (p *streamProxy) registerOptions(ctx context.Context, source string, opts S
 	if err != nil {
 		return "", nil, err
 	}
-	u, err := url.Parse(source)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", nil, errors.New("media: unsupported stream URL")
+	if opts.DASH == nil {
+		u, err := url.Parse(source)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return "", nil, errors.New("media: unsupported stream URL")
+		}
 	}
 	if err := p.ensureStarted(); err != nil {
 		return "", nil, err
@@ -276,6 +280,31 @@ func (p *streamProxy) registerOptions(ctx context.Context, source string, opts S
 		client:  client,
 		ctx:     routeCtx,
 		cancel:  routeCancel,
+	}
+
+	if opts.DASH != nil {
+		probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
+		defer probeCancel()
+		dp, derr := newDASHPlan(probeCtx, client, opts.DASH, hdrs)
+		if derr != nil {
+			routeCancel()
+			return "", nil, derr
+		}
+		route.dash = dp
+		p.mu.Lock()
+		p.routes[token] = route
+		p.mu.Unlock()
+
+		var once sync.Once
+		release := func() {
+			once.Do(func() {
+				p.mu.Lock()
+				delete(p.routes, token)
+				p.mu.Unlock()
+				routeCancel()
+			})
+		}
+		return fmt.Sprintf("http://%s/s/%s/stream.m3u8", p.addr, token), release, nil
 	}
 
 	fallbackExt := ".mp4"
@@ -417,6 +446,14 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.RUnlock()
 	if route == nil {
 		http.NotFound(w, r)
+		return
+	}
+	if route.dash != nil {
+		reqCtx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(route.ctx, cancel)
+		defer stop()
+		route.dash.serve(reqCtx, w, r, leaf)
 		return
 	}
 

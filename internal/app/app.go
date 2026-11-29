@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/bili"
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/media"
@@ -395,6 +396,7 @@ type app struct {
 	mode          appMode
 	brandMenuOpen bool
 	hg            *hgApp
+	bili          *biliApp
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -424,8 +426,10 @@ type app struct {
 	settingsWasOpen      bool // as of the last frame, so the dialog knows it opened or closed
 	hgResetBusy          bool
 	douyinStarted        bool
-	newHGService         func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
-	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	newHGService   func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
+	openHGStream   func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	newBiliService func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
+	openBiliStream func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 
 	web       web  // the app's Douyin page, which logs in and writes (web.go)
 	signedIn  bool // WebKit holds a login
@@ -881,6 +885,7 @@ func (a *app) setVolume(v float64, muted bool) {
 		}
 	}
 	a.hgApplyVolume(g, muted)
+	a.biliApplyVolume(g, muted)
 }
 
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
@@ -1023,6 +1028,7 @@ func (a *app) applyRate() {
 		}
 	}
 	a.hgApplySpeed(r)
+	a.biliApplySpeed(r)
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {
@@ -1368,7 +1374,40 @@ func (a *app) escape() {
 		a.hgPop()
 		return
 	}
-	if a.mode == modeHongguo {
+	if a.mode == modeBili {
+		if a.bili != nil {
+			if a.bili.loginOpen {
+				a.biliCloseLogin()
+				return
+			}
+			if a.bili.accountOpen {
+				a.bili.accountOpen = false
+				return
+			}
+		}
+		if a.theater || a.fullScreen() {
+			a.setFullScreen(false)
+			return
+		}
+		if a.bili != nil && a.bili.player != nil {
+			bp := a.bili.player
+			if bp.favOpen {
+				bp.favOpen = false
+				return
+			}
+			if bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen {
+				bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false, false
+				return
+			}
+		}
+		if a.bili != nil && a.bili.live != nil {
+			lp := a.bili.live
+			if lp.qualityOpen || lp.volumeOpen || lp.dmSettingsOpen {
+				lp.qualityOpen, lp.volumeOpen, lp.dmSettingsOpen = false, false, false
+				return
+			}
+		}
+		a.biliPop()
 		return
 	}
 	if a.dmSettingsOpen {
@@ -1640,7 +1679,7 @@ func (a *app) more(p *page) {
 // fill only opens the visible video. The next item can preload its track data
 // without creating another decoder.
 func (a *app) fill() {
-	if a.mode == modeHongguo {
+	if !a.isShortVideo() {
 		return
 	}
 	p := a.cur()
@@ -2360,7 +2399,7 @@ func (a *app) release(s *slot) {
 // sync plays the current video and holds the others; 精选's covers play
 // their first video, silent.
 func (a *app) sync() {
-	if a.mode == modeHongguo {
+	if !a.isShortVideo() {
 		return
 	}
 	p := a.cur()
@@ -2383,13 +2422,19 @@ func (a *app) sync() {
 func (a *app) syncAwake() {
 	on, display := false, false
 	switch {
-	case a.mode != modeHongguo:
+	case a.isShortVideo():
 		if p := a.cur(); p.plays() && p.idx < len(p.list) {
 			vp := p.list[p.idx].vp
 			on, display = vp != nil && vp.Playing(), !a.listen
 		}
 	case a.hgPlaying() && a.hg.player != nil:
 		vp := a.hg.player.pl.vp
+		on, display = vp != nil && vp.Playing(), true
+	case a.biliPlaying() && a.bili.player != nil:
+		vp := a.bili.player.pl.vp
+		on, display = vp != nil && vp.Playing(), true
+	case a.biliLivePlaying() && a.bili.live != nil:
+		vp := a.bili.live.pl.vp
 		on, display = vp != nil && vp.Playing(), true
 	}
 	if on == (a.awake != nil) && (!on || display == a.awakeDisplay) {
@@ -2745,6 +2790,7 @@ func Run() error {
 		})
 		a.win.OnClosed(func() {
 			a.hgClose()
+			a.biliClose()
 			a.keepWatched()
 			a.preload.close()
 			a.closeLiveRoom()
@@ -2770,6 +2816,9 @@ func Run() error {
 		case modeHongguo:
 			a.ensureHG()
 			a.hgEnsureActiveLoaded()
+		case modeBili:
+			a.ensureBili()
+			a.biliEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

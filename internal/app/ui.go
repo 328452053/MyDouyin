@@ -72,16 +72,19 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.syncMinSize()
 	var p *page
-	if a.mode != modeHongguo {
+	if a.isShortVideo() {
 		p = a.cur()
 		a.syncLiveRoom(p)
 	}
-	giftOpen := a.mode != modeHongguo && a.liveChat != nil && a.liveChat.gifts.open
+	giftOpen := a.isShortVideo() && a.liveChat != nil && a.liveChat.gifts.open
 	a.mainVideo.begin(a.win)
 	defer a.mainVideo.end()
-	if a.mode == modeHongguo {
+	switch a.mode {
+	case modeHongguo:
 		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen
-	} else {
+	case modeBili:
+		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.biliModalOpen()
+	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
 	a.syncAwake()
@@ -93,24 +96,35 @@ func (a *app) view(c *ui.Context) {
 	defer a.img.sweep()
 	defer a.saveSettings()
 
-	liveInputFocused := a.mode != modeHongguo && a.liveChat != nil && c.Focused(a.liveChat.input)
-	commentInputFocused := a.mode != modeHongguo && a.sheet != nil && !a.sheet.related && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
+	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
+	commentInputFocused := a.isShortVideo() && a.sheet != nil && !a.sheet.related && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
 	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
+	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
+	biliPlayerInputFocused := a.mode == modeBili && a.bili != nil &&
+		((a.bili.player != nil && (c.Focused(a.bili.player.dmInputBox) || c.Focused(a.bili.player.cmInputBox))) ||
+			(a.bili.live != nil && c.Focused(a.bili.live.chatBox)))
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen()
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
 		c.OnShortcut(ui.Cmd, ui.Key3, func() { a.switchMode(modeTikTok) })
+		c.OnShortcut(ui.Cmd, ui.Key4, func() { a.switchMode(modeBili) })
 	}
-	if a.mode != modeHongguo && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
+	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
 		c.OnShortcut(0, ui.KeyDown, func() { a.step(1) })
 		c.OnShortcut(0, ui.KeyUp, func() { a.step(-1) })
 	}
 	if a.hgPlaying() && !modalOpen && !textFocused {
 		c.OnShortcut(0, ui.KeyDown, func() { a.hgStepEpisode(1) })
 		c.OnShortcut(0, ui.KeyUp, func() { a.hgStepEpisode(-1) })
+	}
+	if a.biliPlaying() && !modalOpen && !textFocused {
+		c.OnShortcut(0, ui.KeyLeft, func() { a.biliSeekRelative(-5 * time.Second) })
+		c.OnShortcut(0, ui.KeyRight, func() { a.biliSeekRelative(5 * time.Second) })
+		c.OnShortcut(0, ui.KeyDown, func() { a.biliStepPart(1) })
+		c.OnShortcut(0, ui.KeyUp, func() { a.biliStepPart(-1) })
 	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
 	a.playerKeys(c, modalOpen || textFocused)
@@ -120,7 +134,7 @@ func (a *app) view(c *ui.Context) {
 		}
 	})
 	root := ui.Box(c).Fill()
-	if a.mode != modeHongguo && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
+	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
 		// Space pauses wherever the focus is, as in MySpotify: on the box
 		// around everything it comes before a button the pointer focused,
 		// which would take it as a click; on the window, as nothing has
@@ -132,9 +146,21 @@ func (a *app) view(c *ui.Context) {
 		root.OnShortcut(0, ui.KeySpace, a.hgTogglePlay)
 		c.OnShortcut(0, ui.KeySpace, a.hgTogglePlay)
 	}
+	if a.biliPlaying() && !modalOpen && !textFocused {
+		root.OnShortcut(0, ui.KeySpace, a.biliTogglePlay)
+		c.OnShortcut(0, ui.KeySpace, a.biliTogglePlay)
+	}
+	if a.biliLivePlaying() && !modalOpen && !textFocused {
+		root.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
+		c.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
+	}
 	root.Children(func() {
 		if a.mode == modeHongguo {
 			a.hgView(c)
+			return
+		}
+		if a.mode == modeBili {
+			a.biliView(c)
 			return
 		}
 		if chat := a.liveChat; chat != nil && chat.view != nil {
@@ -266,16 +292,19 @@ func (a *app) view(c *ui.Context) {
 			})
 		})
 	})
-	if a.mode != modeHongguo && c.Focused(a.searchBox) && !a.isHome(p) {
+	if a.isShortVideo() && c.Focused(a.searchBox) && !a.isHome(p) {
 		a.searchList(c)
 	}
 	if a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox) && !a.isHGOrbit() {
 		a.hgSearchList(c)
 	}
+	if a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox) {
+		a.biliSearchList(c)
+	}
 	a.brandMenu(c, a.brandMenuLeft())
 	a.settingsDialog(c)
 	a.updateDialog(c)
-	if a.mode != modeHongguo {
+	if a.isShortVideo() {
 		a.commentGroupDialog(c)
 		a.picViewerDialog(c)
 		if a.liveChat != nil && a.liveChat.gifts.open && p.idx < len(p.list) {
@@ -283,11 +312,16 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.loginPanel(c)
 	}
+	if a.mode == modeBili {
+		a.biliLoginDialog(c)
+		a.biliAccountDialog(c)
+		a.biliFavDialog(c)
+	}
 	if a.toast != "" {
 		c.Toast(a.toast)
 		a.toast = ""
 	}
-	if a.mode != modeHongguo && a.pip != nil { // 小窗 follows what this window plays
+	if a.isShortVideo() && a.pip != nil { // 小窗 follows what this window plays
 		a.pip.Invalidate()
 	}
 }

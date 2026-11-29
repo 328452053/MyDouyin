@@ -51,3 +51,19 @@ var tiktokLogo = func() *ui.Bitmap {
 	}
 	return b
 }()
+
+// bili_logo.png is the MyBili rounded-square badge at 128 pixels, drawn from
+// resources/bilibili-icon.svg.
+//
+//go:embed bili_logo.png
+var biliLogoPNG []byte
+
+// biliLogo is the MyBili mode icon, shown in the top-left brand switcher and
+// brand menu.
+var biliLogo = func() *ui.Bitmap {
+	b, err := ui.DecodeBitmap(biliLogoPNG)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 64 896 896" width="1024" height="1024">
+  <defs>
+    <clipPath id="sqClip">
+      <rect x="64" y="64" width="896" height="896" rx="206" />
+    </clipPath>
+    <linearGradient id="bgGrad" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#FF7AA2" />
+      <stop offset="52%" stop-color="#FB7299" />
+      <stop offset="100%" stop-color="#E54B7B" />
+    </linearGradient>
+    <linearGradient id="sqRim" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14" />
+    </linearGradient>
+    <filter id="tvShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="20" stdDeviation="20" flood-color="#7F1D3A" flood-opacity="0.28" />
+    </filter>
+  </defs>
+
+  <g clip-path="url(#sqClip)">
+    <rect x="64" y="64" width="896" height="896" fill="url(#bgGrad)" />
+    <circle cx="290" cy="210" r="340" fill="#FFFFFF" fill-opacity="0.12" />
+
+    <!-- Minimal Bilibili-inspired TV mark -->
+    <g filter="url(#tvShadow)">
+      <!-- Twin antennas -->
+      <path d="M 358 248 L 444 338" fill="none" stroke="#FFFFFF" stroke-width="46" stroke-linecap="round" />
+      <path d="M 666 248 L 580 338" fill="none" stroke="#FFFFFF" stroke-width="46" stroke-linecap="round" />
+
+      <!-- TV body frame -->
+      <rect x="236" y="346" width="552" height="414" rx="104" fill="none" stroke="#FFFFFF" stroke-width="52" />
+
+      <!-- Expressive eyes -->
+      <rect x="366" y="492" width="56" height="106" rx="28" fill="#FFFFFF" />
+      <rect x="602" y="492" width="56" height="106" rx="28" fill="#FFFFFF" />
+    </g>
+  </g>
+  <rect x="66.5" y="66.5" width="891" height="891" rx="203.5" fill="none" stroke="url(#sqRim)" stroke-width="5" />
+</svg>
