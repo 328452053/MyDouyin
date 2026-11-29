@@ -122,3 +122,29 @@ func TestCommentAuthorAvatarAndNameOpenProfile(t *testing.T) {
 		t.Fatalf("author page not opened from reply-to name: cur=%+v", cur)
 	}
 }
+
+// Douyin links in comments open in the app: a user's page as their videos,
+// a video or note as itself; a link elsewhere is left to the browser.
+func TestDouyinLinksOpenInApp(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	var authors []string
+	a.openAuthorFn = func(_ *page, _ string, id string) { authors = append(authors, id) }
+	if !a.openDouyinLink("https://www.douyin.com/user/MS4wLjABAAAAx-y_z.1?from_tab_name=main") || len(authors) != 1 || authors[0] != "MS4wLjABAAAAx-y_z.1" {
+		t.Fatalf("user link opened %v", authors)
+	}
+	for _, u := range []string{
+		"https://www.douyin.com/video/7441234567890123456",
+		"https://www.iesdouyin.com/share/video/7441234567890123456/?region=CN",
+		"https://www.douyin.com/discover?modal_id=7441234567890123456",
+		"https://www.douyin.com/note/7441234567890123456",
+	} {
+		if !a.openDouyinLink(u) {
+			t.Errorf("%s not taken as a video", u)
+		}
+	}
+	for _, u := range []string{"https://example.org/video/7441234567890123456", "https://www.douyin.com/hot"} {
+		if a.openDouyinLink(u) {
+			t.Errorf("%s taken in the app", u)
+		}
+	}
+}

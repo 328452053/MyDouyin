@@ -81,9 +81,9 @@ func (a *app) view(c *ui.Context) {
 	defer a.mainVideo.end()
 	switch a.mode {
 	case modeHongguo:
-		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen
+		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.picViewer.open
 	case modeBili:
-		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.biliModalOpen()
+		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.biliModalOpen() || a.picViewer.open
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
@@ -305,9 +305,9 @@ func (a *app) view(c *ui.Context) {
 	a.brandMenu(c, a.brandMenuLeft())
 	a.settingsDialog(c)
 	a.updateDialog(c)
+	a.picViewerDialog(c) // comment pictures, of whichever mode
 	if a.isShortVideo() {
 		a.commentGroupDialog(c)
-		a.picViewerDialog(c)
 		if a.liveChat != nil && a.liveChat.gifts.open && p.idx < len(p.list) {
 			a.liveGiftDialog(c, a.liveChat, p.list[p.idx].v.Author)
 		}
@@ -1310,7 +1310,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	}
 	live := s.v.Live != nil
 	canSkipLive := live && len(a.pages) > 0 && !a.cur().isLiveOnly()
-	show := barFit(w-onOff(a.canFit(), fitButtonW, 0), live, canSkipLive)
+	show := barFit(w-a.fitWidth(c, s.vp, w), live, canSkipLive)
 	var of time.Duration
 	if s.ap != nil {
 		of = s.ap.Duration()
@@ -1560,8 +1560,17 @@ const (
 // the video where the window leaves it theaterVideoW, else over it at the
 // right, as a phone's sheet, the window as narrow as the user made it.
 func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) {
-	box := ui.Row(c.Key(key)).Padding(16, 16, 16, 0).AlignItems(ui.Stretch)
-	if winW, _ := c.Size(); winW < theaterVideoW+w+16 {
+	// Inset 16 all round: apart from the video beside it as from the window's
+	// edges. Where the window's own buttons sit over its top (Windows' on the
+	// right, or macOS's when the window leaves no room left of it), it starts
+	// below them, so its own close button stays in reach.
+	winW, _ := c.Size()
+	top := float32(16)
+	if bar := c.TitleBar(); bar.Right > 0 || winW-16-w < bar.Left {
+		top = max(top, bar.Bottom+8)
+	}
+	box := ui.Row(c.Key(key)).Padding(top, 16, 16, 16).AlignItems(ui.Stretch)
+	if winW < theaterVideoW+w+32 {
 		box.Absolute().Top(0).Right(0).Bottom(0).ZIndex(40)
 	}
 	box.Children(panel)
@@ -1592,20 +1601,51 @@ func (a *app) syncMinSize() {
 // video's to size.
 func (a *app) canFit() bool { return a.theater && !a.fullScreen() }
 
-// fitButtonW is what 贴合视频 takes of a bar, with the gap before it.
-const fitButtonW float32 = 36
+// fitButtonW is what 去黑边 takes of a bar, with the gap before it.
+const fitButtonW float32 = 80
 
-// fitButton is 贴合视频 in a bar under a stage sw wide: it sizes the
-// window to vp's picture, the black bars beside or above it gone, and what
-// is beside the stage as it is.
+// fitButton is 去黑边 in a bar under a stage sw wide, while the picture
+// leaves black bars beside or above it: it sizes the window to vp's picture,
+// the bars gone, and what is beside the stage as it is. Named for what it
+// does and there only when it can, so that it says what it is for.
 func (a *app) fitButton(c *ui.Context, key string, vp videoPlayer, sw float32) {
-	if !a.canFit() || vp == nil {
+	sh, ok := a.fits(c, vp, sw)
+	if !ok {
 		return
 	}
-	if iconButton(c.Key(key), iconFitVideo, 16, white, "贴合视频（去黑边）").Clicked() {
-		_, sh := c.Size() // in 网页全屏 the stage is the window's height
+	b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(9).Gap(5).Radius(13).AlignItems(ui.Center).
+		FocusRing(false).Label("去黑边：窗口贴合视频比例")
+	b.Background(ui.RGBA(255, 255, 255, onOff(b.Hovered(), float32(0.26), 0.14))).Children(func() {
+		ui.Icon(c, iconFitVideo).Size(14, 14).TextColor(white)
+		ui.Text(c, "去黑边").FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+	})
+	if b.Clicked() {
 		a.fitWindow(vp, sw, sh)
 	}
+}
+
+// fits tells whether 去黑边 shows under a stage sw wide, in 网页全屏 while
+// vp's picture leaves black bars in it, and the stage's height.
+func (a *app) fits(c *ui.Context, vp videoPlayer, sw float32) (float32, bool) {
+	if !a.canFit() || vp == nil {
+		return 0, false
+	}
+	_, sh := c.Size() // in 网页全屏 the stage is the window's height
+	vw, vh := vp.Size()
+	if vw <= 0 || vh <= 0 || sw <= 0 || sh <= 0 {
+		return 0, false
+	}
+	r := float32(vw) / float32(vh)
+	return sh, max(sw-sh*r, sh-sw/r) >= 8
+}
+
+// fitWidth is what 去黑边 takes of a bar under a stage sw wide: nothing
+// while it does not show.
+func (a *app) fitWidth(c *ui.Context, vp videoPlayer, sw float32) float32 {
+	if _, ok := a.fits(c, vp, sw); ok {
+		return fitButtonW
+	}
+	return 0
 }
 
 // fitWindow sizes the window so that a stage sw×sh in it takes vp's shape.
@@ -2269,29 +2309,29 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 				switch r.kind {
 				case rowComment:
 					cm := sh.items[r.ci]
-					padBottom := float32(10)
+					padBottom := float32(14)
 					if cm.Replies > 0 {
-						padBottom = 2
+						padBottom = 4
 					}
-					ui.Row(c).Padding(10, 16, padBottom, 16).Gap(10).AlignItems(ui.Start).Children(func() {
-						a.commentAvatar(c, cm, 30)
-						ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							a.commentText(c, sh, cm, 14, false, cm.ID)
+					ui.Row(c).Padding(14, cmPadX, padBottom, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
+						a.commentAvatar(c, cm, cmAvatar)
+						ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+							a.commentText(c, sh, cm, cmText, false, cm.ID)
 						})
 					})
 				case rowReply:
 					cm := sh.items[r.ci]
 					th := sh.threads[cm.ID]
 					rep := th.items[r.ri]
-					ui.Row(c).Padding(6, 16, 0, 56).Gap(8).AlignItems(ui.Start).Children(func() {
-						a.commentAvatar(c, rep, 22)
-						ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							a.commentText(c, sh, rep, 13, true, cm.ID)
+					ui.Row(c).Padding(8, cmPadX, 0, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
+						a.commentAvatar(c, rep, cmReplyAvatar)
+						ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+							a.commentText(c, sh, rep, cmReplyText, true, cm.ID)
 						})
 					})
 				case rowReplyActions:
 					cm := sh.items[r.ci]
-					ui.Column(c).Padding(2, 16, 10, 56).Gap(2).Children(func() {
+					ui.Column(c).Padding(4, cmPadX, 12, cmReplyIndent).Gap(2).Children(func() {
 						a.replyThreadActions(c, sh, cm)
 					})
 				case rowFooter:
@@ -2322,6 +2362,21 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 		a.commentComposer(c, sh)
 	})
 }
+
+// The one scale every comment list draws in, 抖音's, 红果's and B 站's: a
+// comment, the replies under it, and the small print about them.
+const (
+	cmAvatar      = 36
+	cmReplyAvatar = 24
+	cmText        = 15
+	cmReplyText   = 14
+	cmSmall       = 12   // when and where from, 回复, like counts
+	cmLink        = 12.5 // 展开, 共 N 条回复, 加载更多
+	cmLineHeight  = 1.55
+	cmPadX        = 16
+	cmGap         = 12 // from the avatar to the text
+	cmReplyIndent = cmPadX + cmAvatar + cmGap
+)
 
 func (a *app) commentAvatar(c *ui.Context, cm dy.Comment, size float32) {
 	if cm.AuthorID == "" {
@@ -2379,11 +2434,11 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 		meta += " · " + cm.Place
 	}
 	ui.Row(c.Key("meta")).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, meta).FontSize(11).TextColor(pal.faint).Grow(1).SingleLine()
+		ui.Text(c, meta).FontSize(cmSmall).TextColor(pal.faint).Grow(1).SingleLine()
 		if rootID != "" {
-			rb := ui.ButtonBase(c.Key("reply:" + cm.ID)).PaddingX(6).Height(24).Radius(6).Center().FocusRing(false).Label("回复")
+			rb := ui.ButtonBase(c.Key("reply:" + cm.ID)).PaddingX(6).Height(26).Radius(6).Center().FocusRing(false).Label("回复")
 			rb.Children(func() {
-				ui.Text(c, "回复").FontSize(11).TextColor(onOff(rb.Hovered(), pal.text, pal.faint))
+				ui.Text(c, "回复").FontSize(cmSmall).TextColor(onOff(rb.Hovered(), pal.text, pal.faint))
 			})
 			if rb.Clicked() {
 				replyID := ""
@@ -2393,12 +2448,12 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 				a.setReplyTarget(sh, rootID, replyID, cm.Author)
 			}
 		}
-		b := ui.ButtonBase(c.Key("like:" + cm.ID)).Row().Gap(4).PaddingX(6).Height(24).Radius(6).AlignItems(ui.Center).FocusRing(false).
+		b := ui.ButtonBase(c.Key("like:" + cm.ID)).Row().Gap(4).PaddingX(6).Height(26).Radius(6).AlignItems(ui.Center).FocusRing(false).
 			Label(onOff(cm.Liked, "取消赞评论", "赞评论"))
 		color := onOff(cm.Liked, pal.accent, onOff(b.Hovered(), pal.text, pal.faint))
 		b.Children(func() {
-			ui.Icon(c, onOff(cm.Liked, iconHeartFill, iconHeart)).Size(13, 13).TextColor(color)
-			ui.Text(c, count(cm.Likes)).FontSize(11).TextColor(color)
+			ui.Icon(c, onOff(cm.Liked, iconHeartFill, iconHeart)).Size(14, 14).TextColor(color)
+			ui.Text(c, count(cm.Likes)).FontSize(cmSmall).TextColor(color)
 		})
 		if sh.liking[cm.ID] {
 			b.Opacity(0.5)
@@ -2486,9 +2541,9 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 	} else if cm.Text != "" {
 		spans, pics := a.emojiSpans(cm.Text, size, 0)
 		if len(pics) == 0 {
-			ui.Text(c, cm.Text).FontSize(size).TextColor(pal.text)
+			ui.Text(c, cm.Text).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text)
 		} else {
-			ui.RichText(c, spans...).FontSize(size).TextColor(pal.text).Label(cm.Text).DrawObjects(pics.draw)
+			ui.RichText(c, spans...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Label(cm.Text).DrawObjects(pics.draw)
 		}
 	}
 	for i, pic := range cm.Pics {
@@ -2507,7 +2562,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 			}
 		})
 		if b.Clicked() {
-			a.openPicViewer(cm.Pics, i)
+			a.openPicViewer(a.img, cm.Pics, i)
 		}
 	}
 }
@@ -2517,12 +2572,12 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 	th := sh.threads[cm.ID]
 	open := th != nil && th.open
 	if open && th.msg != "" {
-		ui.Text(c, th.msg).FontSize(11.5).TextColor(pal.faint)
+		ui.Text(c, th.msg).FontSize(cmLink).TextColor(pal.faint)
 	}
 	link := func(key, label string) bool {
 		b := ui.ButtonBase(c.Key(key)).Padding(4, 6).Margin(0, 0, 0, -6).Radius(6).FocusRing(false).Label(label)
 		b.Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(onOff(b.Hovered(), pal.text, pal.muted))
+			ui.Text(c, label).FontSize(cmLink).FontWeight(600).TextColor(onOff(b.Hovered(), pal.text, pal.muted))
 		})
 		return b.Clicked()
 	}
@@ -2534,7 +2589,7 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 			}
 			return
 		case th.fetching:
-			ui.Text(c, "载入中…").FontSize(11.5).TextColor(pal.faint)
+			ui.Text(c, "载入中…").FontSize(cmLink).TextColor(pal.faint)
 			return
 		case !th.done && len(th.items) < cm.Replies:
 			label := "展开更多"

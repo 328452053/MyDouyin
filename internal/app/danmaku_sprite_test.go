@@ -242,18 +242,50 @@ func TestDanmakuSpriteIdleGapInvalidatesCanvases(t *testing.T) {
 	}, 600, 180)
 	sh := a.danmakuText("空闲回收测试")
 	sp0 := a.dmSprites.m[sh]
-	b0 := a.danmakuBadge(2).cv
-	if sp0 == nil || sp0.cv == nil || b0 == nil {
+	b0 := a.danmakuBadge(2)
+	if sp0 == nil || sp0.cv == nil || b0.cv == nil {
 		t.Fatal("expected initial sprite and badge canvases")
 	}
+	baked, badgeBaked := sp0.bakedNow, b0.bakedNow
 	tt.Advance(2 * time.Second)
 	tt.Frame()
-	sp1 := a.dmSprites.m[sh]
-	b1 := a.danmakuBadge(2).cv
-	if sp1 == nil || sp1.cv == nil || sp1.cv == sp0.cv {
+	if sp1 := a.dmSprites.m[sh]; sp1 == nil || sp1.cv == nil || !sp1.bakedNow.After(baked) {
 		t.Fatal("expected sprite canvas to re-bake after idle gap")
 	}
-	if b1 == nil || b1 == b0 {
+	if b1 := a.danmakuBadge(2); b1.cv == nil || !b1.bakedNow.After(badgeBaked) {
 		t.Fatal("expected badge canvas to re-bake after idle gap")
+	}
+}
+
+// A repeated comment that comes back after a lull bakes again, though the
+// player kept painting every 500ms through the lull: the window rendered
+// nothing then, so Metal may have freed its canvas, and redrawing that from
+// the glyphs of the first bake showed pieces of other glyphs. One in flight
+// the whole time keeps its canvas.
+func TestDanmakuSpriteRebakesAfterLullWithPaints(t *testing.T) {
+	a := &app{}
+	flight := a.dmVideoFlight()
+	again := flight + 2*time.Second
+	s := &slot{danmaku: []dy.Danmaku{{At: 0, Text: "了"}, {At: again, Text: "了"}}}
+	at := 100 * time.Millisecond
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Children(func() {
+			a.danmakuLayer(c, "dm", false, func(w, h float32, _ time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				return flyDanmakuArea(a, &s.dm, s.danmaku, sameDanmaku, at, w, h, pt)
+			})
+		})
+	}, 600, 180)
+	sh := a.danmakuText("了")
+	first := a.dmSprites.m[sh].bakedNow
+	for at < again+300*time.Millisecond {
+		at += 500 * time.Millisecond
+		tt.Advance(500 * time.Millisecond)
+		tt.Frame()
+		if sp := a.dmSprites.m[sh]; at < flight && sp.bakedNow != first {
+			t.Fatalf("a comment in flight baked again at %v", at)
+		}
+	}
+	if sp := a.dmSprites.m[sh]; sp == nil || !sp.bakedNow.After(first.Add(flight)) {
+		t.Fatalf("the comment back after a lull kept the canvas baked at the start")
 	}
 }

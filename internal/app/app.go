@@ -430,6 +430,7 @@ type app struct {
 	openHGStream   func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newBiliService func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
 	openBiliStream func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	openExternalURL func(rawURL string) error // test hook for external browser launches
 
 	web       web  // the app's Douyin page, which logs in and writes (web.go)
 	signedIn  bool // WebKit holds a login

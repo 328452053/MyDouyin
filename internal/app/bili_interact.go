@@ -484,48 +484,44 @@ func (a *app) biliFollowButton(c *ui.Context, bp *biliPlayer) {
 	}
 }
 
+var (
+	iconThumb     = strokeIcon(`<path d="M7 10v11"/><path d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 7.9a2 2 0 0 1-1.9 1.5H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z"/>`)
+	iconThumbFill = fillIcon(`<path d="M2 12a2 2 0 0 1 2-2h2v12H4a2 2 0 0 1-2-2z"/><path d="M8 21.9V9.5L12 2a3.1 3.1 0 0 1 3 3.9L14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 7.9a2 2 0 0 1-1.9 1.5z"/>`)
+	iconCoin      = strokeIcon(`<circle cx="12" cy="12" r="9.2"/><path d="M8.3 9h7.4"/><path d="M12 9v7.5"/><path d="M9 12.6h6"/>`)
+	iconCoinFill  = fillIcon(`<path fill-rule="evenodd" d="M12 2.2a9.8 9.8 0 1 1 0 19.6 9.8 9.8 0 0 1 0-19.6ZM8.3 8.1a.9.9 0 0 0 0 1.8h2.8v1.8H9a.9.9 0 0 0 0 1.8h2.1v2.8a.9.9 0 0 0 1.8 0v-2.8H15a.9.9 0 0 0 0-1.8h-2.1V9.9h2.8a.9.9 0 0 0 0-1.8z"/>`)
+)
+
+// biliDrawerActionBar is what a viewer gives the video, as on bilibili.com:
+// like, coins and favorite as big icons with their counts, 一键三连 that does
+// all three in Bilibili's pink, and 稍后再看 quieter at the end.
 func (a *app) biliDrawerActionBar(c *ui.Context, bp *biliPlayer) {
-	ui.Row(c.Key("bili-action-bar")).Gap(10).AlignItems(ui.Center).Children(func() {
-		actionPill := func(key string, icon *ui.SVG, label string, active, busy bool) ui.Element {
-			btn := ui.ButtonBase(c.Key(key)).Height(34).PaddingX(13).Gap(6).Radius(8).
-				AlignItems(ui.Center).FocusRing(false).Disabled(busy).Label(label)
-			switch {
-			case active:
-				btn.Background(pal.accent.Alpha(0.14)).Border(1, pal.accent.Alpha(0.42))
-			case btn.Hovered():
-				btn.Background(pal.pillHoverBg).Border(1, pal.cardHoverBd)
-			default:
-				btn.Background(pal.pillBg).Border(1, pal.cardBorder)
+	ui.Row(c.Key("bili-action-bar")).Gap(4).AlignItems(ui.Center).Children(func() {
+		stat := func(key string, icon *ui.SVG, word string, n int64, active, busy bool) ui.Element {
+			count := word
+			if n > 0 {
+				count = biliCount(n)
 			}
-			tc := onOff(active, pal.accent, pal.text)
-			if !active && btn.Hovered() {
-				tc = pal.accent
+			btn := ui.ButtonBase(c.Key(key)).Height(40).PaddingX(10).Gap(7).Radius(10).
+				AlignItems(ui.Center).FocusRing(false).Disabled(busy).Label(word + " " + count)
+			if btn.Hovered() {
+				btn.Background(pal.hover)
 			}
+			hot := active || btn.Hovered()
 			btn.Children(func() {
-				if icon != nil {
-					ui.Icon(c, icon).Size(15, 15).TextColor(tc)
-				}
-				ui.Text(c, label).FontSize(13).FontWeight(onOff(active, 600, 500)).TextColor(tc).SingleLine()
+				ui.Icon(c, icon).Size(24, 24).TextColor(onOff(hot, pal.accent, pal.muted))
+				ui.Text(c, count).FontSize(14).FontWeight(onOff(active, 700, 600)).
+					TextColor(onOff(hot, pal.accent, pal.text)).SingleLine()
 			})
 			return btn
 		}
 
-		// Like
-		likeLabel := "点赞"
-		if bp.video.Stat.Like > 0 {
-			likeLabel = biliCount(bp.video.Stat.Like)
-		}
-		likeBtn := actionPill("bili-act-like", onOff(bp.rel.Liked, iconHeartFill, iconHeart), likeLabel, bp.rel.Liked, bp.likeBusy)
+		likeBtn := stat("bili-act-like", onOff(bp.rel.Liked, iconThumbFill, iconThumb), "点赞", bp.video.Stat.Like, bp.rel.Liked, bp.likeBusy)
 		if likeBtn.Clicked() {
 			a.biliToggleLike(bp)
 		}
 
-		// Coin (opens 1/2 coin picker when logged in and <2 coins given)
-		coinLabel := "投币"
-		if bp.video.Stat.Coin > 0 {
-			coinLabel = "投币 " + biliCount(bp.video.Stat.Coin)
-		}
-		coinBtn := actionPill("bili-act-coin", nil, coinLabel, bp.rel.Coins > 0, bp.coinBusy)
+		// Coins open the 1 or 2 coin picker, to those signed in with coins left to give.
+		coinBtn := stat("bili-act-coin", onOff(bp.rel.Coins > 0, iconCoinFill, iconCoin), "投币", bp.video.Stat.Coin, bp.rel.Coins > 0, bp.coinBusy)
 		if coinBtn.Clicked() {
 			if !a.biliRequireLogin("请先扫码登录 B 站账号") {
 				return
@@ -547,26 +543,45 @@ func (a *app) biliDrawerActionBar(c *ui.Context, bp *biliPlayer) {
 			}
 		})
 
-		// Favorite (opens folder picker dialog)
-		favLabel := "收藏"
-		if bp.video.Stat.Favorite > 0 {
-			favLabel = biliCount(bp.video.Stat.Favorite)
-		}
-		favBtn := actionPill("bili-act-fav", iconStar, favLabel, bp.rel.Favorited, false)
+		favBtn := stat("bili-act-fav", iconStar, "收藏", bp.video.Stat.Favorite, bp.rel.Favorited, false)
 		if favBtn.Clicked() {
 			a.biliOpenFavDialog(bp)
 		}
 
-		// One-click Triple
+		ui.Box(c).Width(1).Height(22).Margin(0, 8).Background(pal.hairline)
+
 		allDone := bp.rel.Liked && bp.rel.Coins >= 2 && bp.rel.Favorited
-		tripleBtn := actionPill("bili-act-triple", iconSpark, onOff(allDone, "已三连", "一键三连"), allDone, bp.tripleBusy)
-		if tripleBtn.Clicked() && !allDone {
+		label := onOff(allDone, "已三连", "一键三连")
+		triple := ui.ButtonBase(c.Key("bili-act-triple")).Height(34).PaddingX(16).Gap(6).Radius(17).
+			AlignItems(ui.Center).FocusRing(false).Disabled(bp.tripleBusy).Label(label)
+		if allDone {
+			triple.Background(pal.accent.Alpha(0.14))
+		} else {
+			from, to := ui.Hex("#ff9ec0"), biliAccent
+			if triple.Hovered() {
+				from, to = ui.Hex("#ffb3cf"), ui.Hex("#ff85a9")
+			}
+			triple.Gradient(from, to, 90).Shadow(0, 6, 16, -6, biliAccent.Alpha(0.6))
+		}
+		triple.Children(func() {
+			ui.Icon(c, onOff(allDone, iconCheck, iconSpark)).Size(15, 15).TextColor(onOff(allDone, pal.accent, white))
+			ui.Text(c, label).FontSize(13).FontWeight(700).TextColor(onOff(allDone, pal.accent, white)).SingleLine()
+		})
+		if triple.Clicked() && !allDone {
 			a.biliTripleVideo(bp)
 		}
 
-		// Watch Later quick add
-		laterBtn := actionPill("bili-act-later", iconLater, "稍后再看", false, false)
-		if laterBtn.Clicked() {
+		later := ui.ButtonBase(c.Key("bili-act-later")).Height(34).PaddingX(10).Gap(5).Radius(17).
+			AlignItems(ui.Center).FocusRing(false).Label("稍后再看")
+		if later.Hovered() {
+			later.Background(pal.hover)
+		}
+		later.Children(func() {
+			col := onOff(later.Hovered(), pal.text, pal.muted)
+			ui.Icon(c, iconLater).Size(15, 15).TextColor(col)
+			ui.Text(c, "稍后再看").FontSize(12.5).FontWeight(500).TextColor(col).SingleLine()
+		})
+		if later.Clicked() {
 			a.biliAddWatchLater(bp.video.BVID)
 		}
 	})
@@ -578,78 +593,68 @@ func (a *app) biliFavDialog(c *ui.Context) {
 		return
 	}
 	bp := b.player
-	ui.Box(c.Key("bili-fav-backdrop")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		Background(ui.RGBA(0, 0, 0, 0.5)).Center().ZIndex(90).
-		HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-				bp.favOpen = false
-				return true
-			}
-			return false
-		}).Children(func() {
-		card := ui.Column(c.Key("bili-fav-card")).Width(340).MaxHeight(440).Padding(18, 20).Gap(12).Radius(16).
+	ui.DialogBase(c.Key("bili-fav"), &bp.favOpen, func(back, panel ui.Element) {
+		back.Background(ui.RGBA(0, 0, 0, 0.5))
+		panel.Width(340).MaxHeight(440).Padding(18, 20).Gap(12).Radius(16).
 			AlignItems(ui.Stretch).Background(pal.popover).Border(1, pal.popoverBd).
-			Shadow(0, 18, 44, -10, pal.cardShadow).
-			HandleInput(func(ev ui.InputEvent) bool { return ev.Kind == ui.InputPointerDown })
-		card.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "添加到收藏夹").FontSize(15).FontWeight(700).TextColor(pal.strong).Grow(1)
-				if iconButton(c.Key("bili-fav-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
-					bp.favOpen = false
-				}
-			})
-			ui.Box(c).Height(1).Background(pal.hairline)
-
-			switch {
-			case bp.favLoading:
-				ui.Column(c).Height(120).Center().Children(func() {
-					ui.Text(c, "正在加载收藏夹…").FontSize(12.5).TextColor(pal.faint)
-				})
-			case bp.favErr != "":
-				ui.Text(c, bp.favErr).FontSize(12.5).TextColor(pal.accent)
-			case len(bp.favFolders) == 0:
-				ui.Column(c).Height(100).Center().Children(func() {
-					ui.Text(c, "暂无可用收藏夹").FontSize(12.5).TextColor(pal.faint)
-				})
-			default:
-				ui.Scroll(c.Key("bili-fav-list")).MaxHeight(260).Gap(6).Children(func() {
-					for _, f := range bp.favFolders {
-						sel := bp.favSelected[f.ID]
-						row := ui.ButtonBase(c.Key(fmt.Sprintf("bfav:%d", f.ID))).Row().FillWidth().Padding(9, 10).Gap(10).Radius(8).
-							AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(f.Title)
-						if sel {
-							row.Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.4))
-						} else if row.Hovered() {
-							row.Background(pal.hover).Border(1, pal.hairline)
-						} else {
-							row.Background(pal.pillBg).Border(1, pal.hairline)
-						}
-						row.Children(func() {
-							ui.Box(c).Size(16, 16).Radius(4).Center().
-								Background(onOff(sel, pal.accent, ui.Transparent)).
-								Border(1, onOff(sel, pal.accent, pal.faint)).Children(func() {
-								if sel {
-									ui.Icon(c, iconCheck).Size(11, 11).TextColor(white)
-								}
-							})
-							ui.Text(c, f.Title).FontSize(13).FontWeight(onOff(sel, 600, 400)).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-							ui.Text(c, fmt.Sprintf("%d", f.Count)).FontSize(11.5).TextColor(pal.faint).SingleLine()
-						})
-						if row.Clicked() {
-							bp.favSelected[f.ID] = !sel
-						}
-					}
-				})
+			Shadow(0, 18, 44, -10, pal.cardShadow).Label("添加到收藏夹")
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "添加到收藏夹").FontSize(15).FontWeight(700).TextColor(pal.strong).Grow(1)
+			if iconButton(c.Key("bili-fav-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
+				bp.favOpen = false
 			}
+		})
+		ui.Box(c).Height(1).Background(pal.hairline)
 
-			ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c.Key("bili-fav-cancel"), "取消").Clicked() {
-					bp.favOpen = false
-				}
-				if ui.Button(c.Key("bili-fav-save"), onOff(bp.favSaving, "保存中…", "确认")).Disabled(bp.favLoading || bp.favSaving).Clicked() {
-					a.biliSaveFavFolders(bp)
+		switch {
+		case bp.favLoading:
+			ui.Column(c).Height(120).Center().Children(func() {
+				ui.Text(c, "正在加载收藏夹…").FontSize(12.5).TextColor(pal.faint)
+			})
+		case bp.favErr != "":
+			ui.Text(c, bp.favErr).FontSize(12.5).TextColor(pal.accent)
+		case len(bp.favFolders) == 0:
+			ui.Column(c).Height(100).Center().Children(func() {
+				ui.Text(c, "暂无可用收藏夹").FontSize(12.5).TextColor(pal.faint)
+			})
+		default:
+			ui.Scroll(c.Key("bili-fav-list")).MaxHeight(260).Gap(6).Children(func() {
+				for _, f := range bp.favFolders {
+					sel := bp.favSelected[f.ID]
+					row := ui.ButtonBase(c.Key(fmt.Sprintf("bfav:%d", f.ID))).Row().FillWidth().Padding(9, 10).Gap(10).Radius(8).
+						AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(f.Title)
+					if sel {
+						row.Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.4))
+					} else if row.Hovered() {
+						row.Background(pal.hover).Border(1, pal.hairline)
+					} else {
+						row.Background(pal.pillBg).Border(1, pal.hairline)
+					}
+					row.Children(func() {
+						ui.Box(c).Size(16, 16).Radius(4).Center().
+							Background(onOff(sel, pal.accent, ui.Transparent)).
+							Border(1, onOff(sel, pal.accent, pal.faint)).Children(func() {
+							if sel {
+								ui.Icon(c, iconCheck).Size(11, 11).TextColor(white)
+							}
+						})
+						ui.Text(c, f.Title).FontSize(13).FontWeight(onOff(sel, 600, 400)).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+						ui.Text(c, fmt.Sprintf("%d", f.Count)).FontSize(11.5).TextColor(pal.faint).SingleLine()
+					})
+					if row.Clicked() {
+						bp.favSelected[f.ID] = !sel
+					}
 				}
 			})
+		}
+
+		ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c.Key("bili-fav-cancel"), "取消").Clicked() {
+				bp.favOpen = false
+			}
+			if ui.Button(c.Key("bili-fav-save"), onOff(bp.favSaving, "保存中…", "确认")).Disabled(bp.favLoading || bp.favSaving).Clicked() {
+				a.biliSaveFavFolders(bp)
+			}
 		})
 	})
 }
@@ -769,23 +774,12 @@ func (a *app) biliToggleCommentLike(f *biliCommentFeed, rpid int64) {
 		return
 	}
 	b := a.bili
-	idx := -1
-	for i := range f.items {
-		if f.items[i].RPID == rpid {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
+	cm := f.find(rpid)
+	if cm == nil {
 		return
 	}
-	target := !f.items[idx].Liked
-	f.items[idx].Liked = target
-	if target {
-		f.items[idx].Likes++
-	} else if f.items[idx].Likes > 0 {
-		f.items[idx].Likes--
-	}
+	target := !cm.Liked
+	biliSetLiked(cm, target)
 	aid, svc := f.aid, b.svc
 
 	go func() {
@@ -800,20 +794,21 @@ func (a *app) biliToggleCommentLike(f *biliCommentFeed, rpid int64) {
 				return
 			}
 			// Roll back optimistic toggle on failure.
-			for i := range f.items {
-				if f.items[i].RPID == rpid {
-					f.items[i].Liked = !target
-					if target && f.items[i].Likes > 0 {
-						f.items[i].Likes--
-					} else if !target {
-						f.items[i].Likes++
-					}
-					break
-				}
+			if cm := f.find(rpid); cm != nil && cm.Liked == target {
+				biliSetLiked(cm, !target)
 			}
 			a.toast = err.Error()
 		})
 	}()
+}
+
+func biliSetLiked(cm *bili.Comment, liked bool) {
+	cm.Liked = liked
+	if liked {
+		cm.Likes++
+	} else if cm.Likes > 0 {
+		cm.Likes--
+	}
 }
 
 // --- Cloud Watch Progress Sync (/x/v2/history/report) ---

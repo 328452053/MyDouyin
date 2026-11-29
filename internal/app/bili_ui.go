@@ -12,6 +12,8 @@ import (
 
 const (
 	biliMaxContentW = 1500
+	biliCardMinW    = 280 // a home grid card's least width
+	biliCardGap     = 24
 )
 
 // biliPageInset returns balanced left/right margins inside the right-of-dock
@@ -162,7 +164,9 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 				if iconButton(c.Key("bili-back"), iconBack, 18, pal.muted, "返回").Clicked() {
 					a.biliPop()
 				}
-				ui.Text(c, top.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
+				if top.kind != biliPagePlayer { // the watch page heads itself with the title
+					ui.Text(c, top.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
+				}
 			} else {
 				a.brandSwitcher(c)
 			}
@@ -477,16 +481,17 @@ func (a *app) biliRankView(c *ui.Context, b *biliApp) {
 
 	l := b.rankList(b.rankRID)
 	nItems := len(l.items)
-	totalRows := nItems + 1
+	cols := biliWideCols(winW, inset)
+	nRows := (nItems + cols - 1) / cols
 	l.list.KeepOffset = true
 	l.list.Key = func(row int) any {
-		if row == nItems {
+		if row == nRows {
 			return "rank-foot"
 		}
-		return l.items[row].BVID
+		return fmt.Sprintf("%d:%s", cols, l.items[row*cols].BVID)
 	}
-	ui.List(c.Key(fmt.Sprintf("bili-rank-list:%d", b.rankRID)), &l.list, totalRows, func(row int) {
-		if row == nItems {
+	ui.List(c.Key(fmt.Sprintf("bili-rank-list:%d", b.rankRID)), &l.list, nRows+1, func(row int) {
+		if row == nRows {
 			ui.Column(c.Key("bili-rank-foot")).Padding(16, inset, 32, inset).AlignItems(ui.Center).Children(func() {
 				if l.err != "" {
 					a.biliErrorBanner(c, fmt.Sprintf("rank:%d", b.rankRID), l.err, func() {
@@ -509,72 +514,154 @@ func (a *app) biliRankView(c *ui.Context, b *biliApp) {
 			})
 			return
 		}
-		a.biliRankRow(c, b, row, l.items[row], inset)
+		biliWideRow(c, inset, cols, row, nItems, func(i int) { a.biliRankCard(c, b, i, l.items[i]) })
 	}).Grow(1).Padding(4, 0, 0, 0)
 }
 
-func (a *app) biliRankRow(c *ui.Context, b *biliApp, idx int, v bili.Video, inset float32) {
-	ui.Box(c).Padding(4, inset+barGutter, 4, inset).Children(func() {
-		row := ui.ButtonBase(c.Key(fmt.Sprintf("brank:%d:%s", idx, v.BVID))).Row().FillWidth().Padding(10, 14).Gap(14).Radius(10).
-			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(v.Title)
-		if row.Hovered() {
-			row.Background(pal.hover).Border(1, pal.cardHoverBd)
-		} else {
-			row.Background(pal.raised).Border(1, pal.cardBorder)
-		}
-		row.Children(func() {
-			rankColor := pal.faint
-			switch idx {
-			case 0:
-				rankColor = pal.accent
-			case 1:
-				rankColor = ui.Hex("#ff9f43")
-			case 2:
-				rankColor = ui.Hex("#f5c451")
+// biliWideCardMinW is the least width of a card in the two-across lists:
+// 排行榜, 观看历史 and 稍后再看.
+const biliWideCardMinW = 480
+
+// biliWideCols is how many cards across those lists take: two where the
+// window has room for two.
+func biliWideCols(winW, inset float32) int {
+	if winW-contentLeft-inset*2-barGutter >= 2*biliWideCardMinW+biliCardGap {
+		return 2
+	}
+	return 1
+}
+
+// biliWideRow lays out row of those lists, cols cards of n across, card
+// drawing the i-th; a short last row keeps its cards their width.
+func biliWideRow(c *ui.Context, inset float32, cols, row, n int, card func(i int)) {
+	ui.Row(c).Padding(0, inset+barGutter, 20, inset).Gap(biliCardGap).AlignItems(ui.Stretch).Children(func() {
+		for j := range cols {
+			if i := row*cols + j; i < n {
+				card(i)
+			} else {
+				ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 			}
-			ui.Text(c, fmt.Sprint(idx+1)).FontSize(18).FontWeight(700).TextColor(rankColor).Width(34).TextAlign(ui.Center).SingleLine()
-
-			// 16:9 compact thumbnail
-			ui.Box(c).Size(176, 99).Radius(6).Clip().Background(pal.well).Children(func() {
-				if bmp := b.img.getSized(bili.ResizeImageURL(v.Cover, 480, 270), thumbEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
-				}
-				if v.Duration > 0 {
-					ui.Box(c).Absolute().Right(6).Bottom(6).Padding(2, 5).Radius(4).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-						ui.Text(c, biliClock(v.Duration)).FontSize(10.5).FontWeight(600).TextColor(white).SingleLine()
-					})
-				}
-			})
-
-			ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, v.Title).FontSize(14.5).FontWeight(600).
-					TextColor(onOff(row.Hovered(), pal.accent, pal.text)).MaxLines(2)
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					if v.Owner.Name != "" {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-							biliUPBadge(c)
-							ui.Text(c, v.Owner.Name).FontSize(12).TextColor(pal.muted).SingleLine()
-						})
-					}
-					if v.TName != "" {
-						ui.Row(c).Height(20).PaddingX(7).Radius(4).AlignItems(ui.Center).Background(pal.pillBg).Children(func() {
-							ui.Text(c, v.TName).FontSize(11).TextColor(pal.muted).SingleLine()
-						})
-					}
-				})
-				ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "播放 "+biliCount(v.Stat.View)).FontSize(12).TextColor(pal.faint).SingleLine()
-					ui.Text(c, "弹幕 "+biliCount(v.Stat.Danmaku)).FontSize(12).TextColor(pal.faint).SingleLine()
-					if v.Stat.Like > 0 {
-						ui.Text(c, "点赞 "+biliCount(v.Stat.Like)).FontSize(12).TextColor(pal.faint).SingleLine()
-					}
-				})
-			})
-		})
-		if row.Clicked() {
-			a.biliOpenVideo(v)
 		}
 	})
+}
+
+// biliWideCard is a video in those lists: its cover with the length on it
+// and what the list marks over it, the title, the list's lines under it, and
+// beside them what else the list offers for it, as 稍后再看's remove button.
+type biliWideCard struct {
+	key, title, cover string
+	dur               time.Duration
+	mark              func() // over the cover
+	foot              func() // under the title, at the cover's foot
+	aside             func() // after the text
+}
+
+// biliWideCardView draws wc and reports whether it was clicked to open.
+func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool {
+	const thumbW, thumbH = 248, 140
+	card := ui.Row(c.Key(wc.key)).Grow(1).Basis(0).MinWidth(0).Padding(14).Gap(12).Radius(14).AlignItems(ui.Stretch)
+	card.Background(onOff(card.Hovered(), pal.hover, pal.raised))
+	open := false
+	card.Children(func() {
+		btn := ui.ButtonBase(c.Key("open")).Row().Grow(1).Shrink(1).MinWidth(0).Gap(18).
+			AlignItems(ui.Stretch).Justify(ui.Start).FocusRing(false).Label(wc.title)
+		btn.Children(func() {
+			ui.Box(c).Size(thumbW, thumbH).Shrink(0).Radius(10).Clip().Background(pal.press).Children(func() {
+				if bmp := b.img.getSized(bili.ResizeImageURL(wc.cover, 480, 270), thumbEdge); bmp != nil {
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				}
+				if wc.dur > 0 {
+					ui.Box(c).Absolute().Right(7).Bottom(7).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
+						ui.Text(c, biliClock(wc.dur)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+					})
+				}
+				if wc.mark != nil {
+					wc.mark()
+				}
+			})
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Padding(4, 0).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, wc.title).FontSize(16).FontWeight(500).LineHeight(1.5).
+					TextColor(onOff(card.Hovered(), pal.accent, pal.strong)).MaxLines(2)
+				ui.Column(c).Gap(9).Children(wc.foot)
+			})
+		})
+		open = btn.Clicked()
+		if wc.aside != nil {
+			wc.aside()
+		}
+	})
+	return open
+}
+
+// biliUPLine is who made a video, as the lists' cards name them, with what
+// follows them in a fainter tone.
+func biliUPLine(c *ui.Context, name, after string) {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		if name != "" {
+			biliUPBadge(c)
+			ui.Text(c, name).FontSize(13.5).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
+		}
+		if after != "" {
+			ui.Text(c, onOff(name != "", "· ", "")+after).FontSize(13.5).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
+		}
+	})
+}
+
+// biliStatLine is how many watched, commented on and liked a video, each by
+// its mark; a count of zero is left out.
+func biliStatLine(c *ui.Context, view, danmaku, like int64) {
+	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+		stat := func(icon *ui.SVG, mark string, n int64) {
+			if n <= 0 {
+				return
+			}
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				if icon != nil {
+					ui.Icon(c, icon).Size(13, 13).TextColor(pal.faint)
+				} else {
+					ui.Text(c, mark).FontSize(12).FontWeight(600).TextColor(pal.faint).SingleLine()
+				}
+				ui.Text(c, biliCount(n)).FontSize(13.5).TextColor(pal.faint).SingleLine()
+			})
+		}
+		stat(iconPlay, "", view)
+		stat(nil, "弹", danmaku)
+		stat(iconHeart, "", like)
+	})
+}
+
+// biliRankMedal is the color of the 排行榜 corner badge for idx: the top
+// three in Bilibili's pink, orange and gold, the rest dark glass.
+func biliRankMedal(idx int) ui.Color {
+	switch idx {
+	case 0:
+		return pal.accent
+	case 1:
+		return ui.Hex("#ff9f43")
+	case 2:
+		return ui.Hex("#f5b82e")
+	}
+	return ui.RGBA(0, 0, 0, 0.62)
+}
+
+// biliRankCard is the video at place idx of 排行榜, the place on its cover's
+// corner.
+func (a *app) biliRankCard(c *ui.Context, b *biliApp, idx int, v bili.Video) {
+	if a.biliWideCardView(c, b, biliWideCard{
+		key: fmt.Sprintf("brank:%d:%s", idx, v.BVID), title: v.Title, cover: v.Cover, dur: v.Duration,
+		mark: func() {
+			ui.Row(c).Absolute().Top(0).Left(0).MinWidth(32).Height(28).PaddingX(8).Radius(10, 0, 10, 0).Center().
+				Background(biliRankMedal(idx)).Children(func() {
+				ui.Text(c, fmt.Sprint(idx+1)).FontSize(15).FontWeight(800).TextColor(white).SingleLine()
+			})
+		},
+		foot: func() {
+			biliUPLine(c, v.Owner.Name, v.TName)
+			biliStatLine(c, v.Stat.View, v.Stat.Danmaku, v.Stat.Like)
+		},
+	}) {
+		a.biliOpenVideo(v)
+	}
 }
 
 func (a *app) biliSearchView(c *ui.Context, b *biliApp, p *biliPage) {
@@ -711,7 +798,9 @@ func (a *app) biliVideoGrid(c *ui.Context, b *biliApp, key string, l *biliVideoL
 	w, _ := c.Size()
 	inset := biliPageInset(w)
 	inner := max(480, w-contentLeft-inset*2-barGutter)
-	cols := max(3, min(5, int((inner+20)/(252+20))))
+	// Cards no narrower than biliCardMinW, as bilibili.com's: three across
+	// a 1280 window, four on a wide one.
+	cols := max(2, min(5, int((inner+biliCardGap)/(biliCardMinW+biliCardGap))))
 	nCardRows := 0
 	if len(l.items) > 0 {
 		nCardRows = (len(l.items) + cols - 1) / cols
@@ -751,7 +840,7 @@ func (a *app) biliVideoGrid(c *ui.Context, b *biliApp, key string, l *biliVideoL
 			return
 		}
 		start := row * cols
-		ui.Row(c).Padding(0, inset+barGutter, 22, inset).Gap(20).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Padding(0, inset+barGutter, 36, inset).Gap(biliCardGap).AlignItems(ui.Start).Children(func() {
 			for j := range cols {
 				idx := start + j
 				if idx < len(l.items) {
@@ -767,11 +856,11 @@ func (a *app) biliVideoGrid(c *ui.Context, b *biliApp, key string, l *biliVideoL
 // biliVideoCard renders an authentic bilibili.com 16:9 video card where clicking
 // the cover/title plays the video and clicking the UP主 line enters UP Space.
 func (a *app) biliVideoCard(c *ui.Context, b *biliApp, v bili.Video) ui.Element {
-	wrap := ui.Column(c).AlignItems(ui.Stretch).Gap(6)
+	wrap := ui.Column(c).AlignItems(ui.Stretch).Gap(8)
 	wrap.Children(func() {
-		mainBtn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(v.Title)
+		mainBtn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(10).FocusRing(false).Label(v.Title)
 		mainBtn.Children(func() {
-			cover := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(6).Clip().Background(pal.well)
+			cover := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(8).Clip().Background(pal.well)
 			cover.Children(func() {
 				if bmp := b.img.getSized(bili.ResizeImageURL(v.Cover, 672, 378), coverEdge); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
@@ -803,8 +892,8 @@ func (a *app) biliVideoCard(c *ui.Context, b *biliApp, v bili.Video) ui.Element 
 			if mainBtn.Hovered() {
 				titleColor = pal.accent
 			}
-			ui.Box(c).MinHeight(38).Children(func() {
-				ui.Text(c, v.Title).FontSize(14).FontWeight(500).TextColor(titleColor).MaxLines(2)
+			ui.Box(c).MinHeight(44).Children(func() {
+				ui.Text(c, v.Title).FontSize(15).FontWeight(500).LineHeight(1.45).TextColor(titleColor).MaxLines(2)
 			})
 		})
 		if mainBtn.Clicked() {
@@ -837,7 +926,7 @@ func (a *app) biliVideoCard(c *ui.Context, b *biliApp, v bili.Video) ui.Element 
 					meta = when
 				}
 			}
-			ui.Text(c, meta).FontSize(12).TextColor(upColor).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+			ui.Text(c, meta).FontSize(13).TextColor(upColor).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		})
 		if upRow.Clicked() && v.Owner.MID > 0 {
 			a.biliOpenSpace(v.Owner.MID, v.Owner.Name, v.Owner.Avatar)
@@ -853,7 +942,7 @@ func biliUPBadge(c *ui.Context) {
 }
 
 func (a *app) biliAvatar(c *ui.Context, b *biliApp, url, name string, size float32) {
-	ui.Box(c).Size(size, size).Radius(size / 2).Clip().Background(pal.well).Center().Children(func() {
+	ui.Box(c).Size(size, size).Radius(size / 2).Clip().Background(pal.press).Center().Children(func() {
 		if b != nil && b.img != nil && url != "" {
 			if bmp := b.img.getSized(bili.ResizeImageURL(url, 160, 160), avatarEdge); bmp != nil {
 				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)

@@ -12,22 +12,25 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// picViewer shows a comment's pictures in the app, in any mode: img is the
+// cache of the mode they came from, which loads, copies and saves them.
 type picViewer struct {
 	open   bool
+	img    *images
 	pics   []dy.CommentPic
 	idx    int
 	zoom   float32
 	saving bool
 }
 
-func (a *app) openPicViewer(pics []dy.CommentPic, idx int) {
-	if len(pics) == 0 {
+func (a *app) openPicViewer(img *images, pics []dy.CommentPic, idx int) {
+	if len(pics) == 0 || img == nil {
 		return
 	}
 	if idx < 0 || idx >= len(pics) {
 		idx = 0
 	}
-	a.picViewer = picViewer{open: true, pics: pics, idx: idx, zoom: 1}
+	a.picViewer = picViewer{open: true, img: img, pics: pics, idx: idx, zoom: 1}
 }
 
 func (v *picViewer) step(delta int) {
@@ -54,7 +57,7 @@ func (v *picViewer) setZoom(z float32) {
 
 func (a *app) picViewerDialog(c *ui.Context) {
 	v := &a.picViewer
-	if !v.open || len(v.pics) == 0 {
+	if !v.open || len(v.pics) == 0 || v.img == nil {
 		v.open = false
 		return
 	}
@@ -66,9 +69,9 @@ func (a *app) picViewerDialog(c *ui.Context) {
 	}
 	pic := v.pics[v.idx]
 	fullURL := pic.Full()
-	bmp := a.img.getFull(fullURL)
+	bmp := v.img.getFull(fullURL)
 	if bmp == nil && pic.Thumb != "" {
-		bmp = a.img.getSized(pic.Thumb, commentPicEdge)
+		bmp = v.img.getSized(pic.Thumb, commentPicEdge)
 	}
 
 	winW, winH := c.Size()
@@ -209,11 +212,12 @@ func (a *app) picViewerDialog(c *ui.Context) {
 }
 
 func (a *app) copyCommentPic(rawURL string) {
-	if a.c == nil || rawURL == "" {
+	im := a.picViewer.img
+	if im == nil || rawURL == "" {
 		return
 	}
 	go func() {
-		data, err := a.c.Image(rawURL)
+		data, err := im.fetch(rawURL)
 		if err == nil {
 			err = mygo.Clipboard.WriteImage(data)
 		}
@@ -228,14 +232,15 @@ func (a *app) copyCommentPic(rawURL string) {
 }
 
 func (a *app) saveCommentPic(rawURL string) {
-	if a.c == nil || rawURL == "" || a.picViewer.saving {
+	im := a.picViewer.img
+	if im == nil || rawURL == "" || a.picViewer.saving {
 		return
 	}
 	a.picViewer.saving = true
 	win := a.win
 	go func() {
 		defer a.post(func() { a.picViewer.saving = false })
-		data, err := a.c.Image(rawURL)
+		data, err := im.fetch(rawURL)
 		if err != nil {
 			a.post(func() { a.toast = "下载图片失败：" + err.Error() })
 			return
@@ -244,7 +249,7 @@ func (a *app) saveCommentPic(rawURL string) {
 		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      win,
 			Title:       "保存评论图片",
-			DefaultPath: "douyin-comment" + ext,
+			DefaultPath: "comment" + ext,
 		})
 		if err != nil || dest == "" {
 			return

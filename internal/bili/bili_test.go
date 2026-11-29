@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -423,4 +425,60 @@ func TestLiveBiliSmoke(t *testing.T) {
 		t.Fatalf("FetchImage failed: bytes=%d err=%v", len(imgBytes), err)
 	}
 	t.Logf("FetchImage(@672w_378h_1c.jpg): %d bytes", len(imgBytes))
+}
+
+// A busy long video's bullet comments come from every six minutes of it, not
+// only from the first ones until some total fills up: the last segment's
+// still show near the end.
+func TestDanmakuCoversWholeLongVideo(t *testing.T) {
+	const segs, perSeg = 19, 2000 // 1:53:02 of a popular upload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		idx, _ := strconv.Atoi(r.URL.Query().Get("segment_index"))
+		var wire []byte
+		for i := range perSeg {
+			at := (idx-1)*dmSegmentSeconds*1000 + i*dmSegmentSeconds*1000/perSeg
+			e := encodeTestDanmakuElem(int64(idx*perSeg+i), int32(at), 1, 0xFFFFFF, "弹幕")
+			wire = binary.AppendUvarint(wire, uint64(1<<3|2))
+			wire = binary.AppendUvarint(wire, uint64(len(e)))
+			wire = append(wire, e...)
+		}
+		w.Write(wire)
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client()})
+	got, err := c.Danmaku(context.Background(), 42, time.Hour+53*time.Minute+2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != segs*perSeg {
+		t.Fatalf("got %d, want all %d", len(got), segs*perSeg)
+	}
+	if last := got[len(got)-1].At; last < 108*time.Minute {
+		t.Fatalf("latest comment at %v, none in the last segment", last)
+	}
+}
+
+// The words Bilibili links in a comment come out as their own runs: one it
+// links to its search as a search, one naming a video as a link to it.
+func TestCommentJumpWords(t *testing.T) {
+	var r rawReply
+	if err := json.Unmarshal([]byte(`{"rpid":1,"mid":2,"member":{"uname":"甲"},"content":{
+		"message":"原神的新视频 BV1Lk0000009 好看",
+		"jump_url":{"原神":{"pc_url":"","extra":{"is_word_search":true}},"BV1Lk0000009":{"pc_url":"https://www.bilibili.com/video/BV1Lk0000009"}}}}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	segs := r.toComment().Segments
+	var got []string
+	for _, s := range segs {
+		got = append(got, fmt.Sprintf("%d:%s:%s", s.Kind, s.Text, s.URL))
+	}
+	want := []string{
+		fmt.Sprintf("%d:原神:", SegmentSearch),
+		fmt.Sprintf("%d:的新视频 :", SegmentText),
+		fmt.Sprintf("%d:BV1Lk0000009:https://www.bilibili.com/video/BV1Lk0000009", SegmentURL),
+		fmt.Sprintf("%d: 好看:", SegmentText),
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("segments\n got %q\nwant %q", got, want)
+	}
 }

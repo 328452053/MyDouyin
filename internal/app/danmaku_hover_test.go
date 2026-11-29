@@ -58,26 +58,36 @@ func TestDanmakuHoverHolds(t *testing.T) {
 	}
 }
 
-// Let go, a comment flies on while the one behind it in its lane is still
-// clear of it, and goes rather than fly on over one that came up on it, or
-// flew past it, as it stood; one setting off after it was let go keeps clear
-// of where it is.
-func TestDanmakuHoverLetGoKeepsClear(t *testing.T) {
+// Held a while as the next in its lane came up on it, a comment let go flies
+// on from where it stood all the way across, to the left edge, rather than
+// vanish: moved to the nearest lane clear for it, not over the other; one
+// setting off after it was let go keeps clear of where it is.
+func TestDanmakuHoverLetGoFliesAcross(t *testing.T) {
 	a := &app{}
 	list := []dy.Danmaku{{At: 0, Text: "第一条弹幕"}, {At: 2 * time.Second, Text: "第二条弹幕"}}
 	fly := hoverFly(a, &dmField{}, &list)
-	at := fly(2500*time.Millisecond, dmPointer{})
+	at := fly(3*time.Second, dmPointer{})
 	if at["第一条弹幕"].y != at["第二条弹幕"].y {
 		t.Fatalf("not one lane: %v", at)
 	}
-	stood := fly(2500*time.Millisecond, pointerOn(at["第一条弹幕"]))["第一条弹幕"]
-	if got := fly(2800*time.Millisecond, dmPointer{})["第一条弹幕"]; got.held || got.x != stood.x {
-		t.Fatalf("let go well ahead of the next: %+v, stood at %+v", got, stood)
+	stood := fly(3*time.Second, pointerOn(at["第一条弹幕"]))["第一条弹幕"]
+	if held := fly(5*time.Second, pointerOn(stood)); held["第一条弹幕"].x != stood.x || held["第二条弹幕"].d.Text == "" {
+		t.Fatalf("not held with the next coming up on it: %v, stood at %+v", held, stood)
 	}
-	at = fly(3*time.Second, dmPointer{})
-	fly(3*time.Second, pointerOn(at["第一条弹幕"]))
-	if got := fly(5*time.Second, dmPointer{}); len(got) != 1 || got["第二条弹幕"].d.Text == "" {
-		t.Fatalf("let go as the next flew past it: %v", got)
+	let := fly(5*time.Second, dmPointer{})
+	if got := let["第一条弹幕"]; got.x != stood.x || let["第二条弹幕"].d.Text == "" {
+		t.Fatalf("let go: %v, stood at %+v", let, stood)
+	}
+	if let["第一条弹幕"].y == let["第二条弹幕"].y {
+		t.Fatalf("let go over the one that came up on it: %v", let)
+	}
+	tw := a.danmakuText("第一条弹幕").w
+	across := time.Duration(float64(stood.x+tw) / float64(1280+tw) * float64(flight)) // from where it stood until all of it has left
+	if got := fly(5*time.Second+across-100*time.Millisecond, dmPointer{})["第一条弹幕"]; got.d.Text == "" || got.x > 0 {
+		t.Fatalf("gone before reaching the left edge: %+v", got)
+	}
+	if got := fly(5*time.Second+across+100*time.Millisecond, dmPointer{})["第一条弹幕"]; got.d.Text != "" {
+		t.Fatalf("still shown past the left edge: %+v", got)
 	}
 
 	list = []dy.Danmaku{{At: 0, Text: "第一条弹幕"}}
@@ -88,27 +98,6 @@ func TestDanmakuHoverLetGoKeepsClear(t *testing.T) {
 	list = append(list, dy.Danmaku{At: 1100 * time.Millisecond, Text: "第三条弹幕"})
 	if got := fly(1200*time.Millisecond, dmPointer{}); got["第三条弹幕"].y == got["第一条弹幕"].y {
 		t.Fatalf("set off over the one let go: %v", got)
-	}
-}
-
-// A merged comment let go where it would run into the next takes its count
-// with it: the same said after shows by itself rather than fold into one no
-// longer shown.
-func TestDanmakuHoverLeftMergedLetsRepeatsShow(t *testing.T) {
-	a := &app{}
-	list := []dy.Danmaku{{At: 0, Text: "来了"}, {At: 100 * time.Millisecond, Text: "来了"}, {At: time.Second, Text: "别的弹幕"}}
-	fly := hoverFly(a, &dmField{}, &list)
-	at := fly(1200*time.Millisecond, dmPointer{})
-	if at["来了"].n != 2 || at["来了"].y != at["别的弹幕"].y {
-		t.Fatalf("not merged ahead of the next: %v", at)
-	}
-	fly(1200*time.Millisecond, pointerOn(at["来了"]))
-	if got := fly(2200*time.Millisecond, dmPointer{}); got["来了"].d.Text != "" {
-		t.Fatalf("let go as the next flew past it: %v", got)
-	}
-	list = append(list, dy.Danmaku{At: 2300 * time.Millisecond, Text: "来了"})
-	if got := fly(2500*time.Millisecond, dmPointer{})["来了"]; got.d.At != 2300*time.Millisecond || got.n != 1 {
-		t.Fatalf("said again after: %+v", got)
 	}
 }
 

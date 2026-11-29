@@ -377,14 +377,14 @@ func (a *app) hgCommentsDrawerBody(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		switch r.kind {
 		case hgRowComment:
 			cm := feed.items[r.ci]
-			topPad := float32(10)
+			topPad := float32(14)
 			if r.ci == 0 {
-				topPad = 4
+				topPad = 6
 			}
-			ui.Row(c.Key("hgcm:"+cm.ID)).Padding(topPad, 14, 4, 14).Gap(10).AlignItems(ui.Start).Children(func() {
-				a.hgAvatar(c, h, cm.AvatarURL, cm.Author, 28)
-				ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					a.hgCommentContent(c, cm, 13, false)
+			ui.Row(c.Key("hgcm:"+cm.ID)).Padding(topPad, cmPadX, 6, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
+				a.hgAvatar(c, h, cm.AvatarURL, cm.Author, cmAvatar)
+				ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					a.hgCommentContent(c, cm, cmText, false)
 				})
 			})
 		case hgRowReply:
@@ -394,15 +394,15 @@ func (a *app) hgCommentsDrawerBody(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				return
 			}
 			rep := th.items[r.ri]
-			ui.Row(c.Key("hgrep:"+rep.ID)).Padding(5, 14, 2, 52).Gap(8).AlignItems(ui.Start).Children(func() {
-				a.hgAvatar(c, h, rep.AvatarURL, rep.Author, 20)
-				ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					a.hgCommentContent(c, rep, 12, true)
+			ui.Row(c.Key("hgrep:"+rep.ID)).Padding(8, cmPadX, 2, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
+				a.hgAvatar(c, h, rep.AvatarURL, rep.Author, cmReplyAvatar)
+				ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					a.hgCommentContent(c, rep, cmReplyText, true)
 				})
 			})
 		case hgRowReplyActions:
 			cm := feed.items[r.ci]
-			ui.Column(c.Key("hgrepa:"+cm.ID)).Padding(2, 14, 8, 52).Gap(3).Children(func() {
+			ui.Column(c.Key("hgrepa:"+cm.ID)).Padding(4, cmPadX, 12, cmReplyIndent).Gap(3).Children(func() {
 				a.hgReplyActions(c, feed, cm)
 			})
 		case hgRowFooter:
@@ -432,7 +432,7 @@ func (a *app) hgCommentsDrawerBody(c *ui.Context, h *hgApp, hp *hgPlayer) {
 }
 
 func (a *app) hgCommentContent(c *ui.Context, cm hg.Comment, size float32, isReply bool) {
-	nameSize := size - 1.5
+	nameSize := size - 2
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 		who := hgFirstNonEmpty(cm.Author, "红果用户")
 		if isReply && cm.ReplyTo != "" {
@@ -441,7 +441,7 @@ func (a *app) hgCommentContent(c *ui.Context, cm hg.Comment, size float32, isRep
 		ui.Text(c, who).FontSize(nameSize).FontWeight(600).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
 		if cm.Score != "" {
 			ui.Row(c).Height(18).PaddingX(6).Radius(9).AlignItems(ui.Center).Background(pal.accent.Alpha(0.14)).Children(func() {
-				ui.Text(c, cm.Score+"分").FontSize(10.5).FontWeight(700).TextColor(pal.accent).SingleLine()
+				ui.Text(c, cm.Score+"分").FontSize(11).FontWeight(700).TextColor(pal.accent).SingleLine()
 			})
 		}
 	})
@@ -449,23 +449,23 @@ func (a *app) hgCommentContent(c *ui.Context, cm hg.Comment, size float32, isRep
 	if cm.Text != "" {
 		spans, pics := a.emojiSpans(cm.Text, size, 0)
 		if len(pics) == 0 {
-			ui.Text(c, cm.Text).FontSize(size).TextColor(pal.text)
+			ui.Text(c, cm.Text).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text)
 		} else {
-			ui.RichText(c, spans...).FontSize(size).TextColor(pal.text).Label(cm.Text).DrawObjects(pics.draw)
+			ui.RichText(c, spans...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Label(cm.Text).DrawObjects(pics.draw)
 		}
 	}
 
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		when := ago(cm.CreatedAt, time.Now())
 		if when != "" {
-			ui.Text(c, when).FontSize(11).TextColor(pal.faint).SingleLine().Grow(1)
+			ui.Text(c, when).FontSize(cmSmall).TextColor(pal.faint).SingleLine().Grow(1)
 		} else {
 			ui.Spacer(c)
 		}
 		if cm.Likes > 0 {
 			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconHeart).Size(11, 11).TextColor(pal.faint)
-				ui.Text(c, count(int(cm.Likes))).FontSize(11).TextColor(pal.faint).SingleLine()
+				ui.Icon(c, iconHeart).Size(13, 13).TextColor(pal.faint)
+				ui.Text(c, count(int(cm.Likes))).FontSize(cmSmall).TextColor(pal.faint).SingleLine()
 			})
 		}
 	})
@@ -475,12 +475,12 @@ func (a *app) hgReplyActions(c *ui.Context, f *hgCommentFeed, cm hg.Comment) {
 	th := f.threads[cm.ID]
 	open := th != nil && th.open
 	if open && th.err != "" {
-		ui.Text(c, th.err).FontSize(11.5).TextColor(pal.faint)
+		ui.Text(c, th.err).FontSize(cmLink).TextColor(pal.faint)
 	}
 	link := func(key, label string) bool {
 		b := ui.ButtonBase(c.Key(key)).Padding(2, 4).Radius(4).FocusRing(false).Cursor(ui.CursorPointer).Label(label)
 		b.Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(onOff(b.Hovered(), pal.accent, pal.muted)).SingleLine()
+			ui.Text(c, label).FontSize(cmLink).FontWeight(600).TextColor(onOff(b.Hovered(), pal.accent, pal.muted)).SingleLine()
 		})
 		return b.Clicked()
 	}

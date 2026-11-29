@@ -1,9 +1,12 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"douyin/internal/dy"
@@ -11,6 +14,74 @@ import (
 )
 
 var commentLinkColor = ui.Hex("#f9cc66")
+
+var (
+	dyVideoLink = regexp.MustCompile(`(?:/video/|/note/|/share/video/|/share/note/|[?&]modal_id=)(\d{6,})`)
+	dyUserLink  = regexp.MustCompile(`/(?:share/)?user/([A-Za-z0-9_.\-]+)`)
+)
+
+// openDouyinLink opens in the app what raw names on Douyin: a video or a
+// note, or a user's page. It reports whether it did; a link anywhere else
+// it leaves alone.
+func (a *app) openDouyinLink(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Host)
+	if h != "douyin.com" && !strings.HasSuffix(h, ".douyin.com") && !strings.HasSuffix(h, "iesdouyin.com") {
+		return false
+	}
+	if m := dyVideoLink.FindStringSubmatch(u.Path + "?" + u.RawQuery); m != nil {
+		a.openDouyinVideo(m[1])
+		return true
+	}
+	if m := dyUserLink.FindStringSubmatch(u.Path); m != nil && m[1] != "self" {
+		a.openAuthor(a.cur(), "", m[1])
+		return true
+	}
+	return false
+}
+
+// openDouyinVideo opens the video id on a page of its own once read.
+func (a *app) openDouyinVideo(id string) {
+	if a.c == nil {
+		return
+	}
+	go func() {
+		v, err := a.c.Video(id)
+		a.post(func() {
+			if err != nil {
+				a.toast = "打不开这个视频：" + err.Error()
+				return
+			}
+			a.open(&page{title: "视频", done: true, list: []*slot{{v: v}}})
+		})
+	}()
+}
+
+// followDouyinShort reads a v.douyin.com share link through to where it
+// leads, opening that in the app when openDouyinLink shows it, else in the
+// browser.
+func (a *app) followDouyinShort(raw string) {
+	if a.c == nil {
+		a.openInBrowser(raw)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		to, err := a.c.ResolveShortLink(ctx, raw)
+		a.post(func() {
+			if err != nil || to == "" {
+				to = raw
+			}
+			if !a.openDouyinLink(to) {
+				a.openInBrowser(to)
+			}
+		})
+	}()
+}
 
 // MyGo lays out a RichText's child links inline, including links that wrap.
 func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size float32) {
@@ -27,7 +98,7 @@ func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size floa
 		return spans
 	}
 	first := cm.Links[0].Start
-	ui.RichText(c, textSpans(cm.Text[:first])...).FontSize(size).TextColor(pal.text).DrawObjects(pics.draw).Children(func() {
+	ui.RichText(c, textSpans(cm.Text[:first])...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).DrawObjects(pics.draw).Children(func() {
 		last := first
 		for _, link := range cm.Links {
 			if last < link.Start {
@@ -44,7 +115,13 @@ func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size floa
 				case dy.CommentMention:
 					a.openAuthor(a.cur(), strings.TrimSpace(strings.TrimPrefix(label, "@")), link.Target)
 				case dy.CommentURL:
-					c.OpenURL(link.Target)
+					switch {
+					case a.openDouyinLink(link.Target):
+					case dy.IsShortLink(link.Target):
+						a.followDouyinShort(link.Target)
+					default:
+						c.OpenURL(link.Target)
+					}
 				case dy.CommentGroupInvite:
 					a.openCommentGroup(sh, cm.ID, label, link.Target)
 				case dy.CommentSearch:

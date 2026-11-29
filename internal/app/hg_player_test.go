@@ -1490,7 +1490,10 @@ func TestHGPlayerNarrowTheaterBar(t *testing.T) {
 	tt.SetSize(w, 760)
 	tt.Frame()
 	tt.Frame()
-	for _, name := range []string{"下一集", "选集", "贴合视频（去黑边）", "全屏"} {
+	if _, ok := tt.Access("去黑边：窗口贴合视频比例"); ok {
+		t.Fatal("去黑边 shows though the window already fits the 9:16 picture")
+	}
+	for _, name := range []string{"下一集", "选集", "全屏"} {
 		ai, ok := tt.Access(name)
 		if !ok {
 			t.Fatalf("%s gone from a %d px bar", name, w)

@@ -373,17 +373,51 @@ type FavFolder struct {
 
 // Comment is a Bilibili video comment or reply.
 type Comment struct {
-	RPID           int64
-	MID            int64
-	Author         string
-	Avatar         string
+	RPID   int64
+	MID    int64
+	Author string
+	Avatar string
+	Level  int
+	VIP    bool // an active 大会员, whose name Bilibili shows in pink
+	Pinned bool // the uploader pinned it above the others
+	// ReplyTo is whom a reply answers ("回复 @name :"), which Content no
+	// longer starts with.
+	ReplyTo        string
+	ReplyToMID     int64
 	Content        string
+	Segments       []CommentSegment // Content split into text, emotes and mentions; empty for plain text
+	Pictures       []CommentPicture
 	Likes          int64
 	Liked          bool
 	ReplyCount     int64
 	Created        time.Time
 	Location       string
 	PreviewReplies []Comment
+}
+
+type CommentSegmentKind uint8
+
+const (
+	SegmentText CommentSegmentKind = iota
+	SegmentEmote
+	SegmentMention
+	SegmentURL    // a web address or video Text names, where URL points when set
+	SegmentSearch // a word Bilibili links to its search, Text being it
+)
+
+// CommentSegment is a run of a comment's text: plain, an emote such as
+// [doge] drawn from URL, or an @mention of the user MID.
+type CommentSegment struct {
+	Kind CommentSegmentKind
+	Text string
+	URL  string
+	MID  int64
+}
+
+// CommentPicture is a picture attached to a comment.
+type CommentPicture struct {
+	URL           string
+	Width, Height int
 }
 
 // CommentPage is a cursor- or page-paginated slice of comments.
@@ -589,6 +623,7 @@ type Service interface {
 	Comments(ctx context.Context, aid int64, offset string, sortMode int) (CommentPage, error)
 	Replies(ctx context.Context, aid, rootRPID int64, page int) (CommentPage, error)
 	FetchImage(ctx context.Context, rawURL string) ([]byte, error)
+	ResolveShortLink(ctx context.Context, rawURL string) (string, error)
 	MediaClient() *http.Client
 
 	// Authentication & session refresh

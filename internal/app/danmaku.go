@@ -275,13 +275,11 @@ type dmPointer struct {
 }
 
 // dmHeld is a comment the pointer held still: how long it stood, which it
-// flies behind its time by, while it stands now since when, and whether it
-// went once let go, flying on having run into those behind it in its lane.
+// flies behind its time by, and while it stands now since when.
 type dmHeld struct {
 	by    time.Duration
 	since time.Duration
 	still bool
-	gone  bool
 }
 
 // age is how far into its flight d, held as h, is at at.
@@ -327,6 +325,7 @@ type dmBadge struct {
 	pxW, pxH      int
 	bakedNow      time.Time
 	bakedPass     uint32
+	drawnAt       time.Time
 }
 
 type dmBadgeKey struct {
@@ -371,7 +370,7 @@ func (b *dmBadge) paint(p *ui.Painter, x, textH float32, tint ui.Color, now time
 	pxW := max(1, int(math.Ceil(float64(dipW*scale))))
 	pxH := max(1, int(math.Ceil(float64(dipH*scale))))
 	stalePass := b.cv != nil && !now.IsZero() && b.bakedNow.Equal(now) && b.bakedPass < pass
-	if b.cv == nil || b.scale != scale || b.pxW != pxW || b.pxH != pxH || stalePass {
+	if b.cv == nil || b.scale != scale || b.pxW != pxW || b.pxH != pxH || stalePass || dmIdle(b.drawnAt, now) {
 		if b.cv == nil || b.pxW != pxW || b.pxH != pxH {
 			b.cv = ui.NewCanvas(pxW, pxH)
 		}
@@ -387,6 +386,7 @@ func (b *dmBadge) paint(p *ui.Painter, x, textH float32, tint ui.Color, now time
 			})
 		})
 	}
+	b.drawnAt = now
 	dst := ui.Rect{
 		X: x + dmBadgeGap - dmBadgePad,
 		Y: (textH-b.h)/2 - dmBadgePad,
@@ -565,9 +565,9 @@ func flyDanmakuArea[D any](a *app, f *dmField, list []D, key func(D) dy.Danmaku,
 // each from its time on, crossing in flightDur at the speed it set off with
 // until all of it, its count's pill too, has gone, in the lane of f it took as
 // it set off. The one under pt stands still while the pointer stays on it;
-// let go, it flies on from there, or goes when it would run into those behind
-// it (holdUnder). Those held come last, over the rest. next is how long until
-// the next one sets off, -1 when none is to come.
+// let go, it flies on from there across the rest of the way (holdUnder).
+// Those held come last, over the rest. next is how long until the next one
+// sets off, -1 when none is to come.
 func flyDanmakuIn[D any](a *app, f *dmField, list []D, key func(D) dy.Danmaku, at time.Duration, w, h float32, flightDur time.Duration, pt dmPointer) (out []dmFlying, next time.Duration) {
 	next = -1
 	if w <= 0 {
@@ -625,9 +625,7 @@ func flyDanmakuIn[D any](a *app, f *dmField, list []D, key func(D) dy.Danmaku, a
 		}) {
 			h := f.held[d]
 			if age := h.age(d, at); age >= 0 && age < flightDur+f.linger {
-				if !h.gone {
-					fly(d, f.lane[d], age)
-				}
+				fly(d, f.lane[d], age)
 				continue
 			}
 			// crossed, or a seek went back before it: on its own time again
@@ -643,15 +641,16 @@ func flyDanmakuIn[D any](a *app, f *dmField, list []D, key func(D) dy.Danmaku, a
 			out[i].n = g.n
 		}
 	}
-	return f.holdUnder(a, out, pt, at, w, flightDur, laneH), next
+	return f.holdUnder(a, out, pt, at, w, flightDur, lanes, laneH), next
 }
 
 // holdUnder holds still the comment of out under pt, keeping the one held
 // already while the pointer stays on it, and marks it. One held before lets
 // go: it flies on from where it stood, behind its time by how long it stood,
-// when it stays clear there of those behind it in its lane (fliesClear), and
-// else goes, taken out of out.
-func (f *dmField) holdUnder(a *app, out []dmFlying, pt dmPointer, at time.Duration, w float32, flightDur time.Duration, laneH int) []dmFlying {
+// all the way across. Where one in its lane came up on it as it stood, it
+// moves to the nearest lane it flies clear in (fliesClear), and when none is
+// clear it flies on in its own, over the rest; it never just goes.
+func (f *dmField) holdUnder(a *app, out []dmFlying, pt dmPointer, at time.Duration, w float32, flightDur time.Duration, lanes, laneH int) []dmFlying {
 	still := func(d dy.Danmaku) bool { h := f.held[d]; return h != nil && h.still }
 	hit := -1
 	if pt.over {
@@ -661,7 +660,6 @@ func (f *dmField) holdUnder(a *app, out []dmFlying, pt dmPointer, at time.Durati
 			}
 		}
 	}
-	gone := false
 	for d, h := range f.held {
 		if !h.still || hit >= 0 && d == out[hit].d {
 			continue
@@ -669,14 +667,31 @@ func (f *dmField) holdUnder(a *app, out []dmFlying, pt dmPointer, at time.Durati
 		was := d.At + h.by
 		h.by += max(0, at-h.since)
 		h.still = false
-		if !f.fliesClear(a, out, d, h, at, w, flightDur) {
-			h.gone, gone = true, true
-			if k := dmFoldKey(d.Text); f.repeat[k] != nil && f.repeat[k].d == d { // repeats set off by themselves
-				delete(f.repeat, k)
+		l := f.lane[d]
+		if i := slices.IndexFunc(out, func(fl dmFlying) bool { return fl.d == d }); i >= 0 && l >= 0 && !f.fliesClear(a, out, i, h, at, w, flightDur) {
+			for k := 1; k <= 2*lanes; k++ { // the nearest clear lane: one below, one above, two below…
+				to := l - k/2
+				if k%2 == 1 {
+					to = l + (k+1)/2
+				}
+				if to < 0 || to >= lanes {
+					continue
+				}
+				out[i].y = float32(dmTop + to*laneH)
+				if f.fliesClear(a, out, i, h, at, w, flightDur) {
+					f.lane[d] = to
+					if t := f.tail[to]; !t.used || t.at < d.At+h.by { // the next to set off there keeps clear of it
+						f.tail[to] = laneTail{at: d.At + h.by, w: a.danmakuText(d.Text).w, g: f.group[d], used: true}
+					}
+					break
+				}
+				out[i].y = float32(dmTop + l*laneH)
 			}
-			continue
+			if f.lane[d] != l {
+				continue
+			}
 		}
-		if l := f.lane[d]; l >= 0 && f.tail[l].used && f.tail[l].at == was { // the next to set off in its lane keeps clear of where it is
+		if l >= 0 && f.tail[l].used && f.tail[l].at == was { // the next to set off in its lane keeps clear of where it is
 			f.tail[l].at = d.At + h.by
 		}
 	}
@@ -695,21 +710,14 @@ func (f *dmField) holdUnder(a *app, out []dmFlying, pt dmPointer, at time.Durati
 		}
 		out[hit].held = true
 	}
-	if gone {
-		out = slices.DeleteFunc(out, func(fl dmFlying) bool { h := f.held[fl.d]; return h != nil && h.gone })
-	}
 	return out
 }
 
-// fliesClear reports whether d of out, let go at at and flying on behind its
-// time by h.by, stays clear of the others of out in its lane: those behind it,
-// which set off keeping clear of where its time had it, and those that flew
-// past it as it stood.
-func (f *dmField) fliesClear(a *app, out []dmFlying, d dy.Danmaku, h *dmHeld, at time.Duration, w float32, flightDur time.Duration) bool {
-	i := slices.IndexFunc(out, func(fl dmFlying) bool { return fl.d == d })
-	if i < 0 {
-		return false
-	}
+// fliesClear reports whether out[i], let go at at and flying on behind its
+// time by h.by, stays clear of the others of out in the lane at its y: those
+// behind it, and those ahead of it, as ones that flew past it as it stood.
+func (f *dmField) fliesClear(a *app, out []dmFlying, i int, h *dmHeld, at time.Duration, w float32, flightDur time.Duration) bool {
+	d := out[i].d
 	tw := a.danmakuText(d.Text).w
 	room := tw
 	if g := f.group[d]; g != nil {
@@ -724,10 +732,9 @@ func (f *dmField) fliesClear(a *app, out []dmFlying, d dy.Danmaku, h *dmHeld, at
 		if b := f.held[o.d]; b != nil {
 			them.at += b.by
 		}
-		// one behind keeps clear of d; d keeps clear of one ahead, as one that flew past it
-		clear := me.keepsClear(room, at, them.at, them.w, w, flightDur)
+		clear := me.keepsClear(room, at, them.at, them.w, w, flightDur) // one behind keeps clear of it
 		if o.x <= out[i].x {
-			clear = them.keepsClear(a.danmakuWidth(o.d.Text, o.n), at, me.at, tw, w, flightDur)
+			clear = them.keepsClear(a.danmakuWidth(o.d.Text, o.n), at, me.at, tw, w, flightDur) // it keeps clear of one ahead
 		}
 		if !clear {
 			return false
@@ -766,6 +773,21 @@ type dmSprite struct {
 	used        uint64
 	bakedNow    time.Time
 	bakedPass   uint32
+	drawnAt     time.Time
+}
+
+// dmIdleRebake is how long a cached canvas may go undrawn before it bakes
+// again. MyGo's Metal renderer frees canvas textures once the window renders
+// nothing for 2s, and draws them again later from the glyphs they were baked
+// with, which the glyph atlas may have moved or dropped since: a comment that
+// comes back, as a repeated 了 does, would show pieces of other glyphs. The
+// window can render nothing while the view still paints (the player rebuilds
+// every 500ms through a lull between comments), so the wait is each canvas's
+// own, from when a frame last drew it.
+const dmIdleRebake = 1500 * time.Millisecond
+
+func dmIdle(drawnAt, now time.Time) bool {
+	return !drawnAt.IsZero() && now.Sub(drawnAt) >= dmIdleRebake
 }
 
 type dmSpriteCache struct {
@@ -799,12 +821,6 @@ func (a *app) beginDanmakuFrame(now time.Time) {
 		// and have not been presented yet, so they must re-bake before present.
 		c.framePass++
 	default:
-		// After an idle gap near Metal's 2s trim window, GPU canvas textures may
-		// have been dropped while the glyph atlas moved on; drop cached canvases
-		// so they re-bake cleanly against the current atlas.
-		if now.Sub(c.frameNow) >= 1500*time.Millisecond {
-			a.clearDanmakuCanvases()
-		}
 		c.frameNow = now
 		c.framePass = 0
 	}
@@ -835,7 +851,8 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 	c.seq++
 	sp := c.m[sh]
 	stalePass := sp != nil && !c.frameNow.IsZero() && sp.bakedNow.Equal(c.frameNow) && sp.bakedPass < c.framePass
-	needBake := sp == nil || sp.sh != sh || sp.scale != scale || stalePass
+	idle := sp != nil && dmIdle(sp.drawnAt, c.frameNow)
+	needBake := sp == nil || sp.sh != sh || sp.scale != scale || stalePass || idle
 	if !needBake && sp.picsMissing > 0 {
 		for i, u := range sh.pics {
 			if i < len(sp.picsReady) && !sp.picsReady[i] && a.img.getSized(u, emojiEdge) != nil {
@@ -845,7 +862,7 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 		}
 	}
 	if !needBake {
-		sp.used = c.seq
+		sp.used, sp.drawnAt = c.seq, c.frameNow
 		return sp
 	}
 	dipW := float32(math.Ceil(float64(sh.w))) + 2*dmSpritePad
@@ -853,7 +870,7 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 	pxW := max(1, int(math.Ceil(float64(dipW*scale))))
 	pxH := max(1, int(math.Ceil(float64(dipH*scale))))
 	var cv *ui.Canvas
-	if stalePass && sp.cv != nil && sp.pxW == pxW && sp.pxH == pxH {
+	if (stalePass || idle) && sp.cv != nil && sp.pxW == pxW && sp.pxH == pxH {
 		cv = sp.cv
 	} else {
 		cv = ui.NewCanvas(pxW, pxH)
@@ -896,6 +913,7 @@ func (a *app) danmakuSprite(p *ui.Painter, sh *dmShaped) *dmSprite {
 		used:        c.seq,
 		bakedNow:    c.frameNow,
 		bakedPass:   c.framePass,
+		drawnAt:     c.frameNow,
 	}
 	if c.m == nil {
 		c.m = make(map[*dmShaped]*dmSprite, 32)

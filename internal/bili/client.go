@@ -39,8 +39,8 @@ const (
 	maxImageBodyBytes = 16 << 20
 	maxSegBodyBytes   = 8 << 20
 	dmSegmentSeconds  = 360
-	dmMaxSegments     = 20
-	dmMaxPerVideo     = 6000
+	dmMaxSegments     = 60   // six hours: the whole of any film or episode
+	dmMaxPerSegment   = 3000 // each six minutes its own share, so a busy start never crowds out the rest
 )
 
 var htmlTagPattern = regexp.MustCompile(`<[^>]+>`)
@@ -1375,7 +1375,7 @@ func (c *Client) Danmaku(ctx context.Context, cid int64, duration time.Duration)
 			if rerr != nil || resp.StatusCode != http.StatusOK {
 				return
 			}
-			results[i] = ParseDanmakuSeg(body, dmMaxPerVideo)
+			results[i] = ParseDanmakuSeg(body, dmMaxPerSegment)
 		}()
 	}
 	wg.Wait()
@@ -1387,14 +1387,9 @@ func (c *Client) Danmaku(ctx context.Context, cid int64, duration time.Duration)
 	if total == 0 && firstErr != nil {
 		return nil, firstErr
 	}
-	merged := make([]Danmaku, 0, min(total, dmMaxPerVideo))
+	merged := make([]Danmaku, 0, total)
 	for _, seg := range results {
-		for _, d := range seg {
-			if len(merged) >= dmMaxPerVideo {
-				break
-			}
-			merged = append(merged, d)
-		}
+		merged = append(merged, seg...)
 	}
 	sort.SliceStable(merged, func(i, j int) bool {
 		return merged[i].At < merged[j].At
@@ -1434,12 +1429,20 @@ func (c *Client) Comments(ctx context.Context, aid int64, offset string, sortMod
 				NextOffset string `json:"next_offset"`
 			} `json:"pagination_reply"`
 		} `json:"cursor"`
-		Replies []rawReply `json:"replies"`
+		TopReplies []rawReply `json:"top_replies"`
+		Replies    []rawReply `json:"replies"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return CommentPage{}, err
 	}
-	items := make([]Comment, 0, len(payload.Replies))
+	items := make([]Comment, 0, len(payload.TopReplies)+len(payload.Replies))
+	if offset == "" {
+		for _, rr := range payload.TopReplies {
+			cm := rr.toComment()
+			cm.Pinned = true
+			items = append(items, cm)
+		}
+	}
 	for _, rr := range payload.Replies {
 		items = append(items, rr.toComment())
 	}
@@ -1495,6 +1498,50 @@ func (c *Client) Replies(ctx context.Context, aid, rootRPID int64, page int) (Co
 		HasMore: hasMore,
 		Total:   payload.Page.Count,
 	}, nil
+}
+
+// ResolveShortLink is where a b23.tv short link points, read off its
+// redirects without loading the page at their end. A link that does not
+// redirect is where it points itself.
+func (c *Client) ResolveShortLink(ctx context.Context, rawURL string) (string, error) {
+	hc := *c.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	u := rawURL
+	for range 5 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("User-Agent", DefaultUA)
+		resp, err := hc.Do(req)
+		if err != nil {
+			return "", err
+		}
+		resp.Body.Close()
+		loc := resp.Header.Get("Location")
+		if resp.StatusCode < 300 || resp.StatusCode >= 400 || loc == "" {
+			return u, nil
+		}
+		next, err := resp.Request.URL.Parse(loc)
+		if err != nil {
+			return "", err
+		}
+		u = next.String()
+		if !IsShortLink(u) {
+			return u, nil
+		}
+	}
+	return u, nil
+}
+
+// IsShortLink reports whether raw is a Bilibili short link (b23.tv, bili2233.cn).
+func IsShortLink(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	h := strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+	return h == "b23.tv" || h == "bili2233.cn"
 }
 
 // FetchImage downloads a Bilibili cover or avatar image with the required Referer.
@@ -1643,11 +1690,35 @@ type rawReply struct {
 	Action int       `json:"action"`
 	RCount flexInt64 `json:"rcount"`
 	Member struct {
-		Uname  string `json:"uname"`
-		Avatar string `json:"avatar"`
+		Uname     string `json:"uname"`
+		Avatar    string `json:"avatar"`
+		LevelInfo struct {
+			Level int `json:"current_level"`
+		} `json:"level_info"`
+		VIP struct {
+			Status int `json:"vipStatus"`
+		} `json:"vip"`
 	} `json:"member"`
 	Content struct {
 		Message string `json:"message"`
+		Emote   map[string]struct {
+			URL string `json:"url"`
+		} `json:"emote"`
+		Members []struct {
+			MID   flexInt64 `json:"mid"`
+			Uname string    `json:"uname"`
+		} `json:"members"`
+		JumpURL map[string]struct {
+			PCURL string `json:"pc_url"`
+			Extra struct {
+				IsWordSearch bool `json:"is_word_search"`
+			} `json:"extra"`
+		} `json:"jump_url"`
+		Pictures []struct {
+			Src    string    `json:"img_src"`
+			Width  flexInt64 `json:"img_width"`
+			Height flexInt64 `json:"img_height"`
+		} `json:"pictures"`
 	} `json:"content"`
 	ReplyControl struct {
 		Location string `json:"location"`
@@ -1666,12 +1737,44 @@ func (r rawReply) toComment() Comment {
 		MID:        int64(r.MID),
 		Author:     strings.TrimSpace(r.Member.Uname),
 		Avatar:     NormalizeImageURL(r.Member.Avatar),
-		Content:    strings.TrimSpace(r.Content.Message),
+		Level:      r.Member.LevelInfo.Level,
+		VIP:        r.Member.VIP.Status == 1,
 		Likes:      int64(r.Like),
 		Liked:      r.Action == 1,
 		ReplyCount: int64(r.RCount),
 		Created:    created,
 		Location:   loc,
+	}
+	mentions := make(map[string]int64, len(r.Content.Members))
+	for _, m := range r.Content.Members {
+		if name := strings.TrimSpace(m.Uname); name != "" && m.MID > 0 {
+			mentions[name] = int64(m.MID)
+		}
+	}
+	emotes := make(map[string]string, len(r.Content.Emote))
+	for name, e := range r.Content.Emote {
+		if e.URL != "" {
+			emotes[name] = NormalizeImageURL(e.URL)
+		}
+	}
+	jumps := make(map[string]CommentSegment, len(r.Content.JumpURL))
+	for word, j := range r.Content.JumpURL {
+		switch {
+		case word == "":
+		case j.Extra.IsWordSearch:
+			jumps[word] = CommentSegment{Kind: SegmentSearch, Text: word}
+		default:
+			jumps[word] = CommentSegment{Kind: SegmentURL, Text: word, URL: strings.TrimSpace(j.PCURL)}
+		}
+	}
+	msg := strings.TrimSpace(r.Content.Message)
+	c.ReplyTo, c.ReplyToMID, msg = cutReplyTo(msg, mentions)
+	c.Content = msg
+	c.Segments = commentSegments(msg, emotes, mentions, jumps)
+	for _, p := range r.Content.Pictures {
+		if p.Src != "" {
+			c.Pictures = append(c.Pictures, CommentPicture{URL: NormalizeImageURL(p.Src), Width: int(p.Width), Height: int(p.Height)})
+		}
 	}
 	if len(r.Replies) > 0 {
 		c.PreviewReplies = make([]Comment, 0, len(r.Replies))
@@ -1680,6 +1783,75 @@ func (r rawReply) toComment() Comment {
 		}
 	}
 	return c
+}
+
+// cutReplyTo takes the "回复 @name :" a reply starts with off msg, when name
+// is one of the users it mentions.
+func cutReplyTo(msg string, mentions map[string]int64) (string, int64, string) {
+	rest, ok := strings.CutPrefix(msg, "回复 @")
+	if !ok {
+		return "", 0, msg
+	}
+	for name, mid := range mentions {
+		after, ok := strings.CutPrefix(rest, name)
+		if !ok {
+			continue
+		}
+		after = strings.TrimLeft(after, " ")
+		if body, ok := strings.CutPrefix(after, ":"); ok {
+			return name, mid, strings.TrimSpace(body)
+		}
+		if body, ok := strings.CutPrefix(after, "："); ok {
+			return name, mid, strings.TrimSpace(body)
+		}
+	}
+	return "", 0, msg
+}
+
+// commentSegments splits msg into its text, the emotes it names, the
+// users it mentions and the words Bilibili links (jumps: to its search, a
+// video or a page), or returns nil when it has none.
+func commentSegments(msg string, emotes map[string]string, mentions map[string]int64, jumps map[string]CommentSegment) []CommentSegment {
+	var segs []CommentSegment
+	text := 0
+	for i := 0; i < len(msg); {
+		var seg CommentSegment
+		n := 0
+		for word, j := range jumps { // the longest linked word starting here
+			if len(word) > n && strings.HasPrefix(msg[i:], word) {
+				seg, n = j, len(word)
+			}
+		}
+		switch {
+		case n > 0:
+		case msg[i] == '[':
+			if j := strings.IndexByte(msg[i:], ']'); j > 0 {
+				if u := emotes[msg[i:i+j+1]]; u != "" {
+					seg, n = CommentSegment{Kind: SegmentEmote, Text: msg[i : i+j+1], URL: u}, j+1
+				}
+			}
+		case msg[i] == '@':
+			for name, mid := range mentions {
+				if l := len(name) + 1; l > n && strings.HasPrefix(msg[i+1:], name) {
+					seg, n = CommentSegment{Kind: SegmentMention, Text: "@" + name, MID: mid}, l
+				}
+			}
+		}
+		if n == 0 {
+			i++
+			continue
+		}
+		if text < i {
+			segs = append(segs, CommentSegment{Text: msg[text:i]})
+		}
+		segs = append(segs, seg)
+		i += n
+		text = i
+	}
+	if segs != nil && text < len(msg) {
+		segs = append(segs, CommentSegment{Text: msg[text:]})
+	}
+	return segs
 }
 
 func cleanHTMLText(s string) string {

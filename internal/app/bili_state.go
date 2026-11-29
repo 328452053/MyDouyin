@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
@@ -662,13 +665,90 @@ func (a *app) biliSuggest() {
 }
 
 var (
-	biliSSPattern   = regexp.MustCompile(`(?i)\bss(\d+)\b`)
-	biliEPPattern   = regexp.MustCompile(`(?i)\bep(\d+)\b`)
-	biliLivePattern = regexp.MustCompile(`(?i)live\.bilibili\.com/(\d+)`)
+	biliSSPattern    = regexp.MustCompile(`(?i)\bss(\d+)\b`)
+	biliEPPattern    = regexp.MustCompile(`(?i)\bep(\d+)\b`)
+	biliLivePattern  = regexp.MustCompile(`(?i)live\.bilibili\.com/(?:h5/)?(\d+)`)
+	biliSpacePattern = regexp.MustCompile(`(?i)space\.bilibili\.com/(\d+)`)
 )
 
-// biliSearch submits a keyword search, or jumps directly into video / Bangumi /
-// live playback when the input contains a BV ID, ss/ep ID, or live room URL.
+// biliOpenLink opens in the app what raw names on Bilibili that the app
+// shows: a video, an uploader's space, a live room, a series episode or
+// season, as a link or as typed into search. It reports whether it did; a
+// link to anywhere else, Bilibili's other pages included, it leaves alone.
+func (a *app) biliOpenLink(raw string) bool {
+	q := strings.TrimSpace(raw)
+	if u, err := url.Parse(q); err == nil && u.Host != "" {
+		h := strings.ToLower(u.Host)
+		if h != "bilibili.com" && !strings.HasSuffix(h, ".bilibili.com") {
+			return false
+		}
+	}
+	id := func(m []string) int64 {
+		if len(m) != 2 {
+			return 0
+		}
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		return n
+	}
+	if u, err := url.Parse(q); err == nil && strings.EqualFold(u.Host, "search.bilibili.com") && u.Query().Get("keyword") != "" {
+		a.biliSearchWord(u.Query().Get("keyword"))
+	} else if bvid := bili.ExtractBVID(q); bvid != "" {
+		a.biliOpenVideo(bili.Video{BVID: bvid, Title: bvid})
+	} else if rid := id(biliLivePattern.FindStringSubmatch(q)); rid > 0 {
+		a.biliOpenLive(bili.LiveRoom{RoomID: rid, Title: fmt.Sprintf("直播间 %d", rid)})
+	} else if mid := id(biliSpacePattern.FindStringSubmatch(q)); mid > 0 {
+		a.biliOpenSpace(mid, "", "")
+	} else if eid := id(biliEPPattern.FindStringSubmatch(q)); eid > 0 {
+		a.biliOpenPGC(0, eid, fmt.Sprintf("番剧 ep%d", eid), "")
+	} else if sid := id(biliSSPattern.FindStringSubmatch(q)); sid > 0 {
+		a.biliOpenPGC(sid, 0, fmt.Sprintf("番剧 ss%d", sid), "")
+	} else {
+		return false
+	}
+	return true
+}
+
+// biliFollowLink takes a link clicked or pasted in the app where it points:
+// into the app for what biliOpenLink shows, a b23.tv short link read
+// through to where it leads first, and anywhere else to the browser.
+func (a *app) biliFollowLink(raw string) {
+	if a.biliOpenLink(raw) {
+		return
+	}
+	b := a.ensureBili()
+	if !bili.IsShortLink(raw) || b == nil || b.svc == nil {
+		a.openInBrowser(raw)
+		return
+	}
+	svc := b.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		to, err := svc.ResolveShortLink(ctx, raw)
+		a.post(func() {
+			if err != nil || to == "" {
+				to = raw
+			}
+			if !a.biliOpenLink(to) {
+				a.openInBrowser(to)
+			}
+		})
+	}()
+}
+
+// openInBrowser opens raw, a page the app does not show, in the browser.
+func (a *app) openInBrowser(raw string) {
+	open := a.openExternalURL
+	if open == nil {
+		open = mygo.Shell.OpenExternal
+	}
+	if err := open(raw); err != nil {
+		a.toast = "打不开浏览器：" + err.Error()
+	}
+}
+
+// biliSearch submits a keyword search, or opens what the input names when
+// it is a Bilibili link, short link or ID (biliOpenLink, biliFollowLink).
 func (a *app) biliSearch(raw string) {
 	b := a.ensureBili()
 	if b == nil {
@@ -682,27 +762,12 @@ func (a *app) biliSearch(raw string) {
 	b.sugSeq++
 	b.sugs, b.sugFor = nil, ""
 
-	if bvid := bili.ExtractBVID(q); bvid != "" {
-		a.biliOpenVideo(bili.Video{BVID: bvid, Title: bvid})
+	if a.biliOpenLink(q) {
 		return
 	}
-	if m := biliLivePattern.FindStringSubmatch(q); len(m) == 2 {
-		if rid, err := strconv.ParseInt(m[1], 10, 64); err == nil && rid > 0 {
-			a.biliOpenLive(bili.LiveRoom{RoomID: rid, Title: "直播间 " + m[1]})
-			return
-		}
-	}
-	if m := biliEPPattern.FindStringSubmatch(q); len(m) == 2 {
-		if eid, err := strconv.ParseInt(m[1], 10, 64); err == nil && eid > 0 {
-			a.biliOpenPGC(0, eid, "番剧 ep"+m[1], "")
-			return
-		}
-	}
-	if m := biliSSPattern.FindStringSubmatch(q); len(m) == 2 {
-		if sid, err := strconv.ParseInt(m[1], 10, 64); err == nil && sid > 0 {
-			a.biliOpenPGC(sid, 0, "番剧 ss"+m[1], "")
-			return
-		}
+	if bili.IsShortLink(q) {
+		a.biliFollowLink(q)
+		return
 	}
 
 	if top := b.top(); top != nil && (top.kind == biliPagePlayer || top.kind == biliPageLive) {
@@ -732,6 +797,24 @@ func (a *app) biliSearch(raw string) {
 		a.biliLoadActiveSearchTab(top, false)
 		return
 	}
+	a.biliPushSearch(b, q)
+}
+
+// biliSearchWord searches for q from a word linked in a comment: the search
+// opens over the video, which waits paused to be come back to, as an
+// uploader's space opened from a comment does.
+func (a *app) biliSearchWord(q string) {
+	b := a.ensureBili()
+	if b == nil || strings.TrimSpace(q) == "" {
+		return
+	}
+	a.biliHidePlayer()
+	a.biliStopLive()
+	a.biliPushSearch(b, strings.TrimSpace(q))
+}
+
+// biliPushSearch opens the results for q on a page of their own.
+func (a *app) biliPushSearch(b *biliApp, q string) {
 	p := &biliPage{
 		kind:        biliPageSearch,
 		title:       "搜索 · " + q,

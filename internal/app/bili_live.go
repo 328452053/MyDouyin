@@ -916,7 +916,8 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 
 		// Top HUD (only in theater / fullscreen; normal mode shows Anchor Header Bar above video)
 		if !a.clear && (a.theater || a.fullScreen()) && (alpha > 0.01 || wantControls) {
-			topHUD := ui.Row(c.Key("bili-live-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, 16, 28, 16).Gap(10).
+			padL, padR := a.windowButtonsInset(c, 16)
+			topHUD := ui.Row(c.Key("bili-live-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, padR, 28, padL).Gap(10).
 				AlignItems(ui.Center).Opacity(alpha).Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
 			if !wantControls {
 				topHUD.PassThrough()
@@ -940,7 +941,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 			if !wantControls {
 				bar.PassThrough()
 			}
-			show := fitBar(bounds.W-onOff(a.canFit(), fitButtonW, 0), biliLiveBarBase, []float32{
+			show := fitBar(bounds.W-a.fitWidth(c, lp.pl.vp, bounds.W), biliLiveBarBase, []float32{
 				biliLiveBarDrawer: 63, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
 			})
 			bar.Children(func() {

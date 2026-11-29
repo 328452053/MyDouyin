@@ -380,6 +380,18 @@ func brandBarLeft() float32 {
 	return brandBarLeftFor(runtime.GOOS)
 }
 
+// windowButtonsInset is how far in from the left and right edges a strip
+// along a player's top edge keeps, pad clear of the window's own buttons:
+// macOS's traffic lights on the left, Windows' on the right. Only 网页全屏
+// puts the player under them; full screen hides them, and TitleBar is zero.
+func (a *app) windowButtonsInset(c *ui.Context, pad float32) (left, right float32) {
+	if !a.theater {
+		return pad, pad
+	}
+	bar := c.TitleBar()
+	return bar.Left + pad, bar.Right + pad
+}
+
 func (a *app) brandMenuLeft() float32 {
 	return brandBarLeft()
 }

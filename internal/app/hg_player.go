@@ -1534,7 +1534,8 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 	}
 	fav := h != nil && h.hist != nil && hp.series.ID != "" && h.hist.IsFavorited(hp.series.ID)
 	epNum := hp.episodeNumber(hp.epIdx)
-	row := ui.Row(c.Key("hg-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, 16, 28, 16).Gap(10).
+	padL, padR := a.windowButtonsInset(c, 16)
+	row := ui.Row(c.Key("hg-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, padR, 28, padL).Gap(10).
 		AlignItems(ui.Center).Opacity(alpha).
 		Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
 	if !active {
@@ -1646,7 +1647,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 	if alpha <= 0.01 && !active {
 		return
 	}
-	show := hgBarFit(w - onOff(a.canFit(), fitButtonW, 0))
+	show := hgBarFit(w - a.fitWidth(c, hp.pl.vp, w))
 	col := ui.Column(c.Key("hg-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)

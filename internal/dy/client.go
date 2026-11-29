@@ -1672,6 +1672,44 @@ func (c *Client) MixVideos(mixID string) Pager[Video] {
 	})
 }
 
+// ResolveShortLink is where a v.douyin.com share link points, read off its
+// redirects without loading the page at their end.
+func (c *Client) ResolveShortLink(ctx context.Context, rawURL string) (string, error) {
+	hc := *c.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	u := rawURL
+	for range 5 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("User-Agent", ua)
+		resp, err := hc.Do(req)
+		if err != nil {
+			return "", err
+		}
+		resp.Body.Close()
+		loc := resp.Header.Get("Location")
+		if resp.StatusCode < 300 || resp.StatusCode >= 400 || loc == "" {
+			return u, nil
+		}
+		next, err := resp.Request.URL.Parse(loc)
+		if err != nil {
+			return "", err
+		}
+		if u = next.String(); !IsShortLink(u) {
+			return u, nil
+		}
+	}
+	return u, nil
+}
+
+// IsShortLink reports whether raw is a Douyin share short link (v.douyin.com).
+func IsShortLink(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && strings.EqualFold(u.Host, "v.douyin.com")
+}
+
 // Video reads one video as it is now, the user's like and save of it included.
 func (c *Client) Video(id string) (Video, error) {
 	var r struct {

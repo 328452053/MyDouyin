@@ -583,20 +583,21 @@ func (a *app) biliMineHistoryBody(c *ui.Context, b *biliApp, h *biliHistoryState
 	winW, _ := c.Size()
 	inset := biliPageInset(winW)
 	nItems := len(h.items)
-	totalRows := nItems + 1
+	cols := biliWideCols(winW, inset)
+	nRows := (nItems + cols - 1) / cols
 	h.list.KeepOffset = true
 	h.list.Key = func(row int) any {
-		if row == nItems {
+		if row == nRows {
 			return "bhist-foot"
 		}
-		it := h.items[row]
-		return fmt.Sprintf("%s:%s:%d", it.Business, it.Video.BVID, it.EPID)
+		it := h.items[row*cols]
+		return fmt.Sprintf("%d:%s:%s:%d", cols, it.Business, it.Video.BVID, it.EPID)
 	}
-	ui.List(c.Key("bili-hist-list"), &h.list, totalRows, func(row int) {
-		if row >= nItems-3 && h.hasMore && !h.loading && h.err == "" {
+	ui.List(c.Key("bili-hist-list"), &h.list, nRows+1, func(row int) {
+		if row >= nRows-2 && h.hasMore && !h.loading && h.err == "" {
 			a.biliLoadHistory(false)
 		}
-		if row == nItems {
+		if row == nRows {
 			ui.Column(c.Key("bhist-foot")).Padding(16, inset, 32, inset).AlignItems(ui.Center).Children(func() {
 				if h.err != "" {
 					a.biliErrorBanner(c, "history", h.err, func() { a.biliLoadHistory(nItems == 0) })
@@ -617,74 +618,58 @@ func (a *app) biliMineHistoryBody(c *ui.Context, b *biliApp, h *biliHistoryState
 			})
 			return
 		}
-		it := h.items[row]
-		v := it.Video
-		ui.Box(c).Padding(4, inset+barGutter, 4, inset).Children(func() {
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("bhist:%d:%s", row, v.BVID))).Row().FillWidth().Padding(10, 14).Gap(14).Radius(8).
-				AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(v.Title)
-			if btn.Hovered() {
-				btn.Background(pal.hover).Border(1, pal.cardHoverBd)
-			} else {
-				btn.Background(pal.raised).Border(1, pal.cardBorder)
-			}
-			btn.Children(func() {
-				ui.Box(c).Size(176, 99).Radius(6).Clip().Background(pal.well).Children(func() {
-					if bmp := b.img.getSized(bili.ResizeImageURL(v.Cover, 480, 270), thumbEdge); bmp != nil {
-						ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
-					}
-					if v.Duration > 0 {
-						ui.Box(c).Absolute().Right(6).Bottom(6).Padding(2, 5).Radius(4).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-							ui.Text(c, biliClock(v.Duration)).FontSize(10.5).FontWeight(600).TextColor(white).SingleLine()
-						})
-					}
-					// Visual progress bar along bottom edge of thumbnail
-					if v.Duration > 0 && it.Progress != 0 {
-						frac := float32(1)
-						if it.Progress > 0 {
-							frac = min(1, float32(it.Progress)/float32(v.Duration))
-						}
-						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(3).Background(ui.RGBA(255, 255, 255, 0.25)).Children(func() {
-							ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(176 * frac).Background(pal.accent)
-						})
-					}
-				})
-				ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Text(c, v.Title).FontSize(14.5).FontWeight(600).TextColor(onOff(btn.Hovered(), pal.accent, pal.strong)).MaxLines(2)
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						if it.Business == "pgc" {
-							ui.Box(c).Padding(1, 5).Radius(3).Background(pal.accent.Alpha(0.16)).Center().Children(func() {
-								ui.Text(c, biliFirstNonEmpty(v.Owner.Name, "番剧")).FontSize(9.5).FontWeight(700).TextColor(pal.accent).SingleLine()
-							})
-						} else if v.Owner.Name != "" {
-							biliUPBadge(c)
-							ui.Text(c, v.Owner.Name).FontSize(12).TextColor(pal.muted).SingleLine()
-						}
-						if it.PartTitle != "" {
-							ui.Text(c, it.PartTitle).FontSize(11.5).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
-						}
-					})
-					progText := "尚未播放"
-					switch {
-					case it.Progress < 0:
-						progText = "已看完"
-					case it.Progress > 0:
-						progText = "看到 " + biliClock(it.Progress)
-					}
-					if when := ago(it.ViewAt, time.Now()); when != "" {
-						progText += " · " + when
-					}
-					ui.Text(c, progText).FontSize(12).TextColor(pal.faint).SingleLine()
-				})
-			})
-			if btn.Clicked() {
-				if it.Business == "pgc" && (it.SeasonID > 0 || it.EPID > 0) {
-					a.biliOpenPGCAt(it.SeasonID, it.EPID, v.Title, v.Cover, max(0, it.Progress))
-				} else {
-					a.biliOpenVideoAt(v, max(0, it.Progress))
-				}
-			}
-		})
+		biliWideRow(c, inset, cols, row, nItems, func(i int) { a.biliHistoryCard(c, b, i, h.items[i]) })
 	}).Grow(1).Padding(8, 0, 0, 0)
+}
+
+// biliHistoryCard is a video of 观看历史: how far into it the user got, on
+// its cover's foot and in words under the title, with when.
+func (a *app) biliHistoryCard(c *ui.Context, b *biliApp, i int, it bili.HistoryItem) {
+	v := it.Video
+	progText := "尚未播放"
+	switch {
+	case it.Progress < 0:
+		progText = "已看完"
+	case it.Progress > 0:
+		progText = "看到 " + biliClock(it.Progress)
+	}
+	if when := ago(it.ViewAt, time.Now()); when != "" {
+		progText += " · " + when
+	}
+	if a.biliWideCardView(c, b, biliWideCard{
+		key: fmt.Sprintf("bhist:%d:%s", i, v.BVID), title: v.Title, cover: v.Cover, dur: v.Duration,
+		mark: func() {
+			if v.Duration <= 0 || it.Progress == 0 {
+				return
+			}
+			frac := float32(1)
+			if it.Progress > 0 {
+				frac = min(1, float32(it.Progress)/float32(v.Duration))
+			}
+			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(4).Background(ui.RGBA(255, 255, 255, 0.25)).Children(func() {
+				ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(248 * frac).Background(pal.accent)
+			})
+		},
+		foot: func() {
+			if it.Business == "pgc" {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					biliTag(c, biliFirstNonEmpty(v.Owner.Name, "番剧"), pal.accent, pal.accent.Alpha(0.16))
+					if it.PartTitle != "" {
+						ui.Text(c, it.PartTitle).FontSize(13.5).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
+					}
+				})
+			} else {
+				biliUPLine(c, v.Owner.Name, it.PartTitle)
+			}
+			ui.Text(c, progText).FontSize(13.5).TextColor(onOff(it.Progress > 0, pal.accent.Alpha(0.85), pal.faint)).SingleLine()
+		},
+	}) {
+		if it.Business == "pgc" && (it.SeasonID > 0 || it.EPID > 0) {
+			a.biliOpenPGCAt(it.SeasonID, it.EPID, v.Title, v.Cover, max(0, it.Progress))
+		} else {
+			a.biliOpenVideoAt(v, max(0, it.Progress))
+		}
+	}
 }
 
 func (a *app) biliMineFavoritesBody(c *ui.Context, b *biliApp, m *biliMineState) {
@@ -741,16 +726,17 @@ func (a *app) biliMineWatchLaterBody(c *ui.Context, b *biliApp, m *biliMineState
 		return
 	}
 	nItems := len(m.watchLater)
-	totalRows := nItems + 1
+	cols := biliWideCols(winW, inset)
+	nRows := (nItems + cols - 1) / cols
 	m.watchLaterList.KeepOffset = true
 	m.watchLaterList.Key = func(row int) any {
-		if row == nItems {
+		if row == nRows {
 			return "bwl-foot"
 		}
-		return m.watchLater[row].BVID
+		return fmt.Sprintf("%d:%s", cols, m.watchLater[row*cols].BVID)
 	}
-	ui.List(c.Key("bili-wl-list"), &m.watchLaterList, totalRows, func(row int) {
-		if row == nItems {
+	ui.List(c.Key("bili-wl-list"), &m.watchLaterList, nRows+1, func(row int) {
+		if row == nRows {
 			ui.Column(c.Key("bwl-foot")).Padding(16, inset, 32, inset).AlignItems(ui.Center).Children(func() {
 				txt := ""
 				switch {
@@ -767,39 +753,22 @@ func (a *app) biliMineWatchLaterBody(c *ui.Context, b *biliApp, m *biliMineState
 			})
 			return
 		}
-		v := m.watchLater[row]
-		ui.Box(c).Padding(4, inset+barGutter, 4, inset).Children(func() {
-			ui.Row(c.Key("bwl:"+v.BVID)).FillWidth().Padding(10, 14).Gap(12).Radius(8).
-				AlignItems(ui.Center).Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-				btn := ui.ButtonBase(c.Key("bwl-open:"+v.BVID)).Row().Grow(1).Shrink(1).MinWidth(0).Gap(14).
-					AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(v.Title)
-				btn.Children(func() {
-					ui.Box(c).Size(160, 90).Radius(6).Clip().Background(pal.well).Children(func() {
-						if bmp := b.img.getSized(bili.ResizeImageURL(v.Cover, 480, 270), thumbEdge); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
-						}
-						if v.Duration > 0 {
-							ui.Box(c).Absolute().Right(6).Bottom(6).Padding(2, 5).Radius(4).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-								ui.Text(c, biliClock(v.Duration)).FontSize(10.5).FontWeight(600).TextColor(white).SingleLine()
-							})
-						}
-					})
-					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Text(c, v.Title).FontSize(14).FontWeight(600).TextColor(onOff(btn.Hovered(), pal.accent, pal.strong)).MaxLines(2)
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							biliUPBadge(c)
-							ui.Text(c, v.Owner.Name).FontSize(12).TextColor(pal.muted).SingleLine()
-							ui.Text(c, "播放 "+biliCount(v.Stat.View)).FontSize(11.5).TextColor(pal.faint).SingleLine()
-						})
-					})
-				})
-				if btn.Clicked() {
-					a.biliOpenVideo(v)
-				}
-				if iconButton(c.Key(fmt.Sprintf("bwl-del:%d", v.AID)), iconClose, 14, pal.muted, "从稍后再看移除").Clicked() {
-					a.biliRemoveWatchLater(v.AID)
-				}
-			})
+		biliWideRow(c, inset, cols, row, nItems, func(i int) {
+			v := m.watchLater[i]
+			if a.biliWideCardView(c, b, biliWideCard{
+				key: "bwl:" + v.BVID, title: v.Title, cover: v.Cover, dur: v.Duration,
+				foot: func() {
+					biliUPLine(c, v.Owner.Name, "")
+					biliStatLine(c, v.Stat.View, v.Stat.Danmaku, v.Stat.Like)
+				},
+				aside: func() {
+					if iconButton(c.Key(fmt.Sprintf("bwl-del:%d", v.AID)), iconClose, 14, pal.muted, "从稍后再看移除").AlignSelf(ui.Start).Clicked() {
+						a.biliRemoveWatchLater(v.AID)
+					}
+				},
+			}) {
+				a.biliOpenVideo(v)
+			}
 		})
 	}).Grow(1).Padding(8, 0, 0, 0)
 }
@@ -811,7 +780,7 @@ func (a *app) biliOpenSpace(mid int64, name, avatar string) {
 		return
 	}
 	b := a.ensureBili()
-	a.biliStopPlayer()
+	a.biliHidePlayer()
 	a.biliStopLive()
 
 	sp := &biliSpaceState{
