@@ -12,11 +12,11 @@
   <img src="docs/youtube-icon.png" width="80" height="80" alt="MyYouTube desktop mode icon">
 </p>
 
-# MyDouyin · MyHongguo · MyTikTok
+# MyDouyin · MyHongguo · MyTikTok · MyBili · MyYouTube
 
-**Open-source native desktop client for Douyin, Hongguo Short Dramas, and TikTok (macOS / Windows)**
+**Open-source native 5-in-1 video desktop client (macOS / Windows)**
 
-**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin / Chinese TikTok), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok with multilingual WebVTT subtitle translation and isolated proxy routing), and **MyBilibili** (bilibili videos, anime, and live rooms) in one window without Electron, Android emulators, FFmpeg binaries, or paid Windows Store HEVC extensions.
+**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok), **MyBili** (bilibili), and **MyYouTube** (YouTube) inside one window without Electron, Android emulators, FFmpeg binaries, Node/Deno/yt-dlp, or paid Windows Store HEVC extensions. Domestic modes stay direct while overseas modes share an isolated proxy pipeline.
 
 [简体中文](README.md) · **English**
 
@@ -24,7 +24,7 @@
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
-**[Download Latest Release](https://github.com/margbug01/MyDouyin/releases/latest)** · [What It Is](#what-is-mydouyin--myhongguo--mytiktok) · [Comparison](#why-use-mydouyin-instead-of-web-electron-or-android-emulators) · [Douyin Mode](#mydouyin-mode-orbit-native-playback-live-rooms-and-comments) · [Hongguo Mode](#myhongguo-mode-desktop-short-dramas-and-animated-dramas-without-login) · [TikTok Mode](#mytiktok-mode-for-you-multilingual-subtitles-live-rooms-and-isolated-proxy) · [Benchmarks](#measured-performance-and-resource-usage) · [Install](#installation-and-updates) · [FAQ](#faq)
+**[Download Latest Release](https://github.com/margbug01/MyDouyin/releases/latest)** · [What It Is](#what-is-mydouyin) · [Comparison](#why-use-mydouyin-instead-of-web-electron-or-android-emulators) · [Douyin](#mydouyin-mode-orbit-native-playback-live-rooms-and-comments) · [Hongguo](#myhongguo-mode-desktop-short-dramas-and-animated-dramas-without-login) · [TikTok](#mytiktok-mode-for-you-multilingual-subtitles-live-rooms-and-overseas-proxy) · [bilibili](#mybili-mode-videos-anime-segmented-danmaku-live-rooms-and-qr-sign-in) · [YouTube](#myyoutube-mode-pure-go-sabr-playback-bilingual-subtitles-and-one-click-oauth) · [Benchmarks](#measured-performance-and-resource-usage) · [Install](#installation-and-updates) · [FAQ](#faq)
 
 <br>
 
@@ -33,44 +33,43 @@
 </div>
 
 > [!IMPORTANT]
-> MyDouyin is an independent open-source project and is not affiliated with Douyin, Hongguo, TikTok, ByteDance, or bilibili. All data stays locally on your machine with zero telemetry or analytics. Use only with your own account and follow each platform's terms of service.
+> MyDouyin is an independent open-source project and is not affiliated with Douyin, Hongguo, TikTok, ByteDance, bilibili, or YouTube / Google. All data stays locally on your machine with zero telemetry or analytics. Use only with your own account and follow each platform's terms of service.
 
-## What is MyDouyin · MyHongguo · MyTikTok?
+## What is MyDouyin?
 
-**MyDouyin** is an open-source native desktop client for **macOS (Apple Silicon)** and **Windows 10/11 (x64)** that integrates **Douyin**, **Hongguo Short Dramas** (红果短剧), and **TikTok** inside a single application. Built with Go and [MyGo](https://github.com/egoist/mygo), MyDouyin draws its UI natively and decodes video through OS hardware pipelines instead of wrapping Chromium/Electron or requiring an Android emulator to watch Hongguo dramas on desktop.
+**MyDouyin** is an open-source native desktop client for **macOS (Apple Silicon)** and **Windows 10/11 (x64)** that integrates **Douyin**, **Hongguo Short Dramas** (红果短剧), **TikTok**, **bilibili**, and **YouTube** inside one lightweight window. Built with Go and [MyGo](https://github.com/egoist/mygo), it draws its UI natively and decodes video through OS hardware pipelines instead of wrapping Chromium/Electron, running Android emulators, or shelling out to external tools.
 
 | Property | Specification |
 | --- | --- |
-| **Category** | Native desktop client for Douyin, Hongguo Short Dramas, and TikTok (three modes in one) |
+| **Five modes in one** | `MyDouyin` (`Cmd+1`), `MyHongguo` (`Cmd+2`), `MyTikTok` (`Cmd+3`), `MyBili` (`Cmd+4`), and `MyYouTube` (`Cmd+5`), switching cleanly with isolated state |
 | **Supported platforms** | macOS (Apple Silicon / arm64), Windows 10 / 11 (x64) |
-| **Video playback engine** | Native AVFoundation on macOS (zero persistent disk cache); native Media Foundation + D3D11 GPU textures on Windows (no FFmpeg) |
-| **Hongguo decryption and covers** | Pure-Go streaming ISO-BMFF CENC (AES-128-CTR) decryption; ImageIO on macOS and pure-Go `h265/heic` on Windows |
-| **TikTok subtitles and network** | Native WebVTT subtitle overlay with automatic Chinese translation and caption translation; isolated proxy auto-detects OS proxy settings (TikTok only) |
-| **Account model** | MyHongguo runs anonymously without login; MyDouyin browses public feeds without login and supports in-app QR sign-in; MyTikTok supports in-app login or clipboard cookie import with sessions kept separate from Douyin |
-| **Updates and privacy** | Signed in-app delta updates; credentials, tracking history, and preferences stay strictly local |
+| **Playback and streaming** | Native AVFoundation on macOS (zero persistent disk cache); native Media Foundation + D3D11 GPU textures on Windows (no FFmpeg); built-in Hongguo streaming CENC decryption, bilibili DASH-to-HLS local bridge, and pure-Go YouTube SABR adaptive streaming (no Node/Deno/yt-dlp) |
+| **Subtitles and danmaku** | TikTok WebVTT subtitle overlay with automatic Chinese translation, YouTube bilingual subtitles and chapters, bilibili segmented long-video danmaku and AI subtitles, plus Douyin and Hongguo live danmaku |
+| **Proxy isolation** | Overseas proxy applies only to TikTok and YouTube (auto-detects OS system proxy or uses manual `http://` / `socks5://`); Douyin, Hongguo, and bilibili stay direct without proxy conflicts |
+| **Accounts and privacy** | MyHongguo runs anonymously without login; MyDouyin, MyBili, and MyYouTube browse public feeds without login; each platform keeps its own local session file; signed in-app delta updates |
 
 ## Why use MyDouyin instead of web, Electron, or Android emulators?
 
-Watching Douyin, Hongguo Short Dramas, or TikTok on desktop typically forces trade-offs: browser tabs leak memory, Electron wrappers keep heavy Chromium processes resident, Hongguo lacks a native desktop app so users resort to Android emulators, and global proxies conflict across domestic and international platforms. MyDouyin replaces those workarounds with one lightweight native binary.
+Watching multiple domestic and international video platforms on desktop usually means leaking browser memory, bloated Electron background processes, running Android emulators for Hongguo, and fighting global proxy switches. MyDouyin replaces those workarounds with one native binary.
 
-| Dimension | MyDouyin · MyHongguo · MyTikTok (Native Desktop) | Web Browser | Electron App / Android Emulator |
+| Dimension | MyDouyin (5-Mode Native Desktop) | Web Browser | Electron App / Android Emulator |
 | --- | --- | --- | --- |
-| **Platform coverage** | Douyin, Hongguo Short Dramas, and TikTok in one window with shortcut switching and isolated state | Douyin and TikTok run across browser tabs; Hongguo has no full desktop web app | Usually single-platform; Hongguo requires running a full Android VM |
-| **Launch experience** | Opens to an Orbit search and card canvas backed by local fast-start snapshots | Autoplays the recommended feed immediately | Slow cold start with multiple resident background processes |
-| **Video decode and disk I/O** | AVFoundation on macOS (zero disk cache); Media Foundation on Windows | Continuous browser media caching across tabs | Heavy virtualization overhead, fan noise, and disk writes |
-| **Hongguo HEIC covers** | System ImageIO on macOS; built-in pure-Go `h265/heic` decoder on Windows | Depends on browser HEIC support | Requires extra codec packs or a full Android runtime |
-| **Proxy isolation** | TikTok auto-detects the OS proxy or uses its own `http://` / `socks5://` setting without affecting Douyin or Hongguo | Relies on global browser proxy or PAC extensions | Often shares one global proxy across all platforms |
-| **Memory footprint** | ~**65 MB** 1080p native decoder on macOS; ~**80 MB** on-demand signing page freed after 10 s idle | Climbs over long browsing sessions | Typically 500 MB to 2 GB+ resident memory |
+| **Platform coverage** | Douyin, Hongguo Short Dramas, TikTok, bilibili, and YouTube in one window with shortcut switching and isolated state | Scattered across browser tabs; Hongguo has no full desktop web app | Usually single-platform; Hongguo requires running a full Android VM |
+| **Launch experience** | Opens to an Orbit canvas backed by local snapshots; untouched modes stay lazily uninitialized with zero background traffic | Autoplays feeds across open tabs immediately | Slow cold start with multiple resident background processes |
+| **Decode and dependencies** | AVFoundation zero-disk-cache decode on macOS; Media Foundation on Windows; no FFmpeg, yt-dlp, or Node/Deno | Continuous browser media caching across tabs | Heavy virtualization or Chromium overhead, fan noise, and disk writes |
+| **Proxy isolation** | TikTok and YouTube share one overseas proxy setting (system-proxy auto-detect or manual) while Douyin, Hongguo, and bilibili connect directly | Relies on global browser proxy or PAC extensions | Often forces one global proxy across domestic and overseas platforms |
+| **Memory footprint** | ~**65 MB** 1080p native decoder on macOS; on-demand Douyin/YouTube helper pages free automatically when idle | Climbs to hundreds of MB or multiple GB over long sessions | Typically 500 MB to 2 GB+ resident memory |
 | **Desktop updates** | Signed in-app delta updates via top-right pill | Web-only | Full installer downloads |
 
-## How to switch between Douyin, Hongguo, and TikTok modes
+## How to switch across all five modes
 
-Click the top-left brand switcher pill, or press `Cmd+1` to `Cmd+4` on macOS (`Ctrl+1` to `Ctrl+4` on Windows), to switch directly among **MyDouyin**, **MyHongguo**, **MyTikTok**, and **MyBilibili**.
+Click the top-left brand switcher pill, or press `Cmd+1` through `Cmd+5` on macOS (`Ctrl+1` through `Ctrl+5` on Windows), to switch directly among **MyDouyin**, **MyHongguo**, **MyTikTok**, **MyBili**, and **MyYouTube**.
 
-- All four modes share the Porcelain White and Pure Black themes with dedicated brand icons, window titles, floating navigation rails, and unified top-bar alignment across macOS and Windows.
-- A shared **Always on Top** pin button in the top-right bar works in every mode, highlights in the accent color while active, and stays session-only (resets on restart). You can also toggle it anytime—including in web fullscreen (theater mode)—with `Cmd+Shift+T` (macOS) or `Ctrl+Shift+T` (Windows/Linux).
-- Mode switches automatically checkpoint watch progress and release the outgoing media player before initializing the incoming mode; switching between MyDouyin and MyTikTok preserves each platform's page stack, video state, and login session independently.
-- Hongguo, TikTok, and bilibili services initialize lazily on first entry, so staying in Douyin mode produces zero network traffic for the other platforms.
+- All five modes share the Porcelain White and Pure Black grounds with dedicated brand icons, accent colors, window titles, floating navigation rails, and unified top-bar alignment across macOS and Windows.
+- A shared **Always on Top** pin button in the top-right bar works in every mode, highlights in the active mode's accent color, stays session-only, and toggles anytime (including web fullscreen) with `Cmd+Shift+T` (macOS) or `Ctrl+Shift+T` (Windows/Linux).
+- Web fullscreen supports narrow windows: when a window is too narrow for side-by-side layout, comment, episode, and related-video panels float over the right edge instead of squeezing the video. Douyin, Hongguo, and bilibili also include a one-click **贴合视频 / 去黑边 (Fit to video)** action.
+- Switching modes automatically saves watch progress and releases the outgoing media player so no background audio or duplicate decoder lingers, while keeping each mode's page stack and login session independent.
+- Hongguo, TikTok, bilibili, and YouTube services initialize lazily on first entry, so staying in one mode produces zero network traffic for the others.
 
 ## MyDouyin mode: Orbit, native playback, live rooms, and comments
 
@@ -85,15 +84,15 @@ MyDouyin mode provides desktop Douyin discovery, native video and live playback,
 | Module | Capabilities |
 | --- | --- |
 | **Orbit home screen** | Opens to a centered search bar ringed by 8 video cards. Switch among Picks, Following, Watch Later, and History, cycle non-repeating batches via click or scroll wheel, toggle pure search or trending topics, and render cached snapshots immediately on launch. |
-| **Native VOD and prewarming** | Vertical slide transitions, auto-hiding controls and cursor, resolution and speed menus, autoplay-next, clean screen, audio-only listening, picture-in-picture, theater mode, and fullscreen. In theater mode the window shrinks down to a vertical drama's width, and the **贴合视频 (Fit to video)** button removes the black bars in one click. Both macOS and Windows prewarm the next video during playback, and the Windows loopback proxy caches the first 256 KiB of VOD streams in RAM. |
+| **Native VOD and Skip Live** | Vertical slide transitions, `W/A/S/D` and arrow-key navigation (hold `Right` or `D` for 2x speed), resolution and speed menus, autoplay-next, clean screen, audio-only listening, picture-in-picture, theater mode with **Fit to video**, and fullscreen. Enable **Skip Live** under `Settings → Playback` to filter live rooms out of recommendation feeds. Prewarms the next video on both macOS and Windows. |
 | **Live streaming** | Multi-quality H.264 stream selection, automatic primary/backup CDN failover, live danmaku, chat feed, and in-app gifting. |
-| **Comments and media replies** | Virtualized comment list, nested reply threads, Douyin emoji picker, image uploads via file dialog, clipboard paste, or drag-and-drop, full-resolution image viewer, and clickable `@mentions` and user avatars. |
-| **Channels and watch history** | Covers Picks, Recommend, Following, Friends, Live, Short Dramas, Mixes, Creator Profiles, Likes, Saves, Watch History, Watch Later, read-only DMs, and Notifications. Videos watched past 2 seconds batch-report to Douyin watch history. |
+| **Comments, media replies, and in-app links** | Virtualized comment list, nested reply threads, Douyin emoji picker, image uploads via file dialog, clipboard paste, or drag-and-drop, full-resolution image viewer, and in-app navigation for Douyin video/note/profile links, `@mentions`, and `v.douyin.com` short links. |
+| **Channels and watch history** | Covers Picks, Recommend, Following, Friends, Live, Short Dramas, Mixes, Creator Profiles, Likes, Saves, Watch History, Watch Later, read-only DMs, and Notifications. Sidebars adapt to window width (340 / 380 / 420 px), and videos watched past 2 seconds batch-report to Douyin watch history. |
 | **Lightweight signing and single instance** | Write actions open an ~80 MB signing page on demand and destroy it after 10 seconds idle. A single-instance lock prevents duplicate launches from invalidating sessions. |
 
 ## MyHongguo mode: desktop short dramas and animated dramas without login
 
-MyHongguo mode brings Hongguo Short Dramas natively to macOS and Windows with zero login and no Android emulator, combining a dual-wing Orbit home, rankings and filters, streaming CENC decryption, danmaku, comments, and local episode resume.
+MyHongguo mode (`Cmd+2` / `Ctrl+2`) brings Hongguo Short Dramas natively to macOS and Windows with zero login and no Android emulator, combining a dual-wing Orbit home, rankings and filters, streaming CENC decryption, danmaku, comments, and local episode resume.
 
 <div align="center">
 
@@ -119,35 +118,48 @@ MyHongguo mode brings Hongguo Short Dramas natively to macOS and Windows with ze
 | Module | Capabilities |
 | --- | --- |
 | **Dual-wing Orbit home** | Places 3:4 portrait drama posters in two balanced wings around the search bar (live-action on the left, animated dramas on the right). Switch among Dual, Live-action, Animated, and Tracking views, cycle batches with the scroll wheel, and load cached snapshots immediately on open. |
-| **Catalog, rankings, and search** | Floating left rail covers Orbit, Discover (Recommend, Live-action, Animated), Rankings (series and actor boards), multi-row Filter panel, New Releases by date, filtered Search (Live-action, Animated, AI Drama, Film), and Actor profile pages. |
+| **Catalog, rankings, and search** | Floating left rail covers Orbit, Discover (Recommend, Live-action, Animated), Rankings (series and actor boards), multi-row Filter panel, New Releases by date, filtered Search (Live-action, Animated, AI Drama, Film), and Actor profile pages. Tracking defaults to Recent Watch when no series are bookmarked yet. |
 | **Detail cache and target pre-resolution** | Displays ratings, status tags, clickable cast pills, synopsis, multi-season switching, grouped episode grids, series reviews with replies, and related series. Caches 16 recent series in memory for 5 minutes and pre-resolves + prewarms the target episode as soon as episodes load. |
-| **Encrypted streaming playback** | Resolves anonymous playback URLs and decrypts ISO-BMFF CENC (AES-128-CTR) streams on the fly through a loopback proxy. Probes 512 KiB in a single round trip to capture `moov` and opening frames, streams cached head bytes immediately, pre-resolves and prewarms the next episode at 75% progress, and auto-advances at EOF. |
-| **Danmaku, comments, and local tracking** | Side drawer integrates episode selector, episode comments, series reviews, and clickable danmaku timestamps alongside real-time danmaku overlay. Persists favorites and per-episode resume positions locally every 2 seconds. |
-| **Cross-platform HEIC covers and settings** | Decodes signed Hongguo HEIC covers via ImageIO on macOS and pure-Go `h265/heic` on Windows, saving compact JPEG disk caches. Settings include direct connection (bypassing system proxy by default), optional remote signer URL/token, and one-click anonymous device reset. |
+| **Encrypted streaming playback** | Resolves anonymous playback URLs and decrypts ISO-BMFF CENC (AES-128-CTR) streams on the fly through a loopback proxy. Probes 512 KiB in a single round trip to capture `moov` and opening frames, prewarms the next episode at 75% progress, auto-advances at EOF, and supports **Fit to video** and narrow-window floating drawers. |
+| **Danmaku, comments, and local tracking** | Side drawer integrates episode selector, episode comments, series reviews, and clickable danmaku timestamps alongside real-time danmaku overlay. Persists favorites and per-episode resume positions locally every 2 seconds in the background. |
+| **Cross-platform HEIC covers and direct mode** | Decodes signed Hongguo HEIC covers via ImageIO on macOS and pure-Go `h265/heic` on Windows, saving compact JPEG disk caches. Direct connection (bypassing system proxy) is enabled by default, with optional remote signer settings and one-click anonymous device reset. |
 
-## MyTikTok mode: For You, multilingual subtitles, live rooms, and isolated proxy
+## MyTikTok mode: For You, multilingual subtitles, live rooms, and overseas proxy
 
-MyTikTok is the third top-level mode in the brand switcher (`Cmd+3` / `Ctrl+3`), sharing MyDouyin's native short-video surface and hardware player while adding multilingual WebVTT subtitle translation, caption translation, and a TikTok-only proxy pipeline.
+MyTikTok is the third top-level mode in the brand switcher (`Cmd+3` / `Ctrl+3`), sharing MyDouyin's native short-video surface and hardware player while adding multilingual WebVTT subtitle translation, caption translation, and an overseas proxy pipeline shared with MyYouTube.
 
 | Module | Capabilities |
 | --- | --- |
-| **For You and channels** | Browse For You, Following, Search, Creator Profiles, and TikTok Live on the same Orbit and native player interface, while keeping page stacks and accounts completely separate from MyDouyin. |
+| **For You and channels** | Browse For You, Following, Search, Creator Profiles, and TikTok Live on the same Orbit, Skip Live, and native player interface, while keeping page stacks and accounts completely separate from MyDouyin. |
 | **WebVTT subtitles and caption translation** | Renders native WebVTT multilingual subtitles over video and automatically translates non-Chinese subtitles to Chinese by default, plus inline caption translation toggles (`Settings → Playback → Subtitles`). |
 | **Comments and interactions** | Read comment threads and replies, like, bookmark, follow creators, and post comments with built-in X-Bogus signing. |
-| **Isolated proxy and region** | Automatically follows OS system proxy settings when left blank (macOS network proxy via `scutil`, Windows Internet Options, reacting within 5 seconds), or configure a dedicated `http://` / `socks5://` proxy and region under `Settings → Account → TikTok Network`. Proxy settings apply **only to TikTok**, leaving Douyin and Hongguo untouched. |
+| **Overseas proxy and region** | Automatically follows OS system proxy settings when left blank (macOS network proxy via `scutil`, Windows Internet Options, reacting within 5 seconds), or configure a dedicated `http://` / `socks5://` overseas proxy (shared with MyYouTube) and TikTok region. Proxy settings apply **only to overseas modes**, leaving Douyin, Hongguo, and bilibili untouched. |
 | **Flexible sign-in and session isolation** | Supports in-app web, QR, and email sign-in, plus clipboard cURL / Cookie-Editor JSON import for external browser passkey logins. Cookies persist separately from Douyin. |
 
-## MyBilibili mode: videos, anime, live rooms, and QR sign-in
+## MyBili mode: videos, anime, segmented danmaku, live rooms, and QR sign-in
 
-MyBilibili is the fourth mode in the brand switcher (`Cmd+4` / `Ctrl+4`). It brings bilibili onto the same native interface and hardware player, with seven entries on the rail: Home, Dynamics, Popular, Rankings, Anime, Live, and Mine.
+MyBili is the fourth mode in the brand switcher (`Cmd+4` / `Ctrl+4`). It brings bilibili onto the same native interface and hardware player, with seven entries on the floating rail: **Home, Dynamics, Popular, Rankings, Anime, Live, and Mine**.
 
 | Module | Capabilities |
 | --- | --- |
-| **Browse and search** | Home recommendations and categories, Popular, Rankings, and the anime index; search with suggestions and trending words, or paste a BV id directly. |
-| **Native playback** | bilibili's split DASH audio and video tracks are bridged to HLS by a local proxy, then hardware-decoded by AVFoundation on macOS and Media Foundation on Windows. Quality, speed, multi-part videos and anime episodes, danmaku, AI subtitles (signed in), and theater mode; watch progress syncs back to bilibili. |
-| **Interactions** | Like, coin, one-tap triple, favorite to folders, and follow uploaders; read and post comments and replies, and send danmaku. |
-| **Live** | Live recommendations and search, real-time WebSocket danmaku and Super Chats, quality switching, and chatting in the room. |
-| **Account** | In-app QR sign-in with the session kept only on this machine; once signed in, Dynamics, history, favorites, and uploader spaces open up. The account is separate from Douyin and TikTok. |
+| **Browse, wide cards, and search** | Home recommendations and categories, Popular, Rankings, and the anime index, with two-column wide cards for Rankings, Watch History, and Watch Later. Search supports suggestions, trending terms, and direct BV id lookup. |
+| **Native playback and theater mode** | Bridges bilibili's split DASH audio and video tracks to HLS locally for hardware decoding via AVFoundation (macOS) and Media Foundation (Windows). Supports quality, speed, multi-part and anime episode lists, AI subtitles (signed in), watch-progress sync, responsive control bars, **Fit to video**, and narrow-window floating sidebars. |
+| **Segmented long-video danmaku** | Loads danmaku in 6-minute segments (up to 3,000 per segment, 60 segments max) so long videos keep full danmaku to the end. Hover pauses a line and releases it smoothly without collisions, paired with a dedicated Danmaku tab and live posting. |
+| **Comments and in-app links** | Like, coin, one-tap triple, save to folders, and follow uploaders. Comments render bilibili emojis, `@mentions`, level and VIP badges, pinned comments, and images in the shared in-app image viewer. Links in comments and descriptions (videos, uploader spaces, anime, live rooms, `b23.tv` short links, bare BV ids, and blue search terms) open directly inside the app. |
+| **Live rooms and uploader spaces** | Live recommendations and search, real-time WebSocket danmaku and Super Chats, quality switching, and room chat. Clicking an avatar or name opens the uploader space and resumes playback on return. |
+| **Isolated QR sign-in** | In-app QR login stored locally in `bilibili-session.json`, unlocking Dynamics, history, favorites, and account interactions independently from all other modes. |
+
+## MyYouTube mode: pure-Go SABR playback, bilingual subtitles, and one-click OAuth
+
+MyYouTube is the fifth mode in the brand switcher (`Cmd+5` / `Ctrl+5`), bringing a native 16:9 watch page, pure-Go SABR adaptive streaming, bilingual subtitles, and zero-friction OAuth2 sign-in with five rail entries: **Home, Explore, Subscriptions, Live, and Mine**.
+
+| Module | Capabilities |
+| --- | --- |
+| **Home, Explore, channels, and direct URLs** | Browse personalized Home, Explore topic channels (Music, News, Courses, Sports, Live), Subscriptions, Live, and Mine (History, Watch Later, Liked). Search supports suggestions as well as pasting a YouTube video URL or video ID directly; click any channel to browse its uploads and subscribe. |
+| **Pure-Go SABR hardware playback** | Built-in pure-Go YouTube SABR (Server ABR) adaptive streaming decoded natively by AVFoundation on macOS and Media Foundation on Windows (auto-selecting hardware-compatible AV1 / H.264 tracks) with **no Node, Deno, yt-dlp, or FFmpeg required**. An on-demand hidden WebView only handles BotGuard PoToken minting and signature solving, then destroys itself after 3 minutes idle. Supports quality selection, speed, theater mode, and fullscreen. |
+| **Bilingual subtitles and watch drawer** | Fetches multilingual captions with translation support, letting you toggle **Bilingual (Original + Chinese) / Translation Only / Off** directly in the player menu. The side drawer combines nested comments, video chapters with seek, and related videos. |
+| **One-click OAuth2 sign-in and actions** | Uses YouTube TV OAuth2 device authorization: click **One-click browser sign-in** (copies the code and opens the pre-filled activation page) or scan the QR code on your phone. Sessions save locally to `youtube-session.json`, syncing Home, Subscriptions, History, Watch Later, Liked videos, Likes, Channel Subscriptions, and Save to Watch Later. |
+| **Overseas proxy and live notes** | Shares the overseas proxy setting with MyTikTok (auto-detects OS proxy when blank, or manual `http://` / `socks5://`) without affecting domestic modes. YouTube Live plays natively on macOS; on Windows, live streams are not yet supported by the SABR bridge and prompt to open in a browser. |
 
 ## Measured performance and resource usage
 
@@ -155,7 +167,7 @@ All figures come from measurements recorded in this repository (see [PERFORMANCE
 
 - **~65 MB 1080p decoder memory on macOS**: Switching to `AVPlayerLayer` reduced `VTDecoderXPCService` physical footprint from ~180 MB to ~65 MB.
 - **Zero persistent video disk writes on macOS**: Setting `AVURLAssetUsesNoPersistentCacheKey` keeps playback in bounded memory buffers instead of writing ~300 MB of temporary MP4 files per 8 watched videos.
-- **~80 MB on-demand signing page**: Replaces a 340 to 520 MB full Douyin web page and frees automatically after 10 seconds idle.
+- **On-demand helper pages free automatically**: Douyin's signing page (~80 MB) destroys after 10 seconds idle; YouTube's hidden BotGuard/signature WebView destroys after 3 minutes idle.
 - **Bounded memory across long lists**: Virtualized grids and comment lists, 12 concurrent cover downloads, 4 concurrent decoders, display-sized scaling, and CPU pixel release after GPU texture upload.
 - **Lower click-to-play latency**: 512 KiB single-RTT CENC probe covers typical 252 KiB Hongguo `moov` boxes; 256 KiB VOD head cache serves Windows proxy `HEAD` and opening ranges from RAM; HTTP pools set `MaxIdleConnsPerHost=16` to avoid repeated TLS handshakes.
 
@@ -176,7 +188,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 ### Windows 10 / 11 (x64)
 
 1. Download `mydouyin-setup-<version>-amd64.exe` (or the portable archive `mydouyin-<version>-windows-amd64.tar.gz`) from [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest).
-2. Run directly to play Douyin and Hongguo videos and render HEIC covers with **no FFmpeg binary or Windows Store HEIF/HEVC extension required**. Windows N and KN editions need the **Media Feature Pack** under **Settings › Apps › Optional features**.
+2. Run directly to play videos across all five modes and render HEIC covers with **no FFmpeg, yt-dlp, or Windows Store HEIF/HEVC extension required**. Windows N and KN editions need the **Media Feature Pack** under **Settings › Apps › Optional features**.
 3. If Windows SmartScreen warns on first launch, choose **More info › Run anyway** and verify checksums against `SHA256SUMS` if desired.
 
 ### Keyboard shortcuts
@@ -186,11 +198,12 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 | Switch to MyDouyin mode | `Cmd+1` (macOS) / `Ctrl+1` (Windows) |
 | Switch to MyHongguo mode | `Cmd+2` (macOS) / `Ctrl+2` (Windows) |
 | Switch to MyTikTok mode | `Cmd+3` (macOS) / `Ctrl+3` (Windows) |
-| Switch to MyBilibili mode | `Cmd+4` (macOS) / `Ctrl+4` (Windows) |
+| Switch to MyBili mode | `Cmd+4` (macOS) / `Ctrl+4` (Windows) |
+| Switch to MyYouTube mode | `Cmd+5` (macOS) / `Ctrl+5` (Windows) |
 | Toggle Always on Top (also works in web fullscreen) | `Cmd+Shift+T` (macOS) / `Ctrl+Shift+T` (Windows/Linux) |
 | Play or pause current video or episode | `Space` |
-| Previous or next video or episode | `Up` / `Down` |
-| Back or forward 5 seconds (hold `Right` for 2x speed) | `Left` / `Right` |
+| Previous or next video or episode | `Up` / `Down` or `W` / `S` |
+| Back or forward 5 seconds (hold `Right` or `D` for 2x speed) | `Left` / `Right` or `A` / `D` |
 | Like / comments / favorite / author page / follow / watch later (Douyin, TikTok) | `Z` / `X` / `C` / `F` / `G` / `L` |
 | Autoplay / danmaku / clean screen / fullscreen / theater mode | `K` / `B` / `J` / `H` / `Y` |
 | Volume up or down | `Shift` + `+` / `Shift` + `-` |
@@ -218,13 +231,13 @@ go test ./...
 
 Yes. MyDouyin includes a native **MyHongguo** mode that runs directly on macOS (Apple Silicon) and Windows 10/11 (x64) without Android emulators or screen mirroring. Click the top-left brand pill or press `Cmd+2` / `Ctrl+2` to browse Dual-Wing Orbit, Discover, Rankings, Filters, New Releases, Search, series details, danmaku, comments, and local episode resume.
 
-### What works without logging into a Douyin or Hongguo account?
+### What works without signing in?
 
-MyHongguo mode works completely anonymously with local favorites and per-episode resume progress. MyDouyin mode lets you browse Orbit Picks, recommendations, categories, search, creator profiles, and public live rooms without signing in; QR login is only required for Douyin likes, saves, follows, comments, danmaku, and account watch-history sync.
+**MyHongguo** runs completely anonymously with local favorites and resume progress. **MyDouyin**, **MyBili**, and **MyYouTube** let you browse public recommendations, categories, search, creator/channel pages, and play videos without signing in. Sign-in is only required for personalized feeds, subscriptions, likes, saves, comments, danmaku posting, and bilibili AI subtitles.
 
-### Do I need FFmpeg or Microsoft Store HEIF/HEVC extensions on Windows?
+### Do I need FFmpeg, yt-dlp, or Microsoft Store HEIF/HEVC extensions on Windows?
 
-No. Windows builds decode video natively through Windows Media Foundation with no bundled FFmpeg, and decode Hongguo's signed HEIC covers with an embedded pure-Go `h265/heic` decoder cached locally as JPEG. Only Windows N and KN editions need the built-in OS Media Feature Pack.
+No. Windows builds decode video natively through Windows Media Foundation with no bundled FFmpeg, stream YouTube via the built-in pure-Go SABR client with no Node/Deno/yt-dlp, and decode Hongguo's signed HEIC covers with an embedded pure-Go `h265/heic` decoder cached locally as JPEG. Only Windows N and KN editions need the built-in OS Media Feature Pack.
 
 ### Does MyDouyin fill up disk space when watching videos on macOS?
 
@@ -234,9 +247,9 @@ No. MyDouyin sets `AVURLAssetUsesNoPersistentCacheKey` on macOS AVFoundation str
 
 Open **Settings** in the top-right corner and check the **MyHongguo** section. Direct connection (bypassing system proxy) is enabled by default. Click **Reset anonymous device** if an anonymous profile is rate-limited, or optionally configure a custom remote signer URL and token.
 
-### How do I configure a proxy for MyTikTok, and does it affect Douyin or Hongguo?
+### How do I configure a proxy for MyTikTok and MyYouTube, and does it affect Douyin, Hongguo, or bilibili?
 
-No—it stays strictly isolated to TikTok. When entering MyTikTok mode (`Cmd+3` / `Ctrl+3`), API requests, video playback, and subtitle translation automatically follow your OS system proxy (macOS network proxy settings or Windows Internet Options, picking up changes within 5 seconds). You can also set a manual `http://` or `socks5://` proxy under **Settings › Account › TikTok Network** inside MyTikTok mode without affecting Douyin or Hongguo traffic.
+No. When entering **MyTikTok** (`Cmd+3` / `Ctrl+3`) or **MyYouTube** (`Cmd+5` / `Ctrl+5`), overseas API requests, media streaming, and subtitle translation automatically follow your OS system proxy (macOS network proxy settings or Windows Internet Options, picking up changes within 5 seconds). You can also enter a manual `http://` or `socks5://` proxy under **Settings › Overseas Proxy (TikTok / YouTube)**. It applies only to TikTok and YouTube while Douyin, Hongguo, and bilibili connect directly.
 
 ### How do I open MyDouyin on macOS if Gatekeeper blocks an unnotarized app?
 
@@ -244,17 +257,17 @@ Drag **MyDouyin.app** into `/Applications`, click **Open Anyway** under **System
 
 ### Where are login sessions, Hongguo tracking lists, and settings stored?
 
-All personal data stays in standard local OS configuration directories (`~/Library/Application Support/Douyin`, `~/Library/Application Support/TikTok`, and `~/Library/Application Support/mydouyin` on macOS, or `%APPDATA%` on Windows) and persists across manual upgrades and in-app delta updates.
+All personal data stays in standard local OS configuration directories (`~/Library/Application Support/Douyin`, `~/Library/Application Support/TikTok`, and `~/Library/Application Support/mydouyin` on macOS, or `%APPDATA%` on Windows), including `bilibili-session.json` and `youtube-session.json`. Manual upgrades and in-app delta updates preserve all sessions, tracking lists, and preferences.
 
 ## Acknowledgements
 
-MyDouyin · MyHongguo · MyTikTok builds on and draws inspiration from the following open-source projects and contributors:
+MyDouyin builds on and draws inspiration from the following open-source projects and contributors:
 
 - **[MyGo](https://github.com/egoist/mygo)**: Native Go cross-platform UI, OS media playback, and signed delta update framework powering this app.
 - **[openhongguo](https://github.com/beilunyang/openhongguo)** (and upstream contributor **[J3n5en/openhongguo](https://github.com/J3n5en/openhongguo)**): Open-source Hongguo Short Drama protocol research and Go SDK behind MyHongguo mode.
 - **[purego](https://github.com/ebitengine/purego)**: Calling native OS libraries from Go without CGo.
 - **[gen2brain/h265](https://github.com/gen2brain/h265)**: Pure-Go HEVC / HEIC decoding that renders Hongguo covers on Windows without Store codec packs.
-- **[@uttogg](https://github.com/uttogg)**: Contributed TikTok integration, multilingual WebVTT subtitles, and translation support ([#6](https://github.com/margbug01/MyDouyin/pull/6)). Thanks as well to everyone in the open-source community who tested builds, reported bugs, and shared feedback.
+- **[@uttogg](https://github.com/uttogg)**: Contributed TikTok integration, multilingual WebVTT subtitles, and translation support ([#6](https://github.com/margbug01/MyDouyin/pull/6)); **[@DaYePython](https://github.com/DaYePython)**: Contributed global Always-on-Top window pinning ([#14](https://github.com/margbug01/MyDouyin/pull/14)). Thanks as well to everyone in the open-source community who tested builds, reported bugs, and shared feedback.
 
 ## Community Links
 
