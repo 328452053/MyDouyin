@@ -244,7 +244,7 @@ func (a *app) view(c *ui.Context) {
 			ui.Row(c.Key("theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.stage(c, p)
 				if a.sheet != nil {
-					a.theaterSide(c, "theater-comments", 360, func() { a.commentPanel(c, a.sheet) })
+					a.theaterSide(c, "theater-comments", sheetW, func() { a.commentPanel(c, a.sheet) })
 				}
 			})
 			return
@@ -2219,9 +2219,12 @@ func (a *app) copyLink(v dy.Video) {
 // copyText writes text to the clipboard; a test puts its own.
 var copyText = func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) }
 
+// sheetW is how wide the panel of a video's comments and 相关推荐 is.
+const sheetW = 360
+
 // commentPanel is the comments of the video beside it, loaded a page at a time.
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
-	ui.Column(c.Key("comments")).Width(360).Radius(12).Clip().Background(pal.raised).Children(func() {
+	ui.Column(c.Key("comments")).Width(sheetW).Radius(12).Clip().Background(pal.raised).Children(func() {
 		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
 			tab := func(label string, on bool) bool {
 				b := ui.ButtonBase(c.Key(label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
@@ -2607,27 +2610,16 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 }
 
 // relatedList is the 相关推荐 tab: the videos Douyin relates to the one
-// playing, each a cover beside its text, which plays it.
+// playing, in rows as B 站's (sideRow), each of which plays it.
 func (a *app) relatedList(c *ui.Context, sh *sheet) {
-	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 12, listFade, 12).Gap(6).Children(func() {
+	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
 		for i, v := range sh.rel {
-			b := ui.ButtonBase(c.Key(fmt.Sprint(i))).Row().Padding(6).Gap(10).Radius(10).AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(v.Desc)
+			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), sheetW, false, func() {
+				ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+			})
 			if b.Hovered() {
-				b.Background(pal.hover)
 				a.img.get(v.Poster) // what the stage shows until the video does
 			}
-			b.Children(func() {
-				ui.Box(c).Width(112).AspectRatio(4.0 / 3).Radius(8).Clip().Background(pal.press).Children(func() {
-					if bmp := a.img.getSized(v.Cover, thumbEdge); bmp != nil {
-						ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
-					}
-					ui.Text(c, clock(v.Duration)).Absolute().Right(5).Bottom(4).FontSize(10.5).FontWeight(600).TextColor(white).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.6))
-				})
-				ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Text(c, v.Desc).FontSize(13).TextColor(pal.text).MaxLines(2)
-					ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(11.5).TextColor(pal.faint).SingleLine()
-				})
-			})
 			if b.Clicked() {
 				a.playRelated(i)
 			}
@@ -2647,6 +2639,48 @@ func (a *app) relatedList(c *ui.Context, sh *sheet) {
 			}
 		})
 	})
+}
+
+// sideRow is a video in a player's side panel, panelW wide, as bilibili.com
+// lists them: B 站's 选集 and 相关推荐 and 抖音's 相关推荐 alike. Its cover,
+// where it has one, with length on it, near half the row; the title in two
+// lines beside it, and sub under that; the one playing tinted.
+func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, length string, panelW float32, active bool, sub func()) ui.Element {
+	thumbW := float32(int(min(max((panelW-36)*0.46, 132), 184)))
+	btn := ui.ButtonBase(c.Key(key)).Row().FillWidth().Padding(8, 10).Gap(12).Radius(8).
+		AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(title)
+	switch {
+	case active:
+		btn.Background(pal.accent.Alpha(0.10))
+	case btn.Hovered():
+		btn.Background(pal.hover)
+	}
+	btn.Children(func() {
+		if hasCover {
+			ui.Box(c).Size(thumbW, thumbW*9/16).Shrink(0).Radius(6).Clip().Background(pal.press).Children(func() {
+				if cover != nil {
+					ui.Image(c, cover).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+				}
+				if length != "" {
+					ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
+						ui.Text(c, length).FontSize(11).FontWeight(600).TextColor(white).SingleLine()
+					})
+				}
+			})
+		}
+		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			tc := pal.text
+			switch {
+			case active:
+				tc = pal.accent
+			case btn.Hovered():
+				tc = pal.strong
+			}
+			ui.Text(c, title).FontSize(14).FontWeight(onOff(active, 600, 400)).LineHeight(1.4).TextColor(tc).MaxLines(2)
+			sub()
+		})
+	})
+	return btn
 }
 
 // byline is a card's author and when the video came out; a live room has

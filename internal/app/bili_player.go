@@ -2132,12 +2132,6 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 	})
 }
 
-// biliSideThumbW is how wide the side panel's covers are, for a panel w
-// wide: near half of a row, the title the rest.
-func biliSideThumbW(w float32) float32 {
-	return float32(int(min(max((w-36)*0.46, 132), 184)))
-}
-
 // biliEpisodeRow is one row of 选集, read as 相关推荐's are: the cover with
 // its length on it where the episode has one, else the length under the
 // title; the one playing tinted, its title in the accent.
@@ -2152,46 +2146,17 @@ func (a *app) biliEpisodeRow(c *ui.Context, b *biliApp, bp *biliPlayer, key, tit
 	}) && !active
 }
 
-// biliSideRow is a video in the side panel, 选集's or 相关推荐's: its cover
-// with the length on it, the title in two lines and sub under it.
+// biliSideRow is a video in the side panel, 选集's or 相关推荐's (sideRow).
 func (a *app) biliSideRow(c *ui.Context, b *biliApp, bp *biliPlayer, key, title, cover string, dur time.Duration, active bool, sub func()) bool {
-	thumbW := biliSideThumbW(bp.drawerW)
-	btn := ui.ButtonBase(c.Key(key)).Row().FillWidth().Padding(8, 10).Gap(12).Radius(8).
-		AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(title)
-	switch {
-	case active:
-		btn.Background(pal.accent.Alpha(0.10))
-	case btn.Hovered():
-		btn.Background(pal.hover)
+	var bmp *ui.Bitmap
+	if cover != "" && b != nil && b.img != nil {
+		bmp = b.img.getSized(bili.ResizeImageURL(cover, 384, 216), thumbEdge)
 	}
-	btn.Children(func() {
-		if cover != "" {
-			ui.Box(c).Size(thumbW, thumbW*9/16).Shrink(0).Radius(6).Clip().Background(pal.press).Children(func() {
-				if b != nil && b.img != nil {
-					if bmp := b.img.getSized(bili.ResizeImageURL(cover, 384, 216), thumbEdge); bmp != nil {
-						ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
-					}
-				}
-				if dur > 0 {
-					ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
-						ui.Text(c, biliClock(dur)).FontSize(11).FontWeight(600).TextColor(white).SingleLine()
-					})
-				}
-			})
-		}
-		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			tc := pal.text
-			switch {
-			case active:
-				tc = pal.accent
-			case btn.Hovered():
-				tc = pal.strong
-			}
-			ui.Text(c, title).FontSize(14).FontWeight(onOff(active, 600, 400)).LineHeight(1.4).TextColor(tc).MaxLines(2)
-			sub()
-		})
-	})
-	return btn.Clicked()
+	length := ""
+	if dur > 0 {
+		length = biliClock(dur)
+	}
+	return sideRow(c, key, title, cover != "", bmp, length, bp.drawerW, active, sub).Clicked()
 }
 
 func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
