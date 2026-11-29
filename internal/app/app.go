@@ -319,6 +319,8 @@ type app struct {
 	muted       bool
 	clear       bool // 清屏: the video alone, without its text, rail or bullet comments
 	theater     bool // 网页全屏: the video fills the window, the dock and bars away
+	theaterMin  bool   // the window's least size is 网页全屏's (syncMinSize)
+	preTheater  [2]int // the window's size as 网页全屏 began
 	qualityOpen bool // the bar's menus
 	speedOpen   bool
 	volumeOpen  bool
@@ -2729,8 +2731,8 @@ func Run() error {
 			Hidden:    os.Getenv("DY_LIVE_WRITE") != "",
 			Width:     1280,
 			Height:    820,
-			MinWidth:  960,
-			MinHeight: 620,
+			MinWidth:  minWinW,
+			MinHeight: minWinH,
 			StateKey:  "main",
 			// As MySpotify's: no title bar, the window buttons inset at the top left.
 			TitleBarStyle:        mygo.TitleBarHidden,

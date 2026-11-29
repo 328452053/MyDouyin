@@ -81,7 +81,7 @@ MyDouyin mode provides desktop Douyin discovery, native video and live playback,
 | Module | Capabilities |
 | --- | --- |
 | **Orbit home screen** | Opens to a centered search bar ringed by 8 video cards. Switch among Picks, Following, Watch Later, and History, cycle non-repeating batches via click or scroll wheel, toggle pure search or trending topics, and render cached snapshots immediately on launch. |
-| **Native VOD and prewarming** | Vertical slide transitions, auto-hiding controls and cursor, resolution and speed menus, autoplay-next, clean screen, audio-only listening, picture-in-picture, theater mode, and fullscreen. Both macOS and Windows prewarm the next video during playback, and the Windows loopback proxy caches the first 256 KiB of VOD streams in RAM. |
+| **Native VOD and prewarming** | Vertical slide transitions, auto-hiding controls and cursor, resolution and speed menus, autoplay-next, clean screen, audio-only listening, picture-in-picture, theater mode, and fullscreen. In theater mode the window shrinks down to a vertical drama's width, and the **贴合视频 (Fit to video)** button removes the black bars in one click. Both macOS and Windows prewarm the next video during playback, and the Windows loopback proxy caches the first 256 KiB of VOD streams in RAM. |
 | **Live streaming** | Multi-quality H.264 stream selection, automatic primary/backup CDN failover, live danmaku, chat feed, and in-app gifting. |
 | **Comments and media replies** | Virtualized comment list, nested reply threads, Douyin emoji picker, image uploads via file dialog, clipboard paste, or drag-and-drop, full-resolution image viewer, and clickable `@mentions` and user avatars. |
 | **Channels and watch history** | Covers Picks, Recommend, Following, Friends, Live, Short Dramas, Mixes, Creator Profiles, Likes, Saves, Watch History, Watch Later, read-only DMs, and Notifications. Videos watched past 2 seconds batch-report to Douyin watch history. |
@@ -173,6 +173,11 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 | Toggle Always on Top (also works in web fullscreen) | `Cmd+Shift+T` (macOS) / `Ctrl+Shift+T` (Windows/Linux) |
 | Play or pause current video or episode | `Space` |
 | Previous or next video or episode | `Up` / `Down` |
+| Back or forward 5 seconds (hold `Right` for 2x speed) | `Left` / `Right` |
+| Like / comments / favorite / author page / follow / watch later (Douyin, TikTok) | `Z` / `X` / `C` / `F` / `G` / `L` |
+| Autoplay / danmaku / clean screen / fullscreen / theater mode | `K` / `B` / `J` / `H` / `Y` |
+| Volume up or down | `Shift` + `+` / `Shift` + `-` |
+| List all shortcuts | `?` |
 | Close dialog, exit viewer or fullscreen, or go back | `Esc` |
 | Previous or next image in comment lightbox | `Left` / `Right` |
 | Zoom comment image in, out, or reset | `+` / `-` / `0` |

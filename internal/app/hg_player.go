@@ -1648,6 +1648,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 	if alpha <= 0.01 && !active {
 		return
 	}
+	show := hgBarFit(w - onOff(a.canFit(), fitButtonW, 0))
 	col := ui.Column(c.Key("hg-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -1664,19 +1665,21 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			if iconButton(c.Key("hg-toggle"), icon, 16, white, label).Clicked() {
 				a.hgTogglePlay()
 			}
-			prev := iconButton(c.Key("hg-prev-ep"), iconBack, 15, onOff(hp.epIdx > 0, white, vid.faint), "上一集")
-			if hp.epIdx <= 0 {
-				prev.Disabled(true)
-			} else if prev.Clicked() {
-				hp.lastNav = time.Time{}
-				a.hgStepEpisode(-1)
-			}
-			next := iconButton(c.Key("hg-next-ep"), iconNext, 15, onOff(hp.epIdx+1 < len(hp.episodes), white, vid.faint), "下一集")
-			if hp.epIdx+1 >= len(hp.episodes) {
-				next.Disabled(true)
-			} else if next.Clicked() {
-				hp.lastNav = time.Time{}
-				a.hgStepEpisode(1)
+			if show[hgBarNav] {
+				prev := iconButton(c.Key("hg-prev-ep"), iconBack, 15, onOff(hp.epIdx > 0, white, vid.faint), "上一集")
+				if hp.epIdx <= 0 {
+					prev.Disabled(true)
+				} else if prev.Clicked() {
+					hp.lastNav = time.Time{}
+					a.hgStepEpisode(-1)
+				}
+				next := iconButton(c.Key("hg-next-ep"), iconNext, 15, onOff(hp.epIdx+1 < len(hp.episodes), white, vid.faint), "下一集")
+				if hp.epIdx+1 >= len(hp.episodes) {
+					next.Disabled(true)
+				} else if next.Clicked() {
+					hp.lastNav = time.Time{}
+					a.hgStepEpisode(1)
+				}
 			}
 
 			shown := at
@@ -1685,8 +1688,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			}
 			ui.Text(c, clock(shown)+" / "+clock(dur)).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 4).SingleLine()
 
-			dmBtn := chip(c.Key("hg-danmaku"), "弹", !a.dmOff).Label(onOff(a.dmOff, "开启弹幕", "关闭弹幕"))
-			if dmBtn.Clicked() {
+			if show[hgBarDanmaku] && chip(c.Key("hg-danmaku"), "弹", !a.dmOff).Label(onOff(a.dmOff, "开启弹幕", "关闭弹幕")).Clicked() {
 				a.dmOff = !a.dmOff
 				if !a.dmOff && !hp.dmLoaded && !hp.dmLoading {
 					if ep, ok := hp.currentEpisode(); ok {
@@ -1694,18 +1696,25 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 					}
 				}
 			}
-			a.danmakuSettingsButton(c, "hg-dm-set", &hp.dmSettingsOpen, func() {
-				hp.qualityOpen, hp.speedOpen, hp.volumeOpen = false, false, false
-			})
+			if show[hgBarDanmakuSet] {
+				a.danmakuSettingsButton(c, "hg-dm-set", &hp.dmSettingsOpen, func() {
+					hp.qualityOpen, hp.speedOpen, hp.volumeOpen = false, false, false
+				})
+			}
 
 			ui.Box(c).Grow(1)
 
-			if (w == 0 || w >= 620) && toggleChip(c.Key("hg-clear"), "清屏", a.clear).Clicked() {
+			if show[hgBarClear] && toggleChip(c.Key("hg-clear"), "清屏", a.clear).Clicked() {
 				a.clear = !a.clear
 			}
-			a.hgQualityMenu(c, hp)
-			a.hgSpeedMenu(c, hp)
+			if show[hgBarQuality] {
+				a.hgQualityMenu(c, hp)
+			}
+			if show[hgBarSpeed] {
+				a.hgSpeedMenu(c, hp)
+			}
 			a.hgVolumeButton(c, hp)
+			a.fitButton(c, "hg-fit", hp.pl.vp, w)
 
 			if iconButton(c.Key("hg-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
@@ -1714,10 +1723,10 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			if iconButton(c.Key("hg-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.setFullScreen(!full)
 			}
-			if chip(c.Key("hg-comments-toggle"), "评论", hp.drawerOpen && hp.drawerTab == hgDrawerTabComments).Label("评论").Clicked() {
+			if show[hgBarComments] && chip(c.Key("hg-comments-toggle"), "评论", hp.drawerOpen && hp.drawerTab == hgDrawerTabComments).Label("评论").Clicked() {
 				a.hgToggleComments(hp)
 			}
-			if chip(c.Key("hg-drawer-toggle"), "选集", hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes).Label("选集").Clicked() {
+			if show[hgBarEpisodes] && chip(c.Key("hg-drawer-toggle"), "选集", hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes).Label("选集").Clicked() {
 				if hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes {
 					hp.drawerOpen = false
 				} else {
@@ -1727,6 +1736,41 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			}
 		})
 	})
+}
+
+// hgBarItem is a control of 红果's bar that gives way when the stage is too
+// narrow for all of them, as barItem: in this order, the first kept longest.
+// Play, the time, the volume, 网页全屏 and 全屏 always show.
+type hgBarItem int
+
+const (
+	hgBarNav hgBarItem = iota // 上一集 and 下一集
+	hgBarEpisodes
+	hgBarComments
+	hgBarDanmaku
+	hgBarSpeed
+	hgBarQuality
+	hgBarDanmakuSet
+	hgBarClear
+	hgBarItems
+)
+
+// hgBarWidth is how much of the bar each takes with the gap before it, as
+// laid out (measured 2026-11-29; the definition's as barWidth's, 1080P).
+var hgBarWidth = [hgBarItems]float32{70, 49, 49, 36, 49, 76, 34, 73}
+
+// hgBarFit is which items a bar w wide shows, as barFit; before the bar is
+// laid out (w 0) all show.
+func hgBarFit(w float32) (show [hgBarItems]bool) {
+	room := w - (20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8) // padding, play, time, volume, the two fills, gaps, the least room between
+	for it := range hgBarItems {
+		if w > 0 && room < hgBarWidth[it] {
+			break
+		}
+		room -= hgBarWidth[it]
+		show[it] = true
+	}
+	return show
 }
 
 func (a *app) hgProgress(c *ui.Context, hp *hgPlayer, at, dur time.Duration) {

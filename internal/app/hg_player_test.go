@@ -1467,3 +1467,39 @@ func TestHGPlayerAutoRecoversOnceOnPlaybackNetworkErrorAndStopsOnCodecError(t *t
 		t.Fatalf("expected HEVC extension guidance banner, got texts=%q", tt.Texts())
 	}
 }
+
+// In 网页全屏 a vertical drama's window can be as narrow as the video (#12):
+// the bar keeps the episode buttons and 选集, gives up the rest, and stays
+// inside the window.
+func TestHGPlayerNarrowTheaterBar(t *testing.T) {
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "1080p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 1080}}}, nil
+		},
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-narrow", Title: "竖屏短剧"}, []hg.Episode{{ID: "ep-1", Index: 1, Duration: 90 * time.Second}, {ID: "ep-2", Index: 2, Duration: 90 * time.Second}}, 0)
+	tt.Frame()
+	waitUntil(t, a, tt, "player ready", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	a.hg.player.drawerOpen, a.hg.player.paused, a.theater = false, true, true
+
+	const w = 430 // 9:16 at 760 high
+	tt.SetSize(w, 760)
+	tt.Frame()
+	tt.Frame()
+	for _, name := range []string{"下一集", "选集", "贴合视频（去黑边）", "全屏"} {
+		ai, ok := tt.Access(name)
+		if !ok {
+			t.Fatalf("%s gone from a %d px bar", name, w)
+		}
+		if ai.Bounds.X+ai.Bounds.W > w {
+			t.Fatalf("%s at %+v, past the window's %d px", name, ai.Bounds, w)
+		}
+	}
+	if _, ok := tt.Access("清屏"); ok {
+		t.Fatalf("清屏 kept on a %d px bar", w)
+	}
+}

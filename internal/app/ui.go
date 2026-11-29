@@ -70,6 +70,7 @@ func (a *app) view(c *ui.Context) {
 		a.winBg = pal.bgHex
 		a.win.SetBackgroundColor(pal.bgHex)
 	}
+	a.syncMinSize()
 	var p *page
 	if a.mode != modeHongguo {
 		p = a.cur()
@@ -1224,7 +1225,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	}
 	live := s.v.Live != nil
 	canSkipLive := live && len(a.pages) > 0 && !a.cur().isLiveOnly()
-	show := barFit(w, live, canSkipLive)
+	show := barFit(w-onOff(a.canFit(), fitButtonW, 0), live, canSkipLive)
 	var of time.Duration
 	if s.ap != nil {
 		of = s.ap.Duration()
@@ -1326,6 +1327,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				a.setPip(!a.pipOn)
 			}
 			a.volumeButton(c)
+			a.fitButton(c, "fit", s.vp, w)
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
@@ -1459,6 +1461,68 @@ func (a *app) redraw() {
 	if a.pip != nil {
 		a.pip.Invalidate()
 	}
+}
+
+// The window's least size: what the dock, bars and rails need, or in 网页全屏,
+// the video alone, what its bar needs, so that a vertical drama can take a
+// window as narrow as itself (#12).
+const (
+	minWinW, minWinH         = 960, 620
+	theaterMinW, theaterMinH = 320, 200
+)
+
+// syncMinSize gives the window the least size of what it shows. Back from
+// 网页全屏 smaller than the view needs, it takes back the size it had.
+func (a *app) syncMinSize() {
+	if a.win == nil || a.theater == a.theaterMin {
+		return
+	}
+	a.theaterMin = a.theater
+	if a.theater {
+		a.preTheater[0], a.preTheater[1] = a.win.Size()
+		a.win.SetMinimumSize(theaterMinW, theaterMinH)
+		return
+	}
+	a.win.SetMinimumSize(minWinW, minWinH)
+	if w, h := a.win.Size(); w < minWinW || h < minWinH {
+		a.win.SetSize(max(a.preTheater[0], minWinW), max(a.preTheater[1], minWinH))
+	}
+}
+
+// canFit tells whether 贴合视频 shows: in 网页全屏, where the window is the
+// video's to size.
+func (a *app) canFit() bool { return a.theater && !a.fullScreen() }
+
+// fitButtonW is what 贴合视频 takes of a bar, with the gap before it.
+const fitButtonW float32 = 36
+
+// fitButton is 贴合视频 in a bar under a stage sw wide: it sizes the
+// window to vp's picture, the black bars beside or above it gone, and what
+// is beside the stage as it is.
+func (a *app) fitButton(c *ui.Context, key string, vp videoPlayer, sw float32) {
+	if !a.canFit() || vp == nil {
+		return
+	}
+	if iconButton(c.Key(key), iconFitVideo, 16, white, "贴合视频（去黑边）").Clicked() {
+		_, sh := c.Size() // in 网页全屏 the stage is the window's height
+		a.fitWindow(vp, sw, sh)
+	}
+}
+
+// fitWindow sizes the window so that a stage sw×sh in it takes vp's shape.
+func (a *app) fitWindow(vp videoPlayer, sw, sh float32) {
+	vw, vh := vp.Size()
+	if a.win == nil || vw <= 0 || vh <= 0 || sw <= 0 || sh <= 0 {
+		return
+	}
+	r := float32(vw) / float32(vh)
+	w, h := a.win.Size()
+	if sw > sh*r {
+		w -= int(sw - sh*r)
+	} else {
+		h -= int(sh - sw/r)
+	}
+	a.win.SetSize(max(w, theaterMinW), max(h, theaterMinH))
 }
 
 // fullScreen tells whether the window fills the screen.
@@ -2740,6 +2804,7 @@ var (
 	iconImage       = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2-2-5 5"/>`)
 	iconPlus        = strokeIcon(`<path d="M12 5v14"/><path d="M5 12h14"/>`)
 	iconChevronDown = strokeIcon(`<path d="m6 9 6 6 6-6"/>`)
+	iconFitVideo    = strokeIcon(`<path d="M3 4v16M21 4v16"/><path d="M7 12h4m-2-2 2 2-2 2"/><path d="M17 12h-4m2-2-2 2 2 2"/>`)
 	iconPin         = strokeIcon(pinHeadPath + `<path d="M12 17v5"/>`)
 	iconPinFilled   = fillIcon(pinHeadPath + `<rect x="11.1" y="16.5" width="1.8" height="5.5" rx="0.9"/>`)
 )
