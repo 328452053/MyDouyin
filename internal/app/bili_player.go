@@ -186,6 +186,7 @@ type biliPlayer struct {
 	drawerInit bool
 	drawerTab  int
 	descOpen   bool
+	footScroll ui.ScrollState // under the stage, where a long 简介 opened scrolls
 	epGridMode bool
 	epGridInit bool
 
@@ -1307,7 +1308,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		}
 		b.player = bp
 	}
-	winW, _ := c.Size()
+	winW, winH := c.Size()
 	if !bp.drawerInit {
 		bp.drawerOpen = winW >= biliDrawerDefaultMinW
 		bp.drawerInit = true
@@ -1332,7 +1333,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 			a.biliWatchHeader(c, bp)
 			a.biliStage(c, b, bp, true)
 			a.biliDanmakuSendBar(c, bp)
-			a.biliWatchToolbarAndDesc(c, bp)
+			a.biliWatchToolbarAndDesc(c, bp, winH)
 		})
 
 		// Right Sidebar Column: UP Card / Bangumi Card -> 选集 / 评论 / 相关推荐 / 弹幕
@@ -1457,9 +1458,11 @@ func (a *app) biliDanmakuSendBar(c *ui.Context, bp *biliPlayer) {
 }
 
 // biliWatchToolbarAndDesc reads under the danmaku bar: what the video is
-// about first, then what to do with it.
-func (a *app) biliWatchToolbarAndDesc(c *ui.Context, bp *biliPlayer) {
-	ui.Column(c.Key("bili-watch-foot")).Shrink(0).Padding(16, 2, 0, 2).Gap(14).Children(func() {
+// about first, then what to do with it. A long description, opened, scrolls
+// in the room watchFootMaxHeight leaves.
+func (a *app) biliWatchToolbarAndDesc(c *ui.Context, bp *biliPlayer, winH float32) {
+	ui.Scroll(c.Key("bili-watch-foot:"+bp.video.BVID)).MaxHeight(watchFootMaxHeight(winH, bp.descOpen)).Shrink(0).FillWidth().
+		AlignItems(ui.Stretch).Padding(16, 2, 0, 2).Gap(14).TrackScroll(&bp.footScroll).Children(func() {
 		if desc := strings.TrimSpace(bp.video.Desc); desc != "" {
 			btn := ui.ButtonBase(c.Key("bili-desc-toggle")).Column().FillWidth().AlignItems(ui.Stretch).FocusRing(false).Label("简介")
 			btn.Children(func() {
@@ -1472,6 +1475,7 @@ func (a *app) biliWatchToolbarAndDesc(c *ui.Context, bp *biliPlayer) {
 			})
 			if btn.Clicked() {
 				bp.descOpen = !bp.descOpen
+				bp.footScroll.Y = 0
 			}
 		}
 		ui.Row(c.Key("bili-watch-actions")).Gap(10).AlignItems(ui.Center).Children(func() {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1983,6 +1984,41 @@ func TestBiliDescLinkOpensOnly(t *testing.T) {
 	}
 	if a.bili.player.descOpen {
 		t.Fatal("clicking the link also unfolded the 简介")
+	}
+}
+
+// A long 简介 opened scrolls under the stage rather than growing past the
+// window: the page below the video stays its height, the stage keeps its
+// room, and clicking the 简介 again folds it.
+func TestBiliLongDescScrollsUnderStage(t *testing.T) {
+	svc := &stubBiliService{}
+	a, tt := newBiliPlayingApp(t, svc)
+	var b strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&b, "第 %d 行歌词\n", i+1)
+	}
+	a.bili.player.video.Desc = b.String() + "简介最后一行"
+	tt.Frame()
+	if err := tt.Click("简介"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	bp := a.bili.player
+	if !bp.descOpen {
+		t.Fatal("clicking the 简介 did not unfold it")
+	}
+	if bp.footScroll.MaxY <= 0 {
+		t.Fatal("the unfolded 简介 grew the page instead of scrolling under the stage")
+	}
+	if r, ok := tt.Find("简介"); !ok || r.Y < 360 || r.Y > 760 {
+		t.Fatalf("the 简介 at %+v: the stage above it was crushed, or it left the window", r)
+	}
+	if err := tt.Click("简介"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if bp.descOpen {
+		t.Fatal("clicking the 简介 again did not fold it")
 	}
 }
 
