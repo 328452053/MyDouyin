@@ -64,6 +64,7 @@ Watching Douyin, Hongguo Short Dramas, or TikTok on desktop typically forces tra
 Click the top-left brand switcher pill, or press `Cmd+1` / `Cmd+2` / `Cmd+3` on macOS (`Ctrl+1` / `Ctrl+2` / `Ctrl+3` on Windows), to switch directly among **MyDouyin**, **MyHongguo**, and **MyTikTok**.
 
 - All three modes share the Porcelain White and Pure Black themes with dedicated brand icons, window titles, floating navigation rails, and unified top-bar alignment across macOS and Windows.
+- A shared **Always on Top** pin button in the top-right bar works across Douyin, Hongguo, and TikTok modes, highlights in the accent color while active, and stays session-only (resets on restart). You can also toggle it anytime—including in web fullscreen (theater mode)—with `Cmd+Shift+T` (macOS) or `Ctrl+Shift+T` (Windows/Linux).
 - Mode switches automatically checkpoint watch progress and release the outgoing media player before initializing the incoming mode; switching between MyDouyin and MyTikTok preserves each platform's page stack, video state, and login session independently.
 - Hongguo and TikTok services initialize lazily on first entry, so staying in Douyin mode produces zero network traffic for the other platforms.
 
@@ -169,6 +170,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 | Switch to MyDouyin mode | `Cmd+1` (macOS) / `Ctrl+1` (Windows) |
 | Switch to MyHongguo mode | `Cmd+2` (macOS) / `Ctrl+2` (Windows) |
 | Switch to MyTikTok mode | `Cmd+3` (macOS) / `Ctrl+3` (Windows) |
+| Toggle Always on Top (also works in web fullscreen) | `Cmd+Shift+T` (macOS) / `Ctrl+Shift+T` (Windows/Linux) |
 | Play or pause current video or episode | `Space` |
 | Previous or next video or episode | `Up` / `Down` |
 | Close dialog, exit viewer or fullscreen, or go back | `Esc` |

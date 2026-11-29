@@ -112,6 +112,7 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(0, ui.KeyUp, func() { a.hgStepEpisode(-1) })
 	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
+	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, a.toggleAlwaysOnTop)
 	root := ui.Box(c).Fill()
 	if a.mode != modeHongguo && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
 		// Space pauses wherever the focus is, as in MySpotify: on the box
@@ -289,12 +290,12 @@ func (a *app) view(c *ui.Context) {
 // and width, centered over the content, clear of the buttons at the right.
 func (a *app) searchField(c *ui.Context) (left, width float32) {
 	w, _ := c.Size()
-	rightReserve := float32(290)
+	rightReserve := float32(328)
 	if a.showUpdatePill() {
 		if w < 1080 {
-			rightReserve = 360
+			rightReserve = 398
 		} else {
-			rightReserve = 415
+			rightReserve = 453
 		}
 	}
 	width = min(460, w-contentLeft-2*rightReserve)
@@ -2685,7 +2686,10 @@ func fillIcon(paths string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">` + paths + `</svg>`))
 }
 
-const heartPath = `<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>`
+const (
+	heartPath   = `<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>`
+	pinHeadPath = `<path d="M9 10.76a2 2 0 0 1 -1.11 1.79l-1.78 .9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1 -1v-.76a2 2 0 0 0 -1.11 -1.79l-1.78 -.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1 -1a2 2 0 0 0 0 -4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/>`
+)
 
 var (
 	iconPlay        = fillIcon(`<path d="M7 4.6v14.8c0 .8.9 1.3 1.6.9l12-7.4c.6-.4.6-1.3 0-1.7l-12-7.4C7.9 3.3 7 3.8 7 4.6z"/>`)
@@ -2733,4 +2737,6 @@ var (
 	iconImage       = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2-2-5 5"/>`)
 	iconPlus        = strokeIcon(`<path d="M12 5v14"/><path d="M5 12h14"/>`)
 	iconChevronDown = strokeIcon(`<path d="m6 9 6 6 6-6"/>`)
+	iconPin         = strokeIcon(pinHeadPath + `<path d="M12 17v5"/>`)
+	iconPinFilled   = fillIcon(pinHeadPath + `<rect x="11.1" y="16.5" width="1.8" height="5.5" rx="0.9"/>`)
 )

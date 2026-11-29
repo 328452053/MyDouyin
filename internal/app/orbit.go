@@ -481,6 +481,31 @@ func (a *app) chrome(c *ui.Context, p *page) {
 	a.topRight(c)
 }
 
+func pinTooltipForOS(goos string, pinned bool) string {
+	action := onOff(pinned, "取消置顶", "窗口置顶")
+	if goos == "darwin" {
+		return action + " (⌘⇧T)"
+	}
+	return action + " (Ctrl+Shift+T)"
+}
+
+func (a *app) pinButton(c *ui.Context) ui.Element {
+	pinned := a.alwaysOnTop
+	label := onOff(pinned, "取消置顶", "窗口置顶")
+	icon := onOff(pinned, iconPinFilled, iconPin)
+	color := onOff(pinned, pal.accent, pal.muted)
+	b := ui.ButtonBase(c.Key("pin")).Size(32, 32).Center().Radius(999).
+		Label(label).TextColor(color).FocusRing(false)
+	bg := ui.Transparent
+	if pinned {
+		bg = onOff(b.Hovered(), pal.accent.Alpha(0.22), pal.accent.Alpha(0.14))
+	} else if b.Hovered() {
+		bg = ui.RGBA(128, 128, 128, 0.2)
+	}
+	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	return b.Children(func() { pressedIcon(c, b, icon, 16) }).Tooltip(pinTooltipForOS(runtime.GOOS, pinned))
+}
+
 func (a *app) topRight(c *ui.Context) {
 	right := float32(18)
 	if runtime.GOOS == "windows" {
@@ -492,6 +517,9 @@ func (a *app) topRight(c *ui.Context) {
 		themeLabel := onOff(pal.dark, "切换浅色主题", "切换深色主题")
 		if iconButton(c.Key("theme"), themeIcon, 16, pal.muted, themeLabel).Clicked() {
 			a.toggleOrbitTheme()
+		}
+		if a.pinButton(c).Clicked() {
+			a.toggleAlwaysOnTop()
 		}
 		if a.mode != modeHongguo {
 			if !a.isTikTok() {
