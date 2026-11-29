@@ -12,7 +12,7 @@
 
 **Open-source native desktop client for Douyin, Hongguo Short Dramas, and TikTok (macOS / Windows)**
 
-**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin / Chinese TikTok), **MyHongguo** (Hongguo Short Dramas), and **MyTikTok** (TikTok with multilingual WebVTT subtitle translation and isolated proxy routing) in one window without Electron, Android emulators, FFmpeg binaries, or paid Windows Store HEVC extensions.
+**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin / Chinese TikTok), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok with multilingual WebVTT subtitle translation and isolated proxy routing), and **MyBilibili** (bilibili videos, anime, and live rooms) in one window without Electron, Android emulators, FFmpeg binaries, or paid Windows Store HEVC extensions.
 
 [简体中文](README.md) · **English**
 
@@ -29,7 +29,7 @@
 </div>
 
 > [!IMPORTANT]
-> MyDouyin is an independent open-source project and is not affiliated with Douyin, Hongguo, TikTok, or ByteDance. All data stays locally on your machine with zero telemetry or analytics. Use only with your own account and follow each platform's terms of service.
+> MyDouyin is an independent open-source project and is not affiliated with Douyin, Hongguo, TikTok, ByteDance, or bilibili. All data stays locally on your machine with zero telemetry or analytics. Use only with your own account and follow each platform's terms of service.
 
 ## What is MyDouyin · MyHongguo · MyTikTok?
 
@@ -61,12 +61,12 @@ Watching Douyin, Hongguo Short Dramas, or TikTok on desktop typically forces tra
 
 ## How to switch between Douyin, Hongguo, and TikTok modes
 
-Click the top-left brand switcher pill, or press `Cmd+1` / `Cmd+2` / `Cmd+3` on macOS (`Ctrl+1` / `Ctrl+2` / `Ctrl+3` on Windows), to switch directly among **MyDouyin**, **MyHongguo**, and **MyTikTok**.
+Click the top-left brand switcher pill, or press `Cmd+1` to `Cmd+4` on macOS (`Ctrl+1` to `Ctrl+4` on Windows), to switch directly among **MyDouyin**, **MyHongguo**, **MyTikTok**, and **MyBilibili**.
 
-- All three modes share the Porcelain White and Pure Black themes with dedicated brand icons, window titles, floating navigation rails, and unified top-bar alignment across macOS and Windows.
-- A shared **Always on Top** pin button in the top-right bar works across Douyin, Hongguo, and TikTok modes, highlights in the accent color while active, and stays session-only (resets on restart). You can also toggle it anytime—including in web fullscreen (theater mode)—with `Cmd+Shift+T` (macOS) or `Ctrl+Shift+T` (Windows/Linux).
+- All four modes share the Porcelain White and Pure Black themes with dedicated brand icons, window titles, floating navigation rails, and unified top-bar alignment across macOS and Windows.
+- A shared **Always on Top** pin button in the top-right bar works in every mode, highlights in the accent color while active, and stays session-only (resets on restart). You can also toggle it anytime—including in web fullscreen (theater mode)—with `Cmd+Shift+T` (macOS) or `Ctrl+Shift+T` (Windows/Linux).
 - Mode switches automatically checkpoint watch progress and release the outgoing media player before initializing the incoming mode; switching between MyDouyin and MyTikTok preserves each platform's page stack, video state, and login session independently.
-- Hongguo and TikTok services initialize lazily on first entry, so staying in Douyin mode produces zero network traffic for the other platforms.
+- Hongguo, TikTok, and bilibili services initialize lazily on first entry, so staying in Douyin mode produces zero network traffic for the other platforms.
 
 ## MyDouyin mode: Orbit, native playback, live rooms, and comments
 
@@ -133,6 +133,18 @@ MyTikTok is the third top-level mode in the brand switcher (`Cmd+3` / `Ctrl+3`),
 | **Isolated proxy and region** | Automatically follows OS system proxy settings when left blank (macOS network proxy via `scutil`, Windows Internet Options, reacting within 5 seconds), or configure a dedicated `http://` / `socks5://` proxy and region under `Settings → Account → TikTok Network`. Proxy settings apply **only to TikTok**, leaving Douyin and Hongguo untouched. |
 | **Flexible sign-in and session isolation** | Supports in-app web, QR, and email sign-in, plus clipboard cURL / Cookie-Editor JSON import for external browser passkey logins. Cookies persist separately from Douyin. |
 
+## MyBilibili mode: videos, anime, live rooms, and QR sign-in
+
+MyBilibili is the fourth mode in the brand switcher (`Cmd+4` / `Ctrl+4`). It brings bilibili onto the same native interface and hardware player, with seven entries on the rail: Home, Dynamics, Popular, Rankings, Anime, Live, and Mine.
+
+| Module | Capabilities |
+| --- | --- |
+| **Browse and search** | Home recommendations and categories, Popular, Rankings, and the anime index; search with suggestions and trending words, or paste a BV id directly. |
+| **Native playback** | bilibili's split DASH audio and video tracks are bridged to HLS by a local proxy, then hardware-decoded by AVFoundation on macOS and Media Foundation on Windows. Quality, speed, multi-part videos and anime episodes, danmaku, AI subtitles (signed in), and theater mode; watch progress syncs back to bilibili. |
+| **Interactions** | Like, coin, one-tap triple, favorite to folders, and follow uploaders; read and post comments and replies, and send danmaku. |
+| **Live** | Live recommendations and search, real-time WebSocket danmaku and Super Chats, quality switching, and chatting in the room. |
+| **Account** | In-app QR sign-in with the session kept only on this machine; once signed in, Dynamics, history, favorites, and uploader spaces open up. The account is separate from Douyin and TikTok. |
+
 ## Measured performance and resource usage
 
 All figures come from measurements recorded in this repository (see [PERFORMANCE.md](PERFORMANCE.md) and [CHANGELOG.md](CHANGELOG.md)):
@@ -170,6 +182,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 | Switch to MyDouyin mode | `Cmd+1` (macOS) / `Ctrl+1` (Windows) |
 | Switch to MyHongguo mode | `Cmd+2` (macOS) / `Ctrl+2` (Windows) |
 | Switch to MyTikTok mode | `Cmd+3` (macOS) / `Ctrl+3` (Windows) |
+| Switch to MyBilibili mode | `Cmd+4` (macOS) / `Ctrl+4` (Windows) |
 | Toggle Always on Top (also works in web fullscreen) | `Cmd+Shift+T` (macOS) / `Ctrl+Shift+T` (Windows/Linux) |
 | Play or pause current video or episode | `Space` |
 | Previous or next video or episode | `Up` / `Down` |

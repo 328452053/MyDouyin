@@ -12,7 +12,7 @@
 
 **开源原生抖音、红果短剧 & TikTok 桌面客户端（macOS / Windows）**
 
-**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内同时提供 **抖音（MyDouyin）**、**红果短剧（MyHongguo）** 与 **TikTok（MyTikTok）** 三种模式，原生支持 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg 或 HEVC 商店扩展，打开即可免登录浏览抖音公开内容与红果免费短剧、漫剧，并一键切入支持多语言字幕翻译与独立代理的 MyTikTok 模式。
+**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内同时提供 **抖音（MyDouyin）**、**红果短剧（MyHongguo）** 、**TikTok（MyTikTok）** 与 **哔哩哔哩（MyBilibili）** 四种模式，原生支持 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg 或 HEVC 商店扩展，打开即可免登录浏览抖音公开内容与红果免费短剧、漫剧，并一键切入支持多语言字幕翻译与独立代理的 MyTikTok 模式，或看 B 站视频、番剧与直播的 MyBilibili 模式。
 
 **简体中文** · [English](README.en.md)
 
@@ -29,7 +29,7 @@
 </div>
 
 > [!IMPORTANT]
-> MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）、TikTok 及字节跳动没有任何官方关联。应用所有数据仅在本地运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览，并遵守对应平台的服务条款。
+> MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）、TikTok、字节跳动及哔哩哔哩（bilibili）没有任何官方关联。应用所有数据仅在本地运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览，并遵守对应平台的服务条款。
 
 ## MyDouyin · MyHongguo · MyTikTok 是什么
 
@@ -61,12 +61,12 @@
 
 ## 如何在抖音、红果短剧与 TikTok 之间一键切换
 
-在 MyDouyin 中切换三大模式只需一次点击或一组快捷键：点击窗口左上角的品牌切换胶囊，或按下 `⌘1` / `⌘2` / `⌘3`（Windows 为 `Ctrl+1` / `Ctrl+2` / `Ctrl+3`），即可在 **MyDouyin**、**MyHongguo** 与 **MyTikTok** 之间切换。
+在 MyDouyin 中切换模式只需一次点击或一组快捷键：点击窗口左上角的品牌切换胶囊，或按下 `⌘1` / `⌘2` / `⌘3` / `⌘4`（Windows 为 `Ctrl+1` 至 `Ctrl+4`），即可在 **MyDouyin**、**MyHongguo**、**MyTikTok** 与 **MyBilibili** 之间切换。
 
-- 三种模式共享「极净瓷白」浅色主题与「纯黑黑洞」深色主题，各自拥有独立品牌图标与顶栏标题，且 macOS 与 Windows 顶栏品牌位置统一对齐。
-- 顶栏右上角提供全局**窗口置顶**图钉按钮（覆盖抖音、红果短剧与 TikTok 三种模式），开启后以强调色高亮显示；置顶状态仅在当前会话生效，重启应用后自动恢复默认，网页全屏下也可以按 `⌘⇧T`（macOS） / `Ctrl+Shift+T`（Windows/Linux）一键切换。
+- 四种模式共享「极净瓷白」浅色主题与「纯黑黑洞」深色主题，各自拥有独立品牌图标与顶栏标题，且 macOS 与 Windows 顶栏品牌位置统一对齐。
+- 顶栏右上角提供全局**窗口置顶**图钉按钮（四种模式通用），开启后以强调色高亮显示；置顶状态仅在当前会话生效，重启应用后自动恢复默认，网页全屏下也可以按 `⌘⇧T`（macOS） / `Ctrl+Shift+T`（Windows/Linux）一键切换。
 - 切换模式时自动保存当前观看进度并释放退出模式的播放器，避免后台音频残留或双播放器占内存；在 MyDouyin 与 MyTikTok 间切换时，两边的页面栈、视频状态与账号会话各自独立保留。
-- 红果与 TikTok 服务均采用懒初始化策略，仅在切入对应模式时才初始化，日常只用抖音不会触发其他平台的请求。
+- 红果、TikTok 与 B 站服务均采用懒初始化策略，仅在切入对应模式时才初始化，日常只用抖音不会触发其他平台的请求。
 
 ## 抖音模式（MyDouyin）：引力场、原生播放、直播与评论
 
@@ -133,6 +133,18 @@ MyTikTok 是内置在品牌切换菜单中的第三个并列模式（`⌘3` / `C
 | **独立代理与区域设置** | 留空时自动识别系统代理（macOS 读取网络代理设置、Windows 读取 Internet 选项，代理开关 5 秒内自动跟进），也可在 MyTikTok 的「设置 → 账号 → TikTok 网络」手动填写 `http://` / `socks5://` 代理并指定区域。该代理**仅给 TikTok 使用**，不影响抖音与红果短剧。 |
 | **多种登录方式与会话隔离** | 支持应用内网页、扫码或邮箱登录，也支持外部浏览器完成通行密钥登录后从剪贴板导入 cURL 或 Cookie-Editor JSON。TikTok 会话独立持久化，与抖音登录互不干扰。 |
 
+## 哔哩哔哩模式（MyBilibili）：视频、番剧、直播与扫码登录
+
+MyBilibili 是品牌切换菜单中的第四个模式（`⌘4` / `Ctrl+4` 进入），用同一套原生界面与硬解播放器看 B 站，导航轨提供首页、动态、热门、排行榜、番剧、直播与我的七个入口。
+
+| 功能模块 | 具体能力 |
+| --- | --- |
+| **浏览与搜索** | 首页推荐与分区、热门、排行榜、番剧影视索引；搜索支持联想词与热搜，也可以直接粘贴 BV 号。 |
+| **原生播放** | B 站 DASH 音视频分轨经本地代理桥接为 HLS，macOS 走 AVFoundation、Windows 走 Media Foundation 硬解；支持清晰度、倍速、多 P 与番剧选集、弹幕、AI 字幕（需登录）与网页全屏，播放进度同步回 B 站。 |
+| **互动** | 点赞、投币、一键三连、收藏到收藏夹、关注 UP 主；查看与发表评论和回复，发送弹幕。 |
+| **直播** | 直播推荐与搜索，WebSocket 实时弹幕与醒目留言，清晰度切换，直播间发言。 |
+| **账号** | 应用内扫码登录，会话只保存在本机；登录后可看动态、历史记录、收藏与 UP 主空间，账号与抖音、TikTok 互相独立。 |
+
 ## 实测性能与资源占用数据
 
 以下关键指标均来自本仓库实测记录，完整测试方法见 [PERFORMANCE.md](PERFORMANCE.md) 与 [CHANGELOG.md](CHANGELOG.md)：
@@ -170,6 +182,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 | 切换到抖音模式（MyDouyin） | `⌘1`（macOS） / `Ctrl+1`（Windows） |
 | 切换到红果短剧模式（MyHongguo） | `⌘2`（macOS） / `Ctrl+2`（Windows） |
 | 切换到 TikTok 模式（MyTikTok） | `⌘3`（macOS） / `Ctrl+3`（Windows） |
+| 切换到哔哩哔哩模式（MyBilibili） | `⌘4`（macOS） / `Ctrl+4`（Windows） |
 | 切换窗口置顶（支持网页全屏） | `⌘⇧T`（macOS） / `Ctrl+Shift+T`（Windows/Linux） |
 | 播放 / 暂停当前视频或短剧 | `Space`（空格） |
 | 切换上一条 / 下一条视频，或上一集 / 下一集 | `↑` / `↓` |
@@ -232,7 +245,7 @@ MyDouyin 尚未进行 Apple 官方公证，macOS Gatekeeper 会默认拦截首�
 
 ### 登录凭证、红果追剧记录和个人设置保存在哪里？
 
-所有个人数据只保存在本机标准应用配置目录中（macOS 位于 `~/Library/Application Support/Douyin`、`~/Library/Application Support/TikTok` 与 `~/Library/Application Support/mydouyin`，Windows 位于 `%APPDATA%` 对应目录）。覆盖安装或应用内热更新均会保留登录态、偏好设置与红果追剧进度。
+所有个人数据只保存在本机标准应用配置目录中（macOS 位于 `~/Library/Application Support/Douyin`、`~/Library/Application Support/TikTok` 与 `~/Library/Application Support/mydouyin`，Windows 位于 `%APPDATA%` 对应目录）。B 站登录会话保存在其中的 `bilibili-session.json`。覆盖安装或应用内热更新均会保留登录态、偏好设置与红果追剧进度。
 
 ## 致谢
 
