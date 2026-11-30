@@ -28,6 +28,8 @@ require (
 
 tool github.com/egoist/mygo/cmd/mygo
 
-// Temporary upstream PR #25 fix: keep x-medusa on /novel/player/video_model/v1/
-// (required by Hongguo since 2026-11-23). Remove once openhongguo v0.4.2 lands.
-replace github.com/beilunyang/openhongguo => github.com/J3n5en/openhongguo v0.4.1-0.20261124180309-09a0160f6f72
+// Temporary: upstream PR #25 (keep x-medusa on /novel/player/video_model/v1/,
+// required by Hongguo since 2026-11-23) plus PR #26 (search series cards keep
+// their series_cover), on margbug01/openhongguo's mydouyin branch. Remove once
+// openhongguo releases both.
+replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0.4.2-0.20261130043554-25b18eb2219b
