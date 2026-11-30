@@ -9,8 +9,11 @@ import (
 )
 
 func TestLiveMessagesDecodeChatAndGift(t *testing.T) {
+	// The envelope's ID differs from the message's own, in its Common, which
+	// is what the send receipt gives back (#17).
 	msg := func(kind string, id uint64, payload pb) pb {
-		return pb(nil).str(1, kind).bytes(2, payload).uint(3, id)
+		common := pb(nil).str(1, kind).uint(2, id)
+		return pb(nil).str(1, kind).bytes(2, append(pb(nil).bytes(1, common), payload...)).uint(3, id+1000)
 	}
 	person := pb(nil).str(3, "观众甲")
 	chat := msg("WebcastChatMessage", 10, pb(nil).bytes(2, person).str(3, "你好 👋"))

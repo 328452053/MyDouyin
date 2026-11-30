@@ -2,6 +2,7 @@ package dy
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/binary"
 	"errors"
@@ -76,7 +77,10 @@ func liveMessages(batch []field) []LiveMessage {
 		if err != nil {
 			continue
 		}
-		m := LiveMessage{ID: protoField(msg, 3).v}
+		// The message's own ID, which the send receipt's msg_id_str names too,
+		// is its Common's; the envelope's (field 3) is the push's alone (#17).
+		common, _ := fields(protoField(payload, 1).raw)
+		m := LiveMessage{ID: cmp.Or(protoField(common, 2).v, protoField(msg, 3).v)}
 		if kind == "WebcastChatMessage" {
 			m.User, m.Badges = liveUser(protoField(payload, 2).raw)
 			m.Text = string(protoField(payload, 3).raw)
