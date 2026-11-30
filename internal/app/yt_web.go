@@ -43,6 +43,12 @@ type ytWeb struct {
 	minterReady bool
 	minterExp   time.Time
 	loadedJSURL string
+
+	// The latest watch page's BotGuard challenge and ytcfg, which every
+	// attestation reuses: poTokens from a WaaCreate challenge are trusted for
+	// about a minute of a video only.
+	bgCh  *yt.BotGuardChallenge
+	bgCfg string
 }
 
 func (w *ytWeb) open() error {
@@ -196,7 +202,10 @@ func (w *ytWeb) PrepareSABR(ctx context.Context, svc yt.Service, ws *yt.WatchSes
 		}
 	}
 
-	poToken, err = w.mintPoLocked(ctx, p, svc, ws.VideoID, ws.YTCfgRaw, ws.BgChallenge)
+	if ws.BgChallenge != nil {
+		w.bgCh, w.bgCfg = ws.BgChallenge, ws.YTCfgRaw
+	}
+	poToken, err = w.mintPoLocked(ctx, p, svc, ws.VideoID)
 	if err != nil {
 		return "", nil, fmt.Errorf("生成播放凭据失败：%w", err)
 	}
@@ -232,11 +241,12 @@ func (w *ytWeb) MintPoToken(ctx context.Context, svc yt.Service, videoID string)
 		return nil, err
 	}
 	w.minterReady = false // force fresh mint when called as recovery callback
-	return w.mintPoLocked(ctx, p, svc, videoID, "", nil)
+	return w.mintPoLocked(ctx, p, svc, videoID)
 }
 
-func (w *ytWeb) mintPoLocked(ctx context.Context, p *mygo.Page, svc yt.Service, videoID, ytCfgRaw string, ch *yt.BotGuardChallenge) ([]byte, error) {
+func (w *ytWeb) mintPoLocked(ctx context.Context, p *mygo.Page, svc yt.Service, videoID string) ([]byte, error) {
 	if !w.minterReady || time.Now().After(w.minterExp) {
+		ch := w.bgCh
 		if ch == nil {
 			var err error
 			ch, err = svc.WaaCreate(ctx)
@@ -256,7 +266,7 @@ func (w *ytWeb) mintPoLocked(ctx context.Context, p *mygo.Page, svc yt.Service, 
 			return nil, errors.New("BotGuard 脚本为空")
 		}
 
-		cfgJSON := ytCfgRaw
+		cfgJSON := w.bgCfg
 		if strings.TrimSpace(cfgJSON) == "" {
 			cfgJSON = "{}"
 		}

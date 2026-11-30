@@ -932,10 +932,7 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 			if parsed.protectionMaxRetry > 0 && parsed.protectionMaxRetry < maxPo {
 				maxPo = parsed.protectionMaxRetry
 			}
-			// A broadcast rejects its session every half minute or so and only a
-			// reload brings it back: minting first would cost two attestations a
-			// time, enough for YouTube to stop issuing integrity tokens.
-			if p.src.OnMintPo != nil && poRefreshes < maxPo && !p.src.Live {
+			if p.src.OnMintPo != nil && poRefreshes < maxPo {
 				poRefreshes++
 				if tok, merr := p.src.OnMintPo(ctx); merr == nil && len(tok) > 0 {
 					p.poToken = tok
