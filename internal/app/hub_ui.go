@@ -347,7 +347,8 @@ func (a *app) hubCover(src hub.Source, url string, edge int) *ui.Bitmap {
 }
 
 // hubOpenItem closes the panel and resumes it in its own mode, at the position
-// it stopped.
+// it stopped. A Douyin or TikTok video is read again by id first: the timeline
+// keeps no play address, and one would have expired.
 func (a *app) hubOpenItem(it hub.Item) {
 	if it.ID == "" {
 		return
@@ -356,10 +357,9 @@ func (a *app) hubOpenItem(it hub.Item) {
 	switch it.Source {
 	case hub.TikTok:
 		a.switchMode(modeTikTok)
-		a.open(&page{title: "历史", done: true, list: []*slot{{v: dy.Video{
-			ID: it.ID, Desc: it.Title, Author: it.Author, AuthorUID: it.UID,
-			Cover: it.Cover, Poster: it.Cover, Duration: it.Duration,
-		}}}, idx: 0})
+		if tt := a.ensureTikTokClient(); tt != nil {
+			a.openVideoByID(it.ID, tt.Video)
+		}
 	case hub.Hongguo:
 		a.switchMode(modeHongguo)
 		a.hgOpenPlayer(hg.Series{ID: it.ID, Title: it.Title, CoverURL: it.Cover}, nil, 0)
@@ -375,13 +375,10 @@ func (a *app) hubOpenItem(it hub.Item) {
 		a.ytOpenVideoAt(yt.Video{ID: it.ID, Title: it.Title, Author: it.Author, Cover: it.Cover}, it.Progress)
 	default:
 		a.switchMode(modeDouyin)
-		if it.Live {
+		if it.Live || a.c == nil {
 			return
 		}
-		a.open(&page{title: "历史", done: true, list: []*slot{{v: dy.Video{
-			ID: it.ID, Desc: it.Title, Author: it.Author, AuthorUID: it.UID,
-			Cover: it.Cover, Poster: it.Cover, Duration: it.Duration,
-		}}}, idx: 0})
+		a.openVideoByID(it.ID, a.c.Video)
 	}
 }
 

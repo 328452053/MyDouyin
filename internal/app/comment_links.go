@@ -33,7 +33,9 @@ func (a *app) openDouyinLink(raw string) bool {
 		return false
 	}
 	if m := dyVideoLink.FindStringSubmatch(u.Path + "?" + u.RawQuery); m != nil {
-		a.openDouyinVideo(m[1])
+		if a.c != nil {
+			a.openVideoByID(m[1], a.c.Video)
+		}
 		return true
 	}
 	if m := dyUserLink.FindStringSubmatch(u.Path); m != nil && m[1] != "self" {
@@ -43,13 +45,12 @@ func (a *app) openDouyinLink(raw string) bool {
 	return false
 }
 
-// openDouyinVideo opens the video id on a page of its own once read.
-func (a *app) openDouyinVideo(id string) {
-	if a.c == nil {
-		return
-	}
+// openVideoByID opens the video id on a page of its own once fetch (Douyin's
+// or TikTok's Video) has read it: an id from a link or the history carries no
+// play address.
+func (a *app) openVideoByID(id string, fetch func(string) (dy.Video, error)) {
 	go func() {
-		v, err := a.c.Video(id)
+		v, err := fetch(id)
 		a.post(func() {
 			if err != nil {
 				a.toast = "打不开这个视频：" + err.Error()

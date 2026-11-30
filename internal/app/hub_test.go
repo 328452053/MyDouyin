@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,6 +23,10 @@ import (
 // them up for a search across every source, and TikTok goes nowhere.
 func newHubApp(t *testing.T) *app {
 	t.Helper()
+	// tiktok.New reads its cookies from the config dir: never the user's.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	a.loadSettings(file)
@@ -87,24 +93,35 @@ func TestHubHistoryPanel(t *testing.T) {
 	}
 }
 
-// A card on the timeline closes the panel and plays the item where it came
-// from, at the head of a one-video page.
-func TestHubOpenItem(t *testing.T) {
+// A short video on the timeline is read again by id before it plays: the
+// timeline keeps no play address, so the page opened carries the one the site
+// gives now, not the bare record.
+func TestHubOpenItemFetchesPlayAddress(t *testing.T) {
 	a := newHubApp(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/item/detail/" && r.URL.Query().Get("itemId") == "v9" {
+			_, _ = w.Write([]byte(`{"statusCode":0,"itemInfo":{"itemStruct":{"id":"v9","desc":"看过","author":{"nickname":"阿四","secUid":"MS4w_a"},"video":{"playAddr":"https://v16.tiktokcdn.com/v9.mp4","duration":10}}}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	tt, err := tiktok.New() // without newHubApp's dead proxy, which this server is behind too
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt.SetBaseURLForTest(srv.URL)
+	a.tt = tt
+	a.mode = modeTikTok // this test app has no TikTok pages to switch to
 	a.hubUI.open = true
-	a.hubOpenItem(hub.Item{Source: hub.Douyin, ID: "v9", Title: "看过", Author: "阿四", UID: "7"})
+	a.hubOpenItem(hub.Item{Source: hub.TikTok, ID: "v9", Title: "看过", Author: "阿四"})
 	if a.hubUI.open {
 		t.Fatal("panel stayed open")
 	}
-	if a.mode != modeDouyin {
-		t.Fatalf("mode = %v", a.mode)
-	}
+	drainPost(t, a)
 	top := a.cur()
-	if top == nil || len(top.list) != 1 || top.list[0].v.ID != "v9" || top.title != "历史" {
+	if top == nil || len(top.list) != 1 || top.list[0].v.ID != "v9" || top.list[0].v.PlayURL == "" {
 		t.Fatalf("page = %+v", top)
-	}
-	if top.list[0].v.AuthorUID != "7" {
-		t.Fatalf("author id lost: %+v", top.list[0].v)
 	}
 }
 
