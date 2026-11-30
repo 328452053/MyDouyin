@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	"douyin/internal/rr"
 	"douyin/internal/yt"
 
 	"github.com/egoist/mygo/ui"
@@ -53,6 +55,8 @@ func (a *app) currentHubSource() hub.Source {
 		return hub.Bili
 	case modeYouTube:
 		return hub.YouTube
+	case modeRenren:
+		return hub.Renren
 	}
 	return hub.Douyin
 }
@@ -332,6 +336,10 @@ func (a *app) hubImages(src hub.Source) *images {
 		if a.yt != nil {
 			return a.yt.img
 		}
+	case hub.Renren:
+		if a.rr != nil {
+			return a.rr.img
+		}
 	}
 	return a.img
 }
@@ -373,6 +381,13 @@ func (a *app) hubOpenItem(it hub.Item) {
 	case hub.YouTube:
 		a.switchMode(modeYouTube)
 		a.ytOpenVideoAt(yt.Video{ID: it.ID, Title: it.Title, Author: it.Author, Cover: it.Cover}, it.Progress)
+	case hub.Renren:
+		a.switchMode(modeRenren)
+		epSID := ""
+		if it.Ref > 0 {
+			epSID = strconv.FormatInt(it.Ref, 10)
+		}
+		a.rrOpenDramaAt(rr.Drama{ID: it.ID, Title: it.Title, CoverURL: it.Cover}, epSID, it.Episode, it.Progress)
 	default:
 		a.switchMode(modeDouyin)
 		if it.Live || a.c == nil {
@@ -400,6 +415,9 @@ func (a *app) hubOpenNative(src hub.Source, q string) {
 	case hub.YouTube:
 		a.switchMode(modeYouTube)
 		a.ytSearch(q)
+	case hub.Renren:
+		a.switchMode(modeRenren)
+		a.rrSearch(q)
 	default:
 		a.switchMode(modeDouyin)
 		a.query = q
@@ -704,12 +722,10 @@ const (
 	hubThumbH = hubThumbW * 9 / 16
 )
 
-// hubPortrait tells the sources whose covers stand upright.
 func hubPortrait(src hub.Source) bool {
-	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo
+	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo || src == hub.Renren
 }
 
-// hubSourceColor is each site's own color, for the dot naming it.
 func hubSourceColor(src hub.Source) ui.Color {
 	switch src {
 	case hub.Hongguo:
@@ -720,6 +736,8 @@ func hubSourceColor(src hub.Source) ui.Color {
 		return biliAccent
 	case hub.YouTube:
 		return youtubeAccent
+	case hub.Renren:
+		return renrenAccent
 	}
 	return douyinAccent
 }

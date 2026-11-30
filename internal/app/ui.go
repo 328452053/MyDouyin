@@ -86,6 +86,8 @@ func (a *app) view(c *ui.Context) {
 		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.biliModalOpen() || a.picViewer.open
 	case modeYouTube:
 		a.mainVideo.off = !a.ytPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.ytModalOpen() || a.picViewer.open
+	case modeRenren:
+		a.mainVideo.off = !a.rrPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.rrModalOpen() || a.picViewer.open
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
@@ -107,14 +109,17 @@ func (a *app) view(c *ui.Context) {
 		((a.bili.player != nil && (c.Focused(a.bili.player.dmInputBox) || c.Focused(a.bili.player.cmInputBox))) ||
 			(a.bili.live != nil && c.Focused(a.bili.live.chatBox)))
 	ytSearchFocused := a.mode == modeYouTube && a.yt != nil && c.Focused(a.yt.searchBox)
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen() || a.ytModalOpen() || a.hubUI.open
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
+	rrInputFocused := a.mode == modeRenren && a.rr != nil &&
+		(c.Focused(a.rr.searchBox) || c.Focused(a.rr.mobileBox) || c.Focused(a.rr.smsCodeBox))
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.hubUI.open
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
 		c.OnShortcut(ui.Cmd, ui.Key3, func() { a.switchMode(modeTikTok) })
 		c.OnShortcut(ui.Cmd, ui.Key4, func() { a.switchMode(modeBili) })
 		c.OnShortcut(ui.Cmd, ui.Key5, func() { a.switchMode(modeYouTube) })
+		c.OnShortcut(ui.Cmd, ui.Key6, func() { a.switchMode(modeRenren) })
 	}
 	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
 		letters := !modalOpen && !textFocused
@@ -130,6 +135,10 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyRight, true, func() { a.biliSeekRelative(5 * time.Second) })
 		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.biliStepPart(-1) })
+	}
+	if a.rrPlaying() && !modalOpen && !textFocused {
+		onArrow(c, ui.KeyDown, true, func() { a.rrStepEpisode(1) })
+		onArrow(c, ui.KeyUp, true, func() { a.rrStepEpisode(-1) })
 	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
 	a.playerKeys(c, modalOpen || textFocused)
@@ -163,6 +172,10 @@ func (a *app) view(c *ui.Context) {
 		root.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
 		c.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
 	}
+	if a.rrPlaying() && !modalOpen && !textFocused {
+		root.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
+		c.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
+	}
 	root.Children(func() {
 		if a.mode == modeHongguo {
 			a.hgView(c)
@@ -174,6 +187,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		if a.mode == modeYouTube {
 			a.ytView(c)
+			return
+		}
+		if a.mode == modeRenren {
+			a.rrView(c)
 			return
 		}
 		if chat := a.liveChat; chat != nil && chat.view != nil {
@@ -318,6 +335,9 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeYouTube && a.yt != nil && c.Focused(a.yt.searchBox) {
 		a.ytSearchList(c)
 	}
+	if a.mode == modeRenren && a.rr != nil && c.Focused(a.rr.searchBox) {
+		a.rrSearchList(c)
+	}
 	a.brandMenu(c, a.brandMenuLeft())
 	a.settingsDialog(c)
 	a.updateDialog(c)
@@ -338,6 +358,10 @@ func (a *app) view(c *ui.Context) {
 		a.ytLoginDialog(c)
 		a.ytAccountDialog(c)
 		a.ytVerifyDialog(c)
+	}
+	if a.mode == modeRenren {
+		a.rrLoginDialog(c)
+		a.rrAccountDialog(c)
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	if a.toast != "" {

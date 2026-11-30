@@ -276,7 +276,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 					ui.Text(c, "设置").FontSize(17).FontWeight(700).TextColor(pal.strong).Padding(0, 10, 14, 10)
 					for i, name := range settingsPageNames {
 						p := settingsPage(i)
-						if p == settingsAccount && a.c == nil && a.mode != modeYouTube {
+						if p == settingsAccount && a.c == nil && a.mode != modeYouTube && a.mode != modeRenren {
 							continue
 						}
 						on := p == a.settingsPage
@@ -520,6 +520,30 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 		}
 	case settingsAccount:
+		if a.mode == modeRenren {
+			r := a.ensureRR()
+			who := "没登录"
+			if r.signedIn {
+				who = rrFirstNonEmpty(r.account.Nickname, "已登录")
+				if r.account.IsVIP {
+					who += " · VIP"
+				}
+			}
+			group("", func() {
+				row("人人视频账号", who, func() {
+					if !r.signedIn {
+						if ui.Button(c.Key("rr-settings-login"), "登录人人视频").Clicked() {
+							a.settingsOpen = false
+							a.rrOpenLogin()
+						}
+					} else if ui.Button(c.Key("rr-settings-logout"), "退出登录").Clicked() {
+						a.settingsOpen = false
+						a.rrLogout()
+					}
+				})
+			})
+			return
+		}
 		if a.mode == modeYouTube {
 			y := a.ensureYT()
 			who := "没登录"

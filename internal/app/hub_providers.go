@@ -25,6 +25,8 @@ func (a *app) hubEnsure(src hub.Source) {
 		a.ensureBili()
 	case hub.YouTube:
 		a.ensureYT()
+	case hub.Renren:
+		a.ensureRR()
 	}
 }
 
@@ -46,6 +48,9 @@ func (a *app) hubProviders() []hub.Provider {
 	}
 	if a.yt != nil && a.yt.svc != nil {
 		ps = append(ps, ytHubProvider{a: a, y: a.yt})
+	}
+	if a.rr != nil && a.rr.svc != nil {
+		ps = append(ps, rrHubProvider{a: a, r: a.rr})
 	}
 	return ps
 }
@@ -316,4 +321,74 @@ func (p ytHubProvider) Search(ctx context.Context, q string) ([]hub.Item, error)
 		return nil, err
 	}
 	return ytHubItems(page.Items), nil
+}
+
+// rrHubProvider serves MyRenren: its search, and its server watch history when
+// signed in.
+type rrHubProvider struct {
+	a *app
+	r *rrApp
+}
+
+func (p rrHubProvider) Source() hub.Source { return hub.Renren }
+
+func (p rrHubProvider) Recent(ctx context.Context) ([]hub.Item, error) {
+	if !p.r.signedIn {
+		return nil, nil
+	}
+	page, err := p.r.svc.History(ctx, 1, 50)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]hub.Item, 0, len(page.Items))
+	for _, it := range page.Items {
+		if it.DramaID == "" {
+			continue
+		}
+		ref, _ := strconv.ParseInt(strings.TrimSpace(it.EpisodeSID), 10, 64)
+		out = append(out, hub.Item{
+			Source:    hub.Renren,
+			ID:        it.DramaID,
+			Episode:   it.EpisodeNo,
+			Ref:       ref,
+			Title:     it.Title,
+			Cover:     it.CoverURL,
+			Duration:  it.Duration,
+			Progress:  it.Position,
+			WatchedAt: it.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (p rrHubProvider) Search(ctx context.Context, q string) ([]hub.Item, error) {
+	page, err := p.r.svc.Search(ctx, q, "", 12)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]hub.Item, 0, len(page.Items))
+	for _, d := range page.Items {
+		if d.ID == "" {
+			continue
+		}
+		meta := strings.TrimSpace(strings.Join(rrNonEmpty(d.Area, d.Year, d.DramaTypeLabel()), " · "))
+		out = append(out, hub.Item{
+			Source: hub.Renren,
+			ID:     d.ID,
+			Title:  d.Title,
+			Author: meta,
+			Cover:  d.CoverURL,
+		})
+	}
+	return out, nil
+}
+
+func rrNonEmpty(vals ...string) []string {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

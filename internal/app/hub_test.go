@@ -12,18 +12,15 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	"douyin/internal/rr"
 	"douyin/internal/tiktok"
 	"douyin/internal/yt"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// newHubApp is a test app with the cross-mode log open beside a settings file.
-// The modes it has never entered come up on stub services, as the hub sets
-// them up for a search across every source, and TikTok goes nowhere.
 func newHubApp(t *testing.T) *app {
 	t.Helper()
-	// tiktok.New reads its cookies from the config dir: never the user's.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("APPDATA", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -35,6 +32,7 @@ func newHubApp(t *testing.T) *app {
 	a.newHGService = func(hg.Config) (hg.Service, error) { return &fakeHGService{}, nil }
 	a.newBiliService = func(bili.Config) bili.Service { return &stubBiliService{} }
 	a.newYTService = func(yt.Config) yt.Service { return &stubYTService{} }
+	a.newRRService = func(rr.Config) rr.Service { return &stubRRService{} }
 	tt, err := tiktok.New()
 	if err != nil {
 		t.Fatal(err)
@@ -164,8 +162,6 @@ func TestSearchRecordsAndShowsRecent(t *testing.T) {
 	}
 }
 
-// 全部来源 reaches the modes this run never entered: each section shows as
-// its site answers, a failed one says why.
 func TestHubSearchReachesModesNeverEntered(t *testing.T) {
 	a := newHubApp(t)
 	a.newBiliService = func(bili.Config) bili.Service {
@@ -178,6 +174,11 @@ func TestHubSearchReachesModesNeverEntered(t *testing.T) {
 			return yt.FeedPage{Items: []yt.Video{{ID: "ytcat", Title: "YouTube 的猫"}}}, nil
 		}}
 	}
+	a.newRRService = func(rr.Config) rr.Service {
+		return &stubRRService{searchFn: func(context.Context, string, string, int) (rr.Page[rr.Drama], error) {
+			return rr.Page[rr.Drama]{Items: []rr.Drama{{ID: "rrcat", Title: "人人视频的猫"}}}, nil
+		}}
+	}
 	tt := newTester(a)
 	a.openHubSearch("猫")
 	for deadline := time.Now().Add(10 * time.Second); len(a.hubUI.pending) > 0; {
@@ -187,10 +188,10 @@ func TestHubSearchReachesModesNeverEntered(t *testing.T) {
 		drainPost(t, a)
 	}
 	tt.Frame()
-	if !tt.HasText("B站的猫") || !tt.HasText("YouTube 的猫") {
+	if !tt.HasText("B站的猫") || !tt.HasText("YouTube 的猫") || !tt.HasText("人人视频的猫") {
 		t.Fatalf("texts = %q", tt.Texts())
 	}
-	if !tt.HasText("红果") || !tt.HasText("TikTok") {
+	if !tt.HasText("红果") || !tt.HasText("TikTok") || !tt.HasText("人人视频") {
 		t.Fatalf("a source went missing: %q", tt.Texts())
 	}
 }

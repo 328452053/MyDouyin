@@ -28,6 +28,7 @@ import (
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/media"
+	"douyin/internal/rr"
 	"douyin/internal/tiktok"
 	"douyin/internal/yt"
 )
@@ -406,6 +407,7 @@ type app struct {
 	bili          *biliApp
 	yt            *ytApp
 	ytWeb         ytWeb
+	rr            *rrApp
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -442,6 +444,8 @@ type app struct {
 	newYTService         func(yt.Config) yt.Service // test hook for lazy YouTube service creation
 	openYTStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	prepareYTSABR        func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
+	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
+	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
 
 	web       web  // the app's Douyin page, which logs in and writes (web.go)
@@ -900,6 +904,7 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.hgApplyVolume(g, muted)
 	a.biliApplyVolume(g, muted)
 	a.ytApplyVolume(g, muted)
+	a.rrApplyVolume(g, muted)
 }
 
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
@@ -1044,6 +1049,7 @@ func (a *app) applyRate() {
 	a.hgApplySpeed(r)
 	a.biliApplySpeed(r)
 	a.ytApplySpeed(r)
+	a.rrApplySpeed(r)
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {
@@ -1452,6 +1458,27 @@ func (a *app) escape() {
 			}
 		}
 		a.ytPop()
+		return
+	}
+	if a.mode == modeRenren {
+		if a.rr != nil {
+			if a.rr.loginOpen {
+				a.rrCloseLogin()
+				return
+			}
+			if a.rr.accountOpen {
+				a.rr.accountOpen = false
+				return
+			}
+		}
+		if a.theater || a.fullScreen() {
+			a.setFullScreen(false)
+			return
+		}
+		if a.rrPlayerEscape() {
+			return
+		}
+		a.rrPop()
 		return
 	}
 	if a.dmSettingsOpen {
@@ -2483,6 +2510,9 @@ func (a *app) syncAwake() {
 	case a.ytPlaying() && a.yt.player != nil:
 		vp := a.yt.player.pl.vp
 		on, display = vp != nil && vp.Playing(), true
+	case a.rrPlaying() && a.rr.player != nil:
+		vp := a.rr.player.pl.vp
+		on, display = vp != nil && vp.Playing(), true
 	}
 	if on == (a.awake != nil) && (!on || display == a.awakeDisplay) {
 		return
@@ -2945,6 +2975,7 @@ func Run() error {
 			a.hgClose()
 			a.biliClose()
 			a.ytClose()
+			a.rrClose()
 			a.keepWatched()
 			if a.hub != nil {
 				_ = a.hub.Flush()
@@ -2982,6 +3013,9 @@ func Run() error {
 			a.ensureYT()
 			a.ytEnsureActiveLoaded()
 			a.ytPrewarm()
+		case modeRenren:
+			a.ensureRR()
+			a.rrEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

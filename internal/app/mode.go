@@ -11,6 +11,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/hg"
+	"douyin/internal/rr"
 	"douyin/internal/yt"
 )
 
@@ -25,6 +26,7 @@ const (
 	modeTikTok
 	modeBili
 	modeYouTube
+	modeRenren
 )
 
 func (m appMode) String() string {
@@ -37,6 +39,8 @@ func (m appMode) String() string {
 		return "bilibili"
 	case modeYouTube:
 		return "youtube"
+	case modeRenren:
+		return "renren"
 	}
 	return "douyin"
 }
@@ -51,6 +55,8 @@ func parseAppMode(s string) appMode {
 		return modeBili
 	case "youtube", "yt":
 		return modeYouTube
+	case "renren", "rrtv", "rrsp":
+		return modeRenren
 	}
 	return modeDouyin
 }
@@ -71,6 +77,8 @@ func (a *app) windowTitle() string {
 		return "MyBili"
 	case modeYouTube:
 		return "MyYouTube"
+	case modeRenren:
+		return "MyRenren"
 	}
 	return "MyDouyin"
 }
@@ -85,6 +93,8 @@ func (a *app) brandLogo() *ui.Bitmap {
 		return biliLogo
 	case modeYouTube:
 		return youtubeLogo
+	case modeRenren:
+		return renrenLogo
 	}
 	return logo
 }
@@ -364,9 +374,71 @@ func (a *app) ytClose() {
 	a.yt = nil
 }
 
+func (a *app) rrDir() string {
+	if a.settingsFile == "" {
+		return ""
+	}
+	return filepath.Dir(a.settingsFile)
+}
+
+func (a *app) rrConfig() rr.Config {
+	return rr.Config{
+		ProfileDir:   a.rrDir(),
+		Direct:       true,
+		AllowHEVC:    false,
+		PreferAliCDN: true,
+	}
+}
+
+// ensureRR lazily creates the MyRenren state and pure-Go Renren Video client on
+// first entry into MyRenren mode.
+func (a *app) ensureRR() *rrApp {
+	if a.rr != nil {
+		return a.rr
+	}
+	cfg := a.rrConfig()
+	r := newRRApp(cfg)
+	newSvc := a.newRRService
+	if newSvc == nil {
+		newSvc = func(c rr.Config) rr.Service {
+			return rr.New(c)
+		}
+	}
+	r.svc = newSvc(cfg)
+	r.initImages(a)
+	a.rr = r
+	return r
+}
+
+// rrSuspend checkpoints active Renren Video episode progress and releases media
+// playback when leaving MyRenren mode, keeping the player page on the stack so
+// returning resumes cleanly.
+func (a *app) rrSuspend() {
+	if a.rr != nil {
+		a.rrCloseLogin()
+		a.rr.accountOpen = false
+		a.rrCheckpoint(true)
+		if a.rr.player != nil {
+			rp := a.rr.player
+			if rp.pl.vp != nil && !rp.finished {
+				rp.resume = rp.currentPos()
+			}
+			rp.releasePlayer()
+		}
+	}
+	a.mainVideo.hide()
+	a.mainVideo.player = nil
+}
+
+// rrClose cleans up Renren Video resources on window close.
+func (a *app) rrClose() {
+	a.rrSuspend()
+	a.rr = nil
+}
+
 // switchMode transitions cleanly between MyDouyin, MyHongguo, MyTikTok, MyBili,
-// and MyYouTube, releasing active media from the outgoing mode and lazily
-// initializing the target mode.
+// MyYouTube, and MyRenren, releasing active media from the outgoing mode and
+// lazily initializing the target mode.
 func (a *app) switchMode(next appMode) {
 	a.brandMenuOpen = false
 	if next == a.mode {
@@ -413,6 +485,8 @@ func (a *app) switchMode(next appMode) {
 		a.biliSuspend()
 	case a.mode == modeYouTube:
 		a.ytSuspend()
+	case a.mode == modeRenren:
+		a.rrSuspend()
 	}
 
 	if (a.mode == modeTikTok) != (next == modeTikTok) {
@@ -433,6 +507,9 @@ func (a *app) switchMode(next appMode) {
 		a.ensureYT()
 		a.ytEnsureActiveLoaded()
 		a.ytPrewarm()
+	case modeRenren:
+		a.ensureRR()
+		a.rrEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -555,13 +632,20 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			subtitle: "YouTube · 双语字幕 · 订阅",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘5", "Ctrl+5"),
 		},
+		{
+			mode:     modeRenren,
+			icon:     renrenLogo,
+			title:    "MyRenren",
+			subtitle: "人人视频 · 美剧韩剧 · 弹幕",
+			hint:     onOff(runtime.GOOS == "darwin", "⌘6", "Ctrl+6"),
+		},
 	}
 
 	ui.Column(c.Key("brand-menu")).Absolute().Top(50).Left(x).Width(272).Padding(6).Gap(4).Radius(14).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 14, 34, -6, pal.cardShadow).ZIndex(75).Children(func() {
 		for _, it := range items {
 			active := a.mode == it.mode
-			b := ui.ButtonBase(c.Key("mode:" + it.mode.String())).Row().Padding(9, 10).Gap(10).Radius(10).
+			b := ui.ButtonBase(c.Key("mode:"+it.mode.String())).Row().Padding(9, 10).Gap(10).Radius(10).
 				AlignItems(ui.Center).FocusRing(false).Label("切换到 " + it.title)
 			switch {
 			case b.Hovered():

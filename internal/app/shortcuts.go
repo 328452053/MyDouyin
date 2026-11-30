@@ -166,6 +166,10 @@ func (a *app) seekBy() func(d time.Duration) {
 		if a.ytPlaying() && a.yt.player != nil {
 			return func(d time.Duration) { a.ytSeekRelative(d) }
 		}
+	case modeRenren:
+		if a.rrPlaying() && a.rr.player != nil {
+			return func(d time.Duration) { a.rrSeekRelative(d) }
+		}
 	}
 	return nil
 }
@@ -193,6 +197,8 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	case a.hgPlaying() && a.hg.player != nil:
 		keys = hgKeys
 	case a.ytPlaying() && a.yt.player != nil:
+		keys = nil
+	case a.rrPlaying() && a.rr.player != nil:
 		keys = nil
 	case s != nil:
 		keys = douyinKeys

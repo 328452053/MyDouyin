@@ -83,3 +83,19 @@ var youtubeLogo = func() *ui.Bitmap {
 	}
 	return b
 }()
+
+// renren_logo.png is the MyRenren rounded-square badge at 128 pixels, drawn
+// from resources/renren-icon.svg.
+//
+//go:embed renren_logo.png
+var renrenLogoPNG []byte
+
+// renrenLogo is the MyRenren mode icon, shown in the top-left brand switcher
+// and brand menu.
+var renrenLogo = func() *ui.Bitmap {
+	b, err := ui.DecodeBitmap(renrenLogoPNG)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()
