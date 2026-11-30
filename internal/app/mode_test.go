@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"image/png"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -430,19 +432,63 @@ func TestBrandSwitcherPositionUnifiedAcrossModesAndPages(t *testing.T) {
 
 func TestBrandLogoPerMode(t *testing.T) {
 	a := &app{}
-	a.mode = modeDouyin
-	if got := a.brandLogo(); got != logo || got == nil {
-		t.Fatalf("modeDouyin brandLogo = %v, want non-nil logo", got)
+	cases := []struct {
+		mode appMode
+		want *ui.Bitmap
+	}{
+		{modeDouyin, logo},
+		{modeHongguo, hongguoLogo},
+		{modeTikTok, tiktokLogo},
+		{modeBili, biliLogo},
+		{modeYouTube, youtubeLogo},
+		{modeRenren, renrenLogo},
 	}
-	a.mode = modeHongguo
-	if got := a.brandLogo(); got != hongguoLogo || got == nil {
-		t.Fatalf("modeHongguo brandLogo = %v, want non-nil hongguoLogo", got)
+	seen := make(map[*ui.Bitmap]appMode, len(cases))
+	for _, tc := range cases {
+		a.mode = tc.mode
+		got := a.brandLogo()
+		if got == nil || got != tc.want {
+			t.Fatalf("%s brandLogo = %v, want non-nil %v", tc.mode, got, tc.want)
+		}
+		if prev, dup := seen[got]; dup {
+			t.Fatalf("%s shares bitmap with %s", tc.mode, prev)
+		}
+		seen[got] = tc.mode
 	}
-	a.mode = modeTikTok
-	if got := a.brandLogo(); got != tiktokLogo || got == nil {
-		t.Fatalf("modeTikTok brandLogo = %v, want non-nil tiktokLogo", got)
+}
+
+func TestModeLogosTransparentCorners(t *testing.T) {
+	assets := []struct {
+		name string
+		raw  []byte
+	}{
+		{"logo.png", logoPNG},
+		{"hongguo_logo.png", hongguoLogoPNG},
+		{"tiktok_logo.png", tiktokLogoPNG},
+		{"bili_logo.png", biliLogoPNG},
+		{"youtube_logo.png", youtubeLogoPNG},
+		{"renren_logo.png", renrenLogoPNG},
 	}
-	if tiktokLogo == logo || tiktokLogo == hongguoLogo {
-		t.Fatal("tiktokLogo should be distinct from logo and hongguoLogo")
+	for _, asset := range assets {
+		img, err := png.Decode(bytes.NewReader(asset.raw))
+		if err != nil {
+			t.Fatalf("decode %s: %v", asset.name, err)
+		}
+		b := img.Bounds()
+		if b.Dx() != 128 || b.Dy() != 128 {
+			t.Fatalf("%s size = %dx%d, want 128x128", asset.name, b.Dx(), b.Dy())
+		}
+		corners := [][2]int{
+			{b.Min.X, b.Min.Y},
+			{b.Max.X - 1, b.Min.Y},
+			{b.Min.X, b.Max.Y - 1},
+			{b.Max.X - 1, b.Max.Y - 1},
+		}
+		for _, pt := range corners {
+			_, _, _, alpha := img.At(pt[0], pt[1]).RGBA()
+			if alpha != 0 {
+				t.Fatalf("%s corner (%d,%d) alpha = %d, want 0 (transparent rounded corner)", asset.name, pt[0], pt[1], alpha)
+			}
+		}
 	}
 }
