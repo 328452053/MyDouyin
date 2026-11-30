@@ -1222,7 +1222,10 @@ func (c *Client) WaaCreate(ctx context.Context) (*BotGuardChallenge, error) {
 
 // WaaGenerateIT exchanges a BotGuard VM snapshot response for a long-lived
 // integrityToken (typically 12h TTL) used by WebPoMinter to mint video poTokens.
-func (c *Client) WaaGenerateIT(ctx context.Context, botguardResp string) (integrityToken string, ttlSecs int, err error) {
+// userAgent is navigator.userAgent of the page the snapshot ran in: YouTube
+// checks the two agree, and poTokens minted under a mismatched one are only
+// trusted for about a minute of a video.
+func (c *Client) WaaGenerateIT(ctx context.Context, botguardResp, userAgent string) (integrityToken string, ttlSecs int, err error) {
 	payload, _ := json.Marshal([]string{waaRequestKey, botguardResp})
 	u := c.baseURL + "/api/jnn/v1/GenerateIT"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(payload))
@@ -1232,7 +1235,7 @@ func (c *Client) WaaGenerateIT(ctx context.Context, botguardResp string) (integr
 	req.Header.Set("Content-Type", "application/json+protobuf")
 	req.Header.Set("x-goog-api-key", waaAPIKey)
 	req.Header.Set("x-user-agent", "grpc-web-javascript/0.1")
-	req.Header.Set("User-Agent", DefaultUA)
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Origin", defaultBaseURL)
 	req.Header.Set("Referer", defaultBaseURL+"/")
 	resp, err := c.http.Do(req)

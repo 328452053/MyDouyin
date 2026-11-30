@@ -279,7 +279,7 @@ func (s *stubYTService) FetchText(context.Context, string) (string, error) { ret
 func (s *stubYTService) WaaCreate(context.Context) (*yt.BotGuardChallenge, error) {
 	return &yt.BotGuardChallenge{}, nil
 }
-func (s *stubYTService) WaaGenerateIT(context.Context, string) (string, int, error) {
+func (s *stubYTService) WaaGenerateIT(context.Context, string, string) (string, int, error) {
 	return "it", 43200, nil
 }
 

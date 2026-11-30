@@ -274,7 +274,7 @@ type Service interface {
 	Image(ctx context.Context, rawURL string) ([]byte, error)
 	FetchText(ctx context.Context, rawURL string) (string, error)
 	WaaCreate(ctx context.Context) (*BotGuardChallenge, error)
-	WaaGenerateIT(ctx context.Context, botguardResp string) (string, int, error)
+	WaaGenerateIT(ctx context.Context, botguardResp, userAgent string) (string, int, error)
 	MediaClient() *http.Client
 	MediaHeaders() map[string]string
 }

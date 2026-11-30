@@ -139,7 +139,9 @@ func (w *ytWeb) ensurePage(ctx context.Context) (*mygo.Page, error) {
 	}
 	start := time.Now()
 	for {
-		st, evalErr := p.EvalContext(ctx, `return (document && document.readyState === "complete") ? "ready" : "wait"`)
+		// A new WebView's about:blank is already complete: wait for robots.txt
+		// to commit, or the signer and BotGuard land in a window it replaces.
+		st, evalErr := p.EvalContext(ctx, `return (location.origin === "https://www.youtube.com" && document.readyState === "complete") ? "ready" : "wait"`)
 		if evalErr == nil && st == "ready" {
 			return p, nil
 		}
@@ -290,7 +292,7 @@ func (w *ytWeb) mintPoLocked(ctx context.Context, p *mygo.Page, svc yt.Service, 
 				asyncSnap((r) => { clearTimeout(tm); resolve(r); }, [undefined, undefined, signalOut, undefined]);
 			});
 			window.__ytBgSignalOut = signalOut;
-			return { ok: true, bgResp };
+			return { ok: true, bgResp, ua: navigator.userAgent };
 		})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(initArgs))
 
 		rawRes, err := p.EvalContext(ctx, jsSnap)
@@ -300,13 +302,14 @@ func (w *ytWeb) mintPoLocked(ctx context.Context, p *mygo.Page, svc yt.Service, 
 		var snapRes struct {
 			OK     bool   `json:"ok"`
 			BGResp string `json:"bgResp"`
+			UA     string `json:"ua"`
 			Err    string `json:"err"`
 		}
 		if s, ok := rawRes.(string); !ok || json.Unmarshal([]byte(s), &snapRes) != nil || !snapRes.OK {
 			return nil, fmt.Errorf("BotGuard 快照失败：%s", snapRes.Err)
 		}
 
-		integrityTok, ttlSecs, err := svc.WaaGenerateIT(ctx, snapRes.BGResp)
+		integrityTok, ttlSecs, err := svc.WaaGenerateIT(ctx, snapRes.BGResp, snapRes.UA)
 		if err != nil {
 			return nil, err
 		}

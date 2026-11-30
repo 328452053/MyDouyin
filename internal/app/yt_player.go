@@ -385,8 +385,9 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 	}
 	prepFn := a.prepareYTSABR
 	if prepFn == nil {
+		a.ytWeb.a = a
+		a.ytWeb.open() // robots.txt loads while the watch page downloads
 		prepFn = func(c context.Context, s yt.Service, ws *yt.WatchSession) (string, []byte, error) {
-			a.ytWeb.a = a
 			return a.ytWeb.PrepareSABR(c, s, ws)
 		}
 	}
