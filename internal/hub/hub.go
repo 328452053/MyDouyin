@@ -79,21 +79,40 @@ type Section struct {
 	Err    string
 }
 
+// ErrTimeout is the section error of a source that did not answer before
+// SearchAll's context ended.
+const ErrTimeout = "请求超时"
+
 // SearchAll asks every provider at once for up to perSource items, and hands
 // each source's section to done as it comes, from that search's goroutine,
-// so a slow site holds up only its own. It returns when all have answered.
+// so a slow site holds up only its own. A site whose search does not heed ctx
+// (Douyin's and TikTok's take none) still ends when ctx does, as ErrTimeout;
+// its late answer is dropped. It returns when every section is done.
 func SearchAll(ctx context.Context, ps []Provider, q string, perSource int, done func(Section)) {
+	type answer struct {
+		items []Item
+		err   error
+	}
 	var wg sync.WaitGroup
 	for _, p := range ps {
 		wg.Add(1)
 		go func(p Provider) {
 			defer wg.Done()
 			sec := Section{Source: p.Source()}
-			items, err := p.Search(ctx, q)
-			if err != nil {
-				sec.Err = err.Error()
-			} else {
-				sec.Items = clip(items, perSource)
+			got := make(chan answer, 1)
+			go func() {
+				items, err := p.Search(ctx, q)
+				got <- answer{items, err}
+			}()
+			select {
+			case a := <-got:
+				if a.err != nil {
+					sec.Err = a.err.Error()
+				} else {
+					sec.Items = clip(a.items, perSource)
+				}
+			case <-ctx.Done():
+				sec.Err = ErrTimeout
 			}
 			done(sec)
 		}(p)

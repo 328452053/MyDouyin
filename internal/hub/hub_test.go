@@ -201,6 +201,23 @@ func TestSearchAllGroupsAndClips(t *testing.T) {
 	}
 }
 
+// blockingProvider's search never returns, as a site's that ignores ctx.
+type blockingProvider struct{ fakeProvider }
+
+func (blockingProvider) Search(context.Context, string) ([]Item, error) { select {} }
+
+// A site that never answers ends with the others' deadline, so its section
+// stops saying 搜索中 and the search returns.
+func TestSearchAllEndsSitesThatIgnoreTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	var got Section
+	SearchAll(ctx, []Provider{blockingProvider{fakeProvider{src: TikTok}}}, "q", 6, func(s Section) { got = s })
+	if got.Source != TikTok || got.Err != ErrTimeout {
+		t.Fatalf("section = %+v", got)
+	}
+}
+
 func TestRecentAllKeepsGoingPastFailures(t *testing.T) {
 	ps := []Provider{
 		fakeProvider{src: Douyin, recentE: errors.New("no login")},
