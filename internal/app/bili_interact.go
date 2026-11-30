@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -189,24 +191,36 @@ func (a *app) biliRequireLogin(hint string) bool {
 	return true
 }
 
+// biliLoadRelations loads the uploader's card (fans for everyone, follow
+// state when signed in) and, when signed in, the like/coin/fav state.
 func (a *app) biliLoadRelations(bp *biliPlayer) {
 	b := a.bili
-	if b == nil || b.svc == nil || bp == nil || !b.signedIn || bp.video.BVID == "" {
+	if b == nil || b.svc == nil || bp == nil || bp.video.BVID == "" {
 		return
 	}
 	bp.relGen++
-	gen, bvid, mid, svc := bp.relGen, bp.video.BVID, bp.video.Owner.MID, b.svc
+	gen, bvid, mid, svc, signedIn := bp.relGen, bp.video.BVID, bp.video.Owner.MID, b.svc, b.signedIn
 	bp.relLoaded = true
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
-		rel, rerr := svc.VideoRelation(ctx, bvid)
-		var following bool
-		var ferr error
-		if mid > 0 {
-			following, ferr = svc.AuthorRelation(ctx, mid)
+		defer cancel()
+		var (
+			wg   sync.WaitGroup
+			rel  bili.VideoRelation
+			rerr = errors.New("signed out")
+			prof bili.SpaceProfile
+			perr = errors.New("no uploader")
+		)
+		if signedIn {
+			wg.Add(1)
+			go func() { defer wg.Done(); rel, rerr = svc.VideoRelation(ctx, bvid) }()
 		}
-		cancel()
+		if mid > 0 {
+			wg.Add(1)
+			go func() { defer wg.Done(); prof, perr = svc.SpaceProfile(ctx, mid) }()
+		}
+		wg.Wait()
 		a.post(func() {
 			if a.bili != b || b.player != bp || bp.relGen != gen {
 				return
@@ -214,8 +228,9 @@ func (a *app) biliLoadRelations(bp *biliPlayer) {
 			if rerr == nil {
 				bp.rel = rel
 			}
-			if mid > 0 && ferr == nil {
-				bp.following = following
+			if perr == nil {
+				bp.ownerFans = prof.Fans
+				bp.following = prof.IsFollowing
 			}
 		})
 	}()
@@ -346,8 +361,10 @@ func (a *app) biliToggleFollow(bp *biliPlayer) {
 			}
 			bp.following = target
 			if target {
+				bp.ownerFans++
 				a.toast = "已关注 " + bp.video.Owner.Name
 			} else {
+				bp.ownerFans = max(0, bp.ownerFans-1)
 				a.toast = "已取消关注"
 			}
 		})

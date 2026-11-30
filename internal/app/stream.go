@@ -237,3 +237,58 @@ func video(c *ui.Context, p videoPlayer) ui.Element {
 	}
 	return ui.Box(c)
 }
+
+const (
+	// seekSpinnerAfter is how long a seek may wait for its data before the
+	// stage shows a spinner: a seek into what is buffered ends within it.
+	seekSpinnerAfter = 250 * time.Millisecond
+	seekPollEvery    = 100 * time.Millisecond
+)
+
+// seekWait is a seek waiting for its data, from the seek (seekMedia) until
+// the video plays on from it.
+type seekWait struct {
+	waits bool
+	since time.Time     // the frame that first saw the seek, or the play after it
+	pos   time.Duration // the position last seen, -1 before one
+}
+
+func (s *seekWait) start() { *s = seekWait{waits: true, pos: -1} }
+
+// spinning tells whether the stage shows the spinner, given whether the video
+// plays and its position, and ends the wait once the position moves on as
+// playback does. A paused video waits for nothing yet: the wait starts over
+// on play. It asks c to look again while the wait lasts.
+func (s *seekWait) spinning(c *ui.Context, playing bool, pos time.Duration) bool {
+	if !s.waits {
+		return false
+	}
+	now := c.Now()
+	movedOn := s.pos >= 0 && pos > s.pos && pos-s.pos < time.Second
+	s.pos = pos
+	if !playing || s.since.IsZero() {
+		s.since = now
+	}
+	if !playing {
+		return false
+	}
+	if movedOn {
+		*s = seekWait{}
+		return false
+	}
+	if wait := seekSpinnerAfter - now.Sub(s.since); wait > 0 {
+		c.After(wait)
+		return false
+	}
+	c.After(seekPollEvery)
+	return true
+}
+
+// seekSpinner shows, over a stage, that a seek waits for its data.
+func seekSpinner(c *ui.Context, key string) {
+	ui.Column(c.Key(key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().ZIndex(13).Children(func() {
+		ui.Box(c).Size(56, 56).Radius(28).Background(ui.RGBA(0, 0, 0, 0.55)).Center().PassThrough().Children(func() {
+			ui.Spinner(c).Size(26, 26).TextColor(white).Label("正在缓冲")
+		})
+	})
+}

@@ -23,6 +23,10 @@ type Config struct {
 	HTTPClient *http.Client // optional override for tests
 	BaseURL    string       // optional override for https://www.youtube.com
 	SuggestURL string       // optional override for https://suggestqueries-clients6.youtube.com
+	// WebCookies gives the Cookie header of a YouTube sign-in made in a web
+	// page ("" without one). Watch asks for it only when YouTube wants a
+	// sign-in, as its bot check of a flagged proxy exit or an age check.
+	WebCookies func() string
 }
 
 // TopicChannel defines a built-in YouTube topic channel that works reliably
@@ -163,6 +167,7 @@ type WatchSession struct {
 	BgChallenge     *BotGuardChallenge
 	IsLive          bool
 	PlayabilityErr  string
+	NeedSignIn      bool // YouTube wants a sign-in and no web sign-in got past it
 }
 
 // VideoDetail holds rich metadata displayed on the 16:9 watch page.

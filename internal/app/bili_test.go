@@ -2059,3 +2059,29 @@ func TestBiliCommentSearchWordAndBVID(t *testing.T) {
 	}
 	waitUntil(t, a, tt, "BV link plays it", func() bool { bp := a.bili.player; return bp != nil && bp.video.BVID == "BV1Lk0000009" })
 }
+
+func TestBiliDrawerShowsUploaderFansForGuest(t *testing.T) {
+	up := bili.Author{MID: 9, Name: "讲师甲"}
+	svc := &stubBiliService{
+		recommendFn: func(context.Context, int) ([]bili.Video, error) {
+			return []bili.Video{{AID: 100, BVID: "BV1fans00001", CID: 1001, Title: "粉丝数视频", Duration: time.Minute, Owner: up}}, nil
+		},
+		detailFn: func(_ context.Context, bvid string) (bili.VideoDetail, error) {
+			return bili.VideoDetail{Video: bili.Video{AID: 100, BVID: bvid, CID: 1001, Title: "粉丝数视频", Duration: time.Minute, Owner: up}}, nil
+		},
+		spaceProfileFn: func(_ context.Context, mid int64) (bili.SpaceProfile, error) {
+			return bili.SpaceProfile{MID: mid, Name: up.Name, Fans: 19000000}, nil
+		},
+	}
+	a, tt, _ := newBiliTestApp(t, svc)
+	a.switchMode(modeBili)
+	tt.Frame()
+	waitUntil(t, a, tt, "home loaded", func() bool { return a.bili.homeList(0).loaded })
+	if a.bili.signedIn {
+		t.Fatal("test expects a guest")
+	}
+	if err := tt.Click("粉丝数视频"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, a, tt, "uploader fans shown", func() bool { return tt.HasText("粉丝 1900.0万") })
+}

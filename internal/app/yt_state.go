@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/yt"
@@ -157,6 +158,7 @@ type ytApp struct {
 	authErr           string
 	authGen           int
 	authCancel        context.CancelFunc
+	verify            *mygo.WebView // Google's sign-in, while YouTube wants one (ytOpenVerify)
 	authPollInterval  time.Duration
 	authBrowserOpened bool
 	logoutBusy        bool

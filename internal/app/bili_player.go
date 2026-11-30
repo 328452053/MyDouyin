@@ -169,6 +169,7 @@ type biliPlayer struct {
 	lastAt   time.Duration
 	seekTo   time.Duration
 	seeking  bool
+	seekWait seekWait
 	finished bool
 	dragging bool
 	dragAt   float32
@@ -218,6 +219,7 @@ type biliPlayer struct {
 	relLoaded   bool
 	relGen      int
 	following   bool
+	ownerFans   int64
 	followBusy  bool
 	likeBusy    bool
 	coinBusy    bool
@@ -445,6 +447,12 @@ func (bp *biliPlayer) pauseMedia() {
 	}
 }
 
+// jump is a seek the user asked for: the stage shows when it waits for data.
+func (bp *biliPlayer) jump(t time.Duration) {
+	bp.seekMedia(t)
+	bp.seekWait.start()
+}
+
 func (bp *biliPlayer) seekMedia(t time.Duration) {
 	if bp == nil {
 		return
@@ -623,7 +631,7 @@ func (a *app) biliLoadDetail(bp *biliPlayer) {
 			if cid > 0 && !bp.infoLoaded && !bp.infoLoading {
 				a.biliLoadPlayerInfo(bp, cid)
 			}
-			if detail.Owner.MID > 0 && b.signedIn {
+			if detail.Owner.MID > 0 {
 				a.biliLoadRelations(bp)
 			}
 			if bp.video.AID > 0 && (bp.comments == nil || bp.comments.aid != bp.video.AID) {
@@ -959,7 +967,7 @@ func (a *app) biliTogglePlay() {
 	}
 	if bp.finished {
 		bp.finished = false
-		bp.seekMedia(0)
+		bp.jump(0)
 		bp.paused = false
 		bp.playMedia(a.loudness(), a.muted)
 		return
@@ -984,7 +992,7 @@ func (a *app) biliSeek(bp *biliPlayer, target time.Duration) {
 	} else {
 		target = max(0, target)
 	}
-	bp.seekMedia(target)
+	bp.jump(target)
 	bp.dm = dmField{}
 }
 
@@ -1694,6 +1702,9 @@ func (a *app) biliStageStatusOverlay(c *ui.Context, bp *biliPlayer) {
 		})
 		return
 	}
+	if bp.seekWait.spinning(c, bp.pl.vp != nil && !bp.paused && !bp.finished, bp.currentPos()) {
+		seekSpinner(c, "bili-seek-wait")
+	}
 	if bp.loading || (bp.detailLoading && bp.pl.vp == nil) {
 		ui.Column(c.Key("bili-player-loading")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
 			ui.Row(c).Padding(10, 16).Radius(10).Background(ui.RGBA(0, 0, 0, 0.62)).PassThrough().Children(func() {
@@ -2050,8 +2061,13 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 					AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(biliFirstNonEmpty(bp.video.Owner.Name, "UP主"))
 				upBtn.Children(func() {
 					a.biliAvatar(c, b, bp.video.Owner.Avatar, bp.video.Owner.Name, 34)
-					ui.Text(c, biliFirstNonEmpty(bp.video.Owner.Name, "UP主")).FontSize(14).FontWeight(600).
-						TextColor(onOff(upBtn.Hovered(), pal.accent, pal.strong)).SingleLine().Shrink(1).MinWidth(0)
+					ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+						ui.Text(c, biliFirstNonEmpty(bp.video.Owner.Name, "UP主")).FontSize(14).FontWeight(600).
+							TextColor(onOff(upBtn.Hovered(), pal.accent, pal.strong)).SingleLine()
+						if bp.ownerFans > 0 {
+							ui.Text(c, "粉丝 "+biliCount(bp.ownerFans)).FontSize(12).TextColor(pal.muted).SingleLine()
+						}
+					})
 				})
 				if upBtn.Clicked() && bp.video.Owner.MID > 0 {
 					a.biliOpenSpace(bp.video.Owner.MID, bp.video.Owner.Name, bp.video.Owner.Avatar)

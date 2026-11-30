@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"net/url"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -392,4 +394,107 @@ func (a *app) ytAccountDialog(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// ytWebSignIn is the Cookie header of the YouTube sign-in made in the verify
+// page, "" without one. The TV login cannot pass YouTube's bot check of a
+// flagged proxy exit: its token is refused by the web player (2026-11-30).
+func ytWebSignIn() string {
+	cs, err := siteCookies("youtube.com")
+	if err != nil || !slices.ContainsFunc(cs, func(k mygo.Cookie) bool {
+		return k.Name == "SAPISID" || k.Name == "__Secure-3PSID"
+	}) {
+		return ""
+	}
+	parts := make([]string, len(cs))
+	for i, k := range cs {
+		parts[i] = k.Name + "=" + k.Value
+	}
+	return strings.Join(parts, "; ")
+}
+
+// ytOpenVerify shows Google's sign-in for YouTube in a page over the app,
+// and plays yp again once the page is back on YouTube signed in.
+func (a *app) ytOpenVerify(yp *ytPlayer) {
+	y := a.yt
+	if y == nil || yp == nil || y.verify != nil || a.win == nil {
+		return
+	}
+	watch := "https://www.youtube.com/watch?v=" + yp.video.ID
+	pageOpts := mygo.PageOptions{}
+	if runtime.GOOS == "darwin" {
+		pageOpts.UserAgentSuffix = safariUA
+	}
+	v, err := a.win.NewWebView(mygo.WebViewOptions{
+		URL:  "https://accounts.google.com/ServiceLogin?service=youtube&hl=zh-CN&continue=" + url.QueryEscape(watch),
+		Page: pageOpts,
+	})
+	if err != nil {
+		a.toast = "验证页打不开：" + err.Error()
+		return
+	}
+	v.Page().SetAudioMuted(true)
+	y.verify = v
+	go func() {
+		for {
+			time.Sleep(1500 * time.Millisecond)
+			var open bool
+			var at string
+			a.call(func() {
+				open = a.yt == y && y.verify == v
+				if open {
+					at = v.Page().URL()
+				}
+			})
+			if !open {
+				return
+			}
+			if !strings.HasPrefix(at, "https://www.youtube.com/") || ytWebSignIn() == "" {
+				continue
+			}
+			a.post(func() {
+				if a.yt != y || y.verify != v {
+					return
+				}
+				a.ytCloseVerify()
+				a.toast = "已登录 YouTube，正在重新载入"
+				if y.player == yp {
+					a.ytLoadWatchAndPlay(yp, yp.resume)
+				}
+			})
+			return
+		}
+	}()
+}
+
+func (a *app) ytCloseVerify() {
+	if y := a.yt; y != nil && y.verify != nil {
+		y.verify.Destroy()
+		y.verify = nil
+	}
+}
+
+func (a *app) ytVerifyDialog(c *ui.Context) {
+	y := a.yt
+	if a.mode != modeYouTube || y == nil || y.verify == nil {
+		return
+	}
+	open := true
+	ui.DialogBase(c.Key("yt-verify-dlg"), &open, func(back, panel ui.Element) {
+		back.Background(ui.RGBA(0, 0, 0, 0.55))
+		w, h := c.Size()
+		panel.Width(min(560, w-48)).Height(min(720, h-48)).Radius(16).Clip().
+			Background(pal.popover).Border(1, pal.popoverBd).
+			Shadow(0, 10, 30, -6, pal.cardShadow).Label("登录 YouTube 完成验证")
+		ui.Row(c).Height(52).PaddingX(18).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "登录 YouTube 账号完成验证，登录后自动继续播放").FontSize(14).FontWeight(600).TextColor(pal.strong).Grow(1)
+			if ui.Button(c.Key("yt-verify-close"), "以后再说").Clicked() {
+				open = false
+			}
+		})
+		ui.WebView(c, y.verify).Grow(1)
+	})
+	if !open {
+		a.ytCloseVerify()
+	}
 }

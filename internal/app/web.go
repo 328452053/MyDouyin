@@ -316,8 +316,9 @@ func wholeRead(list func() ([]mygo.Cookie, error), mark func() error) ([]mygo.Co
 	return cs, err
 }
 
-// douyinCookies are the store's douyin.com cookies, from a whole read.
-func douyinCookies() ([]mygo.Cookie, error) {
+// siteCookies are the store's cookies of site and its subdomains, from a
+// whole read.
+func siteCookies(site string) ([]mygo.Cookie, error) {
 	var mark func() error
 	if runtime.GOOS == "darwin" {
 		mark = func() error { return mygo.Cookies.Set(readMark) }
@@ -328,12 +329,12 @@ func douyinCookies() ([]mygo.Cookie, error) {
 	}
 	return slices.DeleteFunc(all, func(k mygo.Cookie) bool {
 		host := strings.TrimPrefix(k.Domain, ".")
-		return host != "douyin.com" && !strings.HasSuffix(host, ".douyin.com")
+		return host != site && !strings.HasSuffix(host, "."+site)
 	}), nil
 }
 
 func (w *web) Cookies() ([]dy.Cookie, error) {
-	list, err := douyinCookies()
+	list, err := siteCookies("douyin.com")
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +801,7 @@ func (a *app) logout() {
 	a.web.destroy()
 	go func() {
 		err := a.c.Logout()
-		if list, lerr := douyinCookies(); lerr == nil {
+		if list, lerr := siteCookies("douyin.com"); lerr == nil {
 			for _, k := range list {
 				mygo.Cookies.Delete(k)
 			}

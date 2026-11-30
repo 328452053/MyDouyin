@@ -429,13 +429,23 @@ func (c *Client) Suggest(ctx context.Context, query string) ([]string, error) {
 
 // fetchPage gets a www.youtube.com page's HTML as the anonymous visitor.
 func (c *Client) fetchPage(ctx context.Context, path string) (string, error) {
+	return c.fetchPageAs(ctx, path, "")
+}
+
+// fetchPageAs gets a page's HTML with cookie as its Cookie header, or as
+// the anonymous visitor when cookie is "".
+func (c *Client) fetchPageAs(ctx context.Context, path, cookie string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", DefaultUA)
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7")
-	c.applyVisitorHeader(req)
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	} else {
+		c.applyVisitorHeader(req)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", err
@@ -482,6 +492,55 @@ func (c *Client) HomeSigning(ctx context.Context) (PageSigning, error) {
 	return c.pageSigning(htmlStr, ytCfg, ytCfgRaw), nil
 }
 
+// watchPage is a watch page and what Watch reads first from it.
+type watchPage struct {
+	html     string
+	ytCfg    map[string]any
+	ytCfgRaw string
+	player   map[string]any // ytInitialPlayerResponse
+}
+
+func playability(player map[string]any) string {
+	return asString(getPath(player, "playabilityStatus", "status"))
+}
+
+// loadWatchPage gets the watch page as the anonymous visitor, and again
+// with the web sign-in when YouTube wants one and there is one.
+func (c *Client) loadWatchPage(ctx context.Context, path string) (watchPage, error) {
+	wp, err := c.readWatchPage(ctx, path, "")
+	if err != nil || playability(wp.player) != "LOGIN_REQUIRED" || c.cfg.WebCookies == nil {
+		return wp, err
+	}
+	cookie := c.cfg.WebCookies()
+	if cookie == "" {
+		return wp, nil
+	}
+	if signed, err := c.readWatchPage(ctx, path, cookie); err == nil {
+		return signed, nil
+	}
+	return wp, nil
+}
+
+func (c *Client) readWatchPage(ctx context.Context, path, cookie string) (watchPage, error) {
+	htmlStr, err := c.fetchPageAs(ctx, path, cookie)
+	if err != nil {
+		return watchPage{}, err
+	}
+	wp := watchPage{html: htmlStr}
+	wp.ytCfg, wp.ytCfgRaw = extractYTCfg(htmlStr)
+	prRaw := extractJSONObject(htmlStr, "var ytInitialPlayerResponse = ")
+	if prRaw == nil {
+		prRaw = extractJSONObject(htmlStr, "ytInitialPlayerResponse = ")
+	}
+	if prRaw == nil {
+		return watchPage{}, errors.New("yt: 未能在页面中找到视频播放数据")
+	}
+	if err := json.Unmarshal(prRaw, &wp.player); err != nil {
+		return watchPage{}, fmt.Errorf("yt: parse playerResponse: %w", err)
+	}
+	return wp, nil
+}
+
 // Watch fetches /watch?v=<videoID> once and parses video detail, SABR playback
 // metadata, subtitles, chapters, related videos, comments token, player JS URL,
 // and embedded BotGuard challenge.
@@ -502,24 +561,12 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 		}()
 	}
 
-	htmlStr, err := c.fetchPage(ctx, "/watch?v="+id+"&hl=zh-CN")
+	wp, err := c.loadWatchPage(ctx, "/watch?v="+id+"&hl=zh-CN")
 	if err != nil {
 		return nil, err
 	}
-
-	ytCfg, ytCfgRaw := extractYTCfg(htmlStr)
-	signing := c.pageSigning(htmlStr, ytCfg, ytCfgRaw)
-	prRaw := extractJSONObject(htmlStr, "var ytInitialPlayerResponse = ")
-	if prRaw == nil {
-		prRaw = extractJSONObject(htmlStr, "ytInitialPlayerResponse = ")
-	}
-	if prRaw == nil {
-		return nil, errors.New("yt: 未能在页面中找到视频播放数据")
-	}
-	var playerResp map[string]any
-	if err := json.Unmarshal(prRaw, &playerResp); err != nil {
-		return nil, fmt.Errorf("yt: parse playerResponse: %w", err)
-	}
+	htmlStr, ytCfg, playerResp := wp.html, wp.ytCfg, wp.player
+	signing := c.pageSigning(htmlStr, ytCfg, wp.ytCfgRaw)
 
 	var initData map[string]any
 	if idRaw := extractJSONObject(htmlStr, "var ytInitialData = "); idRaw != nil {
@@ -546,13 +593,14 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 	}
 
 	// Playability status.
-	status := asString(getPath(playerResp, "playabilityStatus", "status"))
+	status := playability(playerResp)
 	if status != "" && status != "OK" {
 		reason := asString(getPath(playerResp, "playabilityStatus", "reason"))
 		if reason == "" {
 			reason = status
 		}
 		sess.PlayabilityErr = reason
+		sess.NeedSignIn = status == "LOGIN_REQUIRED"
 	}
 
 	// Basic videoDetails.

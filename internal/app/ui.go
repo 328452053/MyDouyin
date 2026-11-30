@@ -337,6 +337,7 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeYouTube {
 		a.ytLoginDialog(c)
 		a.ytAccountDialog(c)
+		a.ytVerifyDialog(c)
 	}
 	if a.toast != "" {
 		c.Toast(a.toast)

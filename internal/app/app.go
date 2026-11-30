@@ -2818,10 +2818,19 @@ func (a *app) ytCheck(ids []string) {
 			if sec, err := strconv.Atoi(os.Getenv("DY_YT_SEEK")); err == nil {
 				target = time.Duration(sec) * time.Second
 			}
-			yp.seekMedia(target)
+			yp.jump(target)
 		})
+		shot := os.Getenv("DY_YT_SEEK_SHOT") // the window as the seek waits, once its spinner shows
 		if !wait(fmt.Sprintf("%s plays on from %v", id, target.Round(time.Second)), start, time.Minute, func(yp *ytPlayer) bool {
-			return !yp.seeking && yp.pl.live != nil && yp.pl.live.Position() > target+time.Second
+			if yp.seekWait.waits && time.Since(start) > seekSpinnerAfter+150*time.Millisecond && shot != "" {
+				b, err := a.capture(a.win)
+				if err == nil {
+					err = os.WriteFile(shot, b, 0o644)
+				}
+				log.Printf("yt check: seek shot at %v: %v", time.Since(start).Round(10*time.Millisecond), err)
+				shot = ""
+			}
+			return !yp.seeking && !yp.seekWait.waits && yp.pl.live != nil && yp.pl.live.Position() > target+time.Second
 		}) {
 			os.Exit(1)
 		}

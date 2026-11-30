@@ -109,6 +109,7 @@ type hgPlayer struct {
 	lastAt     time.Duration
 	seekTarget time.Duration
 	seeking    bool
+	seekWait   seekWait
 	savedAt    time.Time
 	finished   bool
 
@@ -383,6 +384,12 @@ func (hp *hgPlayer) pauseMedia() {
 	if hp.pl.live != nil {
 		hp.pl.live.Pause()
 	}
+}
+
+// jump is a seek the user asked for: the stage shows when it waits for data.
+func (hp *hgPlayer) jump(t time.Duration) {
+	hp.seekMedia(t)
+	hp.seekWait.start()
 }
 
 func (hp *hgPlayer) seekMedia(t time.Duration) {
@@ -1111,7 +1118,7 @@ func (a *app) hgTogglePlay() {
 	if hp.finished {
 		// Replay current episode from start when user clicks play after ending.
 		hp.finished = false
-		hp.seekMedia(0)
+		hp.jump(0)
 		hp.paused = false
 		hp.playMedia(a.loudness(), a.muted)
 		return
@@ -1166,7 +1173,7 @@ func (a *app) hgSeek(hp *hgPlayer, target time.Duration) {
 	} else {
 		target = max(0, target)
 	}
-	hp.seekMedia(target)
+	hp.jump(target)
 	hp.resetDanmakuLayout()
 	a.hgCheckpoint(true)
 }
@@ -1630,6 +1637,9 @@ func (a *app) hgStageStatusOverlay(c *ui.Context, hp *hgPlayer) {
 		return
 	}
 
+	if hp.seekWait.spinning(c, hp.pl.vp != nil && !hp.paused && !hp.finished, hp.currentPos()) {
+		seekSpinner(c, "hg-seek-wait")
+	}
 	if hp.listLoading || hp.loading {
 		msg := "正在解析播放地址…"
 		if hp.listLoading {

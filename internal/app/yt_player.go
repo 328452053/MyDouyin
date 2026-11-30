@@ -92,11 +92,13 @@ type ytPlayer struct {
 	cancel   context.CancelFunc
 	loadGen  int
 	errMsg   string
+	signIn   bool // the error is YouTube wanting a sign-in
 	paused   bool
 	resume   time.Duration
 	lastAt   time.Duration
 	seekTo   time.Duration
 	seeking  bool
+	seekWait seekWait
 	finished bool
 	dragging bool
 	dragAt   float32
@@ -250,6 +252,12 @@ func (yp *ytPlayer) pauseMedia() {
 	}
 }
 
+// jump is a seek the user asked for: the stage shows when it waits for data.
+func (yp *ytPlayer) jump(t time.Duration) {
+	yp.seekMedia(t)
+	yp.seekWait.start()
+}
+
 func (yp *ytPlayer) seekMedia(t time.Duration) {
 	if yp == nil {
 		return
@@ -303,7 +311,7 @@ func (a *app) ytTogglePlay() {
 	yp := a.yt.player
 	if yp.paused {
 		if yp.finished {
-			yp.seekMedia(0)
+			yp.jump(0)
 		}
 		yp.paused = false
 		yp.playMedia(a.loudness(), a.muted)
@@ -323,7 +331,7 @@ func (a *app) ytSeekRelative(delta time.Duration) {
 	if dur > 0 && target > dur {
 		target = dur
 	}
-	yp.seekMedia(target)
+	yp.jump(target)
 }
 
 func (a *app) ytOpenVideo(v yt.Video) {
@@ -370,6 +378,7 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 	yp.status = "正在获取视频信息…"
 	yp.loadGen++
 	yp.errMsg = ""
+	yp.signIn = false
 	yp.resume = max(0, resume)
 
 	gen := yp.loadGen
@@ -454,6 +463,7 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 				}
 				yp.loading = false
 				yp.errMsg = "YouTube 提示：" + ws.PlayabilityErr
+				yp.signIn = ws.NeedSignIn
 			})
 			return
 		}
@@ -1018,6 +1028,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		}
 
 		// Loading / Error overlay.
+		if yp.seekWait.spinning(c, yp.pl.vp != nil && !yp.paused && !yp.finished, at) {
+			seekSpinner(c, "yt-seek-wait")
+		}
 		if yp.loading {
 			ui.Column(c.Key("yt-loading")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(8).
 				Background(ui.RGBA(0, 0, 0, 0.45)).ZIndex(14).Children(func() {
@@ -1028,6 +1041,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 				Background(ui.RGBA(0, 0, 0, 0.72)).ZIndex(14).Children(func() {
 				ui.Text(c, yp.errMsg).FontSize(13.5).TextColor(white).MaxLines(4)
 				ui.Row(c).Gap(10).Children(func() {
+					if yp.signIn && ui.Button(c.Key("yt-verify"), "登录验证").Clicked() {
+						a.ytOpenVerify(yp)
+					}
 					if ui.Button(c.Key("yt-retry"), "重试").Clicked() {
 						a.ytLoadWatchAndPlay(yp, yp.resume)
 					}
@@ -1090,7 +1106,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				if yp.dragging {
 					yp.dragging = false
 					if !ev.Canceled {
-						yp.seekMedia(time.Duration(float64(dur) * float64(f)))
+						yp.jump(time.Duration(float64(dur) * float64(f)))
 					}
 					return true
 				}
@@ -1568,7 +1584,7 @@ func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer, width float32) {
 			ui.Text(c, formatClock(time.Duration(ch.StartSec)*time.Second)).FontSize(12).
 				TextColor(onOff(active, pal.accent, pal.faint)).SingleLine()
 		}).Clicked() {
-			yp.seekMedia(time.Duration(ch.StartSec) * time.Second)
+			yp.jump(time.Duration(ch.StartSec) * time.Second)
 		}
 	}).Grow(1).Padding(4, 8, 12, 8)
 }

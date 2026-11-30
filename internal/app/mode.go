@@ -314,6 +314,7 @@ func (a *app) ytConfig() yt.Config {
 		ProxyURL:   strings.TrimSpace(a.proxyURL),
 		AllowAV1:   ytSupportsAV1Hardware(),
 		PreferH264: !ytSupportsAV1Hardware(),
+		WebCookies: ytWebSignIn,
 	}
 }
 
@@ -342,6 +343,7 @@ func (a *app) ensureYT() *ytApp {
 func (a *app) ytSuspend() {
 	if a.yt != nil {
 		a.ytCloseLogin()
+		a.ytCloseVerify()
 		a.yt.accountOpen = false
 		if a.yt.player != nil {
 			yp := a.yt.player

@@ -229,3 +229,34 @@ func TestOAuthDeviceLoginRefreshAndTVTileParsing(t *testing.T) {
 		t.Fatalf("owner of a TV tile: %+v", items[0])
 	}
 }
+
+func TestWatchUsesWebSignInWhenYouTubeWantsOne(t *testing.T) {
+	const signedIn = "SAPISID=abc; LOGIN_INFO=xyz"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		player := `{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}`
+		if r.Header.Get("Cookie") == signedIn {
+			player = `{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"M7lc1UVf-VE","title":"Demo"},"streamingData":{"serverAbrStreamingUrl":"https://rr1.googlevideo.com/videoplayback"}}`
+		}
+		_, _ = w.Write([]byte(`<script>var ytInitialPlayerResponse = ` + player + `;</script>`))
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name     string
+		cookies  func() string
+		wantSign bool
+	}{
+		{"no web sign-in", nil, true},
+		{"web sign-in empty", func() string { return "" }, true},
+		{"web sign-in", func() string { return signedIn }, false},
+	} {
+		c := New(Config{HTTPClient: srv.Client(), BaseURL: srv.URL, WebCookies: tc.cookies})
+		ws, err := c.Watch(context.Background(), "M7lc1UVf-VE")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if ws.NeedSignIn != tc.wantSign || (ws.ServerABRURL != "") == tc.wantSign {
+			t.Fatalf("%s: NeedSignIn=%v sabr=%q err=%q", tc.name, ws.NeedSignIn, ws.ServerABRURL, ws.PlayabilityErr)
+		}
+	}
+}

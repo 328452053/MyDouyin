@@ -943,3 +943,102 @@ func TestYTHomeCardsTakeAvatarsAfterShowing(t *testing.T) {
 		t.Fatalf("card after the lookup: %+v", v)
 	}
 }
+
+// YouTube's bot check of a flagged proxy exit offers the web sign-in that
+// passes it; other refusals do not.
+func TestYTSignInRefusalOffersVerify(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ws     yt.WatchSession
+		verify bool
+	}{
+		{"bot check", yt.WatchSession{PlayabilityErr: "请登录，以便我们确认你不是聊天机器人", NeedSignIn: true}, true},
+		{"unavailable", yt.WatchSession{PlayabilityErr: "此视频无法播放"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &stubYTService{watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
+				ws := tc.ws
+				ws.VideoID = videoID
+				return &ws, nil
+			}}
+			a := withRoots(&app{
+				pages:        []*page{stub("推荐", 1)},
+				posted:       make(chan func(), 128),
+				settingsFile: filepath.Join(t.TempDir(), "settings.json"),
+				volume:       1,
+				speed:        1,
+				newYTService: func(yt.Config) yt.Service { return svc },
+			})
+			tt := newTester(a)
+			t.Cleanup(func() { a.ytClose() })
+			a.switchMode(modeYouTube)
+			a.ytOpenVideo(yt.Video{ID: "M7lc1UVf-VE"})
+			waitYTPost(t, a, tt, func() bool { return a.yt.player.errMsg != "" })
+			tt.Frame()
+			if got := tt.HasText("登录验证"); got != tc.verify {
+				t.Fatalf("登录验证 shown = %v, want %v; texts %q", got, tc.verify, tt.Texts())
+			}
+		})
+	}
+}
+
+// A seek that waits for its data shows a spinner until the video plays on;
+// a video waiting for its first picture shows none (its cover shows).
+func TestYTSeekShowsSpinnerUntilVideoPlaysOn(t *testing.T) {
+	var fp *fakeHGVideoPlayer
+	svc := &stubYTService{
+		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
+			return &yt.WatchSession{
+				VideoID:         videoID,
+				ServerABRURL:    "https://rr1.googlevideo.com/videoplayback",
+				UstreamerConfig: []byte("cfg"),
+				Formats:         []yt.Format{{Itag: 137, MimeType: "video/mp4", Codecs: "avc1.640028", Height: 1080, Width: 1920, FPS: 30, IsVideo: true}},
+				Detail:          yt.VideoDetail{Video: yt.Video{ID: videoID, Title: "Seek", DurationSec: 1000}},
+			}, nil
+		},
+	}
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 128),
+		settingsFile: filepath.Join(t.TempDir(), "settings.json"),
+		volume:       1,
+		speed:        1,
+		newYTService: func(yt.Config) yt.Service { return svc },
+		prepareYTSABR: func(_ context.Context, _ yt.Service, ws *yt.WatchSession) (string, []byte, error) {
+			return ws.ServerABRURL, nil, nil
+		},
+		openYTStream: func(context.Context, string, media.StreamOptions, bool) (players, error) {
+			fp = &fakeHGVideoPlayer{dur: 1000 * time.Second, volume: 1, speed: 1}
+			return players{vp: fp}, nil
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+	a.switchMode(modeYouTube)
+	a.ytOpenVideo(yt.Video{ID: "M7lc1UVf-VE"})
+	waitYTPost(t, a, tt, func() bool { return a.yt.player.pl.vp != nil })
+	spinner := func() bool { _, ok := tt.Find("正在缓冲"); return ok }
+
+	tt.Advance(time.Second)
+	if spinner() {
+		t.Fatal("a video waiting for its first picture shows the spinner")
+	}
+	if err := tt.Click("进度"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(100 * time.Millisecond)
+	if spinner() {
+		t.Fatal("spinner before seekSpinnerAfter: a seek into buffered data would flash it")
+	}
+	tt.Advance(300 * time.Millisecond)
+	if !spinner() {
+		t.Fatal("a seek still waiting for data after 400ms shows no spinner")
+	}
+	fp.mu.Lock()
+	fp.pos += 200 * time.Millisecond
+	fp.mu.Unlock()
+	tt.Advance(150 * time.Millisecond)
+	if spinner() {
+		t.Fatal("spinner stays after the video plays on")
+	}
+}
