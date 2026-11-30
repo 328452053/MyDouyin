@@ -70,7 +70,7 @@ func (a *app) view(c *ui.Context) {
 		a.winBg = pal.bgHex
 		a.win.SetBackgroundColor(pal.bgHex)
 	}
-	a.syncMinSize()
+	a.syncMinSize(c)
 	var p *page
 	if a.isShortVideo() {
 		p = a.cur()
@@ -1608,9 +1608,9 @@ func (a *app) redraw() {
 	}
 }
 
-// The window's least size: what the dock, bars and rails need, or in 网页全屏,
-// the video alone, what its bar needs, so that a vertical drama can take a
-// window as narrow as itself (#12).
+// The window's least size: what the dock, bars and rails need, or while a
+// video plays, what the video alone and its bar need (网页全屏), so that a
+// vertical drama can take a window as narrow as itself (#12).
 const (
 	minWinW, minWinH         = 960, 620
 	theaterMinW, theaterMinH = 400, 200 // a side panel, 360, floats in it
@@ -1643,22 +1643,57 @@ const theaterVideoW = 320
 // which draws no top bar.
 const theaterDragH = 44
 
-// syncMinSize gives the window the least size of what it shows. Back from
-// 网页全屏 smaller than the view needs, it takes back the size it had.
-func (a *app) syncMinSize() {
-	if a.win == nil || a.theater == a.theaterMin {
+// syncMinSize fits the window's least size, and 网页全屏, to what it shows.
+// While a video plays the window shrinks past what the dock, bars and rails
+// need, and the video then fills it on its own (#16); grown back, the
+// regular layout returns. Out of 网页全屏 by hand while that small, or with
+// the video gone, the window takes back the size the regular layout last had.
+func (a *app) syncMinSize(c *ui.Context) {
+	player := a.showsPlayer()
+	w, h := c.Size()
+	small := w < minWinW || h < minWinH
+	switch {
+	case a.autoTheater && !a.theater: // left by hand
+		a.autoTheater = false
+	case a.autoTheater && (!small || !player):
+		a.theater, a.autoTheater = false, false
+	case !a.theater && player && small && !a.wasSmall: // shrunk just now
+		a.theater, a.autoTheater = true, true
+	}
+	a.wasSmall = small
+	videoOnly := a.theater && player
+	if !videoOnly && !small {
+		a.regularSize = [2]int{int(w), int(h)}
+	}
+	if a.win == nil {
 		return
 	}
-	a.theaterMin = a.theater
-	if a.theater {
-		a.preTheater[0], a.preTheater[1] = a.win.Size()
-		a.win.SetMinimumSize(theaterMinW, theaterMinH)
-		return
+	least := [2]int{minWinW, minWinH}
+	if player {
+		least = [2]int{theaterMinW, theaterMinH}
 	}
-	a.win.SetMinimumSize(minWinW, minWinH)
-	if w, h := a.win.Size(); w < minWinW || h < minWinH {
-		a.win.SetSize(max(a.preTheater[0], minWinW), max(a.preTheater[1], minWinH))
+	if least != a.minSize {
+		a.minSize = least
+		a.win.SetMinimumSize(least[0], least[1])
 	}
+	if !videoOnly && small {
+		a.win.SetSize(max(a.regularSize[0], minWinW), max(a.regularSize[1], minWinH))
+	}
+}
+
+// showsPlayer tells whether the mode plays a video, which 网页全屏 fills.
+func (a *app) showsPlayer() bool {
+	switch a.mode {
+	case modeHongguo:
+		return a.hgPlaying()
+	case modeBili:
+		return a.biliPlaying() || a.biliLivePlaying()
+	case modeRenren:
+		return a.rrPlaying()
+	case modeYouTube:
+		return a.ytPlaying()
+	}
+	return len(a.pages) > 0 && a.cur().plays()
 }
 
 // canFit tells whether 贴合视频 shows: in 网页全屏, where the window is the

@@ -2395,3 +2395,49 @@ func TestTheaterTopEdgeMovesWindow(t *testing.T) {
 		t.Fatal("the picture below the strip no longer toggles playback")
 	}
 }
+
+// A window shrunk past what the dock and bars need, while a video plays,
+// fills with the video (网页全屏) on its own and grows back out of it; one
+// the user filled stays so, and one the user took out of it stays out (#16).
+func TestSmallWindowFillsWithVideo(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	tt := newTester(a)
+	ready(t, a.pages[0].list[0])
+	a.fill()
+	tt.Frame()
+	if a.theater || !tt.HasText("设置") {
+		t.Fatal("a regular window should show the regular layout")
+	}
+	tt.SetSize(520, 320)
+	tt.Frame()
+	tt.Frame()
+	if !a.theater || tt.HasText("设置") {
+		t.Fatalf("shrunk: 网页全屏 %v, texts %q", a.theater, tt.Texts())
+	}
+	tt.SetSize(1100, 760)
+	tt.Frame()
+	tt.Frame()
+	if a.theater || !tt.HasText("设置") {
+		t.Fatal("grown back: the regular layout should return")
+	}
+
+	a.toggleTheater() // by hand
+	tt.SetSize(520, 320)
+	tt.Frame()
+	tt.SetSize(1100, 760)
+	tt.Frame()
+	if !a.theater {
+		t.Fatal("网页全屏 the user chose left as the window grew")
+	}
+	a.toggleTheater()
+	tt.Frame()
+
+	tt.SetSize(520, 320)
+	tt.Frame()
+	a.toggleTheater() // out by hand while small
+	tt.Frame()
+	tt.Frame()
+	if a.theater {
+		t.Fatal("taken out of 网页全屏 by hand, the small window went straight back in")
+	}
+}

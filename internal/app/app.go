@@ -326,8 +326,10 @@ type app struct {
 	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
 	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
 	topRightX   float32 // the top-right buttons' left edge, as laid out last
-	theaterMin  bool    // the window's least size is 网页全屏's (syncMinSize)
-	preTheater  [2]int  // the window's size as 网页全屏 began
+	autoTheater bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
+	wasSmall    bool    // the window was smaller than the regular layout needs, as last laid out
+	regularSize [2]int  // the window's size as the regular layout last had it
+	minSize     [2]int  // the least size last given the window
 	qualityOpen bool    // the bar's menus
 	speedOpen   bool
 	volumeOpen  bool
