@@ -1024,16 +1024,33 @@ func (a *app) syncAlwaysOnTop() {
 
 const maxSeeThrough = 0.7
 
-// nudgeSeeThrough makes the windows on top more (d > 0) or less
-// see-through, for watching over other work (#15). Out of 小窗 it pins the
-// main window, as one under the others has no use for it.
-func (a *app) nudgeSeeThrough(d float64) {
-	a.seeThrough = min(maxSeeThrough, max(0, math.Round((a.seeThrough+d)*10)/10))
-	if a.pip == nil {
+// seeThroughSteps are the pin button's menu's, opaque first.
+var seeThroughSteps = []float64{0, 0.2, 0.4, 0.6}
+
+func seeThroughLabel(v float64) string {
+	if v == 0 {
+		return "不透明"
+	}
+	return fmt.Sprintf("透明度 %d%%", int(math.Round(v*100)))
+}
+
+// setSeeThrough makes the windows on top v see-through, in tenths, for
+// watching over other work (#15), as the keys, the pin button's menu and
+// the settings' slider do.
+func (a *app) setSeeThrough(v float64) {
+	a.seeThrough = min(maxSeeThrough, max(0, math.Round(v*10)/10))
+	a.syncAlwaysOnTop()
+}
+
+// pickSeeThrough sets it from the keys or the pin button's menu, and out of
+// 小窗 pins the main window if it is to be see-through, as one under the
+// others has no use for it.
+func (a *app) pickSeeThrough(v float64) {
+	if a.pip == nil && v > 0.05 {
 		a.alwaysOnTop = true
 	}
-	a.syncAlwaysOnTop()
-	a.toast = fmt.Sprintf("透明度 %d%%", int(math.Round(a.seeThrough*100)))
+	a.setSeeThrough(v)
+	a.toast = seeThroughLabel(a.seeThrough)
 }
 
 // toggleAlwaysOnTop pins the main window over the others, or not, for this

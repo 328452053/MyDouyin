@@ -102,6 +102,62 @@ func TestSeeThroughKeys(t *testing.T) {
 	}
 }
 
+// The pin button's context menu picks a 透明度 and pins the window; 不透明
+// takes it back. The settings' slider sets it without pinning.
+func TestSeeThroughMenuAndSlider(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	a.loadSettings(file)
+	tt := newTester(a)
+	if err := tt.RightClick("窗口置顶"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := fmt.Sprint(tt.Menu()); got != "[不透明 透明度 20% 透明度 40% 透明度 60%]" {
+		t.Fatalf("pin menu: %s", got)
+	}
+	if err := tt.ChooseMenuItem("透明度 40%"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !a.alwaysOnTop || a.seeThrough != 0.4 {
+		t.Fatalf("after 透明度 40%%: pinned %v, see-through %v", a.alwaysOnTop, a.seeThrough)
+	}
+	if err := tt.RightClick("取消置顶"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("不透明"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.seeThrough != 0 {
+		t.Fatalf("after 不透明: see-through %v", a.seeThrough)
+	}
+
+	a.alwaysOnTop = false
+	a.openSettings(settingsPlay)
+	tt.Frame()
+	if !tt.HasText("透明度") || !tt.HasText("0%") {
+		t.Fatalf("settings 窗口 group: %q", tt.Texts())
+	}
+	if err := tt.Click("窗口透明度"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if a.seeThrough != maxSeeThrough || a.alwaysOnTop || !tt.HasText("70%") {
+		t.Fatalf("slider at its end: see-through %v, pinned %v", a.seeThrough, a.alwaysOnTop)
+	}
+	next := &app{}
+	next.loadSettings(file)
+	if next.seeThrough != maxSeeThrough {
+		t.Fatalf("read back: %v", next.seeThrough)
+	}
+}
+
 // Changing only the bar's playback speed must save it for the next launch,
 // including returning to normal speed after choosing 2x.
 func TestPlaybackSpeedSettings(t *testing.T) {
