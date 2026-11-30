@@ -185,16 +185,16 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 			Shadow(0, 6, 18, -8, pal.searchShadow)
 		b.searchFieldEl = field
 		field.Children(func() {
-			in := ui.TextInputBase(c.Key("bili-search"), &b.query).Bind(&b.searchBox).Grow(1).MinWidth(0).
+			in := ui.TextInputBase(c.Key("bili-search"), &a.query).Bind(&b.searchBox).Grow(1).MinWidth(0).
 				Placeholder("搜索视频、番剧、UP主或粘贴 BV 号").FontSize(13.5).Label("搜索")
 			if in.Submitted() {
-				a.biliSearch(b.query)
+				a.biliSearch(a.query)
 			} else if in.Changed() {
 				a.biliSuggest()
 			}
-			if b.query != "" {
+			if a.query != "" {
 				if iconButton(c.Key("bili-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
-					b.query = ""
+					a.query = ""
 					b.sugs, b.sugFor = nil, ""
 				}
 			}
@@ -211,7 +211,7 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 				}
 			})
 			if goBtn.Clicked() {
-				a.biliSearch(b.query)
+				a.biliSearch(a.query)
 			}
 		})
 	})
@@ -222,7 +222,7 @@ func (a *app) biliSearchList(c *ui.Context) {
 	if b == nil {
 		return
 	}
-	q := strings.TrimSpace(b.query)
+	q := strings.TrimSpace(a.query)
 	left, width := a.searchField(c)
 	top := float32(topBarHeight - 4)
 	if b.searchFieldEl.Valid() {
@@ -242,14 +242,14 @@ func (a *app) biliSearchList(c *ui.Context) {
 		ui.Column(c.Key("bili-sug-list")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Radius(10).
 			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 			a.hubSearchRows(c, q, func(w string) {
-				b.query = w
+				a.query = w
 				a.biliSearch(w)
 			})
 			for _, w := range words {
 				row := ui.Row(c.Key("bsug:" + w)).Height(34).PaddingX(10).Gap(10).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
 				row.HandleInput(func(ev ui.InputEvent) bool {
 					if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-						b.query = w
+						a.query = w
 						a.biliSearch(w)
 						return true
 					}
@@ -274,7 +274,7 @@ func (a *app) biliSearchList(c *ui.Context) {
 	ui.Column(c.Key("bili-hot-list")).Absolute().Top(top).Left(left).Width(width).Padding(10, 8).Gap(4).Radius(10).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 		a.hubSearchRows(c, "", func(w string) {
-			b.query = w
+			a.query = w
 			a.biliSearch(w)
 		})
 		if len(b.hot) > 0 {
@@ -288,7 +288,7 @@ func (a *app) biliSearchList(c *ui.Context) {
 			}
 			row.HandleInput(func(ev ui.InputEvent) bool {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-					b.query = hw.Keyword
+					a.query = hw.Keyword
 					a.biliSearch(hw.Keyword)
 					return true
 				}

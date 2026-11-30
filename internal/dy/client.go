@@ -957,6 +957,10 @@ func pager[T any](fetch func() ([]T, bool, error)) Pager[T] {
 
 const searchPath = "/aweme/v1/web/search/item/"
 
+// statusSearchNeedsLogin is the status Search gets with no login's cookies
+// (seen 2026-11-30: the same search with them returns videos).
+const statusSearchNeedsLogin = 2483
+
 func searchQuery(keyword string, offset int) string {
 	return fmt.Sprintf("search_channel=aweme_video_web&keyword=%s&search_source=normal_search&query_correct_type=1&is_filter_search=0&offset=%d&count=10", url.QueryEscape(keyword), offset)
 }
@@ -992,6 +996,9 @@ func (c *Client) Search(keyword string) Pager[Video] {
 			q += "&search_id=" + url.QueryEscape(id)
 		}
 		if err := c.getJSONOrPage(searchPath, q, &r); err != nil {
+			if r.Code == statusSearchNeedsLogin {
+				return nil, false, ErrNeedLogin
+			}
 			return nil, false, err
 		}
 		if r.Nil.Type == "verify_check" {

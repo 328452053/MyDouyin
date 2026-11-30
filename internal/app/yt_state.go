@@ -134,7 +134,6 @@ type ytApp struct {
 	mineTab     int // 0=历史 1=稍后观看 2=赞过
 	mineLists   map[int]*ytVideoList
 
-	query         string
 	searchBox     ui.Handle
 	searchFieldEl ui.Element
 	sugs          []string
@@ -476,7 +475,7 @@ func (a *app) ytSuggest() {
 	if y == nil || y.svc == nil {
 		return
 	}
-	q := strings.TrimSpace(y.query)
+	q := strings.TrimSpace(a.query)
 	y.sugSeq++
 	if q == "" {
 		y.sugs, y.sugFor = nil, ""
@@ -497,7 +496,7 @@ func (a *app) ytSuggest() {
 			return
 		}
 		a.post(func() {
-			if a.yt != y || y.sugSeq != seq || strings.TrimSpace(y.query) != q {
+			if a.yt != y || y.sugSeq != seq || strings.TrimSpace(a.query) != q {
 				return
 			}
 			y.sugs = sugs

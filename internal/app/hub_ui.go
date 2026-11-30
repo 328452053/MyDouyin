@@ -104,12 +104,16 @@ func (a *app) hubSearchRows(c *ui.Context, q string, pick func(string)) {
 	if len(recent) == 0 {
 		return
 	}
-	ui.Text(c, "最近搜索").FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(2, 8, 2, 8)
+	ui.Row(c.Key("hub-recent-head")).Margin(2, 8, 2, 8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "最近搜索").FontSize(12).FontWeight(600).TextColor(pal.faint).Grow(1)
+		hubPressText(c, "hub-recent-clear", "清空", "清空最近搜索", func() { a.hub.ForgetSearch("") })
+	})
 	for _, s := range recent {
 		text := s.Text
 		row := ui.Row(c.Key("hub-recent:" + text)).Height(32).PaddingX(8).Gap(8).Radius(8).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(text)
-		if row.Hovered() {
+		hovered := row.Hovered()
+		if hovered {
 			row.Background(pal.hover)
 		}
 		row.HandleInput(func(ev ui.InputEvent) bool {
@@ -123,8 +127,39 @@ func (a *app) hubSearchRows(c *ui.Context, q string, pick func(string)) {
 			ui.Icon(c, iconHistory).Size(12, 12).TextColor(pal.faint)
 			ui.Text(c, text).FontSize(13).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 			ui.Text(c, s.Source.Label()).FontSize(11).TextColor(pal.faint).SingleLine()
+			x := ui.Box(c.Key("hub-forget:" + text)).Width(18).Height(18).Radius(9).Center().
+				Cursor(ui.CursorPointer).Label("删除 " + text).Opacity(onOff(hovered, float32(1), 0)).KeepFocus()
+			if x.Hovered() {
+				x.Background(pal.tabHoverBg)
+			}
+			x.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+					a.hub.ForgetSearch(text)
+					return true
+				}
+				return false
+			})
+			x.Children(func() { ui.Icon(c, iconClose).Size(10, 10).TextColor(pal.muted) })
 		})
 	}
+}
+
+// hubPressText is a small text that acts on the press, as the dropdown's
+// rows do, and leaves the search box the focus that keeps the dropdown open.
+func hubPressText(c *ui.Context, key, text, label string, act func()) {
+	t := ui.Box(c.Key(key)).PaddingX(4).Radius(4).Cursor(ui.CursorPointer).Label(label).KeepFocus()
+	t.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+			act()
+			return true
+		}
+		return false
+	})
+	color := pal.faint
+	if t.Hovered() {
+		color = pal.text
+	}
+	t.Children(func() { ui.Text(c, text).FontSize(12).TextColor(color).SingleLine() })
 }
 
 // hubPanelMode is which of the hub's two lists the panel shows.
@@ -624,6 +659,11 @@ func (a *app) hubSearchBody(c *ui.Context, panelW float32, cols int) {
 				ui.Box(c).Grow(1)
 				src := sec.Source
 				switch {
+				case src == hub.Douyin && sec.Err == dy.ErrNeedLogin.Error():
+					if hubTextButton(c, "hub-login:"+string(src), "登录抖音", "登录抖音") {
+						a.hubUI.open = false
+						a.openLogin()
+					}
 				case !pending && sec.Err != "":
 					if hubTextButton(c, "hub-retry:"+string(src), "重试", "重试"+src.Label()) {
 						a.retryHubSearch(src)

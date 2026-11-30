@@ -164,16 +164,16 @@ func (a *app) ytTopBar(c *ui.Context, y *ytApp) {
 			Shadow(0, 6, 18, -8, pal.searchShadow)
 		y.searchFieldEl = field
 		field.Children(func() {
-			in := ui.TextInputBase(c.Key("yt-search"), &y.query).Bind(&y.searchBox).Grow(1).MinWidth(0).
+			in := ui.TextInputBase(c.Key("yt-search"), &a.query).Bind(&y.searchBox).Grow(1).MinWidth(0).
 				Placeholder("搜索 YouTube 视频、频道或粘贴链接/ID").FontSize(13.5).Label("搜索 YouTube")
 			if in.Submitted() {
-				a.ytSearch(y.query)
+				a.ytSearch(a.query)
 			} else if in.Changed() {
 				a.ytSuggest()
 			}
-			if y.query != "" {
+			if a.query != "" {
 				if iconButton(c.Key("yt-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
-					y.query = ""
+					a.query = ""
 					y.sugs, y.sugFor = nil, ""
 				}
 			}
@@ -190,7 +190,7 @@ func (a *app) ytTopBar(c *ui.Context, y *ytApp) {
 				}
 			})
 			if goBtn.Clicked() {
-				a.ytSearch(y.query)
+				a.ytSearch(a.query)
 			}
 		})
 	})
@@ -201,7 +201,7 @@ func (a *app) ytSearchList(c *ui.Context) {
 	if y == nil {
 		return
 	}
-	q := strings.TrimSpace(y.query)
+	q := strings.TrimSpace(a.query)
 	hasRecent := a.hub != nil && len(a.hub.Searches(1)) > 0
 	if q == "" && !hasRecent {
 		return
@@ -223,14 +223,14 @@ func (a *app) ytSearchList(c *ui.Context) {
 	ui.Column(c.Key("yt-sug-list")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Radius(10).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 		a.hubSearchRows(c, q, func(w string) {
-			y.query = w
+			a.query = w
 			a.ytSearch(w)
 		})
 		for _, w := range words {
 			row := ui.Row(c.Key("ytsug:" + w)).Height(34).PaddingX(10).Gap(10).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
 			row.HandleInput(func(ev ui.InputEvent) bool {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-					y.query = w
+					a.query = w
 					a.ytSearch(w)
 					return true
 				}

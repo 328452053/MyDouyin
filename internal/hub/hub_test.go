@@ -134,6 +134,20 @@ func TestRecordSearchDedupesAndCaps(t *testing.T) {
 	}
 }
 
+func TestForgetSearch(t *testing.T) {
+	l, _ := OpenLog("")
+	l.RecordSearch("猫", Douyin)
+	l.RecordSearch("狗", Bili)
+	l.ForgetSearch("猫")
+	if got := l.Searches(0); len(got) != 1 || got[0].Text != "狗" {
+		t.Fatalf("after forgetting one: %+v", got)
+	}
+	l.ForgetSearch("")
+	if got := l.Searches(0); len(got) != 0 {
+		t.Fatalf("after clearing: %+v", got)
+	}
+}
+
 func TestLogPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.json")
 	l, err := OpenLog(path)

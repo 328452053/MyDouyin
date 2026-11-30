@@ -131,6 +131,25 @@ func (l *Log) RecordSearch(q string, source Source) {
 	l.scheduleLocked()
 }
 
+// ForgetSearch drops q from the recent searches; ForgetSearch("") drops them
+// all.
+func (l *Log) ForgetSearch(q string) {
+	if l == nil {
+		return
+	}
+	q = strings.TrimSpace(q)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept := l.searches[:0]
+	for _, s := range l.searches {
+		if q != "" && !strings.EqualFold(s.Text, q) {
+			kept = append(kept, s)
+		}
+	}
+	l.searches = kept
+	l.scheduleLocked()
+}
+
 // Searches is the recent searches, newest first.
 func (l *Log) Searches(limit int) []Query {
 	if l == nil {

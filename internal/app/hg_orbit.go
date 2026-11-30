@@ -454,7 +454,7 @@ func (a *app) hgOrbitAmbientGlows(c *ui.Context, h *hgApp, w, hWin float32) {
 
 func (a *app) hgOrbitCenterHub(c *ui.Context, h *hgApp, w, hWin float32) {
 	hx, hy, hw, _ := hgOrbitHubRect(w, hWin)
-	q := strings.TrimSpace(h.query)
+	q := strings.TrimSpace(a.query)
 	hasCards := false
 	for _, slot := range h.currentOrbitCards() {
 		if slot != nil {
@@ -477,17 +477,17 @@ func (a *app) hgOrbitCenterHub(c *ui.Context, h *hgApp, w, hWin float32) {
 		}
 		field.Children(func() {
 			ui.Icon(c, iconSearch).Size(16, 16).TextColor(onOff(focused, pal.text, pal.muted))
-			in := ui.TextInputBase(c.Key("hg-orbit-search"), &h.query).Bind(&h.searchBox).Grow(1).
+			in := ui.TextInputBase(c.Key("hg-orbit-search"), &a.query).Bind(&h.searchBox).Grow(1).
 				Placeholder("搜索短剧、漫剧、演员…").FontSize(15).Label("搜索")
 			if in.Submitted() {
 				h.orbit.hotOpen = false
-				a.hgSearch(h.query)
+				a.hgSearch(a.query)
 			} else if in.Changed() {
 				a.hgSuggest()
 			}
-			if h.query != "" {
+			if a.query != "" {
 				if iconButton(c.Key("hg-orbit-clear"), iconClose, 13, pal.muted, "清空搜索").Clicked() {
-					h.query = ""
+					a.query = ""
 					h.sugs, h.sugFor = nil, ""
 				}
 				return
@@ -616,7 +616,7 @@ func (a *app) hgOrbitPopover(c *ui.Context, h *hgApp, hw float32, q string, focu
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(word)
 				row.HandleInput(func(ev ui.InputEvent) bool {
 					if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-						h.query = word
+						a.query = word
 						h.orbit.hotOpen = false
 						a.hgSearch(word)
 						return true
@@ -675,7 +675,7 @@ func (a *app) hgOrbitPopover(c *ui.Context, h *hgApp, hw float32, q string, focu
 					}
 					chip.HandleInput(func(ev ui.InputEvent) bool {
 						if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-							h.query = g
+							a.query = g
 							h.orbit.hotOpen = false
 							a.hgSearch(g)
 							return true
@@ -697,7 +697,7 @@ func (a *app) hgOrbitPopover(c *ui.Context, h *hgApp, hw float32, q string, focu
 				}
 				row.HandleInput(func(ev ui.InputEvent) bool {
 					if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-						h.query = it.Word
+						a.query = it.Word
 						h.orbit.hotOpen = false
 						a.hgSearch(it.Word)
 						return true
@@ -728,7 +728,7 @@ func (a *app) hgOrbitCards(c *ui.Context, h *hgApp, w, hWin float32) {
 		return
 	}
 	cards := h.currentOrbitCards()
-	q := strings.ToLower(strings.TrimSpace(h.query))
+	q := strings.ToLower(strings.TrimSpace(a.query))
 
 	// In Dual-Wing mode, show subtle clickable constellation labels above the left (真人剧)
 	// and right (漫剧) hero posters so the split is immediately legible at a glance.

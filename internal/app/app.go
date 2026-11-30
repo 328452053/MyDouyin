@@ -255,7 +255,7 @@ type app struct {
 	cacheDir            string            // persistent cache root (empty in tests unless explicitly configured)
 	pages               []*page           // the window shows the last
 	stacks              map[*page][]*page // each root's pages, as they were when another root was shown, by root
-	query               string            // the search box
+	query               string            // the search box every mode shows, one text for all
 	paused              bool
 	held                *slot // at most one paused video behind a grid or child page
 	preload             nextVideo

@@ -207,7 +207,6 @@ type biliApp struct {
 	mine *biliMineState
 
 	// Search & suggest & hot words
-	query         string
 	searchBox     ui.Handle
 	searchFieldEl ui.Element
 	sugs          []string
@@ -636,7 +635,7 @@ func (a *app) biliSuggest() {
 	if b == nil || b.svc == nil {
 		return
 	}
-	q := strings.TrimSpace(b.query)
+	q := strings.TrimSpace(a.query)
 	b.sugSeq++
 	if q == "" {
 		b.sugs, b.sugFor = nil, ""
@@ -759,7 +758,7 @@ func (a *app) biliSearch(raw string) {
 	if q == "" {
 		return
 	}
-	b.query = q
+	a.query = q
 	b.sugSeq++
 	b.sugs, b.sugFor = nil, ""
 

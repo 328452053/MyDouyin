@@ -193,6 +193,55 @@ func TestRecentSearchRowsAppearWhenEmpty(t *testing.T) {
 	}
 }
 
+// The search box is one text across the modes: what was typed in Douyin is
+// what B站's box searches after switching.
+func TestSearchTextFollowsModeSwitch(t *testing.T) {
+	a := newHubApp(t)
+	tt := newTester(a)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("猫猫")
+	tt.Frame()
+	a.switchMode(modeBili)
+	tt.Frame()
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatalf("B站 box: %v", err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := a.hub.Searches(1); len(got) != 1 || got[0].Text != "猫猫" || got[0].Source != hub.Bili {
+		t.Fatalf("B站 searched %+v", got)
+	}
+}
+
+// A recent search can be forgotten one by one, or all at once, and the
+// dropdown stays open while doing so.
+func TestForgetRecentSearches(t *testing.T) {
+	a := newHubApp(t)
+	a.hub.RecordSearch("猫猫", hub.Douyin)
+	a.hub.RecordSearch("狗狗", hub.Bili)
+	tt := newTester(a)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("删除 猫猫"); err != nil {
+		t.Fatalf("×: %v, texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("猫猫") || !tt.HasText("狗狗") {
+		t.Fatalf("after ×: %q", tt.Texts())
+	}
+	if err := tt.Click("清空最近搜索"); err != nil {
+		t.Fatalf("清空: %v", err)
+	}
+	tt.Frame()
+	if len(a.hub.Searches(0)) != 0 || tt.HasText("最近搜索") {
+		t.Fatalf("after 清空: %+v %q", a.hub.Searches(0), tt.Texts())
+	}
+}
+
 // Every mode's dock carries the same 历史 entry: MyBili's opens the shared
 // panel over Bilibili's own pages, and Escape puts it away.
 func TestBiliDockOpensHubHistory(t *testing.T) {

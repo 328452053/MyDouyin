@@ -232,8 +232,7 @@ type hgApp struct {
 	trackPicked bool // the user tapped a tab; until then an empty 我的追剧 yields to 最近观看
 	trackList   ui.ListState
 
-	// Search & suggest
-	query        string
+	// Search & suggest (the box's text is the app's one a.query)
 	searchBox    ui.Handle
 	hot          hg.HotSearch
 	hotLoaded    bool
@@ -664,7 +663,7 @@ func (a *app) hgSuggest() {
 		return
 	}
 	h.sugSeq++
-	seq, q := h.sugSeq, strings.TrimSpace(h.query)
+	seq, q := h.sugSeq, strings.TrimSpace(a.query)
 	if q == "" {
 		h.sugs, h.sugFor = nil, ""
 		return
@@ -710,7 +709,7 @@ func (a *app) hgSearch(query string) {
 		a.hub.RecordSearch(q, hub.Hongguo)
 	}
 	h := a.ensureHG()
-	h.query = q
+	a.query = q
 	if top := h.top(); top != nil && top.kind == hgPageSearch {
 		if top.query == q {
 			a.hgLoadSearch(top, true)

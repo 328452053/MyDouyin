@@ -179,22 +179,22 @@ func (a *app) hgTopBar(c *ui.Context, h *hgApp) {
 			field.Border(1, pal.searchBorder)
 		}
 		field.Children(func() {
-			in := ui.TextInputBase(c.Key("hg-search"), &h.query).Bind(&h.searchBox).Grow(1).
+			in := ui.TextInputBase(c.Key("hg-search"), &a.query).Bind(&h.searchBox).Grow(1).
 				Placeholder("搜索短剧、漫剧、演员…").FontSize(13.5).Label("搜索")
 			if in.Submitted() {
-				a.hgSearch(h.query)
+				a.hgSearch(a.query)
 			} else if in.Changed() {
 				a.hgSuggest()
 			}
-			if h.query != "" {
+			if a.query != "" {
 				if iconButton(c.Key("hg-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
-					h.query = ""
+					a.query = ""
 					h.sugs, h.sugFor = nil, ""
 				}
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
 			if searchButton(c, "hg-go", fieldW).Clicked() {
-				a.hgSearch(h.query)
+				a.hgSearch(a.query)
 			}
 		})
 	})
@@ -207,7 +207,7 @@ func (a *app) hgSearchList(c *ui.Context) {
 	if h == nil {
 		return
 	}
-	q := strings.TrimSpace(h.query)
+	q := strings.TrimSpace(a.query)
 	left, width := a.searchField(c)
 
 	if q != "" {
@@ -221,14 +221,14 @@ func (a *app) hgSearchList(c *ui.Context) {
 		ui.Column(c.Key("hg-sug-list")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
 			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 			a.hubSearchRows(c, q, func(w string) {
-				h.query = w
+				a.query = w
 				a.hgSearch(w)
 			})
 			for _, w := range words {
 				row := ui.Row(c.Key("sug:" + w)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
 				row.HandleInput(func(ev ui.InputEvent) bool {
 					if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-						h.query = w
+						a.query = w
 						a.hgSearch(w)
 						return true
 					}
@@ -261,7 +261,7 @@ func (a *app) hgSearchList(c *ui.Context) {
 	ui.Column(c.Key("hg-hot-list")).Absolute().Top(52).Left(left).Width(width).Padding(10, 8).Gap(6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 		a.hubSearchRows(c, "", func(w string) {
-			h.query = w
+			a.query = w
 			a.hgSearch(w)
 		})
 		if len(h.hot.Guesses) > 0 {
@@ -275,7 +275,7 @@ func (a *app) hgSearchList(c *ui.Context) {
 					}
 					chip.HandleInput(func(ev ui.InputEvent) bool {
 						if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-							h.query = g
+							a.query = g
 							a.hgSearch(g)
 							return true
 						}
@@ -299,7 +299,7 @@ func (a *app) hgSearchList(c *ui.Context) {
 				}
 				row.HandleInput(func(ev ui.InputEvent) bool {
 					if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-						h.query = it.Word
+						a.query = it.Word
 						a.hgSearch(it.Word)
 						return true
 					}
