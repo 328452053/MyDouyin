@@ -429,6 +429,7 @@ func (a *app) switchMode(next appMode) {
 	case modeYouTube:
 		a.ensureYT()
 		a.ytEnsureActiveLoaded()
+		a.ytPrewarm()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()

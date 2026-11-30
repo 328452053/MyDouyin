@@ -2956,6 +2956,7 @@ func Run() error {
 		case modeYouTube:
 			a.ensureYT()
 			a.ytEnsureActiveLoaded()
+			a.ytPrewarm()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

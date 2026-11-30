@@ -244,6 +244,14 @@ type DeviceAuthPollResult struct {
 	Account Account
 }
 
+// PageSigning is what a YouTube page carries to sign playback with: its
+// BotGuard challenge, ytcfg and player script.
+type PageSigning struct {
+	BgChallenge *BotGuardChallenge
+	YTCfgRaw    string
+	PlayerJSURL string
+}
+
 // Service defines the full YouTube client surface consumed by internal/app.
 type Service interface {
 	Home(ctx context.Context, continuation string) (FeedPage, error)
@@ -254,6 +262,7 @@ type Service interface {
 	Search(ctx context.Context, query, continuation string) (FeedPage, error)
 	Suggest(ctx context.Context, query string) ([]string, error)
 	Watch(ctx context.Context, videoID string) (*WatchSession, error)
+	HomeSigning(ctx context.Context) (PageSigning, error)
 	Comments(ctx context.Context, token string) (CommentPage, error)
 	Channel(ctx context.Context, channelID, continuation string) (ChannelInfo, error)
 	FetchSubtitles(ctx context.Context, track SubtitleTrack) ([]SubtitleCue, error)

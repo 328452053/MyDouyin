@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"regexp"
 	"runtime"
@@ -212,6 +213,53 @@ func (w *ytWeb) PrepareSABR(ctx context.Context, svc yt.Service, ws *yt.WatchSes
 	return solvedURL, poToken, nil
 }
 
+// ytPrewarm, on entering MyYouTube, gets playback signing ready before the
+// first video asks for it (1.3 to 2.6 s of its opening, measured 2026-11-30).
+func (a *app) ytPrewarm() {
+	if a.win == nil || a.yt == nil || a.prepareYTSABR != nil {
+		return
+	}
+	svc := a.yt.svc
+	a.ytWeb.a = a
+	a.ytWeb.open() // here on the UI thread, as a WebView must be
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := a.ytWeb.Prewarm(ctx, svc); err != nil {
+			log.Printf("youtube: prewarm: %v", err)
+		}
+	}()
+}
+
+// Prewarm readies the n-parameter solver and the BotGuard minter from the home
+// page, which the first video would otherwise wait on.
+func (w *ytWeb) Prewarm(ctx context.Context, svc yt.Service) error {
+	signing, err := svc.HomeSigning(ctx) // outside opMu: a video opened meanwhile goes ahead
+	if err != nil {
+		return err
+	}
+	w.opMu.Lock()
+	defer w.opMu.Unlock()
+	defer w.use()()
+
+	p, err := w.ensurePage(ctx)
+	if err != nil {
+		return err
+	}
+	if w.bgCh == nil && signing.BgChallenge != nil {
+		w.bgCh, w.bgCfg = signing.BgChallenge, signing.YTCfgRaw
+	}
+	if w.loadedJSURL == "" && signing.PlayerJSURL != "" {
+		if err := w.loadSignerLocked(ctx, p, svc, signing.PlayerJSURL); err != nil {
+			return err
+		}
+	}
+	if w.bgCh == nil { // WaaCreate's challenge would leave the first video a minute's tokens
+		return errors.New("首页没有 BotGuard 验证题")
+	}
+	return w.attestLocked(ctx, p, svc)
+}
+
 // SolveN deciphers a SABR URL n-parameter using the cached player_es6 base.js
 // signer (used if YouTube issues a SABR_REDIRECT with a fresh n challenge).
 func (w *ytWeb) SolveN(ctx context.Context, svc yt.Service, jsURL, origN string) (string, error) {
@@ -244,124 +292,134 @@ func (w *ytWeb) MintPoToken(ctx context.Context, svc yt.Service, videoID string)
 	return w.mintPoLocked(ctx, p, svc, videoID)
 }
 
+// attestLocked runs BotGuard for an integrity token, which mints poTokens
+// for hours, unless the minter holds one still fresh.
+func (w *ytWeb) attestLocked(ctx context.Context, p *mygo.Page, svc yt.Service) error {
+	if w.minterReady && time.Now().Before(w.minterExp) {
+		return nil
+	}
+	ch := w.bgCh
+	if ch == nil {
+		var err error
+		ch, err = svc.WaaCreate(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	interpJS := ch.InterpreterJS
+	if interpJS == "" && ch.InterpreterURL != "" {
+		var err error
+		interpJS, err = svc.FetchText(ctx, ch.InterpreterURL)
+		if err != nil {
+			return fmt.Errorf("下载 BotGuard 脚本失败：%w", err)
+		}
+	}
+	if interpJS == "" {
+		return errors.New("BotGuard 脚本为空")
+	}
+
+	cfgJSON := w.bgCfg
+	if strings.TrimSpace(cfgJSON) == "" {
+		cfgJSON = "{}"
+	}
+	initArgs, _ := json.Marshal(struct {
+		InterpJS   string `json:"interpJS"`
+		Program    string `json:"program"`
+		GlobalName string `json:"globalName"`
+		YTCfg      string `json:"ytCfg"`
+	}{
+		InterpJS:   interpJS,
+		Program:    ch.Program,
+		GlobalName: ch.GlobalName,
+		YTCfg:      cfgJSON,
+	})
+
+	jsSnap := fmt.Sprintf(`return JSON.stringify(await (async () => {
+		const args = %s;
+		try { window.yt = { config_: JSON.parse(args.ytCfg) }; } catch {}
+		if (!window[args.globalName]) {
+			(0, eval)(args.interpJS);
+		}
+		const vm = window[args.globalName];
+		if (!vm || typeof vm.a !== "function") throw new Error("BotGuard VM unavailable");
+		let asyncSnap;
+		const ready = new Promise((resolve) => {
+			vm.a(args.program, (aSnap) => { asyncSnap = aSnap; resolve(); }, true, undefined, () => {}, [[], []], undefined, false, undefined);
+		});
+		await Promise.race([ready, new Promise((_, rej) => setTimeout(() => rej(new Error("BotGuard init timeout")), 6000))]);
+		if (!asyncSnap) throw new Error("asyncSnapshotFunction missing");
+		const signalOut = [];
+		const bgResp = await new Promise((resolve, reject) => {
+			const tm = setTimeout(() => reject(new Error("BotGuard snapshot timeout")), 6000);
+			asyncSnap((r) => { clearTimeout(tm); resolve(r); }, [undefined, undefined, signalOut, undefined]);
+		});
+		window.__ytBgSignalOut = signalOut;
+		return { ok: true, bgResp, ua: navigator.userAgent };
+	})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(initArgs))
+
+	rawRes, err := p.EvalContext(ctx, jsSnap)
+	if err != nil {
+		return err
+	}
+	var snapRes struct {
+		OK     bool   `json:"ok"`
+		BGResp string `json:"bgResp"`
+		UA     string `json:"ua"`
+		Err    string `json:"err"`
+	}
+	if s, ok := rawRes.(string); !ok || json.Unmarshal([]byte(s), &snapRes) != nil || !snapRes.OK {
+		return fmt.Errorf("BotGuard 快照失败：%s", snapRes.Err)
+	}
+
+	integrityTok, ttlSecs, err := svc.WaaGenerateIT(ctx, snapRes.BGResp, snapRes.UA)
+	if err != nil {
+		return err
+	}
+	itArg, _ := json.Marshal(integrityTok)
+	jsMinter := fmt.Sprintf(`return JSON.stringify(await (async () => {
+		const it = %s;
+		const getMinter = window.__ytBgSignalOut && window.__ytBgSignalOut[0];
+		if (typeof getMinter !== "function") throw new Error("WebPO getMinter missing");
+		let b64 = it.replace(/-/g, "+").replace(/_/g, "/");
+		while (b64.length %% 4) b64 += "=";
+		const bin = atob(b64);
+		const bytes = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+		const mintCb = await getMinter(bytes);
+		if (typeof mintCb !== "function") throw new Error("mintCallback failed");
+		window.__ytMintPo = async (binding) => {
+			const out = await mintCb(new TextEncoder().encode(binding));
+			let s = "";
+			for (let i = 0; i < out.length; i++) s += String.fromCharCode(out[i]);
+			return btoa(s).replace(/\+/g, "-").replace(/\//g, "_");
+		};
+		return { ok: true };
+	})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(itArg))
+
+	rawM, err := p.EvalContext(ctx, jsMinter)
+	if err != nil {
+		return err
+	}
+	var mRes struct {
+		OK  bool   `json:"ok"`
+		Err string `json:"err"`
+	}
+	if s, ok := rawM.(string); !ok || json.Unmarshal([]byte(s), &mRes) != nil || !mRes.OK {
+		return fmt.Errorf("WebPO Minter 初始化失败：%s", mRes.Err)
+	}
+
+	ttl := time.Duration(ttlSecs) * time.Second
+	if ttl > 10*time.Minute {
+		ttl -= 10 * time.Minute
+	}
+	w.minterReady = true
+	w.minterExp = time.Now().Add(ttl)
+	return nil
+}
+
 func (w *ytWeb) mintPoLocked(ctx context.Context, p *mygo.Page, svc yt.Service, videoID string) ([]byte, error) {
-	if !w.minterReady || time.Now().After(w.minterExp) {
-		ch := w.bgCh
-		if ch == nil {
-			var err error
-			ch, err = svc.WaaCreate(ctx)
-			if err != nil {
-				return nil, err
-			}
-		}
-		interpJS := ch.InterpreterJS
-		if interpJS == "" && ch.InterpreterURL != "" {
-			var err error
-			interpJS, err = svc.FetchText(ctx, ch.InterpreterURL)
-			if err != nil {
-				return nil, fmt.Errorf("下载 BotGuard 脚本失败：%w", err)
-			}
-		}
-		if interpJS == "" {
-			return nil, errors.New("BotGuard 脚本为空")
-		}
-
-		cfgJSON := w.bgCfg
-		if strings.TrimSpace(cfgJSON) == "" {
-			cfgJSON = "{}"
-		}
-		initArgs, _ := json.Marshal(struct {
-			InterpJS   string `json:"interpJS"`
-			Program    string `json:"program"`
-			GlobalName string `json:"globalName"`
-			YTCfg      string `json:"ytCfg"`
-		}{
-			InterpJS:   interpJS,
-			Program:    ch.Program,
-			GlobalName: ch.GlobalName,
-			YTCfg:      cfgJSON,
-		})
-
-		jsSnap := fmt.Sprintf(`return JSON.stringify(await (async () => {
-			const args = %s;
-			try { window.yt = { config_: JSON.parse(args.ytCfg) }; } catch {}
-			if (!window[args.globalName]) {
-				(0, eval)(args.interpJS);
-			}
-			const vm = window[args.globalName];
-			if (!vm || typeof vm.a !== "function") throw new Error("BotGuard VM unavailable");
-			let asyncSnap;
-			const ready = new Promise((resolve) => {
-				vm.a(args.program, (aSnap) => { asyncSnap = aSnap; resolve(); }, true, undefined, () => {}, [[], []], undefined, false, undefined);
-			});
-			await Promise.race([ready, new Promise((_, rej) => setTimeout(() => rej(new Error("BotGuard init timeout")), 6000))]);
-			if (!asyncSnap) throw new Error("asyncSnapshotFunction missing");
-			const signalOut = [];
-			const bgResp = await new Promise((resolve, reject) => {
-				const tm = setTimeout(() => reject(new Error("BotGuard snapshot timeout")), 6000);
-				asyncSnap((r) => { clearTimeout(tm); resolve(r); }, [undefined, undefined, signalOut, undefined]);
-			});
-			window.__ytBgSignalOut = signalOut;
-			return { ok: true, bgResp, ua: navigator.userAgent };
-		})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(initArgs))
-
-		rawRes, err := p.EvalContext(ctx, jsSnap)
-		if err != nil {
-			return nil, err
-		}
-		var snapRes struct {
-			OK     bool   `json:"ok"`
-			BGResp string `json:"bgResp"`
-			UA     string `json:"ua"`
-			Err    string `json:"err"`
-		}
-		if s, ok := rawRes.(string); !ok || json.Unmarshal([]byte(s), &snapRes) != nil || !snapRes.OK {
-			return nil, fmt.Errorf("BotGuard 快照失败：%s", snapRes.Err)
-		}
-
-		integrityTok, ttlSecs, err := svc.WaaGenerateIT(ctx, snapRes.BGResp, snapRes.UA)
-		if err != nil {
-			return nil, err
-		}
-		itArg, _ := json.Marshal(integrityTok)
-		jsMinter := fmt.Sprintf(`return JSON.stringify(await (async () => {
-			const it = %s;
-			const getMinter = window.__ytBgSignalOut && window.__ytBgSignalOut[0];
-			if (typeof getMinter !== "function") throw new Error("WebPO getMinter missing");
-			let b64 = it.replace(/-/g, "+").replace(/_/g, "/");
-			while (b64.length %% 4) b64 += "=";
-			const bin = atob(b64);
-			const bytes = new Uint8Array(bin.length);
-			for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-			const mintCb = await getMinter(bytes);
-			if (typeof mintCb !== "function") throw new Error("mintCallback failed");
-			window.__ytMintPo = async (binding) => {
-				const out = await mintCb(new TextEncoder().encode(binding));
-				let s = "";
-				for (let i = 0; i < out.length; i++) s += String.fromCharCode(out[i]);
-				return btoa(s).replace(/\+/g, "-").replace(/\//g, "_");
-			};
-			return { ok: true };
-		})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(itArg))
-
-		rawM, err := p.EvalContext(ctx, jsMinter)
-		if err != nil {
-			return nil, err
-		}
-		var mRes struct {
-			OK  bool   `json:"ok"`
-			Err string `json:"err"`
-		}
-		if s, ok := rawM.(string); !ok || json.Unmarshal([]byte(s), &mRes) != nil || !mRes.OK {
-			return nil, fmt.Errorf("WebPO Minter 初始化失败：%s", mRes.Err)
-		}
-
-		ttl := time.Duration(ttlSecs) * time.Second
-		if ttl > 10*time.Minute {
-			ttl -= 10 * time.Minute
-		}
-		w.minterReady = true
-		w.minterExp = time.Now().Add(ttl)
+	if err := w.attestLocked(ctx, p, svc); err != nil {
+		return nil, err
 	}
 
 	vidArg, _ := json.Marshal(videoID)
@@ -493,67 +551,77 @@ func unwrapYTPlayerIIFE(code string) (string, error) {
 	return body, nil
 }
 
+// loadSignerLocked compiles base.js at jsURL into the n-parameter solver,
+// unless it is the one loaded.
+func (w *ytWeb) loadSignerLocked(ctx context.Context, p *mygo.Page, svc yt.Service, jsURL string) error {
+	if w.loadedJSURL == jsURL {
+		return nil
+	}
+	code, err := svc.FetchText(ctx, jsURL)
+	if err != nil {
+		return fmt.Errorf("下载播放器脚本失败：%w", err)
+	}
+	signer := findYTPlayerSignerName(code)
+	if signer == "" {
+		return errors.New("未在 base.js 中定位到签名函数")
+	}
+	body, err := unwrapYTPlayerIIFE(code)
+	if err != nil {
+		return err
+	}
+	loaderArgs, _ := json.Marshal(struct {
+		Body   string `json:"body"`
+		Signer string `json:"signer"`
+	}{Body: body, Signer: signer})
+
+	jsLoad := fmt.Sprintf(`return JSON.stringify((() => {
+		const args = %s;
+		try {
+			const sandboxFn = new Function(
+				"var g = {}; var _yt_player = g;" +
+				"var XMLHttpRequest = { prototype: {} };" +
+				"var location = { hash:'', host:'www.youtube.com', hostname:'www.youtube.com', href:'https://www.youtube.com/watch?v=dQw4w9WgXcQ', origin:'https://www.youtube.com', pathname:'/watch', protocol:'https:', search:'?v=dQw4w9WgXcQ' };" +
+				"var document = Object.create(null); var navigator = Object.create(null);" +
+				"var window = globalThis; var self = globalThis;" +
+				"try { " + args.body + " } catch (e) {}" +
+				"var fn = " + args.signer + ";" +
+				"return function(nVal) {" +
+				"  var u = fn('https://youtube.com/watch?v=dQw4w9WgXcQ', 's', undefined);" +
+				"  u.set('n', nVal);" +
+				"  var proto = Object.getPrototypeOf(u);" +
+				"  var keys = Object.keys(proto).concat(Object.getOwnPropertyNames(proto));" +
+				"  for (var i = 0; i < keys.length; i++) {" +
+				"    var k = keys[i];" +
+				"    if (['constructor','set','get','clone'].indexOf(k) === -1) { u[k](); break; }" +
+				"  }" +
+				"  return u.get('n');" +
+				"};"
+			);
+			window.__ytSolveN = sandboxFn();
+			return { ok: typeof window.__ytSolveN === "function" };
+		} catch (e) {
+			return { ok: false, err: String(e && e.message || e) };
+		}
+	})())`, string(loaderArgs))
+
+	raw, err := p.EvalContext(ctx, jsLoad)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		OK  bool   `json:"ok"`
+		Err string `json:"err"`
+	}
+	if s, ok := raw.(string); !ok || json.Unmarshal([]byte(s), &res) != nil || !res.OK {
+		return fmt.Errorf("编译 base.js 签名器失败：%s", res.Err)
+	}
+	w.loadedJSURL = jsURL
+	return nil
+}
+
 func (w *ytWeb) solveNLocked(ctx context.Context, p *mygo.Page, svc yt.Service, jsURL, origN string) (string, error) {
-	if w.loadedJSURL != jsURL {
-		code, err := svc.FetchText(ctx, jsURL)
-		if err != nil {
-			return "", fmt.Errorf("下载播放器脚本失败：%w", err)
-		}
-		signer := findYTPlayerSignerName(code)
-		if signer == "" {
-			return "", errors.New("未在 base.js 中定位到签名函数")
-		}
-		body, err := unwrapYTPlayerIIFE(code)
-		if err != nil {
-			return "", err
-		}
-		loaderArgs, _ := json.Marshal(struct {
-			Body   string `json:"body"`
-			Signer string `json:"signer"`
-		}{Body: body, Signer: signer})
-
-		jsLoad := fmt.Sprintf(`return JSON.stringify((() => {
-			const args = %s;
-			try {
-				const sandboxFn = new Function(
-					"var g = {}; var _yt_player = g;" +
-					"var XMLHttpRequest = { prototype: {} };" +
-					"var location = { hash:'', host:'www.youtube.com', hostname:'www.youtube.com', href:'https://www.youtube.com/watch?v=dQw4w9WgXcQ', origin:'https://www.youtube.com', pathname:'/watch', protocol:'https:', search:'?v=dQw4w9WgXcQ' };" +
-					"var document = Object.create(null); var navigator = Object.create(null);" +
-					"var window = globalThis; var self = globalThis;" +
-					"try { " + args.body + " } catch (e) {}" +
-					"var fn = " + args.signer + ";" +
-					"return function(nVal) {" +
-					"  var u = fn('https://youtube.com/watch?v=dQw4w9WgXcQ', 's', undefined);" +
-					"  u.set('n', nVal);" +
-					"  var proto = Object.getPrototypeOf(u);" +
-					"  var keys = Object.keys(proto).concat(Object.getOwnPropertyNames(proto));" +
-					"  for (var i = 0; i < keys.length; i++) {" +
-					"    var k = keys[i];" +
-					"    if (['constructor','set','get','clone'].indexOf(k) === -1) { u[k](); break; }" +
-					"  }" +
-					"  return u.get('n');" +
-					"};"
-				);
-				window.__ytSolveN = sandboxFn();
-				return { ok: typeof window.__ytSolveN === "function" };
-			} catch (e) {
-				return { ok: false, err: String(e && e.message || e) };
-			}
-		})())`, string(loaderArgs))
-
-		raw, err := p.EvalContext(ctx, jsLoad)
-		if err != nil {
-			return "", err
-		}
-		var res struct {
-			OK  bool   `json:"ok"`
-			Err string `json:"err"`
-		}
-		if s, ok := raw.(string); !ok || json.Unmarshal([]byte(s), &res) != nil || !res.OK {
-			return "", fmt.Errorf("编译 base.js 签名器失败：%s", res.Err)
-		}
-		w.loadedJSURL = jsURL
+	if err := w.loadSignerLocked(ctx, p, svc, jsURL); err != nil {
+		return "", err
 	}
 
 	nArg, _ := json.Marshal(origN)

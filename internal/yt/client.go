@@ -427,6 +427,61 @@ func (c *Client) Suggest(ctx context.Context, query string) ([]string, error) {
 	return out, nil
 }
 
+// fetchPage gets a www.youtube.com page's HTML as the anonymous visitor.
+func (c *Client) fetchPage(ctx context.Context, path string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", DefaultUA)
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7")
+	c.applyVisitorHeader(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("yt: %s HTTP %d", path, resp.StatusCode)
+	}
+	return string(raw), nil
+}
+
+// pageSigning reads what a page, whose ytcfg is ytCfg, carries to sign
+// playback with.
+func (c *Client) pageSigning(htmlStr string, ytCfg map[string]any, ytCfgRaw string) PageSigning {
+	s := PageSigning{BgChallenge: extractBotGuardChallenge(htmlStr), YTCfgRaw: ytCfgRaw}
+	jsPath := asString(ytCfg["PLAYER_JS_URL"])
+	if jsPath == "" {
+		jsPath = asString(getPath(ytCfg, "WEB_PLAYER_CONTEXT_CONFIGS", "WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH", "jsUrl"))
+	}
+	if jsPath == "" {
+		if m := rePlayerJSURL.FindStringSubmatch(htmlStr); len(m) > 1 {
+			jsPath = strings.ReplaceAll(m[1], `\/`, "/")
+		}
+	}
+	if strings.HasPrefix(jsPath, "/") {
+		jsPath = c.baseURL + jsPath
+	}
+	s.PlayerJSURL = jsPath
+	return s
+}
+
+// HomeSigning reads the home page's signing material, to get playback
+// signing ready before any video is opened.
+func (c *Client) HomeSigning(ctx context.Context) (PageSigning, error) {
+	htmlStr, err := c.fetchPage(ctx, "/?hl=zh-CN")
+	if err != nil {
+		return PageSigning{}, err
+	}
+	ytCfg, ytCfgRaw := extractYTCfg(htmlStr)
+	return c.pageSigning(htmlStr, ytCfg, ytCfgRaw), nil
+}
+
 // Watch fetches /watch?v=<videoID> once and parses video detail, SABR playback
 // metadata, subtitles, chapters, related videos, comments token, player JS URL,
 // and embedded BotGuard challenge.
@@ -435,13 +490,6 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 	if id == "" {
 		return nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/watch?v="+id+"&hl=zh-CN", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", DefaultUA)
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7")
-	c.applyVisitorHeader(req)
 
 	// The watch page is anonymous: a TV OAuth login has no web cookies, so
 	// the account's like and subscription come from the TV client meanwhile.
@@ -454,21 +502,13 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 		}()
 	}
 
-	resp, err := c.http.Do(req)
+	htmlStr, err := c.fetchPage(ctx, "/watch?v="+id+"&hl=zh-CN")
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	rawHTML, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("yt: watch HTTP %d", resp.StatusCode)
-	}
-	htmlStr := string(rawHTML)
 
 	ytCfg, ytCfgRaw := extractYTCfg(htmlStr)
+	signing := c.pageSigning(htmlStr, ytCfg, ytCfgRaw)
 	prRaw := extractJSONObject(htmlStr, "var ytInitialPlayerResponse = ")
 	if prRaw == nil {
 		prRaw = extractJSONObject(htmlStr, "ytInitialPlayerResponse = ")
@@ -490,8 +530,9 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 		VideoID:       id,
 		ClientVersion: asString(ytCfg["INNERTUBE_CLIENT_VERSION"]),
 		VisitorData:   asString(ytCfg["VISITOR_DATA"]),
-		YTCfgRaw:      ytCfgRaw,
-		BgChallenge:   extractBotGuardChallenge(htmlStr),
+		YTCfgRaw:      signing.YTCfgRaw,
+		BgChallenge:   signing.BgChallenge,
+		PlayerJSURL:   signing.PlayerJSURL,
 	}
 	if sess.ClientVersion == "" {
 		sess.ClientVersion = defaultClientVersion
@@ -502,24 +543,6 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 			c.visitorData = sess.VisitorData
 		}
 		c.mu.Unlock()
-	}
-
-	// Resolve player base.js URL.
-	jsPath := asString(ytCfg["PLAYER_JS_URL"])
-	if jsPath == "" {
-		jsPath = asString(getPath(ytCfg, "WEB_PLAYER_CONTEXT_CONFIGS", "WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH", "jsUrl"))
-	}
-	if jsPath == "" {
-		if m := rePlayerJSURL.FindStringSubmatch(htmlStr); len(m) > 1 {
-			jsPath = strings.ReplaceAll(m[1], `\/`, "/")
-		}
-	}
-	if jsPath != "" {
-		if strings.HasPrefix(jsPath, "/") {
-			sess.PlayerJSURL = c.baseURL + jsPath
-		} else {
-			sess.PlayerJSURL = jsPath
-		}
 	}
 
 	// Playability status.

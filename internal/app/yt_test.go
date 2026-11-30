@@ -276,6 +276,9 @@ func (s *stubYTService) MediaHeaders() map[string]string {
 }
 func (s *stubYTService) Image(context.Context, string) ([]byte, error)     { return nil, nil }
 func (s *stubYTService) FetchText(context.Context, string) (string, error) { return "", nil }
+func (s *stubYTService) HomeSigning(context.Context) (yt.PageSigning, error) {
+	return yt.PageSigning{}, nil
+}
 func (s *stubYTService) WaaCreate(context.Context) (*yt.BotGuardChallenge, error) {
 	return &yt.BotGuardChallenge{}, nil
 }
