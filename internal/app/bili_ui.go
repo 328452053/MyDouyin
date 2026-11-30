@@ -109,7 +109,7 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 	}
 
 	const dockItemH = float32(42)
-	estH := float32(16) + float32(len(items))*(dockItemH+5)
+	estH := float32(16) + float32(len(items))*(dockItemH+5) + dockItemH + 5 + 9 // 历史 and its divider
 	dock := ui.Column(c.Key("bili-dock")).Absolute().Left(dockLeft).Top(max(66, (winH-estH)/2)).
 		Padding(8, 7).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
 		Background(pal.dockTint).Border(1, pal.dockBorder).
@@ -120,9 +120,13 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 	dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress)
 
 	dock.Children(func() {
+		if dockRow(c, "bili-dock:hist", iconHistory, "历史", a.hubUI.open, pal.accent, labelAlpha) {
+			a.openHubHistory()
+		}
+		ui.Box(c.Key("bili-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(b.stack) == 0 && b.root == it.root
-			btn := ui.ButtonBase(c.Key("bili-dock:"+it.key)).Row().Height(dockItemH).PaddingX(11).
+			btn := ui.ButtonBase(c.Key("bili-dock:" + it.key)).Row().Height(dockItemH).PaddingX(11).
 				Gap(10).Radius(14).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(it.label)
 			bg, color := ui.Transparent, pal.muted
 			switch {
@@ -228,14 +232,21 @@ func (a *app) biliSearchList(c *ui.Context) {
 	}
 
 	if q != "" {
-		if q != b.sugFor || len(b.sugs) == 0 {
+		var words []string
+		if q == b.sugFor {
+			words = b.sugs[:min(10, len(b.sugs))]
+		}
+		if len(words) == 0 && a.hub == nil {
 			return
 		}
-		words := b.sugs[:min(10, len(b.sugs))]
 		ui.Column(c.Key("bili-sug-list")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Radius(10).
 			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
+			a.hubSearchRows(c, q, func(w string) {
+				b.query = w
+				a.biliSearch(w)
+			})
 			for _, w := range words {
-				row := ui.Row(c.Key("bsug:"+w)).Height(34).PaddingX(10).Gap(10).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
+				row := ui.Row(c.Key("bsug:" + w)).Height(34).PaddingX(10).Gap(10).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
 				row.HandleInput(func(ev ui.InputEvent) bool {
 					if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 						b.query = w
@@ -256,12 +267,19 @@ func (a *app) biliSearchList(c *ui.Context) {
 		return
 	}
 
-	if len(b.hot) == 0 {
+	hasRecent := a.hub != nil && len(a.hub.Searches(1)) > 0
+	if len(b.hot) == 0 && !hasRecent {
 		return
 	}
 	ui.Column(c.Key("bili-hot-list")).Absolute().Top(top).Left(left).Width(width).Padding(10, 8).Gap(4).Radius(10).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
-		ui.Text(c, "bilibili 热搜").FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(0, 8, 4, 8)
+		a.hubSearchRows(c, "", func(w string) {
+			b.query = w
+			a.biliSearch(w)
+		})
+		if len(b.hot) > 0 {
+			ui.Text(c, "bilibili 热搜").FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(0, 8, 4, 8)
+		}
 		for i, hw := range b.hot[:min(10, len(b.hot))] {
 			row := ui.Row(c.Key(fmt.Sprintf("bhot:%d:%s", i, hw.Keyword))).Height(32).PaddingX(8).Gap(10).Radius(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hw.ShowName)

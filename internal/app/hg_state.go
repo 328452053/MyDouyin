@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 )
 
@@ -704,6 +705,9 @@ func (a *app) hgSearch(query string) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return
+	}
+	if a.hub != nil {
+		a.hub.RecordSearch(q, hub.Hongguo)
 	}
 	h := a.ensureHG()
 	h.query = q

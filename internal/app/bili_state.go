@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/hub"
 )
 
 // biliRootKind selects which top-level MyBili tab is active in the dock.
@@ -210,12 +211,12 @@ type biliApp struct {
 	searchBox     ui.Handle
 	searchFieldEl ui.Element
 	sugs          []string
-	sugFor       string
-	sugSeq       int
-	suggestDelay time.Duration
-	hot          []bili.HotWord
-	hotLoaded    bool
-	hotLoading   bool
+	sugFor        string
+	sugSeq        int
+	suggestDelay  time.Duration
+	hot           []bili.HotWord
+	hotLoaded     bool
+	hotLoading    bool
 
 	// Active 16:9 video / PGC player controller
 	player *biliPlayer
@@ -768,6 +769,9 @@ func (a *app) biliSearch(raw string) {
 	if bili.IsShortLink(q) {
 		a.biliFollowLink(q)
 		return
+	}
+	if a.hub != nil {
+		a.hub.RecordSearch(q, hub.Bili)
 	}
 
 	if top := b.top(); top != nil && (top.kind == biliPagePlayer || top.kind == biliPageLive) {

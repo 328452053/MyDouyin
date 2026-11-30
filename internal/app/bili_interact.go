@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 )
 
@@ -846,8 +847,33 @@ func biliSetLiked(cm *bili.Comment, liked bool) {
 // --- Cloud Watch Progress Sync (/x/v2/history/report) ---
 
 func (a *app) biliReportProgress(bp *biliPlayer, pos time.Duration, force bool) {
+	if bp == nil {
+		return
+	}
+	// The cross-mode timeline keeps it whether or not Bilibili was told.
+	if bp.video.BVID != "" && pos > 0 {
+		it := hub.Item{
+			Source: hub.Bili, ID: bp.video.BVID, Title: bp.video.Title,
+			Author: bp.video.Owner.Name, Cover: bp.video.Cover,
+			Duration: bp.video.Duration, Progress: pos,
+		}
+		if season := bp.pgcSeasonID; bp.pgc != nil || season > 0 {
+			// A Bangumi episode goes on as its season, as B站's own history has it.
+			if bp.pgc != nil && bp.pgc.SeasonID > 0 {
+				season = bp.pgc.SeasonID
+			}
+			it.ID, it.Author = "", "" // no season known yet: nothing to reopen
+			if season > 0 {
+				it.ID = biliSeasonID(season)
+			}
+			if ep, ok := bp.currentPGCEpisode(); ok {
+				it.Ref, it.Episode = ep.EPID, bp.pgcEpIdx+1
+			}
+		}
+		a.recordItem(it)
+	}
 	b := a.bili
-	if b == nil || b.svc == nil || !b.signedIn || bp == nil {
+	if b == nil || b.svc == nil || !b.signedIn {
 		return
 	}
 	aid, cid := bp.video.AID, bp.currentCID()

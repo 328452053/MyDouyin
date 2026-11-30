@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/yt"
 )
@@ -296,12 +297,35 @@ func (a *app) ytApplySpeed(speed float64) {
 }
 
 func (a *app) ytStopPlayer() {
+	a.ytCheckpoint()
 	if a.yt != nil && a.yt.player != nil {
 		a.yt.player.releasePlayer()
 		a.yt.player = nil
 	}
 	a.mainVideo.hide()
 	a.mainVideo.player = nil
+}
+
+// ytCheckpoint puts the video playing, at where it is, on the cross-mode
+// timeline. The stop paths and a pause call it.
+func (a *app) ytCheckpoint() {
+	y := a.yt
+	if y == nil || y.player == nil {
+		return
+	}
+	yp := y.player
+	if yp.video.ID == "" || yp.pl.vp == nil {
+		return
+	}
+	pos := yp.at()
+	if pos <= 0 {
+		return
+	}
+	a.recordItem(hub.Item{
+		Source: hub.YouTube, ID: yp.video.ID, Title: yp.video.Title,
+		Author: yp.video.Author, Cover: yp.video.Cover,
+		Duration: yp.duration(), Progress: pos,
+	})
 }
 
 func (a *app) ytTogglePlay() {
@@ -318,6 +342,7 @@ func (a *app) ytTogglePlay() {
 	} else {
 		yp.paused = true
 		yp.pauseMedia()
+		a.ytCheckpoint()
 	}
 }
 
@@ -335,6 +360,11 @@ func (a *app) ytSeekRelative(delta time.Duration) {
 }
 
 func (a *app) ytOpenVideo(v yt.Video) {
+	a.ytOpenVideoAt(v, 0)
+}
+
+// ytOpenVideoAt opens v at resume, as the hub's history does.
+func (a *app) ytOpenVideoAt(v yt.Video, resume time.Duration) {
 	if strings.TrimSpace(v.ID) == "" {
 		return
 	}
@@ -363,7 +393,7 @@ func (a *app) ytOpenVideo(v yt.Video) {
 		y.stack = append(y.stack, p)
 	}
 	y.player = yp
-	a.ytLoadWatchAndPlay(yp, 0)
+	a.ytLoadWatchAndPlay(yp, resume)
 }
 
 func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {

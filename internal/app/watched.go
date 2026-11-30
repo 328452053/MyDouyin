@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"douyin/internal/dy"
+	"douyin/internal/hub"
 )
 
 // Douyin's page tells it of each video as it plays (history/write and
@@ -21,9 +22,19 @@ const (
 	watchWait    = 8 * time.Minute // or once the first has waited this long
 )
 
-// markWatched queues v to tell Douyin it was watched, while logged in.
+// markWatched queues v to tell Douyin it was watched, while logged in, and
+// puts it on the cross-mode timeline either way.
 func (a *app) markWatched(v dy.Video) {
-	if a.sendWatched == nil || !a.signedIn || v.ID == "" {
+	if v.ID == "" {
+		return
+	}
+	if v.Live == nil { // a live room has no history to resume
+		a.recordItem(hub.Item{
+			Source: a.shortVideoSource(), ID: v.ID, Title: v.Desc, Author: v.Author,
+			UID: v.AuthorUID, Cover: v.Cover, Duration: v.Duration,
+		})
+	}
+	if a.sendWatched == nil || !a.signedIn {
 		return
 	}
 	a.watched = append(a.watched, v)

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/hub"
 	"douyin/internal/yt"
 )
 
@@ -447,6 +448,9 @@ func (a *app) ytSearch(raw string) {
 	if vid := yt.ExtractVideoID(q); vid != "" {
 		a.ytOpenVideo(yt.Video{ID: vid, Title: vid})
 		return
+	}
+	if a.hub != nil {
+		a.hub.RecordSearch(q, hub.YouTube)
 	}
 	a.ytStopPlayer()
 	res := newYTVideoList()

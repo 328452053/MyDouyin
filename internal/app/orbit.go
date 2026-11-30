@@ -633,6 +633,38 @@ func (a *app) topRight(c *ui.Context) {
 	})
 }
 
+// dockRow draws one entry of a mode's left dock, its label sliding in as the
+// dock opens, and reports whether it was clicked. Every mode's dock uses it for
+// the 历史 entry the hub adds; the rest of each dock keeps its own loop.
+func dockRow(c *ui.Context, key string, icon *ui.SVG, label string, on bool, activeText ui.Color, labelAlpha float32) bool {
+	b := ui.ButtonBase(c.Key(key)).Row().Height(42).PaddingX(11).
+		Gap(10).Radius(14).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label)
+	bg, color := ui.Transparent, pal.muted
+	switch {
+	case on:
+		bg, color = pal.dockActiveBg, activeText
+	case b.Hovered():
+		bg, color = pal.dockHoverBg, pal.text
+	}
+	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 140 * time.Millisecond, Oklab: true}))
+	iconScale := float32(1)
+	switch {
+	case b.Pressed():
+		iconScale = 0.9
+	case b.Hovered():
+		iconScale = 1.1
+	}
+	b.Children(func() {
+		ui.Icon(c, icon).Size(22, 22).TextColor(color).AnimatePose(ui.Pose{Scale: iconScale}, ui.Snappy)
+		if labelAlpha > 0.01 {
+			ui.Text(c, label).FontSize(13.5).FontWeight(onOff(on, 600, 500)).
+				TextColor(color).SingleLine().Opacity(labelAlpha).
+				AnimatePose(ui.Pose{X: (1 - labelAlpha) * -6}, ui.Snappy)
+		}
+	})
+	return b.Clicked()
+}
+
 // dock is the navigation down the left of every page: icons at rest, their
 // names as the pointer comes over it. The root shown is marked; pressed
 // again it is refreshed, 引力场 bringing the next ring of covers.
@@ -684,7 +716,7 @@ func (a *app) dock(c *ui.Context, h float32) {
 	}
 
 	const dockItemH = float32(42)
-	estH := float32(16)
+	estH := float32(16) + dockItemH + 5 + 9 // 历史 and its divider
 	for _, it := range items {
 		estH += onOff(it.div, float32(9), dockItemH+5)
 	}
@@ -699,6 +731,10 @@ func (a *app) dock(c *ui.Context, h float32) {
 	dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress)
 
 	dock.Children(func() {
+		if dockRow(c, "dock:hist", iconHistory, "历史", a.hubUI.open, pal.strong, labelAlpha) {
+			a.openHubHistory()
+		}
+		ui.Box(c.Key("div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			if it.div {
 				ui.Box(c.Key(it.key)).Height(1).Margin(2, 10).Background(pal.hairline)
@@ -845,13 +881,18 @@ func (a *app) orbitPopover(c *ui.Context, hw float32, q string, focused bool) {
 			words = append(words, h.Word)
 		}
 	}
-	if len(words) == 0 {
+	if len(words) == 0 && a.hub == nil {
 		return
 	}
 
 	ui.Column(c.Key("orbit-popover")).Width(min(hw, 400)).Margin(12, 0, 0, 0).Padding(8, 6).Radius(14).
 		Background(pal.popover).Border(1, pal.popoverBd).
 		Shadow(0, 20, 48, -8, pal.searchShadow).Children(func() {
+		a.hubSearchRows(c, q, func(w string) {
+			a.query = w
+			a.orbit.hotOpen = false
+			a.search(w)
+		})
 		if isHot {
 			ui.Row(c).Padding(2, 10, 6, 10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "抖音热搜").FontSize(11).FontWeight(600).TextColor(pal.faint).Grow(1)

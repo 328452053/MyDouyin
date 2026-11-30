@@ -26,6 +26,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/dy"
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/tiktok"
 	"douyin/internal/yt"
@@ -395,6 +396,10 @@ type app struct {
 	settingsFile string       // where the settings are kept, "" not to keep them
 	saved        settings     // as last written
 
+	hub    *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
+	hubUI  hubUIState // its 历史 / 全部来源搜索 panel
+	hubRev int        // counts what was recorded, so the panel reloads after one
+
 	mode          appMode
 	brandMenuOpen bool
 	hg            *hgApp
@@ -430,14 +435,14 @@ type app struct {
 	settingsWasOpen      bool // as of the last frame, so the dialog knows it opened or closed
 	hgResetBusy          bool
 	douyinStarted        bool
-	newHGService   func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
-	openHGStream   func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
-	newBiliService func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
-	openBiliStream func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
-	newYTService    func(yt.Config) yt.Service // test hook for lazy YouTube service creation
-	openYTStream    func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
-	prepareYTSABR   func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
-	openExternalURL func(rawURL string) error // test hook for external browser launches
+	newHGService         func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
+	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	newBiliService       func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
+	openBiliStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	newYTService         func(yt.Config) yt.Service // test hook for lazy YouTube service creation
+	openYTStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	prepareYTSABR        func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
+	openExternalURL      func(rawURL string) error // test hook for external browser launches
 
 	web       web  // the app's Douyin page, which logs in and writes (web.go)
 	signedIn  bool // WebKit holds a login
@@ -1345,6 +1350,10 @@ func (a *app) moreComments(sh *sheet) {
 // escape leaves a chat for the inbox, closes what is open beside the page,
 // or else the page on top.
 func (a *app) escape() {
+	if a.hubUI.open {
+		a.hubUI.open = false
+		return
+	}
 	if a.ttWeb.layout {
 		a.ttWeb.layout = false
 		return
@@ -2589,6 +2598,9 @@ func (a *app) toggle() {
 // search opens the videos found for q, and the accounts above them.
 func (a *app) search(q string) {
 	if q = strings.TrimSpace(q); q != "" {
+		if a.hub != nil {
+			a.hub.RecordSearch(q, a.shortVideoSource())
+		}
 		if a.isTikTok() && a.tt != nil {
 			p := &page{title: "搜索：" + q, next: a.tt.Search(q), grid: true}
 			a.open(p)
@@ -2908,6 +2920,7 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
+	a.openHubLog()
 	os.RemoveAll(a.dir) // leftovers of a crashed run
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
@@ -2933,6 +2946,9 @@ func Run() error {
 			a.biliClose()
 			a.ytClose()
 			a.keepWatched()
+			if a.hub != nil {
+				_ = a.hub.Flush()
+			}
 			a.preload.close()
 			a.closeLiveRoom()
 			if a.watchTimer != nil {

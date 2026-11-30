@@ -1032,6 +1032,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			if h.hist != nil && hp.series.ID != "" {
 				_ = h.hist.RecordProgressAsync(hp.series, ep, startPos)
 				hp.savedAt = time.Now()
+				a.hgRecordWatch(hp.series, ep, startPos)
 			}
 		})
 	}()
@@ -1087,6 +1088,7 @@ func (a *app) hgCheckpoint(force bool) {
 	hp.resume = pos
 	hp.savedAt = now
 	_ = h.hist.RecordProgressAsync(hp.series, ep, pos)
+	a.hgRecordWatch(hp.series, ep, pos)
 }
 
 // hgStopPlayer checkpoints progress, releases active media, clears hp, and exits theater.

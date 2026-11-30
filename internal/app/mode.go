@@ -345,6 +345,7 @@ func (a *app) ytSuspend() {
 		a.ytCloseLogin()
 		a.ytCloseVerify()
 		a.yt.accountOpen = false
+		a.ytCheckpoint()
 		if a.yt.player != nil {
 			yp := a.yt.player
 			if yp.pl.vp != nil && !yp.finished {

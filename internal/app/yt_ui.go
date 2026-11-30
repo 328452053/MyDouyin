@@ -78,7 +78,7 @@ func (a *app) ytDock(c *ui.Context, y *ytApp, winH float32) {
 	}
 
 	const dockItemH = float32(42)
-	estH := float32(16) + float32(len(items))*(dockItemH+5)
+	estH := float32(16) + float32(len(items))*(dockItemH+5) + dockItemH + 5 + 9 // 历史 and its divider
 	dock := ui.Column(c.Key("yt-dock")).Absolute().Left(dockLeft).Top(max(66, (winH-estH)/2)).
 		Padding(8, 7).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
 		Background(pal.dockTint).Border(1, pal.dockBorder).
@@ -89,9 +89,13 @@ func (a *app) ytDock(c *ui.Context, y *ytApp, winH float32) {
 	dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress)
 
 	dock.Children(func() {
+		if dockRow(c, "yt-dock:hist", iconHistory, "历史", a.hubUI.open, pal.accent, labelAlpha) {
+			a.openHubHistory()
+		}
+		ui.Box(c.Key("yt-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(y.stack) == 0 && y.root == it.root
-			btn := ui.ButtonBase(c.Key("yt-dock:"+it.key)).Row().Height(dockItemH).PaddingX(11).
+			btn := ui.ButtonBase(c.Key("yt-dock:" + it.key)).Row().Height(dockItemH).PaddingX(11).
 				Gap(10).Radius(14).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(it.label)
 			bg, color := ui.Transparent, pal.muted
 			switch {
@@ -198,7 +202,15 @@ func (a *app) ytSearchList(c *ui.Context) {
 		return
 	}
 	q := strings.TrimSpace(y.query)
-	if q == "" || q != y.sugFor || len(y.sugs) == 0 {
+	hasRecent := a.hub != nil && len(a.hub.Searches(1)) > 0
+	if q == "" && !hasRecent {
+		return
+	}
+	var words []string
+	if q != "" && q == y.sugFor {
+		words = y.sugs[:min(10, len(y.sugs))]
+	}
+	if q != "" && len(words) == 0 && a.hub == nil {
 		return
 	}
 	left, width := a.searchField(c)
@@ -208,11 +220,14 @@ func (a *app) ytSearchList(c *ui.Context) {
 			left, width, top = r.X, r.W, r.Y+r.H+4
 		}
 	}
-	words := y.sugs[:min(10, len(y.sugs))]
 	ui.Column(c.Key("yt-sug-list")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Radius(10).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
+		a.hubSearchRows(c, q, func(w string) {
+			y.query = w
+			a.ytSearch(w)
+		})
 		for _, w := range words {
-			row := ui.Row(c.Key("ytsug:"+w)).Height(34).PaddingX(10).Gap(10).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
+			row := ui.Row(c.Key("ytsug:" + w)).Height(34).PaddingX(10).Gap(10).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
 			row.HandleInput(func(ev ui.InputEvent) bool {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 					y.query = w

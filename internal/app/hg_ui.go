@@ -106,7 +106,7 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 	}
 
 	const dockItemH = float32(42)
-	estH := float32(16) + float32(len(items))*(dockItemH+5)
+	estH := float32(16) + float32(len(items))*(dockItemH+5) + dockItemH + 5 + 9 // 历史 and its divider
 	dock := ui.Column(c.Key("hg-dock")).Absolute().Left(dockLeft).Top(max(66, (winH-estH)/2)).
 		Padding(8, 7).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
 		Background(pal.dockTint).Border(1, pal.dockBorder).
@@ -117,6 +117,10 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 	dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress)
 
 	dock.Children(func() {
+		if dockRow(c, "hg-dock:hist", iconHistory, "历史", a.hubUI.open, pal.strong, labelAlpha) {
+			a.openHubHistory()
+		}
+		ui.Box(c.Key("hg-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := h.root == it.root
 			b := ui.ButtonBase(c.Key("hg-dock:" + it.key)).Row().Height(dockItemH).PaddingX(11).
@@ -207,14 +211,21 @@ func (a *app) hgSearchList(c *ui.Context) {
 	left, width := a.searchField(c)
 
 	if q != "" {
-		if q != h.sugFor || len(h.sugs) == 0 {
+		var words []string
+		if q == h.sugFor {
+			words = h.sugs[:min(10, len(h.sugs))]
+		}
+		if len(words) == 0 && a.hub == nil {
 			return
 		}
-		words := h.sugs[:min(10, len(h.sugs))]
 		ui.Column(c.Key("hg-sug-list")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
 			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
+			a.hubSearchRows(c, q, func(w string) {
+				h.query = w
+				a.hgSearch(w)
+			})
 			for _, w := range words {
-				row := ui.Row(c.Key("sug:"+w)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
+				row := ui.Row(c.Key("sug:" + w)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(w)
 				row.HandleInput(func(ev ui.InputEvent) bool {
 					if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 						h.query = w
@@ -242,12 +253,17 @@ func (a *app) hgSearchList(c *ui.Context) {
 			break
 		}
 	}
-	if len(h.hot.Guesses) == 0 && board == nil {
+	hasRecent := a.hub != nil && len(a.hub.Searches(1)) > 0
+	if len(h.hot.Guesses) == 0 && board == nil && !hasRecent {
 		return
 	}
 
 	ui.Column(c.Key("hg-hot-list")).Absolute().Top(52).Left(left).Width(width).Padding(10, 8).Gap(6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
+		a.hubSearchRows(c, "", func(w string) {
+			h.query = w
+			a.hgSearch(w)
+		})
 		if len(h.hot.Guesses) > 0 {
 			ui.Text(c, "猜你想搜").FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(0, 8, 2, 8)
 			ui.Row(c.Key("hg-hot-guesses")).Wrap().Gap(6).Padding(0, 8, 4, 8).Children(func() {
@@ -593,7 +609,7 @@ func (a *app) hgFilterView(c *ui.Context, h *hgApp) {
 					continue
 				}
 				selectedVal := h.filterSelected[row.Key]
-				ui.Row(c.Key("frow:"+row.Key)).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("frow:" + row.Key)).Gap(10).AlignItems(ui.Center).Children(func() {
 					if row.Name != "" {
 						ui.Text(c, row.Name).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Width(46).SingleLine()
 					}
@@ -693,7 +709,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			card := ui.Row(c.Key("track-item:"+e.SeriesID)).FillWidth().Padding(12, 14).Gap(14).Radius(12).
 				AlignItems(ui.Center).Background(pal.raised).Border(1, pal.hairline)
 			card.Children(func() {
-				openBtn := ui.ButtonBase(c.Key("track-open:"+e.SeriesID)).Row().Grow(1).Shrink(1).MinWidth(0).Gap(14).
+				openBtn := ui.ButtonBase(c.Key("track-open:" + e.SeriesID)).Row().Grow(1).Shrink(1).MinWidth(0).Gap(14).
 					AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(e.Title)
 				openBtn.Children(func() {
 					ui.Box(c).Size(56, 76).Radius(8).Clip().Background(pal.well).Children(func() {
@@ -855,7 +871,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 					ui.Row(c.Key("hg-detail-actors")).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "主演").FontSize(12).FontWeight(600).TextColor(pal.faint)
 						for _, actor := range s.Actors {
-							ab := ui.ButtonBase(c.Key("actor:"+actor)).Height(26).PaddingX(10).Radius(13).Gap(4).
+							ab := ui.ButtonBase(c.Key("actor:" + actor)).Height(26).PaddingX(10).Radius(13).Gap(4).
 								AlignItems(ui.Center).FocusRing(false).Label("演员 " + actor)
 							ab.Background(onOff(ab.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 							ab.Children(func() {
@@ -1126,7 +1142,7 @@ func (a *app) hgSeriesGrid(c *ui.Context, h *hgApp, key string, l *hgSeriesList,
 func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
 	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(7).FocusRing(false).Label(s.Title)
 	b.Children(func() {
-		cover := ui.Box(c).AspectRatio(3.0 / 4.0).Radius(10).Clip().Background(pal.well).
+		cover := ui.Box(c).AspectRatio(3.0/4.0).Radius(10).Clip().Background(pal.well).
 			Border(1, onOff(b.Hovered(), pal.cardHoverBd, pal.cardBorder))
 		cover.Children(func() {
 			if bmp := h.img.getSized(s.CoverURL, coverEdge); bmp != nil {
