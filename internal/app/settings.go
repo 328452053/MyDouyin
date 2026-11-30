@@ -45,6 +45,7 @@ type settings struct {
 	TikTokRegion   string   `json:"tiktokRegion,omitempty"` // e.g. "US", "JP", "GB"
 	Subtitles      *bool    `json:"subtitles,omitempty"`    // nil or true shows WebVTT subtitles on TikTok
 	SubTranslate   *bool    `json:"subTranslate,omitempty"` // nil or true translates non-Chinese subtitles to Chinese
+	SeeThrough     float64  `json:"seeThrough,omitempty"`   // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 }
 
 func (s settings) equal(other settings) bool {
@@ -90,7 +91,8 @@ func (s settings) equal(other settings) bool {
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
-		eqBoolPtr(s.SubTranslate, other.SubTranslate, true)
+		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
+		s.SeeThrough == other.SeeThrough
 }
 
 // defaultSettings are a first launch's. HGDirect stays nil so unmarshaling
@@ -142,6 +144,7 @@ func (a *app) loadSettings(file string) {
 	a.setSpeed(s.PlaybackSpeed)
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
+	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -199,6 +202,7 @@ func (a *app) current() settings {
 		TikTokRegion:   region,
 		Subtitles:      subs,
 		SubTranslate:   subTr,
+		SeeThrough:     a.seeThrough,
 	}
 }
 

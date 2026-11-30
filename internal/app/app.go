@@ -333,8 +333,9 @@ type app struct {
 	volumeOpen  bool
 	pip         *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn       bool
-	alwaysOnTop bool   // 窗口置顶: session-only, resets to false on restart
-	dmText      string // the bullet comment being written
+	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
+	seeThrough  float64 // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	dmText      string  // the bullet comment being written
 	dmBox       ui.Handle
 	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
 	laterBusy   map[string]bool // those with a change on its way
@@ -997,6 +998,7 @@ func (a *app) setPip(on bool) {
 		Content:         ui.View(a.pipView),
 	})
 	a.pip.SetAlwaysOnTop(true)
+	a.pip.SetOpacity(1 - a.seeThrough)
 	w := a.pip
 	w.OnClosed(func() {
 		if a.pip == w { // closed from its own window
@@ -1009,10 +1011,29 @@ func (a *app) setPip(on bool) {
 
 // syncAlwaysOnTop applies the main window's always-on-top state without
 // changing workspace visibility (stays on the current macOS Space).
+// A pinned window is as see-through as the user set, an unpinned one opaque.
 func (a *app) syncAlwaysOnTop() {
 	if a.win != nil {
 		a.win.SetAlwaysOnTop(a.alwaysOnTop)
+		a.win.SetOpacity(1 - onOff(a.alwaysOnTop, a.seeThrough, 0))
 	}
+	if a.pip != nil {
+		a.pip.SetOpacity(1 - a.seeThrough)
+	}
+}
+
+const maxSeeThrough = 0.7
+
+// nudgeSeeThrough makes the windows on top more (d > 0) or less
+// see-through, for watching over other work (#15). Out of 小窗 it pins the
+// main window, as one under the others has no use for it.
+func (a *app) nudgeSeeThrough(d float64) {
+	a.seeThrough = min(maxSeeThrough, max(0, math.Round((a.seeThrough+d)*10)/10))
+	if a.pip == nil {
+		a.alwaysOnTop = true
+	}
+	a.syncAlwaysOnTop()
+	a.toast = fmt.Sprintf("透明度 %d%%", int(math.Round(a.seeThrough*100)))
 }
 
 // toggleAlwaysOnTop pins the main window over the others, or not, for this
@@ -1020,7 +1041,7 @@ func (a *app) syncAlwaysOnTop() {
 func (a *app) toggleAlwaysOnTop() {
 	a.alwaysOnTop = !a.alwaysOnTop
 	a.syncAlwaysOnTop()
-	a.toast = onOff(a.alwaysOnTop, "已置顶窗口", "已取消置顶")
+	a.toast = onOff(a.alwaysOnTop, "已置顶窗口，"+seeThroughKeyName+" 调透明度", "已取消置顶")
 }
 
 // setSpeed plays every video at s, and the ones to come.

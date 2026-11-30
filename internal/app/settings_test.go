@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"douyin/internal/dy"
 )
 
@@ -70,6 +72,33 @@ func TestSettings(t *testing.T) {
 	}
 	if got := next.danmakuStyle(); got.Speed != 0.75 || got.Size != 21 || got.Weight != dmWeightNormal || got.Stroke != dmStrokeThick || got.Opacity != 0.75 || got.Area != 0.75 {
 		t.Fatalf("danmaku style read back: %+v", got)
+	}
+}
+
+// ⌘⇧] makes the window see-through for watching over other work (#15),
+// pinning it, up to 70%; ⌘⇧[ takes it back; the next launch has it again.
+func TestSeeThroughKeys(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	a.loadSettings(file)
+	tt := newTester(a)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketRight)
+	tt.Frame()
+	if !a.alwaysOnTop || !tt.HasText("透明度 10%") {
+		t.Fatalf("after ⌘⇧]: pinned %v, texts %q", a.alwaysOnTop, tt.Texts())
+	}
+	for range 9 {
+		tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketRight)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketLeft)
+	tt.Frame()
+	if !tt.HasText("透明度 60%") {
+		t.Fatalf("past the most see-through and one back: texts %q, want 透明度 60%%", tt.Texts())
+	}
+	next := &app{}
+	next.loadSettings(file)
+	if next.seeThrough != 0.6 {
+		t.Fatalf("read back: %v, want 0.6", next.seeThrough)
 	}
 }
 
