@@ -315,9 +315,96 @@ type sabrPlan struct {
 	// adSkips are the server-stitched ad slots announced so far, each sent back
 	// as declined so the server goes on with the video: ads are never played.
 	adSkips map[string]sabrAdBreak
+
+	// progMu guards the tracks' initData, initMetas and progress, which is
+	// closed and replaced each time a segment lands or a request ends: a
+	// request runs on while the player starts on its first segments.
+	progMu    sync.Mutex
+	progress  chan struct{}
+	initMetas map[int]sabrFormatInitMeta
 }
 
-func newSABRPlan(ctx context.Context, client *http.Client, src *SABRSource, headers map[string]string) (*sabrPlan, error) {
+// changed returns what the next segment to land, or request to end, closes.
+func (p *sabrPlan) changed() <-chan struct{} {
+	p.progMu.Lock()
+	defer p.progMu.Unlock()
+	return p.progress
+}
+
+func (p *sabrPlan) notifyLocked() {
+	close(p.progress)
+	p.progress = make(chan struct{})
+}
+
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingReader) Read(b []byte) (int, error) {
+	n, err := c.r.Read(b)
+	c.n += n
+	return n, err
+}
+
+// unlockFetch ends a request turn and wakes those waiting on it.
+func (p *sabrPlan) unlockFetch() {
+	p.fetchMu.Unlock()
+	p.progMu.Lock()
+	p.notifyLocked()
+	p.progMu.Unlock()
+}
+
+func (p *sabrPlan) initsIn() bool {
+	p.progMu.Lock()
+	defer p.progMu.Unlock()
+	return len(p.video.initData) > 0 && (p.audio == nil || len(p.audio.initData) > 0)
+}
+
+func (p *sabrPlan) addInitMetasLocked(metas []sabrFormatInitMeta) {
+	for _, m := range metas {
+		p.initMetas[m.itag] = m
+	}
+}
+
+// storeSegment puts a segment the server sent into its track's cache and
+// wakes those waiting for it. Caller holds p.fetchMu.
+func (p *sabrPlan) storeSegment(seg sabrSegment, res *sabrParsedResponse) {
+	var target *sabrTrackState
+	switch {
+	case seg.header.itag == p.video.track.Itag:
+		target = p.video
+	case p.audio != nil && seg.header.itag == p.audio.track.Itag:
+		target = p.audio
+	}
+	if target == nil {
+		return
+	}
+	p.progMu.Lock()
+	defer p.progMu.Unlock()
+	p.addInitMetasLocked(res.initMetas)
+	if seg.header.isInit {
+		if len(target.initData) == 0 {
+			target.initData = seg.data
+		}
+	} else if seg.header.segNum > 0 {
+		data := seg.data
+		if p.src.Live {
+			var init []byte
+			init, data = splitLiveSegment(data)
+			if len(target.initData) == 0 && len(init) > 0 {
+				target.initData = init
+			}
+		}
+		target.putSegAt(seg.header.segNum, data, seg.header.startMs, seg.header.durMs)
+	}
+	p.notifyLocked()
+}
+
+// newSABRPlan returns once the player can start, while ctx lasts; life is how
+// long the opening request may run on behind it.
+func newSABRPlan(ctx, life context.Context, client *http.Client, src *SABRSource, headers map[string]string) (*sabrPlan, error) {
 	if src == nil {
 		return nil, errors.New("media: nil SABR source")
 	}
@@ -361,19 +448,44 @@ func newSABRPlan(ctx context.Context, client *http.Client, src *SABRSource, head
 		adSkips:        make(map[string]sabrAdBreak),
 		startedAt:      time.Now(),
 		bandwidthBps:   8_000_000,
+		progress:       make(chan struct{}),
+		initMetas:      make(map[int]sabrFormatInitMeta),
 	}
 
 	// Bootstrap request at t=0 (a broadcast: at its head): fetches video+audio init segments
 	// (containing ftyp+moov+sidx) plus the opening media segments in a single round-trip
-	// (following any initial redirect).
+	// (following any initial redirect). A video's plan is ready once both init
+	// segments are in; the media after them is served as it arrives.
 	startMs := int64(0)
 	if src.Live {
 		startMs = sabrLiveEdgeMs
 	}
-	initMetas, err := p.bootstrapLocked(ctx, startMs)
-	if err != nil {
-		return nil, err
+	bootstrapped := make(chan error, 1)
+	p.fetchMu.Lock()
+	go func() {
+		err := p.bootstrapLocked(life, startMs)
+		p.unlockFetch()
+		bootstrapped <- err
+	}()
+	for waiting := true; waiting; {
+		changed := p.changed()
+		if !src.Live && p.initsIn() {
+			break
+		}
+		select {
+		case err := <-bootstrapped:
+			if err != nil {
+				return nil, err
+			}
+			waiting = false
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
+	p.progMu.Lock()
+	initMetas := maps.Clone(p.initMetas)
+	p.progMu.Unlock()
 	if src.Live {
 		p.video.videoRange = extractInitVideoRange(p.video.initData)
 		if p.audio != nil {
@@ -410,29 +522,23 @@ func newSABRPlan(ctx context.Context, client *http.Client, src *SABRSource, head
 	return p, nil
 }
 
-func (p *sabrPlan) bootstrapLocked(ctx context.Context, playerTimeMs int64) (map[int]sabrFormatInitMeta, error) {
-	metas := make(map[int]sabrFormatInitMeta)
+func (p *sabrPlan) bootstrapLocked(ctx context.Context, playerTimeMs int64) error {
 	for range 6 {
 		res, err := p.executeSABRRequestLocked(ctx, playerTimeMs, nil)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, m := range res.initMetas {
-			metas[m.itag] = m
-		}
-		vReady := len(p.video.initData) > 0
-		aReady := p.audio == nil || len(p.audio.initData) > 0
-		if vReady && aReady {
-			return metas, nil
+		p.progMu.Lock()
+		p.addInitMetasLocked(res.initMetas)
+		p.progMu.Unlock()
+		if p.initsIn() {
+			return nil
 		}
 	}
 	if len(p.video.initData) == 0 {
-		return nil, errors.New("media: SABR bootstrap did not return video init segment")
+		return errors.New("media: SABR bootstrap did not return video init segment")
 	}
-	if p.audio != nil && len(p.audio.initData) == 0 {
-		return nil, errors.New("media: SABR bootstrap did not return audio init segment")
-	}
-	return metas, nil
+	return errors.New("media: SABR bootstrap did not return audio init segment")
 }
 
 func (p *sabrPlan) finalizeTrackInit(ts *sabrTrackState, initMeta sabrFormatInitMeta, parseInit bool) error {
@@ -507,7 +613,7 @@ func (p *sabrPlan) followLive(ctx context.Context) {
 		_, err := p.executeSABRRequestLocked(ctx, playerMs, ranges)
 		after := p.video.liveRun(1)
 		atHead := len(after) == 0 || after[0] >= p.liveHeadSeq
-		p.fetchMu.Unlock()
+		p.unlockFetch()
 
 		wait := 200 * time.Millisecond // behind the head: catch up
 		switch {
@@ -764,24 +870,8 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 			}
 			return nil, err
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, sabrMaxResponseBytes))
-		resp.Body.Close()
-		if rerr != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			trace = append(trace, "readerr")
-			if netRetries < sabrMaxNetRetries {
-				netRetries++
-				if fb, ok := sabrNextFallbackURL(p.sabrURL); ok {
-					p.sabrURL = fb
-				}
-				if serr := sabrSleep(ctx, time.Duration(300<<uint(netRetries-1))*time.Millisecond); serr != nil {
-					return nil, serr
-				}
-				continue
-			}
-			return nil, rerr
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			resp.Body.Close()
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			trace = append(trace, "http403")
@@ -807,17 +897,33 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fmt.Errorf("media: SABR upstream HTTP %d", resp.StatusCode)
 		}
-		if dt := time.Since(t0).Seconds(); dt > 0.01 && len(body) > 65536 {
-			bps := int64(float64(len(body)*8) / dt)
+		body := &countingReader{r: io.LimitReader(resp.Body, sabrMaxResponseBytes)}
+		parsed, rerr := decodeSABRStream(body, p.src.VideoID, p.storeSegment)
+		resp.Body.Close()
+		if rerr != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			trace = append(trace, "readerr")
+			if netRetries < sabrMaxNetRetries {
+				netRetries++
+				if fb, ok := sabrNextFallbackURL(p.sabrURL); ok {
+					p.sabrURL = fb
+				}
+				if serr := sabrSleep(ctx, time.Duration(300<<uint(netRetries-1))*time.Millisecond); serr != nil {
+					return nil, serr
+				}
+				continue
+			}
+			return nil, rerr
+		}
+		if dt := time.Since(t0).Seconds(); dt > 0.01 && body.n > 65536 {
+			bps := int64(float64(body.n*8) / dt)
 			if bps > 500_000 {
 				p.bandwidthBps = (p.bandwidthBps + bps) / 2
 			}
 		}
 
-		parsed, perr := decodeSABRResponse(body, p.src.VideoID)
-		if perr != nil {
-			return nil, perr
-		}
 		if parsed.liveHeadSeq > 0 {
 			p.liveHeadSeq = parsed.liveHeadSeq
 		}
@@ -854,35 +960,6 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 		for _, t := range parsed.contextPolicy.discard {
 			delete(p.sabrContexts, t)
 			delete(p.activeCtxTypes, t)
-		}
-
-		// Store all received init & media segments in track caches.
-		for _, seg := range parsed.segments {
-			var target *sabrTrackState
-			switch {
-			case seg.header.itag == p.video.track.Itag:
-				target = p.video
-			case p.audio != nil && seg.header.itag == p.audio.track.Itag:
-				target = p.audio
-			}
-			if target == nil {
-				continue
-			}
-			if seg.header.isInit {
-				if len(target.initData) == 0 {
-					target.initData = seg.data
-				}
-			} else if seg.header.segNum > 0 {
-				data := seg.data
-				if p.src.Live {
-					var init []byte
-					init, data = splitLiveSegment(data)
-					if len(target.initData) == 0 && len(init) > 0 {
-						target.initData = init
-					}
-				}
-				target.putSegAt(seg.header.segNum, data, seg.header.startMs, seg.header.durMs)
-			}
 		}
 
 		if len(parsed.segments) > 0 {
@@ -1041,17 +1118,29 @@ func (p *sabrPlan) applyReloadLocked(r SABRReloadResult) {
 
 // getSegment ensures 1-based segNum is available for ts, fetching a SABR batch
 // if missing. Concurrent callers serialize on fetchMu and re-check the cache
-// so simultaneous video+audio requests share one upstream SABR response.
+// as segments land, so simultaneous video+audio requests share one upstream
+// SABR response.
 func (p *sabrPlan) getSegment(ctx context.Context, ts *sabrTrackState, segNum int) ([]byte, error) {
 	if segNum < 1 || segNum > ts.numSegs {
 		return nil, fmt.Errorf("media: SABR segment %d out of range [1..%d]", segNum, ts.numSegs)
 	}
-	if data, ok := ts.getSeg(segNum); ok {
-		return data, nil
+	for {
+		changed := p.changed()
+		if data, ok := ts.getSeg(segNum); ok {
+			return data, nil
+		}
+		if p.fetchMu.TryLock() {
+			break
+		}
+		// A request is on its way, the opening one most often: it may bring
+		// this segment, without waiting for the rest of its answer.
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
-
-	p.fetchMu.Lock()
-	defer p.fetchMu.Unlock()
+	defer p.unlockFetch()
 
 	if data, ok := ts.getSeg(segNum); ok {
 		return data, nil

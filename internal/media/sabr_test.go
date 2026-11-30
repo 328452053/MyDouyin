@@ -275,6 +275,88 @@ func TestSABRProxyFMP4AndSeek(t *testing.T) {
 	}
 }
 
+// The player starts on the first segments of the opening answer while the
+// rest of it is still on its way.
+func TestSABRPlaysBeforeTheOpeningAnswerEnds(t *testing.T) {
+	vInit, aInit, vSegs, aSegs := makeSynthSABRMedia()
+	rest := make(chan struct{})
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/vnd.yt-ump")
+		var head []umpPart
+		head = append(head, buildSABRFormatInitMetaPart("vid1", 136, 3, 3000, `video/mp4; codecs="avc1.4D401F"`))
+		head = append(head, buildSABRFormatInitMetaPart("vid1", 140, 3, 3000, `audio/mp4; codecs="mp4a.40.2"`))
+		head = append(head, buildSABRMediaParts(1, "vid1", 136, true, 0, 0, 0, vInit)...)
+		head = append(head, buildSABRMediaParts(2, "vid1", 140, true, 0, 0, 0, aInit)...)
+		head = append(head, buildSABRMediaParts(3, "vid1", 136, false, 1, 0, 1000, vSegs[0])...)
+		head = append(head, buildSABRMediaParts(4, "vid1", 140, false, 1, 0, 1000, aSegs[0])...)
+		w.Write(writeUMPParts(head))
+		w.(http.Flusher).Flush()
+		select {
+		case <-rest:
+		case <-r.Context().Done():
+			return
+		case <-time.After(10 * time.Second):
+		}
+		var tail []umpPart
+		for i := 1; i < 3; i++ {
+			tail = append(tail, buildSABRMediaParts(byte(5+2*i), "vid1", 136, false, i+1, int64(i*1000), 1000, vSegs[i])...)
+			tail = append(tail, buildSABRMediaParts(byte(6+2*i), "vid1", 140, false, i+1, int64(i*1000), 1000, aSegs[i])...)
+		}
+		w.Write(writeUMPParts(tail))
+	}))
+	defer srv.Close()
+
+	src := &SABRSource{
+		VideoID:         "vid1",
+		StreamingURL:    srv.URL + "/edge",
+		UstreamerConfig: []byte("ustreamer-cfg"),
+		Video:           SABRTrack{Itag: 136, Width: 1280, Height: 720, FPS: 30, Bitrate: 1_500_000, Codecs: "avc1.4D401F"},
+		Audio:           &SABRTrack{Itag: 140, Bitrate: 128_000, AudioChannels: 2, Codecs: "mp4a.40.2"},
+		Duration:        3 * time.Second,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	proxyURL, release, err := localProxy.registerOptions(ctx, "", StreamOptions{SABR: src, Client: srv.Client()}, true)
+	if err != nil {
+		t.Fatalf("registerOptions with the answer half sent: %v", err)
+	}
+	defer release()
+	base := strings.TrimSuffix(proxyURL, "stream.m3u8")
+	get := func(leaf string) []byte {
+		t.Helper()
+		resp, err := http.Get(base + leaf)
+		if err != nil {
+			t.Fatalf("GET %s: %v", leaf, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: HTTP %d (%s)", leaf, resp.StatusCode, b)
+		}
+		return b
+	}
+	if got := get("video_seg_1.m4s"); !bytes.Equal(got, vSegs[0]) {
+		t.Fatal("video_seg_1 mismatch")
+	}
+	if got := get("audio_seg_1.m4s"); !bytes.Equal(got, aSegs[0]) {
+		t.Fatal("audio_seg_1 mismatch")
+	}
+
+	close(rest)
+	if got := get("video_seg_3.m4s"); !bytes.Equal(got, vSegs[2]) {
+		t.Fatal("video_seg_3 mismatch")
+	}
+	if got := get("audio_seg_2.m4s"); !bytes.Equal(got, aSegs[1]) {
+		t.Fatal("audio_seg_2 mismatch")
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("the rest of the opening answer took %d requests in all, want 1", n)
+	}
+}
+
 func TestSABRProxyMPEGTS(t *testing.T) {
 	vInit, aInit, vSegs, aSegs := makeSynthSABRMedia()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

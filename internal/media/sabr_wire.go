@@ -1,6 +1,7 @@
 package media
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
@@ -173,23 +174,29 @@ func parsePBFields(b []byte) ([]pbField, error) {
 	return out, nil
 }
 
-// readUMPVarint decodes YouTube's UMP varint encoding (leading 1-bits encode width 1..5).
+// umpVarintLen is the width of the UMP varint its first byte b0 starts:
+// its leading 1-bits encode 1..5.
+func umpVarintLen(b0 byte) int {
+	switch {
+	case b0 < 0x80:
+		return 1
+	case b0 < 0xc0:
+		return 2
+	case b0 < 0xe0:
+		return 3
+	case b0 < 0xf0:
+		return 4
+	}
+	return 5
+}
+
+// readUMPVarint decodes YouTube's UMP varint encoding.
 func readUMPVarint(b []byte) (uint64, int) {
 	if len(b) == 0 {
 		return 0, 0
 	}
 	b0 := b[0]
-	n := 5
-	switch {
-	case b0 < 0x80:
-		n = 1
-	case b0 < 0xc0:
-		n = 2
-	case b0 < 0xe0:
-		n = 3
-	case b0 < 0xf0:
-		n = 4
-	}
+	n := umpVarintLen(b0)
 	if len(b) < n {
 		return 0, 0
 	}
@@ -230,26 +237,43 @@ type umpPart struct {
 	data []byte
 }
 
-func parseUMPParts(b []byte) ([]umpPart, error) {
-	var parts []umpPart
-	for len(b) > 0 {
-		typ, n1 := readUMPVarint(b)
-		if n1 == 0 {
-			return parts, errShortUMP
+// readUMPPart reads the next part of a UMP stream: io.EOF only where the
+// stream ends between two parts.
+func readUMPPart(r *bufio.Reader) (umpPart, error) {
+	varint := func() (uint64, error) {
+		b0, err := r.ReadByte()
+		if err != nil {
+			return 0, err
 		}
-		b = b[n1:]
-		sz, n2 := readUMPVarint(b)
-		if n2 == 0 {
-			return parts, errShortUMP
+		var buf [5]byte
+		buf[0] = b0
+		n := umpVarintLen(b0)
+		if _, err := io.ReadFull(r, buf[1:n]); err != nil {
+			return 0, err
 		}
-		b = b[n2:]
-		if uint64(len(b)) < sz {
-			return parts, errShortUMP
-		}
-		parts = append(parts, umpPart{typ: int(typ), data: b[:sz]})
-		b = b[sz:]
+		v, _ := readUMPVarint(buf[:n])
+		return v, nil
 	}
-	return parts, nil
+	typ, err := varint()
+	if err != nil {
+		return umpPart{}, err
+	}
+	sz, err := varint()
+	if err == nil && sz > sabrMaxResponseBytes {
+		err = errShortUMP
+	}
+	var data []byte
+	if err == nil {
+		data = make([]byte, sz)
+		_, err = io.ReadFull(r, data)
+	}
+	if err != nil {
+		if err == io.EOF {
+			err = errShortUMP
+		}
+		return umpPart{}, err
+	}
+	return umpPart{typ: int(typ), data: data}, nil
 }
 
 func writeUMPParts(parts []umpPart) []byte {
@@ -715,16 +739,24 @@ func appendPBVarintInts(dst []int, f pbField) []int {
 	return dst
 }
 
-func decodeSABRResponse(body []byte, expectVideoID string) (*sabrParsedResponse, error) {
-	parts, err := parseUMPParts(body)
-	if err != nil && len(parts) == 0 {
-		return nil, err
-	}
+// decodeSABRStream decodes a SABR response as it arrives, handing each media
+// segment, with the response decoded so far, to onSegment once its last byte
+// is in, so a player can start on the first ones while the rest still
+// downloads. On a read error it returns what came before it with the error.
+func decodeSABRStream(r io.Reader, expectVideoID string, onSegment func(sabrSegment, *sabrParsedResponse)) (*sabrParsedResponse, error) {
+	br := bufio.NewReaderSize(r, 64<<10)
 	res := &sabrParsedResponse{}
 	headers := map[uint32]sabrMediaHeader{}
 	chunks := map[uint32][]byte{}
 
-	for _, p := range parts {
+	for {
+		p, err := readUMPPart(br)
+		if err == io.EOF {
+			return res, nil
+		}
+		if err != nil {
+			return res, err
+		}
 		switch p.typ {
 		case umpPartFormatInitMetadata:
 			m := decodeSABRFormatInitMeta(p.data)
@@ -764,7 +796,11 @@ func decodeSABRResponse(body []byte, expectVideoID string) (*sabrParsedResponse,
 					}
 				}
 				if len(raw) > 0 {
-					res.segments = append(res.segments, sabrSegment{header: h, data: raw})
+					seg := sabrSegment{header: h, data: raw}
+					res.segments = append(res.segments, seg)
+					if onSegment != nil {
+						onSegment(seg, res)
+					}
 				}
 			}
 		case umpPartNextRequestPolicy:
@@ -865,5 +901,4 @@ func decodeSABRResponse(body []byte, expectVideoID string) (*sabrParsedResponse,
 			}
 		}
 	}
-	return res, nil
 }

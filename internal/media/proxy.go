@@ -313,7 +313,7 @@ func (p *streamProxy) registerOptions(ctx context.Context, source string, opts S
 		// No deadline over the whole: before a video starts YouTube may hold it
 		// back as long as the ad it would have shown, 24 s and more (measured
 		// 2026-11-30), and each request has its own timeouts.
-		sp, serr := newSABRPlan(ctx, client, opts.SABR, hdrs)
+		sp, serr := newSABRPlan(ctx, routeCtx, client, opts.SABR, hdrs)
 		if serr != nil {
 			routeCancel()
 			return "", nil, serr
