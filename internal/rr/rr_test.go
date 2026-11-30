@@ -853,6 +853,46 @@ func TestSMSLoginFlow(t *testing.T) {
 	}
 }
 
+func TestDramaSecondarySeasonMapping(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifySignedRequest(t, r)
+		if r.URL.Path != "/m-station/drama/secondary" || r.URL.Query().Get("dramaId") != "58458" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{"dramaSeriesList":[`+
+			`{"dramaId":39634,"dramaType":"TV","name":" 终极名单 ","seriesName":" 第一季 ","cover":"http://img.bwcgee.cn/s1.jpg"},`+
+			`{"dramaId":53657,"dramaType":"TV","name":"终极名单：黑狼","seriesName":"黑狼","cover":"http://img.bwcgee.cn/sp.jpg"},`+
+			`{"dramaId":58458,"dramaType":"TV","name":"终极名单","seriesName":"第二季","coverUrl":"http://img.bwcgee.cn/s2.jpg"},`+
+			`{"dramaId":60000,"dramaType":"TV","name":"终极名单 特别篇","seriesName":"","cover":""}`+
+			`],"favoriteStatus":"FAVORITE","likeCount":42}}`)
+	}))
+	defer srv.Close()
+
+	c := New(Config{APIBase: srv.URL, Direct: true})
+	seasons, fav, likes, err := c.DramaSecondary(context.Background(), "58458")
+	if err != nil {
+		t.Fatalf("DramaSecondary: %v", err)
+	}
+	if !fav || likes != 42 {
+		t.Fatalf("fav=%v likes=%d, want true/42", fav, likes)
+	}
+	want := []Season{
+		{DramaID: "39634", Label: "第一季", Title: "终极名单", CoverURL: "https://img.bwcgee.cn/s1.jpg", DramaType: "TV"},
+		{DramaID: "53657", Label: "黑狼", Title: "终极名单：黑狼", CoverURL: "https://img.bwcgee.cn/sp.jpg", DramaType: "TV"},
+		{DramaID: "58458", Label: "第二季", Title: "终极名单", CoverURL: "https://img.bwcgee.cn/s2.jpg", DramaType: "TV"},
+		{DramaID: "60000", Label: "", Title: "终极名单 特别篇", CoverURL: "", DramaType: "TV"},
+	}
+	if len(seasons) != len(want) {
+		t.Fatalf("len(seasons) = %d, want %d: %+v", len(seasons), len(want), seasons)
+	}
+	for i := range want {
+		if seasons[i] != want[i] {
+			t.Errorf("seasons[%d] = %+v, want %+v", i, seasons[i], want[i])
+		}
+	}
+}
+
 func TestLive(t *testing.T) {
 	if os.Getenv("DY_RR_LIVE") != "1" {
 		t.Skip("set DY_RR_LIVE=1 to run live Renren Video smoke test")

@@ -177,12 +177,14 @@ type Episode struct {
 }
 
 // Season links sibling seasons of the same show from /m-station/drama/secondary.
+// Renren's API puts the short season label ("第一季", "黑狼", "前传") in JSON
+// "seriesName" and the full drama title ("终极名单", "终极名单：黑狼") in JSON "name".
 type Season struct {
-	DramaID    string
-	SeriesName string
-	Name       string
-	CoverURL   string
-	DramaType  string
+	DramaID   string
+	Label     string
+	Title     string
+	CoverURL  string
+	DramaType string
 }
 
 // QualityOption describes one stream quality tier and its server-enforced access flags.

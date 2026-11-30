@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1820,6 +1822,130 @@ func TestRRSearchPickRecentSuggestAndHubEverywhere(t *testing.T) {
 	})
 	if !tt.HasText("人人视频") || !tt.HasText("老友记 精选剧集") {
 		t.Fatalf("expected Renren section in hub search panel, texts=%q", tt.Texts())
+	}
+}
+
+func TestRRSeasonSwitcherLabelsAndNavigation(t *testing.T) {
+	const secondaryJSON = `{"code":"0000","msg":"Success","data":{"dramaSeriesList":[` +
+		`{"dramaId":39634,"dramaType":"TV","name":"终极名单","seriesName":"第一季","cover":""},` +
+		`{"dramaId":53657,"dramaType":"TV","name":"终极名单：黑狼","seriesName":"黑狼","cover":""},` +
+		`{"dramaId":58458,"dramaType":"TV","name":"终极名单","seriesName":"第二季","cover":""}` +
+		`],"favorite":false,"likeCount":120}}`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/m-station/app/category":
+			_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":[]}`)
+		case "/m-station/app/page":
+			_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{"bannerTop":[],"sections":[],"isEnd":true}}`)
+		case "/m-station/top/hot/search":
+			_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{"content":[]}}`)
+		case "/m-station/drama/secondary":
+			_, _ = io.WriteString(w, secondaryJSON)
+		case "/m-station/drama/intro":
+			_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{"intro":"前海豹突击队员展开调查。"}}`)
+		case "/m-station/drama/recommend":
+			_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{"content":[]}}`)
+		case "/m-station/comment/list":
+			_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{"total":0,"isEnd":true,"content":[]}}`)
+		case "/m-station/drama/page":
+			switch r.URL.Query().Get("dramaId") {
+			case "39634":
+				_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{`+
+					`"dramaInfo":{"dramaId":39634,"title":"终极名单","dramaType":"TV"},`+
+					`"episodeList":[{"id":101,"sid":"101","episodeNo":1,"title":"第1集"},{"id":102,"sid":"102","episodeNo":2,"title":"第2集"}],`+
+					`"watchInfo":{"m3u8":{"url":"https://cdn.example/39634-ep1.mp4","currentQuality":"HD","episodeSid":"101","mainDuration":"2700"}}}}`)
+			case "53657":
+				_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{`+
+					`"dramaInfo":{"dramaId":53657,"title":"终极名单：黑狼","dramaType":"TV"},`+
+					`"episodeList":[{"id":201,"sid":"201","episodeNo":1,"title":"第1集"},{"id":202,"sid":"202","episodeNo":2,"title":"第2集"}],`+
+					`"watchInfo":{"m3u8":{"url":"https://cdn.example/53657-ep1.mp4","currentQuality":"HD","episodeSid":"201","mainDuration":"2700"}}}}`)
+			default:
+				_, _ = io.WriteString(w, `{"code":"0000","msg":"Success","data":{`+
+					`"dramaInfo":{"dramaId":58458,"title":"终极名单 第二季","dramaType":"TV"},`+
+					`"episodeList":[{"id":301,"sid":"301","episodeNo":1,"title":"第1集"},{"id":302,"sid":"302","episodeNo":2,"title":"第2集"}],`+
+					`"watchInfo":{"m3u8":{"url":"https://cdn.example/58458-ep1.mp4","currentQuality":"HD","episodeSid":"301","mainDuration":"2700"}}}}`)
+			}
+		default:
+			if strings.HasPrefix(r.URL.Path, "/v1/produce/danmu/") {
+				_, _ = io.WriteString(w, `[]`)
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := rr.New(rr.Config{
+		ProfileDir: t.TempDir(),
+		APIBase:    srv.URL,
+		DanmuBase:  srv.URL,
+		Direct:     true,
+	})
+	a, tt, _ := newRRTestApp(t, svc, nil)
+	a.switchMode(modeRenren)
+	a.rrOpenDrama(rr.Drama{ID: "58458", Title: "终极名单 第二季"})
+
+	waitRRPost(t, a, tt, func() bool {
+		rp := a.rr.player
+		return rp != nil && rp.drama.ID == "58458" && rp.detailLoaded && rp.secondaryLoaded
+	})
+
+	a.rr.player.drawerOpen = true
+	a.rr.player.drawerTab = rrPlayerTabEpisodes
+	tt.Frame()
+
+	for _, want := range []string{"第一季", "黑狼", "第二季"} {
+		if !tt.HasText(want) {
+			t.Fatalf("episodes drawer missing season label %q, texts=%q", want, tt.Texts())
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
+			t.Fatalf("episodes drawer missing season pill button %q, texts=%q", want, tt.Texts())
+		}
+	}
+	for _, unwanted := range []string{"终极名单", "终极名单：黑狼"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, unwanted); ok {
+			t.Fatalf("season pill button leaked show title %q instead of season label, texts=%q", unwanted, tt.Texts())
+		}
+	}
+
+	// Clicking "第一季" navigates to drama 39634 with provisional show title "终极名单" (not "第一季").
+	if err := tt.Click("第一季"); err != nil {
+		t.Fatalf("click 第一季: %v, texts=%q", err, tt.Texts())
+	}
+	rp := a.rr.player
+	if rp == nil || rp.drama.ID != "39634" {
+		t.Fatalf("player after clicking 第一季 = %+v, want drama ID 39634", rp)
+	}
+	if rp.drama.Title != "终极名单" {
+		t.Fatalf("provisional title after clicking 第一季 = %q, want %q", rp.drama.Title, "终极名单")
+	}
+	if top := a.rr.top(); top == nil || top.title != "终极名单" {
+		t.Fatalf("page title after clicking 第一季 = %+v, want %q", top, "终极名单")
+	}
+
+	waitRRPost(t, a, tt, func() bool {
+		rp := a.rr.player
+		return rp != nil && rp.drama.ID == "39634" && rp.detailLoaded && rp.secondaryLoaded
+	})
+
+	// Clicking "黑狼" navigates to drama 53657 with provisional show title "终极名单：黑狼" (not "黑狼").
+	a.rr.player.drawerOpen = true
+	a.rr.player.drawerTab = rrPlayerTabEpisodes
+	tt.Frame()
+	if err := tt.Click("黑狼"); err != nil {
+		t.Fatalf("click 黑狼: %v, texts=%q", err, tt.Texts())
+	}
+	rp = a.rr.player
+	if rp == nil || rp.drama.ID != "53657" {
+		t.Fatalf("player after clicking 黑狼 = %+v, want drama ID 53657", rp)
+	}
+	if rp.drama.Title != "终极名单：黑狼" {
+		t.Fatalf("provisional title after clicking 黑狼 = %q, want %q", rp.drama.Title, "终极名单：黑狼")
+	}
+	if top := a.rr.top(); top == nil || top.title != "终极名单：黑狼" {
+		t.Fatalf("page title after clicking 黑狼 = %+v, want %q", top, "终极名单：黑狼")
 	}
 }
 

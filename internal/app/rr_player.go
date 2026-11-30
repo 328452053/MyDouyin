@@ -2365,7 +2365,7 @@ func (a *app) rrEpisodesDrawerBody(c *ui.Context, rp *rrPlayer) {
 			ui.Row(c.Key("rr-seasons-wrap")).Wrap().Gap(6).Children(func() {
 				for i, sn := range rp.detail.Seasons {
 					active := sn.DramaID == rp.drama.ID
-					lbl := rrFirstNonEmpty(sn.Name, sn.SeriesName, fmt.Sprintf("第%d季", i+1))
+					lbl := rrFirstNonEmpty(sn.Label, sn.Title, fmt.Sprintf("第%d季", i+1))
 					btn := ui.ButtonBase(c.Key(fmt.Sprintf("rrsn:%d:%s", i, sn.DramaID))).Height(28).PaddingX(10).Radius(6).
 						Center().FocusRing(false).Label(lbl)
 					switch {
@@ -2383,7 +2383,7 @@ func (a *app) rrEpisodesDrawerBody(c *ui.Context, rp *rrPlayer) {
 					if btn.Clicked() && !active && sn.DramaID != "" {
 						a.rrOpenDrama(rr.Drama{
 							ID:        sn.DramaID,
-							Title:     rrFirstNonEmpty(sn.SeriesName, sn.Name, rp.drama.Title),
+							Title:     rrFirstNonEmpty(sn.Title, sn.Label, rp.drama.Title),
 							CoverURL:  rrFirstNonEmpty(sn.CoverURL, rp.drama.CoverURL),
 							DramaType: rrFirstNonEmpty(sn.DramaType, rp.drama.DramaType),
 						})

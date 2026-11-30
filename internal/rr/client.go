@@ -1276,11 +1276,11 @@ func (c *Client) DramaSecondary(ctx context.Context, dramaID string) ([]Season, 
 			continue
 		}
 		seasons = append(seasons, Season{
-			DramaID:    s.DramaID.String(),
-			SeriesName: strings.TrimSpace(s.SeriesName),
-			Name:       strings.TrimSpace(s.Name),
-			CoverURL:   NormalizeImageURL(firstNonEmpty(s.Cover, s.CoverURL), false),
-			DramaType:  strings.TrimSpace(s.DramaType),
+			DramaID:   s.DramaID.String(),
+			Label:     strings.TrimSpace(s.SeriesName),
+			Title:     strings.TrimSpace(s.Name),
+			CoverURL:  NormalizeImageURL(firstNonEmpty(s.Cover, s.CoverURL), false),
+			DramaType: strings.TrimSpace(s.DramaType),
 		})
 	}
 	favStatus := strings.TrimSpace(payload.FavoriteStatus)
