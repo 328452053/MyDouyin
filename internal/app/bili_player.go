@@ -1602,7 +1602,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		// 网页全屏 draws no top bar: the stage's top edge moves the window,
 		// as the title strip over it does when it shows.
 		if a.theater && !a.fullScreen() {
-			ui.Box(c.Key("bili-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(biliTheaterDragH).DragWindow()
+			ui.Box(c.Key("bili-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
 		}
 		overlayHovered := false
 		if !a.clear && (a.theater || a.fullScreen()) {
@@ -1616,10 +1616,6 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		a.biliControls(c, bp, at, dur, bounds.W, alpha, wantControls)
 	})
 }
-
-// biliTheaterDragH is how far down the stage's top edge moves the window in
-// 网页全屏.
-const biliTheaterDragH = 44
 
 // biliPictureBand is the rows of a stage the video's picture takes, fitted
 // whole: a stage taller than the video, as in 网页全屏, has black bars above

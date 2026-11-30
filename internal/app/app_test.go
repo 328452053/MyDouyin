@@ -2369,3 +2369,29 @@ func TestTopBarNoOverlap(t *testing.T) {
 		}
 	}
 }
+
+// 网页全屏 draws no top bar: the stage's top edge moves the window, while the
+// picture below it keeps toggling playback (from #16, by @wjdsg0327).
+func TestTheaterTopEdgeMovesWindow(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	tt := newTester(a)
+	ready(t, a.pages[0].list[0])
+	a.fill()
+	a.theater = true
+	tt.SetSize(1100, 760)
+	tt.Frame()
+	tt.Move(550, 8)
+	tt.Frame()
+
+	paused := a.paused
+	tt.ClickAt(550, 16) // the strip along the top edge
+	tt.Frame()
+	if a.paused != paused {
+		t.Fatal("the stage's top edge toggled playback instead of moving the window")
+	}
+	tt.ClickAt(550, 300) // the picture, below the strip
+	tt.Frame()
+	if a.paused == paused {
+		t.Fatal("the picture below the strip no longer toggles playback")
+	}
+}

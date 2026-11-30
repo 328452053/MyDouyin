@@ -1143,6 +1143,11 @@ func (a *app) stage(c *ui.Context, p *page) {
 		if s.vp != nil && !a.paused {
 			c.After(500 * time.Millisecond) // the time moves on
 		}
+		// 网页全屏 draws no top bar: the stage's top edge moves the window, as
+		// in the other players; the caption and rail above it keep their clicks.
+		if a.theater && !a.fullScreen() {
+			ui.Box(c.Key("theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
+		}
 		overlayHovered := false
 		if !a.clear { // 清屏: the video alone, the bar left to bring the rest back
 			if a.caption(c, p, s, alpha, wantControls) {
@@ -1633,6 +1638,10 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) {
 
 // theaterVideoW is the least the video keeps beside a panel in 网页全屏.
 const theaterVideoW = 320
+
+// theaterDragH is how far down a player's stage moves the window in 网页全屏,
+// which draws no top bar.
+const theaterDragH = 44
 
 // syncMinSize gives the window the least size of what it shows. Back from
 // 网页全屏 smaller than the view needs, it takes back the size it had.

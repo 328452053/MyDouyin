@@ -1513,6 +1513,10 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		a.hgStageStatusOverlay(c, hp)
 
+		// 网页全屏 draws no top bar: the stage's top edge moves the window.
+		if a.theater && !a.fullScreen() {
+			ui.Box(c.Key("hg-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
+		}
 		overlayHovered := false
 		if !a.clear {
 			overlayHovered = a.hgStageTopOverlay(c, h, hp, alpha, wantControls)
@@ -1549,6 +1553,8 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
 	if !active {
 		row.PassThrough()
+	} else if a.theater && !a.fullScreen() {
+		row.DragWindow()
 	}
 	hovered := false
 	row.Children(func() {
