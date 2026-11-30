@@ -881,18 +881,24 @@ func (a *app) orbitPopover(c *ui.Context, hw float32, q string, focused bool) {
 			words = append(words, h.Word)
 		}
 	}
-	if len(words) == 0 && a.hub == nil {
+	// The hub's rows (every source, the recent searches) are for a box being
+	// typed in, as in every mode's dropdown; with neither them nor words,
+	// nothing shows under the tabs.
+	showHub := focused && a.hub != nil && (q != "" || len(a.hub.Searches(1)) > 0)
+	if len(words) == 0 && !showHub {
 		return
 	}
 
 	ui.Column(c.Key("orbit-popover")).Width(min(hw, 400)).Margin(12, 0, 0, 0).Padding(8, 6).Radius(14).
-		Background(pal.popover).Border(1, pal.popoverBd).
+		Background(pal.popover).Border(1, pal.popoverBd).Label("搜索建议").
 		Shadow(0, 20, 48, -8, pal.searchShadow).Children(func() {
-		a.hubSearchRows(c, q, func(w string) {
-			a.query = w
-			a.orbit.hotOpen = false
-			a.search(w)
-		})
+		if showHub {
+			a.hubSearchRows(c, q, func(w string) {
+				a.query = w
+				a.orbit.hotOpen = false
+				a.search(w)
+			})
+		}
 		if isHot {
 			ui.Row(c).Padding(2, 10, 6, 10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "抖音热搜").FontSize(11).FontWeight(600).TextColor(pal.faint).Grow(1)
