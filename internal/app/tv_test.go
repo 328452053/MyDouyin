@@ -2210,7 +2210,7 @@ func TestTVCompanionSaveConfigAndClose(t *testing.T) {
 	if _, ok := tt.Find("保存配置"); ok {
 		t.Fatal("path settings unfolded before asked for")
 	}
-	tvClickScrolled(t, a, tt, "安装或手动配置")
+	tvClickScrolled(t, a, tt, "手动配置")
 	tvFrames(a, tt, 1)
 
 	tv.compDirDraft, tv.compJavaDraft, tv.compURLDraft, tv.compEdited = "/opt/engine", "/opt/jdk/bin/java", "http://127.0.0.1:18080", true
@@ -2232,8 +2232,8 @@ func TestTVCompanionSaveConfigAndClose(t *testing.T) {
 	}
 }
 
-// The skipped-T3 banner opens 订阅管理 with engine settings unfolded, and an
-// engine package installs with live progress.
+// The skipped-T3 banner starts installing the official engine package and
+// opens its settings, where the install shows live progress.
 func TestTVCompanionInstallFromBanner(t *testing.T) {
 	svc := newFakeTVService()
 	svc.installGate = make(chan struct{})
@@ -2243,26 +2243,37 @@ func TestTVCompanionInstallFromBanner(t *testing.T) {
 	a.tvAddSubscription("", "http://nas/t4/tok")
 	tv := a.tv
 	waitTV(t, a, tt, "home", func() bool { return tv.homeLoaded })
-	tv.compConfigOpen = false
 	tvFrames(a, tt, 1)
+	loads := tvLoads(svc)
 	if err := tt.Click("安装安卓源引擎"); err != nil {
 		t.Fatal(err)
 	}
 	tvFrames(a, tt, 1)
-	if !a.settingsOpen || a.settingsPage != settingsTV || !tv.compConfigOpen {
-		t.Fatalf("banner shortcut: settings=%v page=%v unfolded=%v", a.settingsOpen, a.settingsPage, tv.compConfigOpen)
+	if !a.settingsOpen || a.settingsPage != settingsTV {
+		t.Fatalf("banner shortcut: settings=%v page=%v", a.settingsOpen, a.settingsPage)
 	}
-
-	tv.compPkgDraft = "https://dl.example.com/engine.zip"
-	loads := tvLoads(svc)
-	tvClickScrolled(t, a, tt, "安装")
 	waitTV(t, a, tt, "progress", func() bool { return tt.HasText("下载中 5.0 / 10.0 MB") })
 	close(svc.installGate)
 	waitTV(t, a, tt, "installed", func() bool {
 		return !tv.compInstallBusy && tt.HasText("安卓源引擎已安装") && tt.HasText("Python") && tvLoads(svc) == loads+1
 	})
-	if _, comp := svc.logs(); !strings.HasSuffix(comp, ",install:https://dl.example.com/engine.zip") || tv.compPkgDraft != "" {
-		t.Fatalf("engine calls = %s, draft = %q", comp, tv.compPkgDraft)
+	if _, comp := svc.logs(); !strings.HasSuffix(comp, ",install:") {
+		t.Fatalf("engine calls = %s, want the official package", comp)
+	}
+}
+
+// 一键安装 on the settings page installs the official package with no path.
+func TestTVCompanionOneClickInstall(t *testing.T) {
+	svc := newFakeTVService()
+	svc.compNext = tvbox.CompanionStatus{Installed: true, JavaPath: "/engine/jre/bin/java"}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	tv := a.tv
+	tvOpenSettings(t, a, tt)
+	tvClickScrolled(t, a, tt, "一键安装")
+	waitTV(t, a, tt, "installed", func() bool { return !tv.compInstallBusy && tt.HasText("安卓源引擎已安装") })
+	if _, comp := svc.logs(); !strings.HasSuffix(comp, ",install:") {
+		t.Fatalf("engine calls = %s, want the official package", comp)
 	}
 }
 

@@ -644,8 +644,10 @@ func (a *app) tvDiagBanner(c *ui.Context, t *tvApp) {
 		Background(pal.accent.Alpha(0.08)).Border(1, pal.accent.Alpha(0.24)).Children(func() {
 		ui.Icon(c, iconInfo).Size(15, 15).TextColor(pal.accent)
 		ui.Text(c, msg).FontSize(12.5).TextColor(pal.text).MaxLines(3).Grow(1).Shrink(1).MinWidth(0)
-		if d.SkippedType3 > 0 && t.companion() != nil && a.rrPill(c, "tv-diag-t3", "安装安卓源引擎", false) {
-			t.compConfigOpen = true
+		if cs := t.companion(); d.SkippedType3 > 0 && cs != nil && a.rrPill(c, "tv-diag-t3", "安装安卓源引擎", false) {
+			if !compReady(cs.CompanionStatus()) {
+				a.tvInstallCompanion("")
+			}
 			a.openSettings(settingsTV)
 		}
 		if iconButton(c.Key("tv-diag-close"), iconClose, 12, pal.muted, "不再提示").Clicked() {
@@ -1582,7 +1584,8 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 						tvProtoBadge(c, tag)
 					}
 				})
-				ui.Text(c, "只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到").FontSize(12).TextColor(pal.faint)
+				ui.Text(c, onOff(compReady(st), "只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到",
+					"只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到。安装包自带 Java，不用另装")).FontSize(12).TextColor(pal.faint)
 			})
 			switch {
 			case st.Running:
@@ -1596,10 +1599,14 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 				if tvPrimaryButton(c, "tv-set-engine-start", onOff(t.compBusy, "启动中…", "启动引擎"), 30) {
 					a.tvStartCompanion()
 				}
+			default:
+				if tvPrimaryButton(c, "tv-set-engine-oneclick", tvFirst(t.compInstallProg, "一键安装"), 30) {
+					a.tvInstallCompanion("")
+				}
 			}
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if a.rrPill(c, "tv-set-engine-cfg", onOff(st.Installed, "手动配置路径", "安装或手动配置"), t.compConfigOpen) {
+			if a.rrPill(c, "tv-set-engine-cfg", "手动配置", t.compConfigOpen) {
 				t.compConfigOpen = !t.compConfigOpen
 			}
 			if t.compBusy && st.Running {
@@ -1614,7 +1621,7 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 				})
 			}
 			labeled("引擎包", func() {
-				tvField(c, "tv-set-engine-pkg", &t.compPkgDraft, &t.compPkgBox, "本地 .zip 路径或下载地址").Grow(1)
+				tvField(c, "tv-set-engine-pkg", &t.compPkgDraft, &t.compPkgBox, "本地 .zip 路径或下载地址，留空安装官方包").Grow(1)
 				if tvPrimaryButton(c, "tv-set-engine-install", tvFirst(t.compInstallProg, "安装"), 34) {
 					a.tvInstallCompanion(t.compPkgDraft)
 				}

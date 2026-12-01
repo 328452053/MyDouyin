@@ -2225,8 +2225,9 @@ func (a *app) tvSaveCompanionConfig(dir, javaPath, extURL string) {
 	a.tvCompanionDone(t, cst, cst.Err == "", tvFirst(cst.Err, "已保存引擎配置"), true)
 }
 
-// tvInstallCompanion installs an engine package from a local .zip or an
-// HTTP(S) .zip URL, showing progress under the 安装 button.
+// tvInstallCompanion installs an engine package from a local .zip, an HTTP(S)
+// .zip URL, or, when source is empty, the official package for this platform,
+// showing progress on the install button.
 func (a *app) tvInstallCompanion(source string) {
 	t := a.ensureTV()
 	cs := t.companion()
@@ -2234,11 +2235,7 @@ func (a *app) tvInstallCompanion(source string) {
 	if cs == nil || t.compInstallBusy {
 		return
 	}
-	if source == "" {
-		t.compOK, t.compMsg = false, "请先填写引擎包路径或下载地址"
-		return
-	}
-	verb := onOff(strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"), "下载中", "导入中")
+	verb := onOff(source == "" || strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"), "下载中", "导入中")
 	t.compInstallBusy, t.compInstallProg, t.compMsg = true, verb+"…", ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), tvCompanionInstallTimeout)

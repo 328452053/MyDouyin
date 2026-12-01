@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,17 @@ const (
 )
 
 var companionReadyRe = regexp.MustCompile(`\[COMPANION_READY\]\s*PORT=(\d+)`)
+
+// engineManifestURL lists the official engine package of each platform, so
+// installing needs no path or URL from the user.
+var engineManifestURL = "https://dl.imclawd.tech/mydouyin/tvbox-engine.json"
+
+// enginePackage is one platform's entry in the engine manifest, keyed by
+// GOOS-GOARCH under "packages".
+type enginePackage struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+}
 
 var _ CompanionService = (*Client)(nil)
 
@@ -765,8 +777,29 @@ func (c *Client) spiderResult(ctx context.Context, site Site, method string, fie
 
 // ---------------------------------------------------------------- install
 
+// officialEngine reads the manifest entry for this platform.
+func (c *Client) officialEngine(ctx context.Context) (enginePackage, error) {
+	data, _, err := c.do(ctx, http.MethodGet, engineManifestURL, nil, nil, DefaultUserAgent, 1<<20)
+	if err != nil {
+		return enginePackage{}, fmt.Errorf("tvbox: 读取安卓源引擎下载信息失败：%w", err)
+	}
+	var m struct {
+		Packages map[string]enginePackage `json:"packages"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return enginePackage{}, fmt.Errorf("tvbox: 安卓源引擎下载信息有误：%w", err)
+	}
+	p, ok := m.Packages[runtime.GOOS+"-"+runtime.GOARCH]
+	if !ok || !isHTTP(p.URL) || len(p.SHA256) != sha256.Size*2 {
+		return enginePackage{}, fmt.Errorf("tvbox: 暂时没有适用于 %s/%s 的安卓源引擎安装包", runtime.GOOS, runtime.GOARCH)
+	}
+	return p, nil
+}
+
 // InstallCompanion installs a standalone companion archive from a local zip or
-// HTTP(S) URL into the configured engine dir (default ProfileDir/engine).
+// HTTP(S) URL into the configured engine dir (default ProfileDir/engine). An
+// empty source installs the official package for this platform, checked
+// against its SHA-256.
 func (c *Client) InstallCompanion(ctx context.Context, source string, onProgress func(done, total int64)) (CompanionStatus, error) {
 	m := c.companion()
 	m.mu.Lock()
@@ -779,8 +812,13 @@ func (c *Client) InstallCompanion(ctx context.Context, source string, onProgress
 		return c.CompanionStatus(), errors.New("tvbox: 没有可用的 T3 引擎安装目录")
 	}
 	source = strings.TrimSpace(source)
+	wantSum := ""
 	if source == "" {
-		return c.CompanionStatus(), errors.New("tvbox: 请提供 T3 引擎 zip 文件或下载地址")
+		p, err := c.officialEngine(ctx)
+		if err != nil {
+			return c.CompanionStatus(), err
+		}
+		source, wantSum = p.URL, strings.ToLower(p.SHA256)
 	}
 	parent := filepath.Dir(target)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -795,9 +833,13 @@ func (c *Client) InstallCompanion(ctx context.Context, source string, onProgress
 		}
 		zipPath = f.Name()
 		defer os.Remove(zipPath)
-		err = c.downloadTo(ctx, source, f, onProgress)
+		sum := sha256.New()
+		err = c.downloadTo(ctx, source, io.MultiWriter(f, sum), onProgress)
 		if cerr := f.Close(); err == nil {
 			err = cerr
+		}
+		if err == nil && wantSum != "" && hex.EncodeToString(sum.Sum(nil)) != wantSum {
+			err = errors.New("tvbox: 安卓源引擎安装包下载不完整，请重试")
 		}
 		if err != nil {
 			return c.CompanionStatus(), err

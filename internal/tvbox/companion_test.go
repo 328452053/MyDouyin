@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -447,6 +449,44 @@ func TestInstallCompanion(t *testing.T) {
 	}
 	if _, err := newCompanionClient(t, Config{}).InstallCompanion(ctx, src, nil); err == nil {
 		t.Fatal("install without a target dir should fail")
+	}
+}
+
+func TestInstallOfficialEngine(t *testing.T) {
+	ctx := context.Background()
+	profile := t.TempDir()
+	c := newCompanionClient(t, Config{ProfileDir: profile})
+	engine := filepath.Join(profile, "engine")
+
+	pkg := buildZip(t, map[string]string{"companion-service.jar": "OFFICIAL", "jre/bin/java": "j"})
+	good := sha256.Sum256(pkg)
+	sum := hex.EncodeToString(good[:])
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tvbox-engine.json":
+			fmt.Fprintf(w, `{"packages":{%q:{"url":"http://%s/engine.zip","sha256":%q}}}`, runtime.GOOS+"-"+runtime.GOARCH, r.Host, sum)
+		case "/engine.zip":
+			w.Write(pkg)
+		}
+	}))
+	defer srv.Close()
+	old := engineManifestURL
+	engineManifestURL = srv.URL + "/tvbox-engine.json"
+	defer func() { engineManifestURL = old }()
+
+	if _, err := c.InstallCompanion(ctx, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(engine, companionJar)); string(b) != "OFFICIAL" {
+		t.Fatalf("official install jar = %q", b)
+	}
+
+	sum = strings.Repeat("0", 64)
+	if _, err := c.InstallCompanion(ctx, "", nil); err == nil || !strings.Contains(err.Error(), "不完整") {
+		t.Fatalf("checksum mismatch err = %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(engine, companionJar)); string(b) != "OFFICIAL" {
+		t.Fatalf("a bad download should leave the installed engine alone, jar = %q", b)
 	}
 }
 
