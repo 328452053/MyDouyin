@@ -550,6 +550,12 @@ func (a *app) tvOpenVod(v tvbox.Vod) {
 // route) from progress, waiting for the subscription when it is not loaded.
 func (a *app) tvOpenVodAt(siteKey string, v tvbox.Vod, epIdx int, route string, progress time.Duration) {
 	t := a.ensureTV()
+	if v.Folder && v.ID != "" {
+		// Posted: the click comes from inside the poster list, whose state
+		// opening the folder resets.
+		a.post(func() { a.tvOpenFolder(siteKey, v) })
+		return
+	}
 	if v.ID == "" || v.ID == "msearchdetail" || v.ID == "no_data" {
 		// Recommendation walls (e.g. 豆瓣 / 片单) emit items with empty vod_id;
 		// clicking them jumps to global search across playable sites.

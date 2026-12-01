@@ -685,6 +685,11 @@ func (a *app) tvVodView(c *ui.Context, t *tvApp) {
 			}
 		}
 	})
+	if len(t.folders) > 0 {
+		a.tvFolderCrumbs(c, t, inset)
+		a.tvVodGrid(c, t, "folder:"+t.listTID(), t.vodList, &t.vodList.list, "这个文件夹是空的", func() { a.tvLoadCategory(false) }, func() { a.tvLoadCategory(len(t.vodList.items) == 0) })
+		return
+	}
 	if cat, ok := t.activeCategory(); ok && len(cat.Filters) > 0 {
 		a.tvFilterRows(c, t, cat, inset)
 	}
@@ -693,6 +698,35 @@ func (a *app) tvVodView(c *ui.Context, t *tvApp) {
 		return
 	}
 	a.tvVodGrid(c, t, "cat:"+t.catID, t.vodList, &t.vodList.list, "这个分类下暂无影片", func() { a.tvLoadCategory(false) }, func() { a.tvLoadCategory(len(t.vodList.items) == 0) })
+}
+
+// tvFolderCrumbs is the path of the folders opened in 片库: 上一级, then the
+// category and each folder, every one but the last going back to it.
+func (a *app) tvFolderCrumbs(c *ui.Context, t *tvApp, inset float32) {
+	ui.ScrollHorizontal(c.Key("tv-folder-crumbs")).Height(30+barGutter).Padding(2, inset+barGutter, barGutter, inset).Gap(2).AlignItems(ui.Center).Children(func() {
+		if a.rrPill(c, "tv-folder-up", "‹ 上一级", false) {
+			a.tvFolderUp(len(t.folders) - 1)
+		}
+		ui.Box(c).Width(6)
+		crumb := func(key, label string, n int, last bool) {
+			b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(8).Radius(7).Center().FocusRing(false).Label(label)
+			b.Background(onOff(b.Hovered() && !last, pal.hover, ui.Transparent)).Children(func() {
+				ui.Text(c, label).FontSize(12.5).FontWeight(onOff(last, 700, 500)).TextColor(onOff(last, pal.strong, pal.muted)).SingleLine().MaxWidth(220)
+			})
+			if b.Clicked() && !last {
+				a.tvFolderUp(n)
+			}
+		}
+		root := "推荐"
+		if cat, ok := t.activeCategory(); ok {
+			root = cat.Name
+		}
+		crumb("tv-folder:root", root, 0, false)
+		for i, f := range t.folders {
+			ui.Text(c, "›").FontSize(13).TextColor(pal.faint)
+			crumb(fmt.Sprintf("tv-folder:%d", i), tvFirst(f.Title, f.ID), i+1, i == len(t.folders)-1)
+		}
+	})
 }
 
 func (a *app) tvFilterRows(c *ui.Context, t *tvApp, cat tvbox.Category, inset float32) {

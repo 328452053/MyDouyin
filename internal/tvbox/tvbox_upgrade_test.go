@@ -968,3 +968,13 @@ func TestRankDiscoverItems(t *testing.T) {
 		}
 	}
 }
+
+func TestParseFolderItems(t *testing.T) {
+	r, err := parseJSONResult(Site{Key: "alist"}, []byte(`{"list":[{"vod_id":"/电影","vod_name":"电影","vod_tag":"folder"},{"vod_id":"/电影/a.mkv","vod_name":"a.mkv","vod_tag":"file"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.items) != 2 || !r.items[0].Folder || r.items[1].Folder {
+		t.Fatalf("items = %+v", r.items)
+	}
+}

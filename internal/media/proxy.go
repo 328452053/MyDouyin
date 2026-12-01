@@ -2,6 +2,8 @@ package media
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -738,13 +740,27 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if method == http.MethodGet && leaf == "seg.ts" && wholeResponse(resp) {
 		br := bufio.NewReaderSize(resp.Body, tsDisguisePeek)
 		head, _ := br.Peek(tsDisguisePeek)
-		if off := tsStart(head); off > 0 || (off == 0 && strings.HasPrefix(strings.ToLower(ct), "image/")) {
+		// Cloudflare in front of such a CDN at times gzips the segment
+		// even for a Range request that did not ask for it (2026-12-01).
+		gz := bytes.HasPrefix(head, []byte{0x1f, 0x8b, 0x08})
+		if off := tsStart(head); gz || off > 0 || (off == 0 && strings.HasPrefix(strings.ToLower(ct), "image/")) {
 			// MPEG-TS behind a fake image header: the player would take it
 			// for a picture. Serve the bare TS, sized, for the player's own
 			// Range (Media Foundation asks for "bytes=0-").
 			data, err := io.ReadAll(io.LimitReader(br, maxTSSegmentSize+1))
+			if err == nil && gz {
+				var zr *gzip.Reader
+				if zr, err = gzip.NewReader(bytes.NewReader(data)); err == nil {
+					data, err = io.ReadAll(io.LimitReader(zr, maxTSSegmentSize+1))
+					off = tsStart(data[:min(len(data), tsDisguisePeek)])
+				}
+			}
 			if err != nil || len(data) > maxTSSegmentSize {
 				http.Error(w, "segment read failed", http.StatusBadGateway)
+				return
+			}
+			if off < 0 {
+				serveBytesWithRange(w, r, ct, data)
 				return
 			}
 			serveBytesWithRange(w, r, "video/mp2t", data[off:])

@@ -191,6 +191,7 @@ type Vod struct {
 	Director string
 	Content  string
 	Action   string // non-empty for TVBox config/login action cards (e.g. "LoginShow")
+	Folder   bool   // vod_tag "folder": a directory, listed by Category with ID as tid
 }
 
 // HomeResult holds categories, filter definitions, and optional recommended items.

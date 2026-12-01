@@ -528,6 +528,45 @@ func TestTVAggregatedSearch(t *testing.T) {
 	}
 }
 
+// A folder item (vod_tag folder), as an AList T4 site lists, opens as a
+// folder in 片库 rather than as a video; its path goes back up, and a file
+// inside plays.
+func TestTVFolderBrowsing(t *testing.T) {
+	svc := newFakeTVService()
+	svc.home.Items = []tvbox.Vod{{ID: "/每日更新", Title: "每日更新", Folder: true}}
+	svc.pages["/每日更新"] = []tvbox.Vod{{ID: "/每日更新/剧A", Title: "剧A", Folder: true}}
+	svc.pages["/每日更新/剧A"] = []tvbox.Vod{{ID: "v1", Title: "第01集"}}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	tv := a.tv
+	waitTV(t, a, tt, "home", func() bool { _, ok := tt.Find("每日更新"); return ok })
+	open := func(label, want string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		waitTV(t, a, tt, want, func() bool { _, ok := tt.Find(want); return ok && !tv.vodList.loading })
+		if tv.player != nil {
+			t.Fatalf("%s opened the player", label)
+		}
+	}
+	open("每日更新", "剧A")
+	open("剧A", "第01集")
+	if err := tt.Click("‹ 上一级"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "back up", func() bool { _, ok := tt.Find("剧A"); return ok && len(tv.folders) == 1 })
+	open("剧A", "第01集")
+	if err := tt.Click("第01集"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "file plays", func() bool { return tv.player != nil })
+	if got := strings.Join(svc.catCalls, " "); !strings.Contains(got, "/每日更新|1|") || !strings.Contains(got, "/每日更新/剧A|1|") {
+		t.Fatalf("category calls = %s", got)
+	}
+}
+
 // Holding a poster down, or right-clicking it, searches its title across
 // sources instead of opening it, as TVBox does on Android.
 func TestTVPosterLongPressSearchesTitle(t *testing.T) {

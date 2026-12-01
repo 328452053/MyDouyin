@@ -1264,6 +1264,7 @@ type rawVod struct {
 	PlayFrom flexString `json:"vod_play_from"`
 	PlayURL  flexString `json:"vod_play_url"`
 	Action   flexString `json:"action"`
+	Tag      flexString `json:"vod_tag"`
 }
 
 func parseJSONResult(site Site, data []byte) (*result, error) {
@@ -1309,6 +1310,7 @@ func parseJSONResult(site Site, data []byte) (*result, error) {
 			Score: firstNonEmpty(string(v.Score), string(v.Douban)), Actor: string(v.Actor),
 			Director: string(v.Director), Content: stripHTML(string(v.Content)),
 			Action: strings.TrimSpace(string(v.Action)),
+			Folder: strings.EqualFold(strings.TrimSpace(string(v.Tag)), "folder"),
 		})
 		r.routes = append(r.routes, parseRoutes(string(v.PlayFrom), string(v.PlayURL)))
 	}

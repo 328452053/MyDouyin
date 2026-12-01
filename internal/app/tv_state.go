@@ -214,7 +214,8 @@ type tvApp struct {
 	homeGen     int
 	categories  []tvbox.Category
 	homeItems   []tvbox.Vod
-	catID       string // "" = 推荐
+	catID       string      // "" = 推荐
+	folders     []tvbox.Vod // folders opened inside the category, innermost last
 	filterSel   map[string]string
 	filtersOpen bool
 	vodList     *tvVodList
@@ -605,7 +606,7 @@ func (a *app) tvEnsureActiveLoaded() {
 	case tvRootVod:
 		if !t.homeLoaded && !t.homeLoading && t.homeErr == "" {
 			a.tvLoadHome()
-		} else if t.catID != "" && !t.vodList.loaded && !t.vodList.loading && t.vodList.err == "" {
+		} else if t.listTID() != "" && !t.vodList.loaded && !t.vodList.loading && t.vodList.err == "" {
 			a.tvLoadCategory(false)
 		}
 	case tvRootLive:
@@ -869,6 +870,7 @@ func (t *tvApp) resetSite() {
 	t.homeLoading, t.homeLoaded, t.homeErr = false, false, ""
 	t.categories, t.homeItems = nil, nil
 	t.catID = ""
+	t.folders = nil
 	t.filterSel = map[string]string{}
 	t.filtersOpen = false
 	t.vodList.reset()
@@ -1075,10 +1077,10 @@ func (a *app) tvLoadHome() {
 // tvSelectCategory shows one category ("" for 推荐), with its filters cleared.
 func (a *app) tvSelectCategory(id string) {
 	t := a.ensureTV()
-	if t.catID == id {
+	if t.catID == id && len(t.folders) == 0 {
 		return
 	}
-	t.catID = id
+	t.catID, t.folders = id, nil
 	t.filterSel = map[string]string{}
 	t.vodList.reset()
 	if id != "" {
@@ -1106,9 +1108,39 @@ func (t *tvApp) tvFilterQuery() map[string]string {
 	return out
 }
 
+// listTID is the category the grid lists: the innermost open folder, else
+// the chosen category.
+func (t *tvApp) listTID() string {
+	if n := len(t.folders); n > 0 {
+		return t.folders[n-1].ID
+	}
+	return t.catID
+}
+
+// tvOpenFolder lists folder v of site siteKey in 片库, as TVBox does for an
+// item tagged folder, such as a directory of an AList site.
+func (a *app) tvOpenFolder(siteKey string, v tvbox.Vod) {
+	t := a.ensureTV()
+	if t.root != tvRootVod || len(t.stack) > 0 || siteKey != t.activeSiteKey {
+		a.tvSelectSite(siteKey)
+	}
+	t.folders = append(t.folders, v)
+	a.tvLoadCategory(true)
+}
+
+// tvFolderUp goes back to the first n open folders; 0 is the category itself.
+func (a *app) tvFolderUp(n int) {
+	t := a.ensureTV()
+	if n < 0 || n >= len(t.folders) {
+		return
+	}
+	t.folders = t.folders[:n]
+	a.tvLoadCategory(true)
+}
+
 func (a *app) tvLoadCategory(reset bool) {
 	t := a.tv
-	if t == nil || t.svc == nil || t.catID == "" {
+	if t == nil || t.svc == nil || t.listTID() == "" {
 		return
 	}
 	site, ok := t.activeSite()
@@ -1123,7 +1155,10 @@ func (a *app) tvLoadCategory(reset bool) {
 		return
 	}
 	l.loading, l.err = true, ""
-	gen, page, tid, filters, svc := l.gen, l.page, t.catID, t.tvFilterQuery(), t.svc
+	gen, page, tid, filters, svc := l.gen, l.page, t.listTID(), t.tvFilterQuery(), t.svc
+	if len(t.folders) > 0 {
+		filters = nil // a folder is not the category its filters belong to
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
 		res, err := svc.Category(ctx, site, tid, page, filters)
