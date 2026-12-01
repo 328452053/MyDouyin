@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"image"
@@ -24,10 +25,11 @@ type fakeHGAccount struct {
 	cancelled []string
 	logouts   int
 
-	hist     []hg.CloudProgress
-	favs     []hg.CloudFavorite
-	upcoming []hg.CloudReservation
-	online   []hg.CloudReservation
+	hist      []hg.CloudProgress
+	singleErr error // book_type=4 history fails
+	favs      []hg.CloudFavorite
+	upcoming  []hg.CloudReservation
+	online    []hg.CloudReservation
 
 	uploads   []hg.CloudProgress
 	uploadGo  chan struct{} // when set, each upload waits for a value
@@ -89,13 +91,22 @@ func (f *fakeHGAccount) QRCancel(id string) {
 func (f *fakeHGAccount) AccountProfile(context.Context) (hg.Account, error) {
 	return f.CurrentAccount(), nil
 }
-func (f *fakeHGAccount) CloudHistory(_ context.Context, offset, _ int) (hg.CloudHistoryPage, error) {
+func (f *fakeHGAccount) CloudHistory(_ context.Context, bookType, offset, _ int) (hg.CloudHistoryPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if bookType == hg.BookTypeSingle && f.singleErr != nil {
+		return hg.CloudHistoryPage{}, f.singleErr
+	}
 	if offset > 0 {
 		return hg.CloudHistoryPage{NextOffset: offset}, nil
 	}
-	return hg.CloudHistoryPage{Items: slices.Clone(f.hist), NextOffset: len(f.hist), HasMore: true}, nil
+	var items []hg.CloudProgress
+	for _, p := range f.hist {
+		if cmp.Or(p.BookType, hg.BookTypeSeries) == bookType {
+			items = append(items, p)
+		}
+	}
+	return hg.CloudHistoryPage{Items: items, NextOffset: len(items), HasMore: true}, nil
 }
 func (f *fakeHGAccount) UploadCloudProgress(ctx context.Context, p hg.CloudProgress) error {
 	f.mu.Lock()
@@ -121,6 +132,10 @@ func (f *fakeHGAccount) SetCloudFavorite(_ context.Context, id string, add bool)
 	f.favWrites = append(f.favWrites, onOff(add, "+", "-")+id)
 	if f.favErr != nil {
 		return nil, f.favErr
+	}
+	f.favs = slices.DeleteFunc(f.favs, func(x hg.CloudFavorite) bool { return x.Series.ID == id })
+	if add {
+		f.favs = append(f.favs, hg.CloudFavorite{Series: hg.Series{ID: id}})
 	}
 	return slices.Clone(f.favs), nil
 }
@@ -216,40 +231,94 @@ func TestHGSettingsShowsHongguoAccount(t *testing.T) {
 	}
 }
 
-func TestHGTrackShowsAccountListsAndKeepsUpcomingOffPlayback(t *testing.T) {
+// Signed in, 追剧 is one page: each tab lists this device's and the
+// account's entries together, a series once, and logging out leaves only
+// this device's.
+func TestHGTrackMergesDeviceAndAccount(t *testing.T) {
 	now := time.Now()
+	const (
+		localFav  = "7300000000000000010"
+		both      = "7300000000000000011"
+		cloudFav  = "7300000000000000001"
+		single    = "7300000000000000012"
+		cloudSoon = "7300000000000000004"
+		localSoon = "7300000000000000005"
+	)
 	acct := &fakeHGAccount{
 		loggedIn: true,
 		account:  hg.Account{BizUserID: "1", Name: "追剧达人"},
-		favs:     []hg.CloudFavorite{{Series: hg.Series{ID: "7300000000000000001", Title: "云端追的剧", EpisodeCount: 80}, CollectedAt: now}},
-		hist:     []hg.CloudProgress{{Series: hg.Series{ID: "7300000000000000002", Title: "手机上看的剧"}, EpisodeIndex: 12, Position: 75 * time.Second, UpdatedAt: now}},
-		upcoming: []hg.CloudReservation{{Series: hg.Series{ID: "reservation:7500000000000000001", Title: "下月新剧", ReleaseStatus: hg.ReleaseUpcoming}, PublishText: "12月8日上线"}},
-		online:   []hg.CloudReservation{{Series: hg.Series{ID: "7300000000000000003", Title: "已开播的剧"}, Online: true, Playable: true}},
+		favs:     []hg.CloudFavorite{{Series: hg.Series{ID: cloudFav, Title: "云端追的剧", EpisodeCount: 80}, CollectedAt: now.Add(-time.Hour)}},
+		hist: []hg.CloudProgress{
+			{Series: hg.Series{ID: cloudFav, Title: "云端追的剧"}, EpisodeIndex: 12, Position: 75 * time.Second, UpdatedAt: now.Add(-time.Minute)},
+			{Series: hg.Series{ID: both, Title: "两边都看的剧"}, EpisodeIndex: 5, Position: 30 * time.Second, UpdatedAt: now.Add(time.Hour)},
+			{Series: hg.Series{ID: single, Title: "单集漫剧"}, EpisodeIndex: 1, EpisodeCount: 1, Position: 42 * time.Second, UpdatedAt: now.Add(-2 * time.Hour), BookType: hg.BookTypeSingle},
+		},
+		upcoming: []hg.CloudReservation{
+			{Series: hg.Series{ID: "reservation:7500000000000000001", Title: "下月新剧", ReleaseStatus: hg.ReleaseUpcoming}, PublishText: "12月8日上线"},
+			{Series: hg.Series{ID: cloudSoon, Title: "云端待上线", ReleaseStatus: hg.ReleaseUpcoming}, Playable: true},
+		},
+		online: []hg.CloudReservation{{Series: hg.Series{ID: "7300000000000000003", Title: "已开播的剧"}, Online: true, Playable: true}},
 	}
 	a, tt := newHGAuthTestApp(t, acct)
+	h := a.hg
+	if err := h.hist.RecordProgress(hg.Series{ID: localFav, Title: "本机追的剧"}, hg.Episode{ID: "e1", Index: 2}, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.hist.ToggleFavorite(hg.Series{ID: localFav, Title: "本机追的剧"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.hist.RecordProgress(hg.Series{ID: both, Title: "两边都看的剧"}, hg.Episode{ID: "e2", Index: 2}, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.res.Reserve(hg.ReservationEntry{SeriesID: localSoon, Title: "本机待上线"}, now); err != nil {
+		t.Fatal(err)
+	}
 	a.hgSelectRoot(hgRootTrack)
-	tt.Frame()
 	waitUntil(t, a, tt, "cloud lists loaded", func() bool {
 		au := &a.hg.auth
 		return au.histLoaded && au.favLoaded && au.resvLoaded
 	})
-	if err := tt.Click("红果账号"); err != nil {
+	tt.Frame()
+	if texts := tt.Texts(); slices.Contains(texts, "本机") || slices.Contains(texts, "红果账号") {
+		t.Fatalf("source switcher still shown: %q", texts)
+	}
+	for _, want := range []string{"我的追剧 (2)", "最近观看 (4)", "我的预约 (4)", "刷新",
+		"云端追的剧", "看到第 12 集 · 01:15", "共80集", "本机追的剧", "仅本机", "同步到账号"} {
+		if !tt.HasText(want) {
+			t.Fatalf("我的追剧 lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if r, ok := tt.Find("看到第 12 集 · 01:15"); !ok || r.W >= 200 {
+		t.Fatalf("progress pill stretched: %+v (%v)", r, ok)
+	}
+	if err := tt.Click("同步到账号"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, a, tt, "local favorite synced", func() bool { return !tt.HasText("仅本机") })
+	if _, w, _ := acct.snapshot(); !slices.Equal(w, []string{"+" + localFav}) {
+		t.Fatalf("writes = %v", w)
+	}
+
+	if err := tt.Click("最近观看 (4)"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("云端追的剧") || !tt.HasText("共80集") {
-		t.Fatalf("cloud favorites: %q", tt.Texts())
-	}
-	a.hg.auth.cloudTab = 1
-	tt.Frame()
-	if !tt.HasText("手机上看的剧") || !tt.HasText("看到第 12 集 · 01:15") {
-		t.Fatalf("cloud history: %q", tt.Texts())
-	}
-	a.hg.auth.cloudTab = 2
-	tt.Frame()
-	for _, want := range []string{"待上线 (1)", "下月新剧", "12月8日上线", "已上线 (1)", "已开播的剧"} {
+	for _, want := range []string{"两边都看的剧", "看到第 5 集 · 00:30", "单集漫剧", "看到第 1 集 · 00:42", "共1集", "删除记录"} {
 		if !tt.HasText(want) {
-			t.Fatalf("reservations missing %q: %q", want, tt.Texts())
+			t.Fatalf("最近观看 lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("看到第 2 集 · 00:05") {
+		t.Fatal("older device record shown over the account's newer one")
+	}
+
+	if err := tt.Click("我的预约 (4)"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{"下月新剧", "12月8日上线", "云端待上线", "开启本机提醒", "本机待上线", "取消预约", "已开播的剧", "立即观看"} {
+		if !tt.HasText(want) {
+			t.Fatalf("我的预约 lacks %q: %q", want, tt.Texts())
 		}
 	}
 	_ = tt.Click("下月新剧")
@@ -257,11 +326,84 @@ func TestHGTrackShowsAccountListsAndKeepsUpcomingOffPlayback(t *testing.T) {
 	if a.hg.top() != nil {
 		t.Fatalf("non-playable reservation opened page %+v", a.hg.top())
 	}
-	if err := tt.Click("已开播的剧"); err != nil {
+	if err := tt.Click("开启本机提醒"); err != nil {
 		t.Fatal(err)
 	}
-	if top := a.hg.top(); top == nil || top.kind != hgPageDetail || top.seriesID != "7300000000000000003" {
-		t.Fatalf("playable reservation did not open detail: %+v", top)
+	tt.Frame()
+	if _, ok := h.res.Get(cloudSoon); !ok || !tt.HasText("取消提醒") {
+		t.Fatalf("local reminder not added: %q", tt.Texts())
+	}
+
+	a.hgLogout()
+	tt.Frame()
+	for _, gone := range []string{"云端待上线", "下月新剧", "已开播的剧"} {
+		if gone == "云端待上线" {
+			continue // now reminded on this device too
+		}
+		if tt.HasText(gone) {
+			t.Fatalf("account reservation %q left after logout: %q", gone, tt.Texts())
+		}
+	}
+	if !tt.HasText("我的预约 (2)") || !tt.HasText("本机待上线") || !tt.HasText("取消预约") {
+		t.Fatalf("device reservations after logout: %q", tt.Texts())
+	}
+	if !tt.HasText("我的追剧 (1)") || !tt.HasText("最近观看 (2)") {
+		t.Fatalf("tab counts after logout: %q", tt.Texts())
+	}
+	if err := tt.Click("最近观看 (2)"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("单集漫剧") || !tt.HasText("看到第 2 集 · 00:05") || !tt.HasText("本机追的剧") {
+		t.Fatalf("最近观看 after logout: %q", tt.Texts())
+	}
+}
+
+// A series the phone put in 追剧 shows as 追剧 on the detail page, and taking
+// it out there takes it off the account.
+func TestHGCloudFavoriteOnDetailPage(t *testing.T) {
+	const id = "7300000000000000001"
+	acct := &fakeHGAccount{
+		loggedIn: true,
+		account:  hg.Account{BizUserID: "1"},
+		favs:     []hg.CloudFavorite{{Series: hg.Series{ID: id, Title: "手机追的剧"}}},
+	}
+	a, tt := newHGAuthTestApp(t, acct)
+	waitUntil(t, a, tt, "shelf loaded", func() bool { return a.hg.auth.favLoaded })
+	a.hgOpenDetail(hg.Series{ID: id, Title: "手机追的剧"})
+	tt.Frame()
+	if !tt.HasText("已追剧") {
+		t.Fatalf("cloud favorite not shown: %q", tt.Texts())
+	}
+	if err := tt.Click("已追剧"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("已追剧") {
+		t.Fatalf("still 已追剧 after removing: %q", tt.Texts())
+	}
+	waitUntil(t, a, tt, "removal written", func() bool { _, w, _ := acct.snapshot(); return slices.Equal(w, []string{"-" + id}) })
+	if a.hg.hist.IsFavorited(id) || hgIsFavorited(a.hg, id) {
+		t.Fatal("series still in 追剧")
+	}
+}
+
+// Single videos are read after series; when they fail, the series still show.
+func TestHGCloudHistoryKeepsSeriesWhenSingleVideosFail(t *testing.T) {
+	acct := &fakeHGAccount{
+		hist: []hg.CloudProgress{
+			{Series: hg.Series{ID: "1"}, EpisodeIndex: 3, UpdatedAt: time.Unix(100, 0)},
+			{Series: hg.Series{ID: "2"}, EpisodeIndex: 1, UpdatedAt: time.Unix(200, 0), BookType: hg.BookTypeSingle},
+		},
+	}
+	got, err := hgReadCloudHistory(context.Background(), acct)
+	if err != nil || len(got) != 2 || got[0].Series.ID != "2" {
+		t.Fatalf("both types = %+v, %v", got, err)
+	}
+	acct.singleErr = errors.New("boom")
+	got, err = hgReadCloudHistory(context.Background(), acct)
+	if err != nil || len(got) != 1 || got[0].Series.ID != "1" {
+		t.Fatalf("single videos failing = %+v, %v", got, err)
 	}
 }
 

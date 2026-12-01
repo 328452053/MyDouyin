@@ -289,7 +289,7 @@ func TestLogoutDeletesSessionAndDropsAttempts(t *testing.T) {
 	if _, err := s.QRPoll(context.Background(), qr.AttemptID); !errors.Is(err, ErrQRAttemptGone) {
 		t.Fatalf("attempt survived logout: %v", err)
 	}
-	if _, err := s.CloudHistory(context.Background(), 0, 20); !errors.Is(err, ErrNotLoggedIn) {
+	if _, err := s.CloudHistory(context.Background(), BookTypeSeries, 0, 20); !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("account call after logout: %v", err)
 	}
 }

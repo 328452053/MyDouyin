@@ -1461,22 +1461,37 @@ func hgResumeEpisodeIndex(episodes []hg.Episode, entry hg.WatchEntry) int {
 	return 0
 }
 
+// hgIsFavorited tells whether seriesID is in 追剧: on this device or on the
+// signed-in account's shelf.
+func hgIsFavorited(h *hgApp, seriesID string) bool {
+	if h == nil || seriesID == "" {
+		return false
+	}
+	if h.hist != nil && h.hist.IsFavorited(seriesID) {
+		return true
+	}
+	return h.auth.signedIn && slices.ContainsFunc(h.auth.favs, func(f hg.CloudFavorite) bool { return f.Series.ID == seriesID })
+}
+
 func (a *app) hgToggleFavorite(series hg.Series) {
+	a.hgSetFavorite(series, !hgIsFavorited(a.ensureHG(), series.ID))
+}
+
+// hgSetFavorite puts series in 追剧 or takes it out, on this device and on
+// the signed-in account.
+func (a *app) hgSetFavorite(series hg.Series, on bool) {
 	h := a.ensureHG()
 	if h.hist == nil || series.ID == "" {
 		return
 	}
-	fav, err := h.hist.ToggleFavorite(series)
-	if err != nil {
-		a.toast = "追剧操作失败：" + err.Error()
-		return
+	if h.hist.IsFavorited(series.ID) != on {
+		if _, err := h.hist.ToggleFavorite(series); err != nil {
+			a.toast = "追剧操作失败：" + err.Error()
+			return
+		}
 	}
-	if fav {
-		a.toast = "已加入追剧"
-	} else {
-		a.toast = "已取消追剧"
-	}
-	a.hgSyncFavorite(series, fav)
+	a.toast = onOff(on, "已加入追剧", "已取消追剧")
+	a.hgSyncFavorite(series, on)
 }
 
 func (a *app) hgRemoveHistory(seriesID string) {

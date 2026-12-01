@@ -1554,7 +1554,7 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 	if alpha <= 0.01 && !active {
 		return false
 	}
-	fav := h != nil && h.hist != nil && hp.series.ID != "" && h.hist.IsFavorited(hp.series.ID)
+	fav := hgIsFavorited(h, hp.series.ID)
 	epNum := hp.episodeNumber(hp.epIdx)
 	padL, padR := a.windowButtonsInset(c, 16)
 	row := ui.Row(c.Key("hg-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, padR, 28, padL).Gap(10).
@@ -2000,8 +2000,8 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	)
 	if h != nil && h.hist != nil && hp.series.ID != "" {
 		histEntry, hasHist = h.hist.Get(hp.series.ID)
-		fav = h.hist.IsFavorited(hp.series.ID)
 	}
+	fav = hgIsFavorited(h, hp.series.ID)
 
 	ui.Column(c.Key("hg-drawer")).Width(hgDrawerWidth).Radius(12).Clip().Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		// Series header

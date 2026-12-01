@@ -2,6 +2,7 @@ package hg
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -47,8 +48,15 @@ func (e *AccountAPIError) Error() string {
 	return fmt.Sprintf("红果账号接口返回错误（%d）", e.Code)
 }
 
+// The account keeps its watch history apart per book type: series are
+// BookTypeSeries, single videos (PUGC 漫剧 pushes) BookTypeSingle.
+const (
+	BookTypeSeries = 2
+	BookTypeSingle = 4
+)
+
 // CloudProgress is one series' watch position in the account. EpisodeIndex
-// is 1-based like Episode.Index.
+// is 1-based like Episode.Index; a single video is its episode 1.
 type CloudProgress struct {
 	Series       Series
 	EpisodeID    string
@@ -57,6 +65,7 @@ type CloudProgress struct {
 	Duration     time.Duration
 	UpdatedAt    time.Time
 	EpisodeCount int
+	BookType     int // 0 means BookTypeSeries
 }
 
 type CloudHistoryPage struct {
@@ -269,15 +278,17 @@ func (s *AccountService) AccountProfile(ctx context.Context) (Account, error) {
 	return acc, nil
 }
 
-// CloudHistory reads one page of the account's watch history. The server
-// may ignore limit, so the next offset counts what it actually returned.
-func (s *AccountService) CloudHistory(ctx context.Context, offset, limit int) (CloudHistoryPage, error) {
+// CloudHistory reads one page of the account's watch history of one book
+// type. The server may ignore limit, so the next offset counts what it
+// actually returned. The first page must say is_first_load=true: otherwise
+// the server answers from a stale cache that misses what the phone watched.
+func (s *AccountService) CloudHistory(ctx context.Context, bookType, offset, limit int) (CloudHistoryPage, error) {
 	obj, err := s.call(ctx, http.MethodGet, "/reading/bookapi/read_history/list/v", [][2]string{
-		{"book_type", "2"},
+		{"book_type", strconv.Itoa(bookType)},
 		{"offset", strconv.Itoa(offset)},
 		{"limit", strconv.Itoa(limit)},
 		{"query_soft_deleted", "false"},
-		{"is_first_load", "false"},
+		{"is_first_load", strconv.FormatBool(offset == 0)},
 		{"last_min_read_timestamp_ms", "0"},
 		{"full_field", "false"},
 	}, nil)
@@ -290,8 +301,14 @@ func (s *AccountService) CloudHistory(ctx context.Context, offset, limit int) (C
 	}
 	raw := jsonArr(data, "data_list")
 	page := CloudHistoryPage{NextOffset: offset + len(raw)}
+	if next := int(jsonInt(data, "next_offset")); next > offset {
+		page.NextOffset = next
+	}
 	total := int(jsonInt(data, "total"))
 	page.HasMore = len(raw) > 0 && (total == 0 || page.NextOffset < total)
+	if more, ok := data["has_more"].(bool); ok {
+		page.HasMore = more && len(raw) > 0
+	}
 	for _, row := range raw {
 		if p, ok := parseCloudProgress(row); ok {
 			page.Items = append(page.Items, p)
@@ -310,6 +327,13 @@ func parseCloudProgress(row map[string]any) (CloudProgress, bool) {
 		idx = int(jsonInt(row, "chapter_index"))
 	}
 	count := int(jsonInt(row, "episode_cnt"))
+	bookType := int(jsonInt(row, "book_type"))
+	if bookType <= 0 {
+		bookType = BookTypeSeries
+	}
+	if bookType == BookTypeSingle {
+		idx, count = max(idx, 1), max(count, 1)
+	}
 	vid := stringField(row, "vid")
 	if vid == "0" {
 		vid = ""
@@ -327,11 +351,14 @@ func parseCloudProgress(row map[string]any) (CloudProgress, bool) {
 		Duration:     time.Duration(max(jsonInt(row, "duration"), 0)) * time.Millisecond,
 		UpdatedAt:    parseTimestamp(jsonInt(row, "read_timestamp_ms")),
 		EpisodeCount: count,
+		BookType:     bookType,
 	}, true
 }
 
-// UploadCloudProgress reports the episode being watched. A code 100 answer
-// starts a cooldown during which uploads are skipped.
+// UploadCloudProgress reports the episode being watched to the history list,
+// then to the progress list the phone resumes from, which the history write
+// does not reach. The second write is best effort. A code 100 answer to
+// either starts a cooldown during which uploads are skipped.
 func (s *AccountService) UploadCloudProgress(ctx context.Context, p CloudProgress) error {
 	if !numericID.MatchString(p.Series.ID) || p.EpisodeIndex < 1 {
 		return errors.New("剧集标识不合法")
@@ -343,14 +370,16 @@ func (s *AccountService) UploadCloudProgress(ctx context.Context, p CloudProgres
 		return ErrReportCooling
 	}
 	bookID, _ := strconv.ParseInt(p.Series.ID, 10, 64)
+	bookType := cmp.Or(p.BookType, BookTypeSeries)
 	pos, dur := max(p.Position.Milliseconds(), 0), max(p.Duration.Milliseconds(), 0)
+	nowMs := s.now().UnixMilli()
 	item := map[string]any{
 		"book_id":                      bookID,
 		"book_id_str":                  p.Series.ID,
-		"book_type":                    2,
+		"book_type":                    bookType,
 		"vid_index":                    p.EpisodeIndex,
 		"chapter_index":                p.EpisodeIndex,
-		"read_timestamp_ms":            s.now().UnixMilli(),
+		"read_timestamp_ms":            nowMs,
 		"update_timestamp_ms":          0,
 		"current_play_position":        pos,
 		"player_accumulate_total_time": pos,
@@ -380,6 +409,31 @@ func (s *AccountService) UploadCloudProgress(ctx context.Context, p CloudProgres
 	}
 	if fails := jsonArr(mapField(obj, "data"), "update_fail_datas"); len(fails) > 0 {
 		return errors.New("云端拒绝了这次进度上报")
+	}
+	if !numericID.MatchString(p.EpisodeID) {
+		return nil
+	}
+	rate := "0"
+	if dur > 0 {
+		rate = strconv.FormatFloat(min(float64(pos)/float64(dur), 1), 'f', 4, 64)
+	}
+	obj, err = s.call(ctx, http.MethodPost, "/reading/bookapi/read_progress/upload/v1/", nil, map[string]any{
+		"books": []any{map[string]any{
+			"book_id":                          p.Series.ID,
+			"item_id":                          p.EpisodeID,
+			"vid_index":                        p.EpisodeIndex,
+			"current_play_time":                pos,
+			"current_total_time":               dur,
+			"episode_count":                    max(p.EpisodeCount, 0),
+			"read_timestamp_ms":                nowMs,
+			"book_type":                        bookType,
+			"progress_rate":                    rate,
+			"player_cumulative_total_duration": pos,
+		}},
+		"write_mode": 1,
+	})
+	if errors.As(err, &apiErr) && apiErr.Code == 100 {
+		s.startCooldown(obj, apiErr.Message)
 	}
 	return nil
 }

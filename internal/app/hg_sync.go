@@ -1,10 +1,13 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
+	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -33,7 +36,7 @@ type hgAccountAPI interface {
 	QRComplete(ctx context.Context, attemptID string) (hg.Account, error)
 	QRCancel(attemptID string)
 	AccountProfile(ctx context.Context) (hg.Account, error)
-	CloudHistory(ctx context.Context, offset, limit int) (hg.CloudHistoryPage, error)
+	CloudHistory(ctx context.Context, bookType, offset, limit int) (hg.CloudHistoryPage, error)
 	UploadCloudProgress(ctx context.Context, p hg.CloudProgress) error
 	CloudFavorites(ctx context.Context) ([]hg.CloudFavorite, error)
 	SetCloudFavorite(ctx context.Context, seriesID string, add bool) ([]hg.CloudFavorite, error)
@@ -78,9 +81,6 @@ type hgAuth struct {
 	resvLoading    bool
 	resvErr        string
 	reserveBusy    map[string]bool
-
-	cloudView bool // Track page shows the account instead of this device
-	cloudTab  int  // 0 云端追剧, 1 云端历史, 2 账户预约
 
 	upBusy    bool
 	upPending *hg.CloudProgress
@@ -214,30 +214,36 @@ func (a *app) hgRefreshCloud() {
 	}
 }
 
-// hgReadCloudHistory pages through the account's history; the newest row of
-// a series wins.
+// hgReadCloudHistory pages through the account's history of series, then of
+// single videos; the newest row of a series wins. Single videos are extra:
+// when they fail to load, the series still count.
 func hgReadCloudHistory(ctx context.Context, api hgAccountAPI) ([]hg.CloudProgress, error) {
 	var out []hg.CloudProgress
-	seen := map[string]bool{}
-	offset := 0
-	for len(out) < hgCloudHistoryCap {
-		page, err := api.CloudHistory(ctx, offset, hgCloudHistoryPage)
-		if err != nil {
-			if len(out) > 0 {
+	at := map[string]int{}
+	for _, bookType := range []int{hg.BookTypeSeries, hg.BookTypeSingle} {
+		read := 0
+		for offset := 0; read < hgCloudHistoryCap; {
+			page, err := api.CloudHistory(ctx, bookType, offset, hgCloudHistoryPage)
+			if err != nil {
+				if bookType == hg.BookTypeSeries && read == 0 {
+					return nil, err
+				}
 				break
 			}
-			return nil, err
-		}
-		for _, p := range page.Items {
-			if !seen[p.Series.ID] {
-				seen[p.Series.ID] = true
-				out = append(out, p)
+			read += len(page.Items)
+			for _, p := range page.Items {
+				if i, ok := at[p.Series.ID]; !ok {
+					at[p.Series.ID] = len(out)
+					out = append(out, p)
+				} else if p.UpdatedAt.After(out[i].UpdatedAt) {
+					out[i] = p
+				}
 			}
+			if !page.HasMore || page.NextOffset <= offset {
+				break
+			}
+			offset = page.NextOffset
 		}
-		if !page.HasMore || page.NextOffset <= offset {
-			break
-		}
-		offset = page.NextOffset
 	}
 	slices.SortStableFunc(out, func(x, y hg.CloudProgress) int { return y.UpdatedAt.Compare(x.UpdatedAt) })
 	return out, nil
@@ -307,6 +313,187 @@ func hgMergedProgress(h *hgApp, seriesID string) (hg.WatchEntry, bool) {
 	return e, true
 }
 
+// hgTrackEntry is one card of 追剧's 我的追剧 or 最近观看: what this device
+// and the signed-in account know of a series, merged. Neither side's store
+// changes; the merge is redone each frame.
+type hgTrackEntry struct {
+	hg.WatchEntry
+	InLocal, InCloud bool
+}
+
+func (e *hgTrackEntry) fill(s hg.Series) {
+	e.Title = hgFirstNonEmpty(e.Title, s.Title)
+	e.CoverURL = hgFirstNonEmpty(e.CoverURL, s.CoverURL)
+	if e.EpisodeCount == 0 {
+		e.EpisodeCount = s.EpisodeCount
+	}
+}
+
+func (e hgTrackEntry) series() hg.Series {
+	return hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount}
+}
+
+func hgSortTrack(out []hgTrackEntry) {
+	slices.SortStableFunc(out, func(x, y hgTrackEntry) int { return y.UpdatedAt.Compare(x.UpdatedAt) })
+}
+
+// hgMergedFavorites is 我的追剧: this device's favorites and, signed in, the
+// account's shelf, each with where it resumes.
+func hgMergedFavorites(h *hgApp) []hgTrackEntry {
+	var out []hgTrackEntry
+	at := map[string]int{}
+	if h.hist != nil {
+		for _, f := range h.hist.Favorites() {
+			e, _ := hgMergedProgress(h, f.SeriesID)
+			at[f.SeriesID] = len(out)
+			out = append(out, hgTrackEntry{WatchEntry: e, InLocal: true})
+		}
+	}
+	if h.auth.signedIn {
+		for _, f := range h.auth.favs {
+			i, ok := at[f.Series.ID]
+			if !ok {
+				e, _ := hgMergedProgress(h, f.Series.ID)
+				e.SeriesID = f.Series.ID
+				i = len(out)
+				at[f.Series.ID] = i
+				out = append(out, hgTrackEntry{WatchEntry: e})
+			}
+			out[i].InCloud = true
+			out[i].fill(f.Series)
+			if f.CollectedAt.After(out[i].UpdatedAt) {
+				out[i].UpdatedAt = f.CollectedAt
+			}
+		}
+	}
+	hgSortTrack(out)
+	return out
+}
+
+// hgMergedHistory is 最近观看: this device's history and, signed in, the
+// account's, one card a series at its newer record.
+func hgMergedHistory(h *hgApp) []hgTrackEntry {
+	var out []hgTrackEntry
+	at := map[string]int{}
+	if h.hist != nil {
+		for _, e := range h.hist.Recent() {
+			at[e.SeriesID] = len(out)
+			out = append(out, hgTrackEntry{WatchEntry: e, InLocal: true})
+		}
+	}
+	if h.auth.signedIn {
+		for _, p := range h.auth.hist {
+			i, ok := at[p.Series.ID]
+			if ok {
+				e, _ := hgMergedProgress(h, p.Series.ID)
+				out[i].EpisodeID, out[i].EpisodeIndex, out[i].Position, out[i].UpdatedAt = e.EpisodeID, e.EpisodeIndex, e.Position, e.UpdatedAt
+			} else {
+				i = len(out)
+				at[p.Series.ID] = i
+				out = append(out, hgTrackEntry{WatchEntry: hg.WatchEntry{
+					SeriesID:     p.Series.ID,
+					EpisodeID:    p.EpisodeID,
+					EpisodeIndex: p.EpisodeIndex,
+					Position:     p.Position,
+					UpdatedAt:    p.UpdatedAt,
+					EpisodeCount: p.EpisodeCount,
+				}})
+			}
+			out[i].InCloud = true
+			out[i].fill(p.Series)
+		}
+	}
+	hgSortTrack(out)
+	return out
+}
+
+// hgReservation is one card of 我的预约: a reservation on this device, in
+// the account, or both.
+type hgReservation struct {
+	Series           hg.Series
+	SeasonLabel      string
+	InLocal, InCloud bool
+	Online, Unread   bool
+	Playable         bool // false for an account entry without a series id
+	When             string
+	publish          time.Time
+}
+
+// hgMergedReservations lists this device's reservations and, signed in, the
+// account's: unread releases first, then what is to come, the soonest
+// first, then releases already opened.
+func hgMergedReservations(h *hgApp) []hgReservation {
+	var out []hgReservation
+	at := map[string]int{}
+	if h.res != nil {
+		for _, e := range h.res.List() {
+			at[strings.TrimPrefix(e.SeriesID, "reservation:")] = len(out)
+			out = append(out, hgReservation{
+				Series:      hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount},
+				SeasonLabel: e.SeasonLabel,
+				InLocal:     true,
+				Online:      e.Online(),
+				Unread:      e.Online() && !e.SeenOnline,
+				Playable:    !strings.HasPrefix(e.SeriesID, "reservation:"),
+				When:        hgExpectedRelease(e),
+				publish:     e.ExpectedPublishAt,
+			})
+		}
+	}
+	if h.auth.signedIn {
+		for _, r := range slices.Concat(h.auth.resvUpcoming, h.auth.resvOnline) {
+			key := strings.TrimPrefix(r.Series.ID, "reservation:")
+			i, ok := at[key]
+			if !ok {
+				i = len(out)
+				at[key] = i
+				out = append(out, hgReservation{Series: r.Series})
+			}
+			it := &out[i]
+			it.InCloud = true
+			if r.Playable && !it.Playable {
+				it.Series.ID, it.Playable = r.Series.ID, true
+			}
+			it.Series.Title = hgFirstNonEmpty(it.Series.Title, r.Series.Title)
+			it.Series.CoverURL = hgFirstNonEmpty(it.Series.CoverURL, r.Series.CoverURL)
+			it.Series.EpisodeCount = cmp.Or(it.Series.EpisodeCount, r.Series.EpisodeCount)
+			it.Online = it.Online || r.Online
+			if it.publish.IsZero() {
+				it.publish = r.PublishAt
+			}
+			if !it.InLocal {
+				it.When = hgFirstNonEmpty(r.PublishText, it.When)
+				if it.When == "" && !r.PublishAt.IsZero() {
+					it.When = r.PublishAt.Local().Format("1月2日上线")
+				}
+			}
+		}
+	}
+	group := func(r hgReservation) int {
+		switch {
+		case r.Unread:
+			return 0
+		case !r.Online:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(out, func(x, y hgReservation) int {
+		if c := cmp.Compare(group(x), group(y)); c != 0 || x.Online {
+			return c
+		}
+		return cmp.Compare(hgPublishOrder(x.publish), hgPublishOrder(y.publish))
+	})
+	return out
+}
+
+func hgPublishOrder(t time.Time) int64 {
+	if t.IsZero() {
+		return math.MaxInt64
+	}
+	return t.Unix()
+}
+
 // hgSyncProgress reports the playing episode to the account: at once on a
 // forced checkpoint (switch, pause, stop), otherwise every 30 s once the
 // position moved 5 s. Reports never overlap; the newest waiting one is sent
@@ -334,6 +521,7 @@ func (a *app) hgSyncProgress(series hg.Series, ep hg.Episode, pos, dur time.Dura
 		Duration:     dur,
 		UpdatedAt:    now,
 		EpisodeCount: series.EpisodeCount,
+		BookType:     au.histBy[series.ID].BookType,
 	}
 	if au.upBusy {
 		au.upPending = &p
@@ -372,13 +560,18 @@ func (a *app) hgSendProgress(p hg.CloudProgress) {
 }
 
 // hgSyncFavorite mirrors a 追剧 toggle on the account's shelf. The device's
-// own favorite stays as the user set it whatever the account answers.
+// own favorite stays as the user set it whatever the account answers. A
+// removal leaves the shelf at once and comes back if the account refuses.
 func (a *app) hgSyncFavorite(series hg.Series, add bool) {
 	h := a.hg
 	if h == nil || h.auth.api == nil || !h.auth.signedIn || series.ID == "" {
 		return
 	}
 	au, api, gen := &h.auth, h.auth.api, h.auth.gen
+	before := au.favs
+	if !add {
+		au.favs = slices.DeleteFunc(slices.Clone(au.favs), func(f hg.CloudFavorite) bool { return f.Series.ID == series.ID })
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		favs, err := api.SetCloudFavorite(ctx, series.ID, add)
@@ -389,6 +582,9 @@ func (a *app) hgSyncFavorite(series hg.Series, add bool) {
 			}
 			if err != nil {
 				a.toast = "红果账号追剧没同步上：" + err.Error()
+				if !add {
+					au.favs = before
+				}
 				return
 			}
 			au.favs, au.favLoaded, au.favErr = favs, true, ""
@@ -572,7 +768,7 @@ func (a *app) hgApplyQRPoll(res hg.QRPollResult, perr error, refreshed *ui.Bitma
 func (a *app) hgOnLoginSuccess(acc hg.Account) {
 	h := a.hg
 	api := h.auth.api
-	h.auth = hgAuth{api: api, checked: true, gen: h.auth.gen + 1, signedIn: true, account: acc, cloudView: true}
+	h.auth = hgAuth{api: api, checked: true, gen: h.auth.gen + 1, signedIn: true, account: acc}
 	a.toast = "已登录红果账号：" + hgFirstNonEmpty(acc.Name, "红果用户")
 	a.hgRefreshCloud()
 }

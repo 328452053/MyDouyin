@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,13 +54,22 @@ func TestCloudHistoryPagesWhenServerIgnoresLimit(t *testing.T) {
 		if r.Header.Get("Cookie") != "sessionid=abc" || r.Header.Get("x-tt-token") != "tt" {
 			t.Errorf("credentials missing: %q", r.Header.Get("Cookie"))
 		}
-		if r.URL.Query().Get("offset") == "0" {
+		q := r.URL.Query()
+		if q.Get("book_type") != "2" {
+			t.Errorf("book_type = %q", q.Get("book_type"))
+		}
+		// The first page must ask fresh: is_first_load=false answers from a
+		// stale cache that misses what the phone watched.
+		if first := q.Get("offset") == "0"; q.Get("is_first_load") != strconv.FormatBool(first) {
+			t.Errorf("offset %s: is_first_load = %q", q.Get("offset"), q.Get("is_first_load"))
+		}
+		if q.Get("offset") == "0" {
 			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"data_list": rows}})
 			return
 		}
 		writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"data_list": []any{}}})
 	})
-	page, err := s.CloudHistory(context.Background(), 0, 2)
+	page, err := s.CloudHistory(context.Background(), BookTypeSeries, 0, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,22 +83,50 @@ func TestCloudHistoryPagesWhenServerIgnoresLimit(t *testing.T) {
 	if a.UpdatedAt.UnixMilli() != 1764000000123 || b.UpdatedAt.Unix() != 1764000000 || b.EpisodeIndex != 3 || b.EpisodeID != "" {
 		t.Fatalf("timestamps/index: a=%v b=%+v", a.UpdatedAt, b)
 	}
-	next, err := s.CloudHistory(context.Background(), page.NextOffset, 2)
+	next, err := s.CloudHistory(context.Background(), BookTypeSeries, page.NextOffset, 2)
 	if err != nil || next.HasMore || len(next.Items) != 0 {
 		t.Fatalf("second page = %+v, %v", next, err)
 	}
 }
 
+// A single video (漫剧 push) is listed under book_type=4 at vid_index 0;
+// it resumes as episode 1 of 1.
+func TestCloudHistoryReadsSingleVideos(t *testing.T) {
+	s, f := signedIn(t)
+	f.handle("/reading/bookapi/read_history/list/v", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("book_type") != "4" {
+			t.Errorf("book_type = %q", r.URL.Query().Get("book_type"))
+		}
+		writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"has_more": false, "data_list": []any{
+			map[string]any{"book_id_str": "7300000000000000011", "book_name": "单集", "thumb_url": "https://p.example/s.jpg", "vid_index": 0,
+				"current_play_position": 42000, "read_timestamp_ms": 1764000000500, "book_type": 4},
+		}}})
+	})
+	page, err := s.CloudHistory(context.Background(), BookTypeSingle, 0, 100)
+	if err != nil || page.HasMore || len(page.Items) != 1 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	p := page.Items[0]
+	if p.BookType != BookTypeSingle || p.EpisodeIndex != 1 || p.EpisodeCount != 1 || p.Position != 42*time.Second || p.Series.Title != "单集" {
+		t.Fatalf("single video = %+v", p)
+	}
+}
+
 func TestUploadCloudProgressGzipAndCooldown(t *testing.T) {
 	s, f := signedIn(t)
-	var last map[string]any
+	var last, lastProgress map[string]any
 	reply := map[string]any{"code": 0, "data": map[string]any{}}
+	progressReply := map[string]any{"code": 0}
 	f.handle("/reading/bookapi/read_history/update/v", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method %s", r.Method)
 		}
 		last = readGzipJSON(t, r)
 		writeJSON(w, reply)
+	})
+	f.handle("/reading/bookapi/read_progress/upload/v1/", func(w http.ResponseWriter, r *http.Request) {
+		lastProgress = readGzipJSON(t, r)
+		writeJSON(w, progressReply)
 	})
 	p := CloudProgress{
 		Series:       Series{ID: "7300000000000000001", Title: "甲", CoverURL: "https://p.example/c.jpg"},
@@ -109,6 +147,33 @@ func TestUploadCloudProgressGzipAndCooldown(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
+	// The same position also goes to the progress list the phone resumes from.
+	book := lastProgress["books"].([]any)[0].(map[string]any)
+	wantBook := map[string]string{"book_id": "7300000000000000001", "item_id": "7400000000000000009", "vid_index": "9", "current_play_time": "12500",
+		"current_total_time": "60000", "episode_count": "80", "book_type": "2", "progress_rate": "0.2083", "player_cumulative_total_duration": "12500"}
+	for k, v := range wantBook {
+		if got := jsonText(book[k]); got != v {
+			t.Errorf("progress %s = %q, want %q", k, got, v)
+		}
+	}
+	if jsonText(lastProgress["write_mode"]) != "1" || jsonText(book["read_timestamp_ms"]) != jsonText(item["read_timestamp_ms"]) {
+		t.Errorf("progress body = %v", lastProgress)
+	}
+
+	// The progress list refusing does not fail the history write.
+	progressReply = map[string]any{"code": 4001, "message": "nope"}
+	if err := s.UploadCloudProgress(context.Background(), p); err != nil {
+		t.Fatalf("secondary failure surfaced: %v", err)
+	}
+	// Its code 100 cools both down.
+	progressReply = map[string]any{"code": 100, "message": `{"min_ban_time":60}`}
+	if err := s.UploadCloudProgress(context.Background(), p); err != nil {
+		t.Fatalf("secondary cooldown surfaced: %v", err)
+	}
+	if err := s.UploadCloudProgress(context.Background(), p); !errors.Is(err, ErrReportCooling) {
+		t.Fatalf("after secondary code 100 err = %v", err)
+	}
+	s.cooldownUntil = time.Time{}
 
 	reply = map[string]any{"code": 100, "message": `{"min_ban_time":120}`}
 	if err := s.UploadCloudProgress(context.Background(), p); !errors.Is(err, ErrReportCooling) {
