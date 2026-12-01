@@ -538,7 +538,7 @@ func (a *app) tvFormats(c *ui.Context, t *tvApp, key string) {
 		})
 		for _, s := range []string{
 			"安卓 JAR / 脚本站点（type 3）要先在「设置 → MyTV」装好安卓源引擎",
-			"PG 订阅（/sub/pg）在电脑上用不了；alist-tvbox 用户请用后台「系统配置 → T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能用",
+			"PG 订阅（/sub/pg）大多是安卓站点，装好安卓源引擎就能用；alist-tvbox 用户也可以用后台「系统配置 → T4 接口」里的 /t4/{token} 地址，不用装引擎",
 		} {
 			ui.Text(c, "· "+s).FontSize(11.5).LineHeight(1.5).TextColor(pal.faint)
 		}
@@ -631,7 +631,7 @@ var iconInfo = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><
 
 func (a *app) tvDiagBanner(c *ui.Context, t *tvApp) {
 	d := t.loaded.Diag
-	if t.diagDismissed || (d.SkippedType3 == 0 && !d.HasAlistPG) {
+	if t.diagDismissed || (d.SkippedType3 == 0 && d.Hint == "") {
 		return
 	}
 	msg := d.Hint
@@ -1031,10 +1031,44 @@ func (a *app) tvPosterButton(c *ui.Context, t *tvApp, p tvPoster, onClick func()
 			ui.Text(c, p.meta).FontSize(11.5).TextColor(pal.faint).SingleLine()
 		}
 	})
-	if btn.Clicked() {
+	// A long press or a right click searches every source for the title; the
+	// click that ends a long press opens nothing.
+	clicked := btn.Clicked()
+	id := p.title + "\x00" + p.cover
+	if lp := &t.posterPress; btn.Pressed() {
+		if lp.id != id {
+			*lp = tvLongPress{id: id, since: time.Now()}
+		}
+		if !lp.fired {
+			if time.Since(lp.since) >= tvLongPressDelay {
+				lp.fired = true
+				a.tvSearch(p.title)
+			} else {
+				c.Invalidate()
+			}
+		}
+	} else if lp.id == id {
+		if lp.fired {
+			clicked = false
+		}
+		*lp = tvLongPress{}
+	}
+	if clicked {
 		onClick()
 	}
+	if btn.RightClicked() {
+		a.tvSearch(p.title)
+	}
 }
+
+// tvLongPress tracks the one poster the mouse holds down.
+type tvLongPress struct {
+	id    string
+	since time.Time
+	fired bool
+}
+
+const tvLongPressDelay = 500 * time.Millisecond
 
 var tvViolet = ui.Hex("#7c5cff")
 
@@ -1443,14 +1477,17 @@ func (a *app) tvSettings(c *ui.Context, group func(string, func()), row func(str
 				a.tvToggleFilterAds()
 			}
 		})
-		note := "播放页的「外部播放」用它打开，需要请求头的线路经本机代理转发"
+		note := "播放页的「外部播放」用它打开，需要请求头的线路经本机代理转发。装在别处的播放器点「选择程序」指定"
 		if len(t.extPlayers) == 0 {
-			note = "没找到 IINA、mpv、PotPlayer 或 VLC，「外部播放」会改为复制播放地址"
+			note = "没找到 IINA、mpv、PotPlayer 或 VLC，「外部播放」会改为复制播放地址。装在别处的播放器点「选择程序」指定"
 		}
 		row("外部播放器", note, func() {
+			if ui.Button(c.Key("tv-set-player-pick"), "选择程序").Clicked() {
+				a.tvPickExternalPlayer()
+			}
 			if len(t.extPlayers) == 0 {
 				if ui.Button(c.Key("tv-set-player-scan"), "重新检测").Clicked() {
-					t.extPlayers = tvbox.DetectExternalPlayers()
+					t.extPlayers = tvbox.DetectExternalPlayers(t.state.CustomPlayerPath)
 					a.toast = onOff(len(t.extPlayers) > 0, fmt.Sprintf("已识别 %d 个外部播放器", len(t.extPlayers)), "暂未检测到支持的外部播放器")
 				}
 				return

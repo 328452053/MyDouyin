@@ -528,6 +528,36 @@ func TestTVAggregatedSearch(t *testing.T) {
 	}
 }
 
+// Holding a poster down, or right-clicking it, searches its title across
+// sources instead of opening it, as TVBox does on Android.
+func TestTVPosterLongPressSearchesTitle(t *testing.T) {
+	for _, right := range []bool{false, true} {
+		svc := newFakeTVService()
+		a, tt, _ := newTVTestApp(t, svc)
+		a.switchMode(modeTVBox)
+		a.tvAddSubscription("", "http://nas/t4/tok")
+		tv := a.tv
+		waitTV(t, a, tt, "home", func() bool { _, ok := tt.Find("首页推荐"); return ok })
+		if right {
+			if err := tt.RightClick("首页推荐"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			r, _ := tt.Find("首页推荐")
+			x, y := r.X+r.W/2, r.Y+r.H/2
+			tt.Press(x, y)
+			tvFrames(a, tt, 1)
+			tv.posterPress.since = time.Now().Add(-tvLongPressDelay) // the half-second hold
+			tvFrames(a, tt, 1)
+			tt.Release(x, y)
+		}
+		tvFrames(a, tt, 2)
+		if top := tv.top(); top == nil || top.kind != tvPageSearch || top.search.query != "首页推荐" || tv.player != nil {
+			t.Fatalf("right=%v: top=%+v player=%v", right, top, tv.player != nil)
+		}
+	}
+}
+
 // Opening a VOD resolves the first route's episode with its headers, loads
 // the Chinese subtitle, saves progress, and moves to the next episode at the end.
 func TestTVPlayEpisodeSubtitleCheckpointAutoNext(t *testing.T) {
@@ -615,6 +645,33 @@ func TestTVHubProviderAndOpenItem(t *testing.T) {
 	}
 	if len(fp.seeks) == 0 || fp.seeks[0] != 5*time.Minute {
 		t.Fatalf("seeks = %v", fp.seeks)
+	}
+}
+
+// A player picked with 选择程序, as a portable mpv detection misses, becomes
+// the one 外部播放 uses and stays after a restart; once its file is gone it
+// drops out.
+func TestTVCustomExternalPlayer(t *testing.T) {
+	svc := newFakeTVService()
+	a, _, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	bin := filepath.Join(t.TempDir(), "mpv.exe")
+	os.WriteFile(bin, nil, 0o755)
+	a.tvUseCustomPlayer(bin)
+	if got := a.tvHandoffLabel(); got != "用 mpv（自选） 打开" {
+		t.Fatalf("label = %q", got)
+	}
+	if p, _ := a.tv.tvExternalPlayer(); p.Path != bin {
+		t.Fatalf("player = %+v", p)
+	}
+	if ps := tvbox.DetectExternalPlayers(a.tv.state.CustomPlayerPath); len(ps) == 0 || ps[0].Path != bin {
+		t.Fatalf("saved custom player not found again: %+v", ps)
+	}
+	os.Remove(bin)
+	for _, p := range tvbox.DetectExternalPlayers(bin) {
+		if p.ID == tvbox.CustomPlayerID {
+			t.Fatalf("a deleted custom player is still listed: %+v", p)
+		}
 	}
 }
 
@@ -2172,20 +2229,14 @@ func TestTVCompanionStartResetStop(t *testing.T) {
 	}
 
 	loads := tvLoads(svc)
-	if err := tt.Click("启动引擎"); err != nil {
-		t.Fatal(err)
-	}
+	tvClickScrolled(t, a, tt, "启动引擎")
 	waitTV(t, a, tt, "running", func() bool {
 		return tt.HasText("运行中 · 127.0.0.1:18080") && tt.HasText("Java 17.0.9") && tvLoads(svc) == loads+1
 	})
 
-	if err := tt.Click("重载爬虫"); err != nil {
-		t.Fatal(err)
-	}
+	tvClickScrolled(t, a, tt, "重载爬虫")
 	waitTV(t, a, tt, "reset", func() bool { return !tv.compBusy && tt.HasText("已重置爬虫缓存") })
-	if err := tt.Click("停止"); err != nil {
-		t.Fatal(err)
-	}
+	tvClickScrolled(t, a, tt, "停止")
 	waitTV(t, a, tt, "stopped", func() bool { return !tv.compBusy && tt.HasText("已就绪（打开 T3 源自动启动）") })
 	if _, comp := svc.logs(); !strings.HasSuffix(comp, ",start,reset,stop") {
 		t.Fatalf("engine calls = %s", comp)

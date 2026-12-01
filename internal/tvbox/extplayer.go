@@ -12,9 +12,19 @@ import (
 	"strings"
 )
 
-// DetectExternalPlayers lists the desktop players installed on this machine.
-func DetectExternalPlayers() []ExternalPlayer {
+// CustomPlayerID is the ID of the player program the user picked by hand.
+const CustomPlayerID = "custom"
+
+// DetectExternalPlayers lists the desktop players installed on this machine,
+// led by custom, the program the user picked, when it still exists.
+func DetectExternalPlayers(custom string) []ExternalPlayer {
 	var out []ExternalPlayer
+	if custom = strings.TrimSpace(custom); custom != "" {
+		if _, err := os.Stat(custom); err == nil {
+			base := filepath.Base(custom)
+			out = append(out, ExternalPlayer{ID: CustomPlayerID, Name: strings.TrimSuffix(base, filepath.Ext(base)) + "（自选）", Path: custom})
+		}
+	}
 	add := func(id, name string, candidates ...string) {
 		for _, c := range candidates {
 			if c == "" {
@@ -50,6 +60,7 @@ func DetectExternalPlayers() []ExternalPlayer {
 		add("movist", "Movist Pro", apps("Movist Pro.app")...)
 	case "windows":
 		pf, pf86 := os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")
+		local, home := os.Getenv("LOCALAPPDATA"), os.Getenv("USERPROFILE")
 		join := func(base string, parts ...string) string {
 			if base == "" {
 				return ""
@@ -59,7 +70,9 @@ func DetectExternalPlayers() []ExternalPlayer {
 		add("potplayer", "PotPlayer", "PotPlayerMini64.exe", "PotPlayerMini.exe",
 			join(pf, "DAUM", "PotPlayer", "PotPlayerMini64.exe"), join(pf, "PotPlayer", "PotPlayerMini64.exe"),
 			join(pf86, "DAUM", "PotPlayer", "PotPlayerMini.exe"))
-		add("mpv", "mpv", "mpv.exe", join(pf, "mpv", "mpv.exe"))
+		add("mpv", "mpv", "mpv.exe", join(pf, "mpv", "mpv.exe"), join(local, "Programs", "mpv", "mpv.exe"),
+			join(home, "scoop", "apps", "mpv", "current", "mpv.exe"), join(os.Getenv("ProgramData"), "chocolatey", "bin", "mpv.exe"))
+		add("mpvnet", "mpv.net", "mpvnet.exe", join(pf, "mpv.net", "mpvnet.exe"), join(local, "Programs", "mpv.net", "mpvnet.exe"))
 		add("vlc", "VLC", "vlc.exe", join(pf, "VideoLAN", "VLC", "vlc.exe"), join(pf86, "VideoLAN", "VLC", "vlc.exe"))
 		add("mpc-hc", "MPC-HC", "mpc-hc64.exe", join(pf, "MPC-HC", "mpc-hc64.exe"),
 			join(pf86, "K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe"))

@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -298,6 +299,12 @@ type tvApp struct {
 	tmdbTestOK  bool
 	tmdbTestGen int
 
+	// posterPress is the poster held down with the mouse: a hold of
+	// tvLongPressDelay searches its title, as TVBox on Android does.
+	posterPress tvLongPress
+
+	playerPicking bool // the 选择程序 dialog is open
+
 	// 安卓源引擎（T3 单机）: the cached engine status, the action in flight and
 	// its verdict, and the 配置路径 drafts that mirror the saved paths until edited.
 	compStatus      tvbox.CompanionStatus
@@ -560,7 +567,7 @@ func (a *app) tvEnsureActiveLoaded() {
 	if !t.extDetected {
 		t.extDetected = true
 		go func() {
-			ps := tvbox.DetectExternalPlayers()
+			ps := tvbox.DetectExternalPlayers(t.state.CustomPlayerPath)
 			a.post(func() {
 				if a.tv == t {
 					t.extPlayers = ps
@@ -2353,6 +2360,43 @@ func (a *app) tvSetExternalPlayer(id string) {
 	t.saveState()
 }
 
+// tvPickExternalPlayer lets the user point at a player installed where
+// detection does not look, as a portable mpv, and makes it the one used.
+func (a *app) tvPickExternalPlayer() {
+	t := a.ensureTV()
+	if t.playerPicking {
+		return
+	}
+	t.playerPicking = true
+	opts := mygo.OpenDialogOptions{Parent: a.win, Title: "选择外部播放器"}
+	if runtime.GOOS == "windows" {
+		opts.Filters = []mygo.FileFilter{{Name: "播放器程序", Extensions: []string{"exe"}}}
+	} else if runtime.GOOS == "darwin" {
+		opts.Filters = []mygo.FileFilter{{Name: "应用程序", Extensions: []string{"app"}}}
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(opts)
+		a.post(func() {
+			t.playerPicking = false
+			if err != nil || len(paths) == 0 || a.tv != t {
+				return
+			}
+			a.tvUseCustomPlayer(paths[0])
+		})
+	}()
+}
+
+// tvUseCustomPlayer saves path as the external player and selects it.
+func (a *app) tvUseCustomPlayer(path string) {
+	t := a.ensureTV()
+	t.state.CustomPlayerPath, t.state.ExternalPlayerID = path, tvbox.CustomPlayerID
+	t.saveState()
+	t.extPlayers = tvbox.DetectExternalPlayers(path)
+	if p, ok := t.tvExternalPlayer(); ok && p.ID == tvbox.CustomPlayerID {
+		a.toast = "「外部播放」会用 " + p.Name + " 打开"
+	}
+}
+
 // tvErrorText is a calm Chinese message for the client's known errors.
 func tvErrorText(err error) string {
 	switch {
@@ -2361,7 +2405,7 @@ func tvErrorText(err error) string {
 	case errors.Is(err, tvbox.ErrEmptySubscription):
 		return "订阅为空或无法解析"
 	case errors.Is(err, tvbox.ErrUnsupportedType3):
-		return "该站点是 Android JAR / 脚本爬虫（type 3），桌面端无法运行"
+		return "该站点是安卓 JAR / 脚本爬虫（type 3），在「设置 → MyTV」一键安装安卓源引擎后就能用"
 	case errors.Is(err, tvbox.ErrNoPlayableURL):
 		if detail, ok := strings.CutPrefix(err.Error(), tvbox.ErrNoPlayableURL.Error()+": "); ok && strings.TrimSpace(detail) != "" {
 			return strings.TrimSpace(detail)

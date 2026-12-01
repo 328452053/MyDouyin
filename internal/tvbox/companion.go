@@ -512,7 +512,9 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 	args := []string{
 		"-Djava.awt.headless=true",
 		"-Xms24m",
-		"-Xmx192m",
+		// Upstream xiugou-tv's own ceiling: dex2jar on a large spider jar
+		// (PG's 3.8 MB pg.jar) runs out of heap at 192m.
+		"-Xmx768m",
 		"-XX:+UseSerialGC",
 		"-XX:MaxHeapFreeRatio=30",
 		"-XX:MinHeapFreeRatio=10",
