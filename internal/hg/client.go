@@ -61,11 +61,12 @@ type clientRuntime struct {
 	// profiles is the local SDK's device store, so the playback fallback
 	// signs as the device the SDK registered, on disk or in memory.
 	profiles      sdk.ProfileStore
-	sdk           *sdk.Client
-	remoteSDK     *sdk.Client
-	imgClient     *http.Client
-	commentClient *http.Client
-	mediaClient   *http.Client
+	sdk            *sdk.Client
+	remoteSDK      *sdk.Client
+	imgClient      *http.Client
+	commentClient  *http.Client
+	mediaClient    *http.Client
+	fallbackClient *http.Client
 }
 
 func New(cfg Config) (*Client, error) {
@@ -184,6 +185,7 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		imgClient:         newImageHTTPClient(cfg.Direct),
 		commentClient:     newCommentHTTPClient(cfg.Direct),
 		mediaClient:       newMediaHTTPClient(cfg.Direct),
+		fallbackClient:    newFallbackHTTPClient(cfg.Direct),
 	}, nil
 }
 
@@ -256,6 +258,17 @@ func newImageHTTPClient(direct bool) *http.Client {
 	}
 	return &http.Client{
 		Timeout:   15 * time.Second,
+		Transport: tr,
+	}
+}
+
+func newFallbackHTTPClient(direct bool) *http.Client {
+	tr := cloneDefaultHTTPTransport()
+	if direct {
+		tr.Proxy = nil
+	}
+	return &http.Client{
+		Timeout:   20 * time.Second,
 		Transport: tr,
 	}
 }

@@ -105,8 +105,12 @@ func (c *Client) fallbackPost(ctx context.Context, path string, payload any) ([]
 	query, headers := hgsign.SignPOST(path, deviceQueryPairs(dev), now, dev.DeviceID, appVersionName, wire, nil)
 
 	c.mu.RLock()
-	base, direct := cmp.Or(c.fallbackBase, accountAPIBase), c.cfg.Direct
+	base, hc := cmp.Or(c.fallbackBase, accountAPIBase), c.fallbackClient
+	direct := c.cfg.Direct
 	c.mu.RUnlock()
+	if hc == nil {
+		hc = newFallbackHTTPClient(direct)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path+"?"+query, bytes.NewReader(wire))
 	if err != nil {
 		return nil, err
@@ -123,11 +127,7 @@ func (c *Client) fallbackPost(ctx context.Context, path string, payload any) ([]
 	req.Header.Set("lc", "101")
 	req.Header.Set("x-reading-request", strconv.FormatInt(now, 10)+"-"+strconv.FormatInt(int64(mrand.Int32()), 10))
 
-	tr := cloneDefaultHTTPTransport()
-	if direct {
-		tr.Proxy = nil
-	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second, Transport: tr}).Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -262,8 +262,11 @@ func parseFallbackPlayback(raw []byte, ctKey, episodeID string) (Playback, error
 	}
 	// gear_des_key and check_info alone mark streams that are clear: PUGC
 	// MP4s carrying only those have no encv, tenc or senc box (measured
-	// 2026-12-02). Only a wrapped key means the media is encrypted.
-	if keyMaterial != "" && protected == len(out.Streams) {
+	// 2026-12-02). Explicit encryption markers require a wrapped key.
+	if protected == len(out.Streams) {
+		if keyMaterial == "" {
+			return Playback{}, sdk.ErrDRMProtected
+		}
 		key, err := sdk.ContentKey(&model.Playback{Protected: true, KeyMaterial: keyMaterial})
 		if err != nil {
 			return Playback{}, err
@@ -429,8 +432,8 @@ func (it videoItem) protection() (bool, string) {
 			}
 		}
 	}
-	protected := it.GearDESKey != "" || it.SpadeA != "" || it.Kid != "" || method != "" ||
-		jsonTruthy(it.Encrypt) || nonEmptyJSON(it.CheckInfo) != nil
+	// gear_des_key and check_info appear on clear PUGC MP4s without encv/tenc/senc.
+	protected := it.SpadeA != "" || it.Kid != "" || method != "" || jsonTruthy(it.Encrypt)
 	return protected, method
 }
 

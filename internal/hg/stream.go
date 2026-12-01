@@ -42,10 +42,14 @@ func PlayableStreams(pb Playback) []Stream {
 	return usable
 }
 
-func SelectStream(pb Playback, preferredQuality string, preferH264 bool) (chosen Stream, candidates []string) {
+// OrderedStreams returns playable streams in preference order: the quality
+// match (if any) first, then the rest highest quality first with H.264
+// preferred when preferH264 is set. Each entry preserves its own mirror URLs
+// and byte ranges so split-track DASH failover never mixes renditions.
+func OrderedStreams(pb Playback, preferredQuality string, preferH264 bool) []Stream {
 	usable := PlayableStreams(pb)
 	if len(usable) == 0 {
-		return Stream{}, nil
+		return nil
 	}
 
 	want := normalizeQuality(preferredQuality)
@@ -80,6 +84,7 @@ func SelectStream(pb Playback, preferredQuality string, preferH264 bool) (chosen
 		return sortDesc(list)[0]
 	}
 
+	var chosen Stream
 	if want != "" {
 		var matched []Stream
 		for _, s := range usable {
@@ -95,7 +100,38 @@ func SelectStream(pb Playback, preferredQuality string, preferH264 bool) (chosen
 		chosen = pickBest(usable)
 	}
 
-	seen := make(map[string]struct{}, len(usable)*2)
+	ordered := sortDesc(usable)
+	if preferH264 {
+		sort.SliceStable(ordered, func(i, j int) bool {
+			hi, hj := isH264Codec(ordered[i].Codec), isH264Codec(ordered[j].Codec)
+			if hi != hj {
+				return hi
+			}
+			return false
+		})
+	}
+
+	out := make([]Stream, 0, len(ordered))
+	out = append(out, chosen)
+	chosenSkipped := false
+	for _, s := range ordered {
+		if !chosenSkipped && s == chosen {
+			chosenSkipped = true
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func SelectStream(pb Playback, preferredQuality string, preferH264 bool) (chosen Stream, candidates []string) {
+	ordered := OrderedStreams(pb, preferredQuality, preferH264)
+	if len(ordered) == 0 {
+		return Stream{}, nil
+	}
+	chosen = ordered[0]
+
+	seen := make(map[string]struct{}, len(ordered)*2)
 	addURL := func(raw string) {
 		u := strings.TrimSpace(raw)
 		if u == "" {
@@ -108,19 +144,6 @@ func SelectStream(pb Playback, preferredQuality string, preferH264 bool) (chosen
 		candidates = append(candidates, u)
 	}
 
-	addURL(chosen.URL)
-	addURL(chosen.BackupURL)
-
-	ordered := sortDesc(usable)
-	if preferH264 {
-		sort.SliceStable(ordered, func(i, j int) bool {
-			hi, hj := isH264Codec(ordered[i].Codec), isH264Codec(ordered[j].Codec)
-			if hi != hj {
-				return hi
-			}
-			return false
-		})
-	}
 	for _, s := range ordered {
 		addURL(s.URL)
 		addURL(s.BackupURL)

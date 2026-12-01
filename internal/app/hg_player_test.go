@@ -698,37 +698,89 @@ func TestHGPlayerModeSwitchSuspendsReleasesAndResumes(t *testing.T) {
 	}
 }
 
-func TestHGPlayerDashDualTrackUnsupportedNotice(t *testing.T) {
+func TestHGPlayerDashDualTrackBridgesToMediaDASH(t *testing.T) {
+	const keyHex = "00112233445566778899aabbccddeeff"
 	svc := &playerStubHGService{
 		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
 			return hg.Playback{
-				EpisodeID: epID,
-				AudioURL:  "https://cdn.example/audio.m4a",
-				Duration:  3600 * time.Second,
-				Streams:   []hg.Stream{{Definition: "1080p", URL: "https://cdn.example/video.m4s", Dash: true}},
+				EpisodeID:       epID,
+				AudioURL:        "https://cdn.example/audio.m4a",
+				AudioBackupURL:  "https://cdn2.example/audio.m4a",
+				AudioInitRange:  "0-1022",
+				AudioIndexRange: "1023-2048",
+				Duration:        3600 * time.Second,
+				Protected:       true,
+				KeyHex:          keyHex,
+				Streams: []hg.Stream{
+					{Definition: "720p", Codec: "bytevc2", URL: "https://cdn.example/v720.m4s", Height: 720, Dash: true},
+					{Definition: "1080p", Codec: "bytevc1", URL: "https://cdn.example/v1080.m4s", BackupURL: "https://cdn2.example/v1080.m4s", Height: 1080, Width: 1920, Bitrate: 1200000, Dash: true, InitRange: "0-1518", IndexRange: "1519-4096"},
+				},
 			}, nil
 		},
 	}
 
-	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 3600*time.Second)
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 3600*time.Second)
+	var (
+		gotMu   sync.Mutex
+		gotOpts []media.StreamOptions
+		gotURLs []string
+	)
+	origOpen := a.openHGStream
+	a.openHGStream = func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error) {
+		gotMu.Lock()
+		gotURLs = append(gotURLs, rawURL)
+		gotOpts = append(gotOpts, opts)
+		gotMu.Unlock()
+		return origOpen(ctx, rawURL, opts, native)
+	}
+
 	a.switchMode(modeHongguo)
 	tt.Frame()
 
 	a.hgOpenPlayer(hg.Series{ID: "mov-1", Title: "双轨电影"}, []hg.Episode{{ID: "ep-m1", Index: 1}}, 0)
 	tt.Frame()
 
-	waitUntil(t, a, tt, "dash unsupported surfaced", func() bool {
-		return a.hg.player != nil && !a.hg.player.loading && a.hg.player.dashUnsupported
+	waitUntil(t, a, tt, "dash playback opened", func() bool {
+		return a.hg.player != nil && !a.hg.player.loading && a.hg.player.pl.vp != nil
 	})
 
-	mu.Lock()
-	nOpened := len(*opened)
-	mu.Unlock()
-	if nOpened != 0 {
-		t.Fatalf("expected openHGStream NOT called for DASH dual-track stream, got %d calls", nOpened)
+	gotMu.Lock()
+	defer gotMu.Unlock()
+	if len(gotOpts) != 1 {
+		t.Fatalf("expected 1 openHGStream call for DASH movie, got %d", len(gotOpts))
 	}
-	if !tt.HasText(hgDashUnsupportedMsg) {
-		t.Fatalf("missing DASH unsupported notice in UI: %q", tt.Texts())
+	if gotURLs[0] != "https://cdn.example/v1080.m4s" {
+		t.Fatalf("expected 1080p bytevc1 stream selected (skipping 720p bytevc2), got %q", gotURLs[0])
+	}
+	opts := gotOpts[0]
+	if opts.DASH == nil {
+		t.Fatalf("expected opts.DASH set for dual-track DASH playback")
+	}
+	if len(opts.DecryptKey) != 0 {
+		t.Fatalf("expected top-level opts.DecryptKey empty when DASH tracks carry key, got %d bytes", len(opts.DecryptKey))
+	}
+	if len(opts.DASH.Video.URLs) != 2 || opts.DASH.Video.URLs[1] != "https://cdn2.example/v1080.m4s" {
+		t.Fatalf("unexpected DASH video URLs: %#v", opts.DASH.Video.URLs)
+	}
+	if opts.DASH.Video.InitRange != "0-1518" || opts.DASH.Video.IndexRange != "1519-4096" {
+		t.Fatalf("unexpected DASH video ranges: %q / %q", opts.DASH.Video.InitRange, opts.DASH.Video.IndexRange)
+	}
+	if len(opts.DASH.Video.DecryptKey) != 16 {
+		t.Fatalf("expected 16-byte video DecryptKey, got %d", len(opts.DASH.Video.DecryptKey))
+	}
+	if opts.DASH.Audio == nil || len(opts.DASH.Audio.URLs) != 2 || opts.DASH.Audio.URLs[0] != "https://cdn.example/audio.m4a" {
+		t.Fatalf("unexpected DASH audio track: %#v", opts.DASH.Audio)
+	}
+	if len(opts.DASH.Audio.DecryptKey) != 16 {
+		t.Fatalf("expected 16-byte audio DecryptKey, got %d", len(opts.DASH.Audio.DecryptKey))
+	}
+	if opts.DASH.Duration != 3600*time.Second {
+		t.Fatalf("unexpected DASH duration: %v", opts.DASH.Duration)
+	}
+	// Quality menu must also hide the bytevc2-only 720p option.
+	qOpts := a.hg.player.qualityOptions()
+	if !slices.Equal(qOpts, []string{"智能", "1080p"}) {
+		t.Fatalf("qualityOptions = %v, want [智能 1080p]", qOpts)
 	}
 }
 
