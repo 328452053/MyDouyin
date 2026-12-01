@@ -137,6 +137,8 @@ func New(cfg Config) *Client {
 	}
 	c.tr = netproxy.NewTransport(c.proxyFor)
 	c.directTr = netproxy.NewTransport(nil)
+	c.directTr.DialTLSContext = tolerantDialTLS(nil)
+	c.directTr.ForceAttemptHTTP2 = true // a custom TLS dial turns HTTP/2 off otherwise
 	c.api = &http.Client{Transport: c.tr, Timeout: apiTimeout}
 	c.media = &http.Client{Transport: &mediaRoundTripper{c: c}}
 	return c
