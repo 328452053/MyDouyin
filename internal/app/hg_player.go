@@ -1673,7 +1673,8 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 	if alpha <= 0.01 && !active {
 		return
 	}
-	show := hgBarFit(w - a.fitWidth(c, hp.pl.vp, w))
+	fit := a.fitFor(c, hp.pl.vp, w, hgBarBase, sidePanel(&hp.drawerOpen, hgDrawerWidth))
+	show := hgBarFit(w - fit.width())
 	col := ui.Column(c.Key("hg-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -1739,7 +1740,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				a.hgSpeedMenu(c, hp)
 			}
 			a.hgVolumeButton(c, hp)
-			a.fitButton(c, "hg-fit", hp.pl.vp, w)
+			a.fitButton(c, "hg-fit", fit)
 
 			if iconButton(c.Key("hg-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
@@ -1784,9 +1785,13 @@ const (
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P).
 var hgBarWidth = [hgBarItems]float32{70, 49, 49, 36, 49, 76, 34, 73}
 
+// hgBarBase is what the bar always shows: padding, play, the time, the
+// volume, the two fills, gaps, the least room between.
+const hgBarBase = 20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8
+
 // hgBarFit is which items a bar w wide shows.
 func hgBarFit(w float32) []bool {
-	return fitBar(w, 20+32+88+33+32+32+5*4+8, hgBarWidth[:]) // padding, play, time, volume, the two fills, gaps, the least room between
+	return fitBar(w, hgBarBase, hgBarWidth[:])
 }
 
 // fitBar is which of a bar's items show in w: as many as fit after base,

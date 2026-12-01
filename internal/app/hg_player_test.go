@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1530,5 +1531,121 @@ func TestHGPlayerNarrowTheaterBar(t *testing.T) {
 	tt.Frame()
 	if bar, ok := tt.Access("进度"); !ok || bar.Bounds.W < w-40 {
 		t.Fatalf("the episodes open squeeze the video to %+v in a %d px window", bar.Bounds, w)
+	}
+}
+
+func TestPlanFit(t *testing.T) {
+	const tall, taller, wide = 9.0 / 16, 9.0 / 20, 16.0 / 9
+	screen := [2]float32{1920, 1080}
+	for _, tc := range []struct {
+		name        string
+		win         [2]float32
+		r, side     float32
+		room        [2]float32
+		w, h        float32
+		closePanel  bool
+		gainAtLeast float32
+	}{
+		{"landscape loses the bars above", [2]float32{1280, 900}, wide, 0, screen, 1280, 720, false, 180},
+		{"9:16 narrower than the least grows taller", [2]float32{960, 620}, tall, 0, screen, 400, 711.11, false, 600},
+		{"the screen caps the growth", [2]float32{960, 620}, tall, 0, [2]float32{960, 620}, 400, 620, false, 500},
+		{"a panel that keeps the picture theaterVideoW stays", [2]float32{1280, 700}, tall, hgDrawerWidth, screen, 765.75, 700, false, 500},
+		{"a panel that would float closes", [2]float32{1280, 560}, tall, hgDrawerWidth, screen, 400, 711.11, true, 500},
+		{"9:20 closes the panel and grows", [2]float32{1280, 700}, taller, hgDrawerWidth, screen, 400, 888.89, true, 500},
+		{"a floating panel closes", [2]float32{600, 700}, tall, hgDrawerWidth, screen, 400, 711.11, true, 150},
+		{"too low for the least grows wider", [2]float32{400, 300}, 21.0 / 9, 0, screen, 466.67, 200, false, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, gain := planFit(tc.win, tc.r, tc.side, tc.room)
+			if math.Abs(float64(p.w-tc.w)) > 0.01 || math.Abs(float64(p.h-tc.h)) > 0.01 || p.closePanel != tc.closePanel {
+				t.Fatalf("plan = %+v, want %.2f×%.2f close %v", p, tc.w, tc.h, tc.closePanel)
+			}
+			if gain < tc.gainAtLeast {
+				t.Fatalf("gain = %.2f, want at least %.0f", gain, tc.gainAtLeast)
+			}
+			if !p.closePanel && tc.side > 0 && !panelBeside(p.w, tc.side) {
+				t.Fatalf("the panel kept at %.2f px floats over the picture", p.w)
+			}
+		})
+	}
+	if w, h := (fitPlan{w: 400, h: 711.11}).pixels(1.25); w != 500 || h != 889 {
+		t.Fatalf("pixels at 1.25 = %d×%d, want 500×889", w, h)
+	}
+}
+
+// 去黑边 in 网页全屏, from the window sizes that broke it: the episodes never
+// end up over the picture, and once the window fits, the button goes and the
+// bar keeps its buttons inside the stage.
+func TestHGTheaterFitWindow(t *testing.T) {
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "1080p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 1080}}}, nil
+		},
+	}
+	const fitLabel = "去黑边：窗口贴合视频比例"
+	for _, tc := range []struct {
+		name      string
+		w, h      int
+		zoom      float32
+		drawer    bool
+		keepsOpen bool
+	}{
+		{"1280x700 with the episodes", 1280, 700, 1, true, true},
+		{"1280x560 with the episodes", 1280, 560, 1, true, false},
+		{"960x620 without", 960, 620, 1, false, false},
+		{"1280x1000 zoomed 2", 1280, 1000, 2, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+			a.switchMode(modeHongguo)
+			tt.Frame()
+			a.hgOpenPlayer(hg.Series{ID: "ser-fit", Title: "竖屏短剧"}, []hg.Episode{{ID: "ep-1", Index: 1, Duration: 90 * time.Second}, {ID: "ep-2", Index: 2, Duration: 90 * time.Second}}, 0)
+			tt.Frame()
+			waitUntil(t, a, tt, "player ready", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading })
+			hp := a.hg.player
+			hp.drawerOpen, hp.drawerInit, hp.paused, a.theater = tc.drawer, true, true, true
+			tt.SetZoom(tc.zoom)
+			tt.SetSize(tc.w, tc.h)
+			tt.Frame()
+			tt.Frame()
+
+			if err := tt.Click(fitLabel); err != nil {
+				t.Fatalf("去黑边 missing: %v; texts=%q", err, tt.Texts())
+			}
+			tt.Frame()
+			if hp.drawerOpen != tc.keepsOpen {
+				t.Fatalf("after 去黑边 drawerOpen = %v, want %v", hp.drawerOpen, tc.keepsOpen)
+			}
+			// The window takes the plan: the tester has no window to resize.
+			view := [2]float32{float32(tc.w) / tc.zoom, float32(tc.h) / tc.zoom}
+			p, _ := planFit(view, 720.0/1280, onOff(tc.drawer, float32(hgDrawerWidth), 0), view)
+			tt.SetSize(p.pixels(tc.zoom))
+			tt.Frame()
+			tt.Frame()
+
+			stageW := p.w
+			if hp.drawerOpen {
+				if !panelBeside(p.w, hgDrawerWidth) {
+					t.Fatalf("the episodes float over the picture in a %.0f px window", p.w)
+				}
+				stageW -= hgDrawerWidth + 32
+			}
+			if _, ok := tt.Access(fitLabel); ok {
+				t.Fatalf("去黑边 still shows at %.0f×%.0f, where it does nothing", p.w, p.h)
+			}
+			for _, name := range []string{"上一集", "下一集", "选集", "网页全屏", "全屏"} {
+				if name == "网页全屏" {
+					name = "退出网页全屏"
+				}
+				ai, ok := tt.Access(name)
+				if !ok {
+					t.Fatalf("%s gone from a %.0f px stage; texts=%q", name, stageW, tt.Texts())
+				}
+				if ai.Bounds.X+ai.Bounds.W > stageW*tc.zoom+0.5 { // bounds are in pixels
+					t.Fatalf("%s at %+v, past the %.0f px stage", name, ai.Bounds, stageW)
+				}
+			}
+		})
 	}
 }

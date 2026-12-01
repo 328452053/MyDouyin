@@ -305,3 +305,19 @@ func TestSettingsSelectPopupBackgroundOpaque(t *testing.T) {
 		})
 	}
 }
+
+// In 红果 the account page is 红果's, not the Douyin login behind it.
+func TestHongguoSettingsAccount(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, c: &dy.Client{}, mode: modeHongguo})
+	tt := newTester(a)
+	a.openSettings(settingsAccount)
+	tt.Frame()
+	if !tt.HasText("红果短剧账号") || !tt.HasText("匿名模式") {
+		t.Fatalf("红果 account page: %q", tt.Texts())
+	}
+	for _, s := range []string{"抖音账号", "扫码登录", "TikTok 账号"} {
+		if tt.HasText(s) {
+			t.Fatalf("红果 account page shows %s: %q", s, tt.Texts())
+		}
+	}
+}

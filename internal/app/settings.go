@@ -289,7 +289,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 					ui.Text(c, "设置").FontSize(17).FontWeight(700).TextColor(pal.strong).Padding(0, 10, 14, 10)
 					for i, name := range settingsPageNames {
 						p := settingsPage(i)
-						if p == settingsAccount && a.c == nil && a.mode != modeYouTube && a.mode != modeRenren {
+						if p == settingsAccount && a.c == nil && a.mode != modeYouTube && a.mode != modeRenren && a.mode != modeHongguo {
 							continue
 						}
 						on := p == a.settingsPage
@@ -546,6 +546,14 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 		}
 	case settingsAccount:
+		if a.mode == modeHongguo {
+			group("", func() {
+				row("红果短剧账号", "免登录使用：追剧和观看记录都存在本机", func() {
+					ui.Text(c, "匿名模式").FontSize(13).TextColor(pal.muted).SingleLine()
+				})
+			})
+			return
+		}
 		if a.mode == modeRenren {
 			r := a.ensureRR()
 			who := "没登录"
