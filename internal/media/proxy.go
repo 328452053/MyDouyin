@@ -734,8 +734,26 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	ct := resp.Header.Get("Content-Type")
+	body := io.Reader(resp.Body)
+	if method == http.MethodGet && leaf == "seg.ts" && wholeResponse(resp) {
+		br := bufio.NewReaderSize(resp.Body, tsDisguisePeek)
+		head, _ := br.Peek(tsDisguisePeek)
+		if off := tsStart(head); off > 0 || (off == 0 && strings.HasPrefix(strings.ToLower(ct), "image/")) {
+			// MPEG-TS behind a fake image header: the player would take it
+			// for a picture. Serve the bare TS, sized, for the player's own
+			// Range (Media Foundation asks for "bytes=0-").
+			data, err := io.ReadAll(io.LimitReader(br, maxTSSegmentSize+1))
+			if err != nil || len(data) > maxTSSegmentSize {
+				http.Error(w, "segment read failed", http.StatusBadGateway)
+				return
+			}
+			serveBytesWithRange(w, r, "video/mp2t", data[off:])
+			return
+		}
+		body = br
+	}
 	if method == http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 && isPlaylistResponse(resp.Request.URL.String(), ct) {
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxPlaylistBytes+1))
+		body, rerr := io.ReadAll(io.LimitReader(body, maxPlaylistBytes+1))
 		if rerr != nil || len(body) > maxPlaylistBytes {
 			http.Error(w, "playlist read failed", http.StatusBadGateway)
 			return
@@ -761,15 +779,43 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(resp.StatusCode)
 	if method == http.MethodGet {
-		dst := io.Writer(w)
 		if runtime.GOOS == "darwin" && isMP4Content(r.URL.Path, ct) {
 			pw := &hev1PatchWriter{dst: w}
-			_, _ = io.Copy(pw, resp.Body)
+			_, _ = io.Copy(pw, body)
 			_ = pw.Flush()
 			return
 		}
-		_, _ = io.Copy(dst, resp.Body)
+		_, _ = io.Copy(w, body)
 	}
+}
+
+// tsDisguisePeek is how far into an HLS segment a fake image header may run.
+const tsDisguisePeek = 64 << 10
+
+// wholeResponse reports that resp carries the whole file: a 200, or a 206
+// whose range runs from its first byte to its last.
+func wholeResponse(resp *http.Response) bool {
+	if resp.StatusCode == http.StatusOK {
+		return true
+	}
+	if resp.StatusCode != http.StatusPartialContent {
+		return false
+	}
+	var first, last, total int64
+	n, _ := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &first, &last, &total)
+	return n == 3 && first == 0 && last == total-1
+}
+
+// tsStart finds where MPEG-TS begins in a segment some sites disguise as a
+// JPEG or PNG by prepending an image: three packets in a row must start
+// with the sync byte. It returns -1 when the data is not TS.
+func tsStart(data []byte) int {
+	for i := 0; i+2*tsPacketSize < len(data); i++ {
+		if data[i] == 0x47 && data[i+tsPacketSize] == 0x47 && data[i+2*tsPacketSize] == 0x47 {
+			return i
+		}
+	}
+	return -1
 }
 
 func isMP4Content(urlPath, contentType string) bool {

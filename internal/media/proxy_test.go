@@ -213,6 +213,70 @@ func TestStreamProxyHLSRewriteAndHTTPProxy(t *testing.T) {
 	}
 }
 
+// Some CMS sources (爱奇艺资源, 2026-12-01) serve HLS segments as .jpeg: a
+// 75-byte JFIF image, then the MPEG-TS. Media Foundation takes that for a
+// picture and plays nothing; the player must get the bare TS. It asks for
+// each segment with "Range: bytes=0-", to which the CDN answers 206.
+func TestStreamProxyStripsFakeImageHeaderFromHLSSegments(t *testing.T) {
+	jfif := []byte("\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00\x48\x00\x48\x00\x00\xff\xdb\x00\x43\x00\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xff\xc4\x00\x15\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\x3f\xff\xd9")
+	ts := bytes.Repeat(append([]byte{0x47, 0x40, 0x11, 0x10}, bytes.Repeat([]byte{0xff}, tsPacketSize-4)...), 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v/master.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			io.WriteString(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\n/v/variant.php\n")
+		case "/v/variant.php": // a playlist the rewrite also names seg.ts
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.8,\n/v/indexC916.jpeg\n")
+		case "/v/indexC916.jpeg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(append(append([]byte{}, jfif...), ts...)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/v/master.m3u8", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	next := func(u string) string {
+		resp, err := http.Get(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		playlist, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		for _, line := range strings.Split(string(playlist), "\n") {
+			if strings.HasPrefix(line, "http://") {
+				return line
+			}
+		}
+		t.Fatalf("no rewritten address in %q", playlist)
+		return ""
+	}
+	segURL := next(next(pu))
+	req, _ := http.NewRequest(http.MethodGet, segURL, nil)
+	req.Header.Set("Range", "bytes=0-")
+	sresp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(sresp.Body)
+	sresp.Body.Close()
+	if !bytes.Equal(got, ts) {
+		t.Fatalf("segment: %d bytes starting % x, want the %d TS bytes", len(got), got[:min(8, len(got))], len(ts))
+	}
+	if ct, cl := sresp.Header.Get("Content-Type"), sresp.Header.Get("Content-Length"); ct != "video/mp2t" || cl != strconv.Itoa(len(ts)) {
+		t.Fatalf("Content-Type %q, Content-Length %q", ct, cl)
+	}
+	if cr := sresp.Header.Get("Content-Range"); sresp.StatusCode != http.StatusPartialContent || cr != fmt.Sprintf("bytes 0-%d/%d", len(ts)-1, len(ts)) {
+		t.Fatalf("status %d, Content-Range %q", sresp.StatusCode, cr)
+	}
+}
+
 func TestStreamProxyReleaseAbortsBlockedUpstream(t *testing.T) {
 	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
