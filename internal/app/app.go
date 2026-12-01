@@ -2987,6 +2987,19 @@ func Run() error {
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
 	}
+	// A click on a notification of a reserved series coming out opens it; one
+	// that launched the app comes before the window, which opens it then.
+	var launchNotice string
+	mygo.App.OnNotificationClick(func(id string) {
+		if a.win == nil {
+			launchNotice = id
+			return
+		}
+		if a.hgOpenReleaseNotice(id) {
+			mygo.App.Focus()
+			a.win.Invalidate()
+		}
+	})
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     a.windowTitle(),
@@ -3003,7 +3016,9 @@ func Run() error {
 			BackgroundColor:      onOff(a.orbit.theme == "dark" || a.orbit.theme == "" && mygo.Theme.IsDark(), darkPal.bgHex, lightPal.bgHex),
 			Content:              ui.View(a.view),
 		})
+		stopReleases := a.hgWatchReleases()
 		a.win.OnClosed(func() {
+			stopReleases()
 			a.hgClose()
 			a.biliClose()
 			a.ytClose()
@@ -3057,6 +3072,9 @@ func Run() error {
 			a.switchMode(modeTikTok)
 		default:
 			a.startDouyinServices()
+		}
+		if launchNotice != "" {
+			a.hgOpenReleaseNotice(launchNotice)
 		}
 		a.watchUpdates()
 		if f := settingsFile(); f != "" {

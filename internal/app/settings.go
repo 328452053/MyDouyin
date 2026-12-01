@@ -548,7 +548,7 @@ func (a *app) settingsBody(c *ui.Context) {
 	case settingsAccount:
 		if a.mode == modeHongguo {
 			group("", func() {
-				row("红果短剧账号", "免登录使用：追剧和观看记录都存在本机", func() {
+				row("红果短剧账号", "免登录使用：追剧、观看记录和预约提醒都存在本机", func() {
 					ui.Text(c, "匿名模式").FontSize(13).TextColor(pal.muted).SingleLine()
 				})
 			})

@@ -57,6 +57,9 @@ type Series struct {
 	ReleaseStatus ReleaseStatus
 	Actors        []string
 	Tags          []string
+	// PublishAt is when an upcoming series is announced to come out, as the
+	// 上新 calendar gives it; zero elsewhere.
+	PublishAt time.Time
 }
 
 func (s Series) IsUpcoming() bool {
@@ -295,6 +298,7 @@ type Service interface {
 	ShortFilter(ctx context.Context, genre string, selected map[string]string, cursor string) (Page[Series], error)
 	NewReleases(ctx context.Context, date, cursor string) (NewReleasePage, error)
 	GetSeries(ctx context.Context, seriesID string) (Series, error)
+	GetSeriesBatch(ctx context.Context, seriesIDs []string) ([]Series, error)
 	ListEpisodes(ctx context.Context, seriesID string) ([]Episode, error)
 	Seasons(ctx context.Context, seriesID string) ([]Season, error)
 	SeriesRecommend(ctx context.Context, seriesID string) ([]Series, error)

@@ -2116,7 +2116,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		if len(hp.seasons) > 1 {
 			ui.ScrollHorizontal(c.Key("hg-drawer-seasons")).Height(34+barGutter).Padding(6, 14, barGutter, 14).Gap(6).AlignItems(ui.Center).Children(func() {
 				for i, sn := range hp.seasons {
-					label := hgSeasonPillLabel(sn, i)
+					label := a.hgSeasonLabel(sn, i)
 					on := sn.SeriesID == hp.series.ID
 					if a.hgSeasonPill(c, fmt.Sprintf("pseason:%s:%d", sn.SeriesID, i), label, on, sn.IsUpcoming()) {
 						a.hgPlayerSwitchSeason(sn)

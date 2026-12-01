@@ -447,6 +447,22 @@ func (c *Client) GetSeries(ctx context.Context, seriesID string) (Series, error)
 	return mapSeriesDetail(series), nil
 }
 
+// GetSeriesBatch loads several series at once, those found in the order of
+// seriesIDs.
+func (c *Client) GetSeriesBatch(ctx context.Context, seriesIDs []string) ([]Series, error) {
+	details, err := c.sdkClient().GetSeriesBatch(ctx, seriesIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Series, 0, len(details))
+	for _, d := range details {
+		if d.Series != nil {
+			out = append(out, mapSeriesDetail(d.Series))
+		}
+	}
+	return out, nil
+}
+
 func (c *Client) ListEpisodes(ctx context.Context, seriesID string) ([]Episode, error) {
 	sc := c.sdkClient()
 	var (
@@ -1039,6 +1055,7 @@ func mapNewReleasePage(page *model.NewReleasePage, reqDate string) NewReleasePag
 			EpisodeCount:  nr.EpisodeCount,
 			ReleaseStatus: releaseStatus,
 			Tags:          compactStrings(nr.Categories),
+			PublishAt:     nr.PublishAt,
 		})
 	}
 	return NewReleasePage{

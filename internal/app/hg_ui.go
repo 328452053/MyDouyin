@@ -142,6 +142,12 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 			}
 			b.Children(func() {
 				ui.Icon(c, it.icon).Size(22, 22).TextColor(color).AnimatePose(ui.Pose{Scale: iconScale}, ui.Snappy)
+				if it.root == hgRootTrack && h.res != nil {
+					if n := h.res.UnreadOnlineCount(); n > 0 {
+						ui.Box(c.Key("hg-dock-track-dot")).Absolute().Top(8).Left(27).Size(8, 8).Radius(4).
+							Background(pal.accent).Label(fmt.Sprintf("%d 部预约已上线", n))
+					}
+				}
 				if labelAlpha > 0.01 {
 					ui.Text(c, it.label).FontSize(13.5).FontWeight(onOff(on, 600, 500)).
 						TextColor(color).SingleLine().Opacity(labelAlpha).
@@ -684,6 +690,12 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 	if len(recent) > 0 {
 		recentLabel = fmt.Sprintf("最近观看 (%d)", len(recent))
 	}
+	resLabel := "我的预约"
+	if h.res != nil {
+		if n := h.res.UnreadOnlineCount(); n > 0 {
+			resLabel = fmt.Sprintf("我的预约 · %d 部上线", n)
+		}
+	}
 
 	tab := h.trackTab
 	if !h.trackPicked && len(favs) == 0 && len(recent) > 0 {
@@ -698,7 +710,14 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			tab, h.trackTab, h.trackPicked = 1, 1, true
 			h.trackList = ui.ListState{}
 		}
+		if a.hgUnderlineTab(c, "track-res", resLabel, tab == 2) {
+			tab, h.trackTab, h.trackPicked = 2, 2, true
+		}
 	})
+	if tab == 2 {
+		a.hgReservationsView(c, h)
+		return
+	}
 
 	entries := favs
 	emptyText := "还没有追剧收藏，在剧集详情页点击「追剧」即可加入"
@@ -909,12 +928,22 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 				// Primary CTA + Favorite toggle
 				ui.Row(c.Key("hg-detail-actions")).Gap(10).Margin(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 					if s.IsUpcoming() && len(p.episodes) == 0 {
-						playBtn := ui.ButtonBase(c.Key("hg-detail-play")).Height(38).PaddingX(20).Gap(8).Radius(10).
-							AlignItems(ui.Center).FocusRing(false).Label("暂未上线").Disabled(true).
-							Background(pal.pillBg).Border(1, pal.pillBorder)
-						playBtn.Children(func() {
-							ui.Text(c, "暂未上线").FontSize(13.5).FontWeight(600).TextColor(pal.muted).SingleLine()
+						reserved := a.hgReserved(p.seriesID)
+						label := onOff(reserved, "已预约", "预约上线提醒")
+						rb := ui.ButtonBase(c.Key("hg-detail-reserve")).Height(38).PaddingX(20).Gap(8).Radius(10).
+							AlignItems(ui.Center).FocusRing(false).Label(label)
+						if reserved {
+							rb.Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.4))
+						} else {
+							rb.Background(onOff(rb.Hovered(), pal.accent.Alpha(0.9), pal.accent))
+						}
+						rb.Children(func() {
+							ui.Icon(c, onOff(reserved, iconCheck, iconBell)).Size(14, 14).TextColor(onOff(reserved, pal.accent, white))
+							ui.Text(c, label).FontSize(13.5).FontWeight(700).TextColor(onOff(reserved, pal.accent, white)).SingleLine()
 						})
+						if rb.Clicked() {
+							a.hgToggleReservation(p.series, hgCurrentSeason(p.seasons, p.seriesID))
+						}
 					} else {
 						resumeIdx := 0
 						playLabel := "开始播放"
@@ -962,7 +991,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 				ui.Text(c, "系列季数").FontSize(15).FontWeight(700).TextColor(pal.strong)
 				ui.ScrollHorizontal(c.Key("hg-seasons-row")).Height(34+barGutter).Padding(0, 0, barGutter, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 					for i, sn := range p.seasons {
-						label := hgSeasonPillLabel(sn, i)
+						label := a.hgSeasonLabel(sn, i)
 						on := sn.SeriesID == p.seriesID
 						if a.hgSeasonPill(c, fmt.Sprintf("season:%s:%d", sn.SeriesID, i), label, on, sn.IsUpcoming()) {
 							a.hgSwitchSeason(p, sn)
@@ -1169,6 +1198,9 @@ func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
 			}
 			badge := s.DisplayStatus()
+			if s.IsUpcoming() && a.hgReserved(s.ID) {
+				badge = "已预约 · " + badge
+			}
 			if badge != "" || s.Score != "" {
 				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(22, 8, 7, 8).Gap(6).AlignItems(ui.Center).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.72), 180).Children(func() {

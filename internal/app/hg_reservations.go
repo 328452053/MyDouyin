@@ -1,0 +1,361 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/hg"
+)
+
+// hgReservationsFile is where the reservations are kept, in 红果's folder.
+const hgReservationsFile = "hongguo-reservations.json"
+
+// hgReleaseNotice starts the ID of a notification that a reserved series is
+// out; the series ID follows it.
+const hgReleaseNotice = "hg-release:"
+
+// The reservations are checked hgReleaseFirstCheck after launch, then every
+// hgReleaseCheckEvery while the app runs.
+const (
+	hgReleaseFirstCheck = 10 * time.Second
+	hgReleaseCheckEvery = time.Hour
+)
+
+// hgReserved tells whether seriesID is reserved.
+func (a *app) hgReserved(seriesID string) bool {
+	if a.hg == nil || a.hg.res == nil || seriesID == "" {
+		return false
+	}
+	_, ok := a.hg.res.Get(seriesID)
+	return ok
+}
+
+// hgToggleReservation reserves s, a series to come, season of the series
+// it is one of, or drops its reservation.
+func (a *app) hgToggleReservation(s hg.Series, season string) {
+	h := a.ensureHG()
+	if h.res == nil || s.ID == "" {
+		return
+	}
+	if _, ok := h.res.Get(s.ID); ok {
+		if err := h.res.Unreserve(s.ID); err != nil {
+			a.toast = "取消预约失败：" + err.Error()
+			return
+		}
+		a.toast = "已取消预约"
+		return
+	}
+	expected := s.DisplayStatus()
+	if expected == "暂未上线" || expected == "待上线" {
+		expected = ""
+	}
+	err := h.res.Reserve(hg.ReservationEntry{
+		SeriesID:          s.ID,
+		Title:             s.Title,
+		SeasonLabel:       season,
+		CoverURL:          s.CoverURL,
+		ExpectedPublishAt: s.PublishAt,
+		ExpectedText:      expected,
+	}, time.Now())
+	if err != nil {
+		a.toast = "预约失败：" + err.Error()
+		return
+	}
+	a.toast = "已预约，上线后会提醒你"
+}
+
+// hgSeasonLabel is a season's pill: its name and, for one to come, its
+// status, or that it is reserved.
+func (a *app) hgSeasonLabel(sn hg.Season, idx int) string {
+	if sn.IsUpcoming() && a.hgReserved(sn.SeriesID) {
+		return hgSeasonBaseLabel(sn, idx) + " · 已预约"
+	}
+	return hgSeasonPillLabel(sn, idx)
+}
+
+// hgCurrentSeason is the label of seriesID among seasons, when there are
+// several.
+func hgCurrentSeason(seasons []hg.Season, seriesID string) string {
+	if len(seasons) < 2 {
+		return ""
+	}
+	for i, sn := range seasons {
+		if sn.SeriesID == seriesID {
+			return hgSeasonBaseLabel(sn, i)
+		}
+	}
+	return ""
+}
+
+// hgSeenRelease records that the user opened seriesID, which clears it from
+// the unread count once it is out.
+func (a *app) hgSeenRelease(seriesID string) {
+	if a.hg == nil || a.hg.res == nil {
+		return
+	}
+	if err := a.hg.res.MarkSeenOnline(seriesID); err != nil {
+		log.Printf("hongguo: reservations: %v", err)
+	}
+}
+
+// hgCheckReleases asks whether the series still to come are out: on a
+// timer, or at 检查上线 (manual), which also says when there is nothing new.
+func (a *app) hgCheckReleases(manual bool) {
+	h := a.hg
+	if h == nil || h.res == nil || h.svc == nil || h.resChecking {
+		return
+	}
+	ids := h.res.Upcoming()
+	if len(ids) == 0 {
+		if manual {
+			a.toast = "没有待上线的预约"
+		}
+		return
+	}
+	h.resChecking = true
+	svc := h.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		got, err := svc.GetSeriesBatch(ctx, ids)
+		cancel()
+		a.post(func() { a.hgApplyReleaseCheck(h, got, err, manual) })
+	}()
+}
+
+// hgApplyReleaseCheck marks the series a check found out with episodes, and
+// tells the user of each the first time: a toast, and a notification.
+func (a *app) hgApplyReleaseCheck(h *hgApp, got []hg.Series, err error, manual bool) {
+	h.resChecking = false
+	if err != nil {
+		h.resErr = hg.ClassifyError(err).Message
+		if manual {
+			a.toast = "检查上线失败：" + h.resErr
+		}
+		return
+	}
+	h.resErr, h.resCheckedAt = "", time.Now()
+	var out []hg.ReservationEntry
+	for _, s := range got {
+		e, newly, err := h.res.MarkOnline(s.ID, s.EpisodeCount, h.resCheckedAt)
+		if err != nil {
+			log.Printf("hongguo: reservations: %v", err)
+		}
+		if newly {
+			out = append(out, e)
+		}
+	}
+	switch {
+	case len(out) == 1:
+		a.toast = "预约新剧已上线：《" + out[0].Title + "》"
+	case len(out) > 1:
+		a.toast = fmt.Sprintf("%d 部预约的剧已上线", len(out))
+	case manual:
+		a.toast = "预约的剧还没上线"
+	}
+	for _, e := range out {
+		a.hgNotifyRelease(h.svc, e)
+	}
+}
+
+// hgReleaseText says that e is out, and with how many episodes.
+func hgReleaseText(e hg.ReservationEntry) string {
+	return fmt.Sprintf("《%s》%s已上线，共 %d 集", e.Title, e.SeasonLabel, e.EpisodeCount)
+}
+
+// hgNotifyRelease shows the system's notification that e is out, its cover
+// with it; clicking it opens e (hgOpenReleaseNotice).
+func (a *app) hgNotifyRelease(svc hg.Service, e hg.ReservationEntry) {
+	if a.win == nil || !mygo.NotificationsSupported() {
+		return
+	}
+	go func() {
+		var cover []byte
+		if svc != nil && e.CoverURL != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			cover, _ = svc.Image(ctx, e.CoverURL)
+			cancel()
+		}
+		n := mygo.NewNotification(mygo.NotificationOptions{
+			ID:    hgReleaseNotice + e.SeriesID,
+			Title: "红果短剧：预约的剧上线了",
+			Body:  hgReleaseText(e),
+			Image: cover,
+		})
+		if err := n.Show(); err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
+			log.Printf("hongguo: release notification: %v", err)
+		}
+	}()
+}
+
+// hgOpenReleaseNotice opens in 红果 the series a release notification id is
+// about, and tells whether id was one.
+func (a *app) hgOpenReleaseNotice(id string) bool {
+	seriesID, ok := strings.CutPrefix(id, hgReleaseNotice)
+	if !ok || seriesID == "" {
+		return false
+	}
+	a.switchMode(modeHongguo)
+	h := a.ensureHG()
+	seed := hg.Series{ID: seriesID}
+	if e, ok := h.res.Get(seriesID); ok {
+		seed.Title, seed.CoverURL, seed.EpisodeCount = e.Title, e.CoverURL, e.EpisodeCount
+	}
+	a.hgOpenDetail(seed)
+	return true
+}
+
+// hgWatchReleases checks the reservations on a timer until stop.
+func (a *app) hgWatchReleases() (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		t := time.NewTimer(hgReleaseFirstCheck)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				a.post(a.hgReleaseTick)
+				t.Reset(hgReleaseCheckEvery)
+			}
+		}
+	}()
+	return cancel
+}
+
+// hgReleaseTick is a timed check. Outside 红果 it starts 红果's service for
+// it, but only once there are reservations still to come.
+func (a *app) hgReleaseTick() {
+	if a.hg == nil {
+		dir := a.hgDir()
+		if dir == "" {
+			return
+		}
+		res, err := hg.NewReservationStore(filepath.Join(dir, hgReservationsFile))
+		if err != nil || len(res.Upcoming()) == 0 {
+			return
+		}
+		a.ensureHG()
+	}
+	a.hgCheckReleases(false)
+}
+
+// hgReservationsView is 追剧's 我的预约: what is out first, to watch, then
+// what is to come, with 检查上线 to ask now.
+func (a *app) hgReservationsView(c *ui.Context, h *hgApp) {
+	var entries []hg.ReservationEntry
+	if h.res != nil {
+		entries = h.res.List()
+	}
+	upcoming := 0
+	for _, e := range entries {
+		if !e.Online() {
+			upcoming++
+		}
+	}
+	ui.Row(c.Key("hg-res-head")).Padding(4, 24+barGutter, 4, 24).Gap(12).AlignItems(ui.Center).Children(func() {
+		summary := fmt.Sprintf("%d 部待上线 · %d 部已上线", upcoming, len(entries)-upcoming)
+		switch {
+		case h.resChecking:
+			summary += " · 正在检查…"
+		case h.resErr != "":
+			summary += " · 检查失败：" + h.resErr
+		case !h.resCheckedAt.IsZero():
+			summary += " · " + ago(h.resCheckedAt, time.Now()) + "检查过"
+		}
+		ui.Text(c, summary).FontSize(12.5).TextColor(pal.muted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		check := ui.Button(c.Key("hg-res-check"), onOff(h.resChecking, "检查中…", "检查上线"))
+		if h.resChecking || upcoming == 0 {
+			check.Disabled(true)
+		} else if check.Clicked() {
+			a.hgCheckReleases(true)
+		}
+	})
+	if len(entries) == 0 {
+		ui.Column(c.Key("hg-res-empty")).Grow(1).Center().Padding(24).Gap(8).Children(func() {
+			ui.Icon(c, iconBell).Size(36, 36).TextColor(pal.faint)
+			ui.Text(c, "还没有预约，在待上线剧集的详情页点「预约上线提醒」即可加入").FontSize(13.5).TextColor(pal.muted)
+		})
+		return
+	}
+	h.resList.Key = func(row int) any {
+		if row < len(entries) {
+			return entries[row].SeriesID
+		}
+		return row
+	}
+	ui.List(c.Key("hg-res-list"), &h.resList, len(entries), func(row int) {
+		e := entries[row]
+		s := hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount}
+		ui.Box(c).Padding(5, 24+barGutter, 5, 24).Children(func() {
+			ui.Row(c.Key("res-item:"+e.SeriesID)).FillWidth().Padding(12, 14).Gap(14).Radius(12).
+				AlignItems(ui.Center).Background(pal.raised).Border(1, pal.hairline).Children(func() {
+				open := ui.ButtonBase(c.Key("res-open:" + e.SeriesID)).Row().Grow(1).Shrink(1).MinWidth(0).Gap(14).
+					AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(e.Title)
+				open.Children(func() {
+					ui.Box(c).Size(56, 76).Radius(8).Clip().Background(pal.well).Children(func() {
+						if bmp := h.img.getSized(e.CoverURL, thumbEdge); bmp != nil {
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+						}
+					})
+					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+						title := hgFirstNonEmpty(e.Title, "未命名剧集")
+						if e.SeasonLabel != "" {
+							title += " · " + e.SeasonLabel
+						}
+						ui.Text(c, title).FontSize(14.5).FontWeight(600).
+							TextColor(onOff(open.Hovered(), pal.strong, pal.text)).SingleLine()
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							pill, tone := "待上线", ui.Hex("#e08b36")
+							if e.Online() {
+								pill, tone = fmt.Sprintf("已上线 · 共%d集", e.EpisodeCount), pal.accent
+							}
+							ui.Row(c).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).Background(tone.Alpha(0.12)).Children(func() {
+								ui.Text(c, pill).FontSize(11.5).FontWeight(600).TextColor(tone).SingleLine()
+							})
+							if e.Online() && !e.SeenOnline {
+								ui.Box(c).Size(8, 8).Radius(4).Background(pal.accent).Label("新上线")
+							}
+							if !e.Online() {
+								ui.Text(c, hgExpectedRelease(e)).FontSize(12).TextColor(pal.muted).SingleLine()
+							}
+						})
+					})
+				})
+				if open.Clicked() {
+					a.hgOpenDetail(s)
+				}
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if e.Online() {
+						if ui.Button(c.Key("res-watch:"+e.SeriesID), "立即观看").Clicked() {
+							a.hgSeenRelease(e.SeriesID)
+							a.hgOpenPlayer(s, nil, 0)
+						}
+					}
+					if ui.Button(c.Key("res-drop:"+e.SeriesID), onOff(e.Online(), "移除", "取消预约")).Clicked() {
+						a.hgToggleReservation(s, "")
+					}
+				})
+			})
+		})
+	}).Grow(1).Padding(4, 0, 12, 0)
+}
+
+// hgExpectedRelease is when e is to come out, as announced.
+func hgExpectedRelease(e hg.ReservationEntry) string {
+	switch {
+	case e.ExpectedText != "":
+		return e.ExpectedText
+	case !e.ExpectedPublishAt.IsZero():
+		return e.ExpectedPublishAt.Local().Format("1月2日上线")
+	}
+	return "上线时间待定"
+}

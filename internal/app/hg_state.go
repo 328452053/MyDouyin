@@ -227,10 +227,17 @@ type hgApp struct {
 	newDays   []hg.NewReleaseDay
 	newResult *hgSeriesList
 
-	// Track (favorites & watch history)
-	trackTab    int  // 0 = 我的追剧, 1 = 最近观看
+	// Track (favorites, watch history & reservations)
+	trackTab    int  // 0 = 我的追剧, 1 = 最近观看, 2 = 我的预约
 	trackPicked bool // the user tapped a tab; until then an empty 我的追剧 yields to 最近观看
 	trackList   ui.ListState
+
+	// Reservations of series to come, and the check whether they are out.
+	res          *hg.ReservationStore
+	resChecking  bool
+	resCheckedAt time.Time
+	resErr       string
+	resList      ui.ListState
 
 	// Search & suggest (the box's text is the app's one a.query)
 	searchBox    ui.Handle
@@ -1098,6 +1105,7 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 		return
 	}
 	h := a.ensureHG()
+	a.hgSeenRelease(seed.ID)
 	title := seed.Title
 	if title == "" {
 		title = "剧集详情"
