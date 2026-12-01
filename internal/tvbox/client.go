@@ -795,12 +795,183 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 		}
 		return nil, ErrNoPlayableURL
 	}
-	res.URL = safeMediaURL(unwrapLocalProxyURL(res.URL))
-	for i := range res.Streams {
-		res.Streams[i].URL = safeMediaURL(unwrapLocalProxyURL(res.Streams[i].URL))
+	if len(res.Streams) > 0 {
+		var kept []PlayStream
+		var firstErr error
+		for _, st := range res.Streams {
+			u, hdrs, err := c.resolvePlayStreamURL(ctx, st.URL, res.Headers)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if len(hdrs) > 0 && len(kept) == 0 {
+				res.Headers = mergeHeaders(res.Headers, hdrs)
+			}
+			st.URL = u
+			kept = append(kept, st)
+		}
+		if len(kept) == 0 {
+			if firstErr != nil {
+				return nil, firstErr
+			}
+			return nil, ErrNoPlayableURL
+		}
+		res.Streams = kept
+		res.URL = kept[0].URL
+	} else {
+		u, hdrs, err := c.resolvePlayStreamURL(ctx, res.URL, res.Headers)
+		if err != nil {
+			return nil, err
+		}
+		res.URL = u
+		if len(hdrs) > 0 {
+			res.Headers = mergeHeaders(res.Headers, hdrs)
+		}
 	}
 	res.NeedExternalHint = SuggestExternalPlayerHint(res.URL, res.Format, runtime.GOOS)
 	return res, nil
+}
+
+// resolvePlayStreamURL unwraps Android local proxy wrappers (10078/10079),
+// resolves PG's type=dwnz control protocol into its real direct media URL and
+// headers, strips TVBox inline @Header= suffixes, and percent-encodes unsafe
+// path/query bytes.
+func (c *Client) resolvePlayStreamURL(ctx context.Context, rawURL string, baseHeaders map[string]string) (string, map[string]string, error) {
+	u := unwrapLocalProxyURL(strings.TrimSpace(rawURL))
+	u, inline := splitTVBoxImageURL(u)
+	hdrs := inline
+	if isDwnzControlURL(u) {
+		reqHdrs := mergeHeaders(baseHeaders, hdrs)
+		resolved, extra, err := c.fetchDwnzControl(ctx, u, reqHdrs)
+		if err != nil {
+			return "", nil, err
+		}
+		if resolved != "" {
+			u = resolved
+			hdrs = mergeHeaders(hdrs, extra)
+		}
+	}
+	return safeMediaURL(u), hdrs, nil
+}
+
+func isDwnzControlURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !isHTTP(raw) || !isLoopbackHost(u.Hostname()) {
+		return false
+	}
+	if u.Path == "/proxy" && strings.EqualFold(u.Query().Get("type"), "dwnz") {
+		return true
+	}
+	if strings.HasPrefix(u.Path, "/proxy/") && u.RawQuery == "" {
+		token := strings.TrimPrefix(u.Path, "/proxy/")
+		if dec := decodeBase64Loose(token); dec != nil {
+			if q, err := url.ParseQuery(string(dec)); err == nil && strings.EqualFold(q.Get("type"), "dwnz") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fetchDwnzControl fetches PG's loopback type=dwnz control endpoint. The
+// endpoint returns "<directURL>@Headers={...}###TS:<n>@Headers={...}" as
+// text/plain instead of video bytes; when the netdisk cookie is missing or
+// expired, <directURL> is empty.
+func (c *Client) fetchDwnzControl(ctx context.Context, controlURL string, headers map[string]string) (string, map[string]string, error) {
+	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, controlURL, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.media.Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", nil, &statusError{Code: resp.StatusCode, Host: req.URL.Host}
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+	if err != nil {
+		return "", nil, err
+	}
+	if len(data) > 64<<10 {
+		// Response is larger than a control payload; treat the endpoint as a real stream.
+		return "", nil, nil
+	}
+	text := strings.TrimSpace(string(data))
+	isControl := strings.Contains(ct, "text/plain") || strings.Contains(text, "@Headers=") || strings.Contains(text, "###TS:")
+	if !isControl {
+		return "", nil, nil
+	}
+	target, extra := parseDwnzControlPayload(text)
+	if target == "" {
+		return "", nil, fmt.Errorf("%w: 网盘原画未返回播放直链，请先在「网盘配置」登录对应网盘，或切换到其他线路", ErrNoPlayableURL)
+	}
+	return target, extra, nil
+}
+
+// parseDwnzControlPayload extracts the direct http(s) URL and merged @Headers
+// JSON objects from PG's "<url>@Headers={...}###TS:<n>@Headers={...}" text.
+func parseDwnzControlPayload(text string) (string, map[string]string) {
+	parts := strings.Split(text, "###TS:")
+	var target string
+	var hdrs map[string]string
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		if i > 0 {
+			// Skip leading timestamp digits before "@Headers=" or "@...".
+			if at := strings.IndexByte(part, '@'); at >= 0 {
+				part = part[at:]
+			} else {
+				continue
+			}
+		}
+		if i == 0 {
+			if idx := strings.Index(part, "@Headers="); idx >= 0 {
+				u := strings.TrimSpace(part[:idx])
+				if isHTTP(u) {
+					target = u
+				}
+				part = part[idx:]
+			} else {
+				u, inline := splitTVBoxImageURL(part)
+				if isHTTP(u) {
+					target = u
+				}
+				if len(inline) > 0 {
+					hdrs = mergeHeaders(hdrs, inline)
+				}
+				continue
+			}
+		}
+		for rest := part; rest != ""; {
+			idx := strings.Index(rest, "@Headers=")
+			if idx < 0 {
+				break
+			}
+			val := rest[idx+len("@Headers="):]
+			next := strings.Index(val, "@Headers=")
+			if next >= 0 {
+				rest = val[next:]
+				val = val[:next]
+			} else {
+				rest = ""
+			}
+			val = strings.TrimSpace(val)
+			if parsed := parseHeaderValue([]byte(val)); len(parsed) > 0 {
+				hdrs = mergeHeaders(hdrs, parsed)
+			}
+		}
+	}
+	return target, hdrs
 }
 
 // safeMediaURL percent-encodes the bytes of an http(s) URL's path and query

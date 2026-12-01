@@ -890,8 +890,17 @@ func (c *Client) InstallCompanion(ctx context.Context, source string, onProgress
 	old := ""
 	if _, err := os.Stat(target); err == nil {
 		old = target + ".old-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-		if err := os.Rename(target, old); err != nil {
-			return c.CompanionStatus(), fmt.Errorf("tvbox: 无法替换旧引擎目录：%w", err)
+		var rerr error
+		for i := range 6 {
+			if rerr = os.Rename(target, old); rerr == nil {
+				break
+			}
+			if i < 5 {
+				time.Sleep(150 * time.Millisecond)
+			}
+		}
+		if rerr != nil {
+			return c.CompanionStatus(), fmt.Errorf("tvbox: 无法替换旧引擎目录：%w", rerr)
 		}
 	}
 	if err := os.Rename(staging, target); err != nil {

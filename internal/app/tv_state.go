@@ -1806,13 +1806,26 @@ func compReady(st tvbox.CompanionStatus) bool {
 }
 
 // tvCompanionDone records an engine action's verdict and, when the engine can
-// now serve type-3 sites, reloads the active subscription so they come online.
+// now serve type-3 sites, hot-reloads the active subscription, current site,
+// search page, or failed player so changes take effect without restarting the app.
 func (a *app) tvCompanionDone(t *tvApp, st tvbox.CompanionStatus, ok bool, msg string, reload bool) {
 	t.compStatus, t.compPolled = st, time.Now()
 	t.compOK, t.compMsg = ok, msg
 	a.toast = msg
-	if ok && reload && compReady(st) && t.activeSub.URL != "" {
-		a.tvLoadConfig()
+	if ok && reload && compReady(st) {
+		t.resetSite()
+		if top := t.top(); top != nil && top.kind == tvPageSearch && top.search != nil && top.search.query != "" {
+			t.pendingSearch = top.search.query
+		}
+		if t.activeSub.URL != "" {
+			a.tvLoadConfig()
+		} else if q := t.pendingSearch; q != "" {
+			t.pendingSearch = ""
+			a.tvSearch(q)
+		}
+		if tp := t.player; tp != nil && tp.errMsg != "" {
+			a.tvRetry(tp)
+		}
 	}
 }
 
@@ -2245,7 +2258,7 @@ func (a *app) tvResetCompanion() {
 		defer cancel()
 		err := cs.ResetCompanion(ctx)
 		return cs.CompanionStatus(), err
-	}, "已重置爬虫缓存", "重载失败", false)
+	}, "已重置爬虫缓存并刷新片源", "重载失败", true)
 }
 
 // tvSaveCompanionConfig persists custom engine paths and re-detects with them.
@@ -2277,6 +2290,8 @@ func (a *app) tvInstallCompanion(source string) {
 	if cs == nil || t.compInstallBusy {
 		return
 	}
+	wasInstalled := compReady(cs.CompanionStatus())
+	t.compDialogs, t.compHint = nil, ""
 	verb := onOff(source == "" || strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"), "下载中", "导入中")
 	t.compInstallBusy, t.compInstallProg, t.compMsg = true, verb+"…", ""
 	go func() {
@@ -2295,6 +2310,22 @@ func (a *app) tvInstallCompanion(source string) {
 				})
 			}
 		})
+		var restartErr error
+		if err == nil && wasInstalled && compReady(st) {
+			a.post(func() {
+				if a.tv == t && t.compInstallBusy {
+					t.compInstallProg = "正在重启引擎…"
+				}
+			})
+			sctx, scancel := context.WithTimeout(context.Background(), tvCompanionStartTimeout)
+			if st2, serr := cs.StartCompanion(sctx); serr == nil {
+				st = st2
+			} else {
+				restartErr = serr
+				st = cs.CompanionStatus()
+			}
+			scancel()
+		}
 		a.post(func() {
 			if a.tv != t {
 				return
@@ -2305,8 +2336,18 @@ func (a *app) tvInstallCompanion(source string) {
 				return
 			}
 			t.compPkgDraft = ""
-			msg := onOff(compReady(st), "安卓源引擎已安装", "引擎包已安装，还需要 Java 17+ 运行时")
-			a.tvCompanionDone(t, st, true, msg, true)
+			var msg string
+			switch {
+			case !compReady(st):
+				msg = "引擎包已安装，还需要 Java 17+ 运行时"
+			case wasInstalled && restartErr != nil:
+				msg = "引擎已更新，但重启失败：" + tvErrorText(restartErr) + "，请点「启动引擎」"
+			case wasInstalled:
+				msg = "安卓源引擎已更新并热重启"
+			default:
+				msg = "安卓源引擎已安装"
+			}
+			a.tvCompanionDone(t, st, restartErr == nil, msg, true)
 		})
 	}()
 }

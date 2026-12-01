@@ -766,12 +766,11 @@ func isHTTP(s string) bool {
 	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
 }
 
-// unwrapLocalProxyURL strips Android TVBox go-proxy wrappers when the desktop
-// client has no local go-proxy service:
-//   - port 10079: "http://127.0.0.1:10079/<mode>/<ttl>/<proxy|null>/<target>"
-//     (unwrapped when <target> is a non-loopback http(s) URL)
-//   - port 10078: "http://127.0.0.1:10078/p/<threads>/<proxy>/<chunk>/<base64>[/<name>]"
-//     (PG's multi-threaded proxy wrapper around 127.0.0.1:9978/9979 or upstream URLs)
+// unwrapLocalProxyURL strips Android TVBox go-proxy wrappers (ports 10078 and
+// 10079) when the desktop client has no local go-proxy service:
+//   - "/p/<threads>/<proxy>/<chunk>/<base64>[/<name>]" (PG multi-threaded proxy)
+//   - "/<mode>/<ttl>/<proxy|null>/<target>" (plain http(s) target, non-loopback)
+//   - "/dovi/stream.mkv?u=<target>" (PG Dolby Vision proxy)
 func unwrapLocalProxyURL(raw string) string {
 	s := strings.TrimSpace(raw)
 	if !isHTTP(s) {
@@ -781,57 +780,60 @@ func unwrapLocalProxyURL(raw string) string {
 	if err != nil || !isLoopbackHost(u.Hostname()) {
 		return raw
 	}
-	switch u.Port() {
-	case "10079":
-		// Find the embedded target after scheme + authority so the target's own
-		// query string stays intact.
-		afterScheme := strings.Index(s, "://")
-		if afterScheme < 0 {
-			return raw
-		}
-		pathStart := strings.IndexByte(s[afterScheme+3:], '/')
-		if pathStart < 0 {
-			return raw
-		}
-		rest := s[afterScheme+3+pathStart:]
-		idx := strings.Index(rest, "/https://")
-		if idx < 0 {
-			idx = strings.Index(rest, "/http://")
-		}
-		if idx < 0 {
-			return raw
-		}
-		inner := rest[idx+1:]
-		iu, err := url.Parse(inner)
-		if err != nil || !isHTTP(inner) || iu.Hostname() == "" || isLoopbackHost(iu.Hostname()) {
-			return raw
-		}
-		return inner
-	case "10078":
-		segs := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
-		if len(segs) < 5 || segs[0] != "p" {
-			return raw
-		}
+	port := u.Port()
+	if port != "10078" && port != "10079" {
+		return raw
+	}
+	// 1. Base64-wrapped proxy path on either 10078 or 10079:
+	//    /p/<threads>/<proxy>/<chunk>/<base64>[/<filename>]
+	segs := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+	if len(segs) >= 5 && segs[0] == "p" {
 		b64 := segs[4]
 		if unescaped, err := url.PathUnescape(b64); err == nil {
 			b64 = unescaped
 		}
-		dec := decodeBase64Loose(b64)
-		if dec == nil {
-			return raw
+		if dec := decodeBase64Loose(b64); dec != nil {
+			inner := strings.TrimSpace(string(dec))
+			if iu, err := url.Parse(inner); err == nil && isHTTP(inner) && iu.Hostname() != "" {
+				if !(isLoopbackHost(iu.Hostname()) && (iu.Port() == "10078" || iu.Port() == "10079")) {
+					return inner
+				}
+			}
 		}
-		inner := strings.TrimSpace(string(dec))
-		iu, err := url.Parse(inner)
-		if err != nil || !isHTTP(inner) || iu.Hostname() == "" {
-			return raw
+	}
+	// 2. Dolby Vision proxy query: /dovi/stream.mkv?u=<http(s)://...>
+	if strings.HasPrefix(u.Path, "/dovi/") {
+		if inner := strings.TrimSpace(u.Query().Get("u")); isHTTP(inner) {
+			if iu, err := url.Parse(inner); err == nil && iu.Hostname() != "" {
+				if !(isLoopbackHost(iu.Hostname()) && (iu.Port() == "10078" || iu.Port() == "10079")) {
+					return inner
+				}
+			}
 		}
-		if isLoopbackHost(iu.Hostname()) && (iu.Port() == "10078" || iu.Port() == "10079") {
-			return raw
-		}
-		return inner
-	default:
+	}
+	// 3. Plain URL suffix after /<mode>/<ttl>/<proxy|null>/: keep inner query intact.
+	afterScheme := strings.Index(s, "://")
+	if afterScheme < 0 {
 		return raw
 	}
+	pathStart := strings.IndexByte(s[afterScheme+3:], '/')
+	if pathStart < 0 {
+		return raw
+	}
+	rest := s[afterScheme+3+pathStart:]
+	idx := strings.Index(rest, "/https://")
+	if idx < 0 {
+		idx = strings.Index(rest, "/http://")
+	}
+	if idx < 0 {
+		return raw
+	}
+	inner := rest[idx+1:]
+	iu, err := url.Parse(inner)
+	if err != nil || !isHTTP(inner) || iu.Hostname() == "" || isLoopbackHost(iu.Hostname()) {
+		return raw
+	}
+	return inner
 }
 
 // localPath converts file:// URLs and ~/ paths into filesystem paths.

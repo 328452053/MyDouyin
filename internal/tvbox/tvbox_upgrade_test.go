@@ -1020,10 +1020,75 @@ func TestUnwrapLocalProxyURL(t *testing.T) {
 	if cfg.Lives[1].URL != "http://127.0.0.1:10079/c/3600/null/http://127.0.0.1:35456/tv.m3u" {
 		t.Errorf("loopback target should not be unwrapped: %q", cfg.Lives[1].URL)
 	}
-	// Port 10078 wraps a base64-encoded inner URL (e.g. PG's quark proxy on 127.0.0.1:9978).
+	// Both 10078 and 10079 wrap a base64-encoded inner URL (e.g. PG's quark proxy on 127.0.0.1:9978/9979).
 	inner9978 := "http://127.0.0.1:9978/proxy?do=quark&file_id=abc&file_name=ep1.mkv"
 	wrapped10078 := "http://127.0.0.1:10078/p/32/null/131072/" + url.PathEscape(base64.StdEncoding.EncodeToString([]byte(inner9978))) + "/ep1.mkv"
 	if got := unwrapLocalProxyURL(wrapped10078); got != inner9978 {
 		t.Errorf("unwrap 10078 = %q, want %q", got, inner9978)
+	}
+	inner9979 := "http://127.0.0.1:9979/proxy?do=quark&type=dwnz&file_id=abc&share_id=def"
+	wrapped10079 := "http://127.0.0.1:10079/p/32/null/262144/" + url.PathEscape(base64.StdEncoding.EncodeToString([]byte(inner9979))) + "/01.mp4"
+	if got := unwrapLocalProxyURL(wrapped10079); got != inner9979 {
+		t.Errorf("unwrap 10079 base64 = %q, want %q", got, inner9979)
+	}
+	doviInner := "https://cdn.example/dv.mkv"
+	if got := unwrapLocalProxyURL("http://127.0.0.1:10078/dovi/stream.mkv?u=" + url.QueryEscape(doviInner)); got != doviInner {
+		t.Errorf("unwrap dovi = %q, want %q", got, doviInner)
+	}
+}
+
+func TestPlayResolvesDwnzAndInlineHeaders(t *testing.T) {
+	var dwnzBody string
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/proxy" && r.URL.Query().Get("type") == "dwnz" {
+			w.Header().Set("Content-Type", "text/plain")
+			io.WriteString(w, dwnzBody)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ctrl.Close()
+
+	// Build a T4 server that returns wrapped 10079 dwnz URLs and inline @Header URLs.
+	var playPayload string
+	t4 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, playPayload)
+	}))
+	defer t4.Close()
+
+	c := New(Config{})
+	site := Site{Key: "pg", Name: "玩偶", Type: SiteT4, API: t4.URL}
+	dwnzURL := ctrl.URL + "/proxy?do=quark&type=dwnz&file_id=f1&share_id=s1"
+	wrapped10079 := "http://127.0.0.1:10079/p/32/null/262144/" + url.PathEscape(base64.StdEncoding.EncodeToString([]byte(dwnzURL))) + "/01.mp4"
+
+	// Case 1: logged-in quark dwnz returns real direct URL + two @Headers blocks separated by ###TS:0.
+	dwnzBody = `https://dl.quark.example/01.mp4@Headers={"X-Test":"1"}###TS:0@Headers={"Cookie":"__sdid=ok","Referer":"http:\/\/pan.quark.cn\/"}`
+	playPayload = fmt.Sprintf(`{"parse":0,"url":%q}`, wrapped10079)
+	pr, err := c.Play(context.Background(), site, "夸克R原畫", "ep1")
+	if err != nil {
+		t.Fatalf("Play(dwnz ok): %v", err)
+	}
+	if pr.URL != "https://dl.quark.example/01.mp4" {
+		t.Fatalf("pr.URL = %q, want direct quark URL", pr.URL)
+	}
+	if pr.Headers["Cookie"] != "__sdid=ok" || pr.Headers["Referer"] != "http://pan.quark.cn/" || pr.Headers["X-Test"] != "1" {
+		t.Fatalf("pr.Headers = %+v", pr.Headers)
+	}
+
+	// Case 2: unauthenticated dwnz returns empty URL prefix (starts with @Headers=).
+	dwnzBody = `@Headers={"X-AIRecommend-Episode-Name":"MDEubXA0"}###TS:0@Headers={"Cookie":"__sdid=anon"}`
+	if _, err := c.Play(context.Background(), site, "夸克R原畫", "ep1"); !errors.Is(err, ErrNoPlayableURL) || !strings.Contains(err.Error(), "网盘原画未返回播放直链") {
+		t.Fatalf("Play(dwnz empty) err = %v, want ErrNoPlayableURL with hint", err)
+	}
+
+	// Case 3: inline @Referer / @User-Agent suffixes on a regular play URL.
+	playPayload = `{"parse":0,"url":"https://cdn.example/clip.mp4@Referer=https://site.example/@User-Agent=CustomUA"}`
+	pr, err = c.Play(context.Background(), site, "直链", "ep2")
+	if err != nil {
+		t.Fatalf("Play(inline headers): %v", err)
+	}
+	if pr.URL != "https://cdn.example/clip.mp4" || pr.Headers["Referer"] != "https://site.example/" || pr.Headers["User-Agent"] != "CustomUA" {
+		t.Fatalf("inline headers result = %+v", pr)
 	}
 }

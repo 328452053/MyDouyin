@@ -271,6 +271,21 @@ func isDASHManifestResponse(rawURL, contentType string) bool {
 	return urlExt(rawURL, "") == ".mpd"
 }
 
+func isNonMediaTextHead(contentType string, head []byte) bool {
+	if len(head) == 0 {
+		return false
+	}
+	ct := strings.ToLower(contentType)
+	if !strings.Contains(ct, "text/plain") && !strings.Contains(ct, "text/html") {
+		return false
+	}
+	s := strings.TrimSpace(string(head[:min(256, len(head))]))
+	lower := strings.ToLower(s)
+	return strings.HasPrefix(s, "@Headers=") ||
+		strings.HasPrefix(lower, "<!doctype html") ||
+		strings.HasPrefix(lower, "<html")
+}
+
 // singleLineHTTPURL returns s when a spider proxy answers a playlist request
 // with a single plain-text http(s) URL instead of a 302 redirect.
 func singleLineHTTPURL(s string) string {
@@ -591,6 +606,10 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				}
 			} else {
 				resp.Body.Close()
+			}
+			if isNonMediaTextHead(route.headType, route.headData) {
+				routeCancel()
+				return "", nil, errors.New("media: upstream returned non-media text instead of video")
 			}
 			if !route.isLAN && isMKVHeader(route.headData) {
 				if plan, merr := newMKVPlan(probeCtx, client, route.source, hdrs, route.headData, route.headTotal); merr == nil && plan != nil {

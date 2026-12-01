@@ -458,3 +458,39 @@ func TestStreamProxySingleLineURLPlaylist(t *testing.T) {
 		t.Fatalf("rewritten playlist = %q", string(body))
 	}
 }
+
+func TestStreamProxyRejectsNonMediaTextHead(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ctrl.mp4":
+			w.Header().Set("Content-Type", "text/plain")
+			io.WriteString(w, `@Headers={"Cookie":"a=b"}###TS:0@Headers={"Referer":"http://pan.quark.cn/"}`)
+		case "/err.mp4":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, "<!DOCTYPE html><html><body>403 Forbidden</body></html>")
+		case "/fake-ct.mp4":
+			// Real binary MP4 mislabeled as text/plain must still pass through.
+			w.Header().Set("Content-Type", "text/plain")
+			mp4 := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0, 'i', 's', 'o', 'm', 'i', 's', 'o', '2'}
+			http.ServeContent(w, r, "fake-ct.mp4", time.Unix(0, 0), bytes.NewReader(mp4))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if _, rel, err := localProxy.register(context.Background(), srv.URL+"/ctrl.mp4", nil, true); err == nil {
+		rel()
+		t.Fatal("expected @Headers= text/plain payload to be rejected")
+	}
+	if _, rel, err := localProxy.register(context.Background(), srv.URL+"/err.mp4", nil, true); err == nil {
+		rel()
+		t.Fatal("expected HTML error page to be rejected")
+	}
+	pu, rel, err := localProxy.register(context.Background(), srv.URL+"/fake-ct.mp4", nil, true)
+	if err != nil {
+		t.Fatalf("binary MP4 mislabeled as text/plain should still pass: %v", err)
+	}
+	rel()
+	_ = pu
+}

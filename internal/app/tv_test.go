@@ -2353,7 +2353,8 @@ func TestTVCompanionInstallFromBanner(t *testing.T) {
 }
 
 // 一键安装 on the settings page installs the official package with no path,
-// and once installed with a local engine dir offers 更新引擎 without opening 手动配置.
+// and once installed with a local engine dir offers 更新引擎 which hot-restarts
+// the new engine and clears stale site errors without restarting the app.
 func TestTVCompanionOneClickInstall(t *testing.T) {
 	svc := newFakeTVService()
 	svc.compNext = tvbox.CompanionStatus{Installed: true, EngineDir: "/engine", JavaPath: "/engine/jre/bin/java"}
@@ -2366,10 +2367,18 @@ func TestTVCompanionOneClickInstall(t *testing.T) {
 	if _, comp := svc.logs(); !strings.HasSuffix(comp, ",install:") {
 		t.Fatalf("engine calls = %s, want the official package", comp)
 	}
+	svc.compNext.Running = true
+	tv.homeErr = "old dex2jar error"
+	tv.homeLoaded = false
 	tvClickScrolled(t, a, tt, "更新引擎")
-	waitTV(t, a, tt, "updated", func() bool { return !tv.compInstallBusy })
-	if _, comp := svc.logs(); strings.Count(comp, "install:") != 2 {
-		t.Fatalf("engine calls = %s, want second install from 更新引擎", comp)
+	waitTV(t, a, tt, "updated and restarted", func() bool {
+		return !tv.compInstallBusy && tv.compStatus.Running && tt.HasText("安卓源引擎已更新并热重启")
+	})
+	if _, comp := svc.logs(); !strings.HasSuffix(comp, ",install:,start") {
+		t.Fatalf("engine calls = %s, want install followed by automatic start", comp)
+	}
+	if tv.homeErr != "" {
+		t.Fatalf("stale site homeErr not cleared after hot-reload: %q", tv.homeErr)
 	}
 }
 
