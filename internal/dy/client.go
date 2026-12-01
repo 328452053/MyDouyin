@@ -94,7 +94,17 @@ type Video struct {
 
 	Qualities []Quality       // the definitions to choose from, finest first; PlayURL is Douyin's 智能 pick
 	Subtitles []SubtitleTrack // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
+
+	CommentSearch SearchPrompt // the 大家都在搜 word Douyin shows atop the video's comments, if any
 }
+
+// SearchPrompt is a word Douyin suggests searching, with the label it shows before it.
+type SearchPrompt struct {
+	Hint string // e.g. 大家都在搜, without a trailing colon
+	Word string
+}
+
+const searchPromptHint = "大家都在搜"
 
 // SubtitleTrack describes one WebVTT caption track attached to a video.
 type SubtitleTrack struct {
@@ -825,6 +835,38 @@ type aweme struct {
 		Collects int `json:"collect_count"`
 		Shares   int `json:"share_count"`
 	} `json:"statistics"`
+	SuggestWords struct {
+		List []struct {
+			Hint  string `json:"hint_text"`
+			Scene string
+			Words []struct{ Word string }
+		} `json:"suggest_words"`
+	} `json:"suggest_words"`
+}
+
+// commentSearchPrompt is the word suggested atop the comments (scene
+// comment_top_rec), else the first one labelled 大家都在搜.
+func (a aweme) commentSearchPrompt() SearchPrompt {
+	var fallback SearchPrompt
+	for _, s := range a.SuggestWords.List {
+		var p SearchPrompt
+		for _, w := range s.Words {
+			if p.Word = strings.TrimSpace(w.Word); p.Word != "" {
+				break
+			}
+		}
+		if p.Word == "" {
+			continue
+		}
+		p.Hint = firstNonEmpty(strings.TrimSpace(strings.TrimRight(strings.TrimSpace(s.Hint), "：:")), searchPromptHint)
+		if s.Scene == "comment_top_rec" {
+			return p
+		}
+		if fallback.Word == "" && strings.Contains(s.Hint, searchPromptHint) {
+			fallback = p
+		}
+	}
+	return fallback
 }
 
 // first is an address's first URL, or "".
@@ -858,7 +900,7 @@ func videos(list []aweme) []Video {
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, Qualities: qs})
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, Qualities: qs, CommentSearch: a.commentSearchPrompt()})
 	}
 	return out
 }
@@ -918,6 +960,27 @@ func (s status) code() int { return s.Code }
 type awemeList struct {
 	status
 	List []aweme `json:"aweme_list"`
+}
+
+// CommentSearchPrompt asks Douyin for a word to suggest atop a video's
+// comments, for a video whose feed entry carried none. The reply has no
+// status_code, which decodes as 0.
+func (c *Client) CommentSearchPrompt(videoID string) (SearchPrompt, error) {
+	var r struct {
+		status
+		Data []struct{ Words []struct{ Word string } }
+	}
+	if err := c.getJSON("/aweme/v1/web/api/suggest_words/", fmt.Sprintf("business_id=30068&from_group_id=%s&count=5", url.QueryEscape(videoID)), &r); err != nil {
+		return SearchPrompt{}, err
+	}
+	for _, d := range r.Data {
+		for _, w := range d.Words {
+			if word := strings.TrimSpace(w.Word); word != "" {
+				return SearchPrompt{Hint: searchPromptHint, Word: word}, nil
+			}
+		}
+	}
+	return SearchPrompt{}, nil
 }
 
 // Feed returns the next page of the recommend feed: about 6 videos when
@@ -1662,8 +1725,12 @@ func (c *Client) Related(videoID string) Pager[Video] {
 }
 
 // MixVideos pages through a series' videos, from its first episode.
-func (c *Client) MixVideos(mixID string) Pager[Video] {
-	var cursor int64
+func (c *Client) MixVideos(mixID string) Pager[Video] { return c.MixVideosFrom(mixID, 0) }
+
+// MixVideosFrom pages through a series' videos from cursor, the number of
+// episodes to skip.
+func (c *Client) MixVideosFrom(mixID string, cursor int64) Pager[Video] {
+	cursor = max(cursor, 0)
 	return pager(func() ([]Video, bool, error) {
 		var r struct {
 			awemeList

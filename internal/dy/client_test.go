@@ -825,3 +825,124 @@ func TestCommentsFallsBackToPageOnVerifyOrEmpty(t *testing.T) {
 		t.Fatalf("comments fallback: cs=%+v err=%v scripts=%d", cs, err, len(w.scripts))
 	}
 }
+
+// fakeDouyin answers every request with reply(r) and records the requests.
+func fakeDouyin(reply func(*http.Request) string) (*Client, *[]*http.Request) {
+	var reqs []*http.Request
+	c := &Client{
+		http: &http.Client{Transport: funcRT(func(r *http.Request) (*http.Response, error) {
+			reqs = append(reqs, r)
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader(reply(r)))}, nil
+		})},
+		signer: sign.New(ua),
+	}
+	return c, &reqs
+}
+
+func TestVideosCommentSearchPrompt(t *testing.T) {
+	const play = `"video":{"play_addr":{"url_list":["https://example.org/aweme/v1/play?id=a"]}}`
+	for _, tc := range []struct {
+		name, suggest string
+		want          SearchPrompt
+	}{
+		{"absent", ``, SearchPrompt{}},
+		{"comment_top_rec wins over an earlier feed_bottom_rec", `,"suggest_words":{"suggest_words":[
+			{"hint_text":"相关搜索","scene":"feed_bottom_rec","words":[{"word":"底部词"}]},
+			{"hint_text":" 大家都在搜： ","scene":"comment_top_rec","words":[{"word":"  "},{"word":" 荒野独居生存技巧 ","word_id":"1"}]}]}`,
+			SearchPrompt{"大家都在搜", "荒野独居生存技巧"}},
+		{"ascii colon and empty hint", `,"suggest_words":{"suggest_words":[{"hint_text":"","scene":"comment_top_rec","words":[{"word":"词"}]}]}`,
+			SearchPrompt{"大家都在搜", "词"}},
+		{"labelled 大家都在搜 in another scene", `,"suggest_words":{"suggest_words":[
+			{"hint_text":"","scene":"detail_inbox_rex","words":[{"word":"收件箱词"}]},
+			{"hint_text":"大家都在搜:","scene":"other","words":[{"word":"标注词"}]}]}`,
+			SearchPrompt{"大家都在搜", "标注词"}},
+		{"only 相关搜索", `,"suggest_words":{"suggest_words":[{"hint_text":"相关搜索","scene":"feed_bottom_rec","words":[{"word":"底部词"}]}]}`,
+			SearchPrompt{}},
+		{"comment_top_rec with no word", `,"suggest_words":{"suggest_words":[{"hint_text":"大家都在搜：","scene":"comment_top_rec","words":[]}]}`,
+			SearchPrompt{}},
+	} {
+		var list awemeList
+		if err := json.Unmarshal([]byte(`{"aweme_list":[{"aweme_id":"v",`+play+tc.suggest+`}]}`), &list); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if vs := videos(list.List); len(vs) != 1 || vs[0].CommentSearch != tc.want {
+			t.Errorf("%s: got %+v, want %+v", tc.name, vs, tc.want)
+		}
+	}
+}
+
+// The suggest_words endpoint answers with no status_code.
+func TestCommentSearchPrompt(t *testing.T) {
+	body := `{"StabilityStatistics":{"1":"1"},"data":[{"source":"inbox","type":"inbox","words":[{"word":" "},{"word":"《奇遇》全集解说","id":"1"}]}]}`
+	c, reqs := fakeDouyin(func(*http.Request) string { return body })
+	p, err := c.CommentSearchPrompt("7708362520989355299")
+	if err != nil || p != (SearchPrompt{"大家都在搜", "《奇遇》全集解说"}) {
+		t.Fatalf("prompt %+v, %v", p, err)
+	}
+	q := (*reqs)[0].URL.Query()
+	if (*reqs)[0].URL.Path != "/aweme/v1/web/api/suggest_words/" || q.Get("from_group_id") != "7708362520989355299" || q.Get("business_id") != "30068" {
+		t.Fatalf("request %s", (*reqs)[0].URL)
+	}
+	body = `{"StabilityStatistics":{"1":"1"},"data":[]}`
+	if p, err := c.CommentSearchPrompt("v"); err != nil || p != (SearchPrompt{}) {
+		t.Fatalf("empty: %+v, %v", p, err)
+	}
+}
+
+func TestMixVideosFrom(t *testing.T) {
+	c, reqs := fakeDouyin(func(r *http.Request) string {
+		cur := r.URL.Query().Get("cursor")
+		return fmt.Sprintf(`{"status_code":0,"cursor":20,"has_more":0,"aweme_list":[{"aweme_id":"ep-at-%s","video":{"play_addr":{"url_list":["https://example.org/aweme/v1/play?id=a"]}}}]}`, cur)
+	})
+	for _, tc := range []struct {
+		p    Pager[Video]
+		want string
+	}{
+		{c.MixVideos("m"), "ep-at-0"},
+		{c.MixVideosFrom("m", 2), "ep-at-2"},
+		{c.MixVideosFrom("m", -3), "ep-at-0"},
+	} {
+		vs, err := tc.p()
+		if err != nil || len(vs) != 1 || vs[0].ID != tc.want {
+			t.Fatalf("want %s, got %+v, %v", tc.want, vs, err)
+		}
+	}
+	if q := (*reqs)[1].URL.Query(); q.Get("mix_id") != "m" || q.Get("cursor") != "2" {
+		t.Fatalf("request %s", (*reqs)[1].URL)
+	}
+}
+
+// feedJSON is a page of n videos shaped like /aweme/v1/web/tab/feed/'s,
+// with suggest_words as Douyin sends them when withSuggest.
+func feedJSON(n int, withSuggest bool) []byte {
+	const info = `"info":"{\"End\":0,\"Start\":0,\"ecpm_boost_tag\":false,\"log_pb\":\"{\\\"reason\\\":\\\"gq_impr_click_aweme_feedbar_rankv1:15\\\"}\",\"qrec_for_search\":\"{}\"}"`
+	var items []string
+	for i := range n {
+		suggest := ""
+		if withSuggest {
+			suggest = `,"suggest_words":{"suggest_words":[{"hint_text":"大家都在搜：","icon_url":"","scene":"comment_top_rec","words":[{` + info + `,"word":"小聖云南美猴王","word_id":"7663385276849362203"},{` + info + `,"word":"第二个词","word_id":"2"}]},{"hint_text":"","scene":"detail_inbox_rex","words":[{` + info + `,"word":"收件箱","word_id":"3"}]},{"hint_text":"相关搜索","scene":"feed_bottom_rec","words":[{` + info + `,"word":"底部","word_id":"4"}]}]}`
+		}
+		items = append(items, fmt.Sprintf(`{"aweme_id":"77026852015366996%02d","desc":"视频 %d","create_time":1764000000,"author":{"nickname":"作者","uid":"1","sec_uid":"MS4wLjAB","avatar_thumb":{"url_list":["https://p3.douyinpic.com/a.jpeg"]}},"video":{"duration":15000,"cover":{"url_list":["https://p3.douyinpic.com/c.jpeg"]},"play_addr":{"width":1080,"height":1920,"data_size":3000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0a&ratio=1080p"]},"bit_rate":[{"gear_name":"normal_1080_0","is_h265":0,"format":"mp4","play_addr":{"width":1080,"height":1920,"data_size":3000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0b&ratio=1080p"]}},{"gear_name":"normal_720_0","is_h265":0,"format":"mp4","play_addr":{"width":720,"height":1280,"data_size":2000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0c&ratio=720p"]}}]},"statistics":{"digg_count":10,"comment_count":2,"collect_count":1,"share_count":0}%s}`, i, i, suggest))
+	}
+	return []byte(`{"status_code":0,"aweme_list":[` + strings.Join(items, ",") + `]}`)
+}
+
+// Feed's work after the reply arrives: decoding a 20-video page and videos().
+func BenchmarkParseFeed(b *testing.B) {
+	for _, withSuggest := range []bool{false, true} {
+		body := feedJSON(20, withSuggest)
+		b.Run(fmt.Sprintf("suggest_words=%v", withSuggest), func(b *testing.B) {
+			b.SetBytes(int64(len(body)))
+			b.ReportAllocs()
+			for b.Loop() {
+				var r awemeList
+				if err := json.Unmarshal(body, &r); err != nil {
+					b.Fatal(err)
+				}
+				if vs := videos(r.List); len(vs) != 20 || (withSuggest && vs[19].CommentSearch.Word == "") {
+					b.Fatalf("parsed %d videos", len(vs))
+				}
+			}
+		})
+	}
+}
