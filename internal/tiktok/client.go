@@ -615,6 +615,12 @@ return res;`
 	// Keep tt_chain_token & msToken fresh for CDN video playback.
 	c.SyncCookies()
 	if res.Status != http.StatusOK {
+		// A 400 still carries TikTok's reason, e.g. "login required".
+		if body := []byte(res.Text); json.Valid(body) {
+			if serr := checkTikTokStatus(body); serr != nil {
+				return nil, fmt.Errorf("tiktok: HTTP %d: %w", res.Status, serr)
+			}
+		}
 		return nil, fmt.Errorf("tiktok: HTTP %d", res.Status)
 	}
 	trimmed := strings.TrimSpace(res.Text)
@@ -801,11 +807,15 @@ func (c *Client) fetchItemList(path, extra string) ([]dy.Video, error) {
 	return vs, nil
 }
 
-// FollowFeed pages through videos from followed creators.
+// FollowFeed pages through videos from followed creators. Without pullType
+// and level TikTok answers 400 "missing required fields"; like its web app,
+// the first page pulls with 1, later ones with 2, and level comes back with
+// each page.
 func (c *Client) FollowFeed() dy.Pager[dy.Video] {
-	cursor := int64(0)
+	cursor, level, pullType := int64(0), int64(1), 1
 	return pager(func() ([]dy.Video, bool, error) {
-		b, err := c.call(http.MethodGet, "/api/following/item_list/", fmt.Sprintf("count=15&cursor=%d", cursor), "")
+		q := fmt.Sprintf("count=15&cursor=%d&pullType=%d&level=%d&isResetCounterUsed=true", cursor, pullType, level)
+		b, err := c.call(http.MethodGet, "/api/following/item_list/", q, "")
 		if err != nil {
 			return nil, false, err
 		}
@@ -815,6 +825,7 @@ func (c *Client) FollowFeed() dy.Pager[dy.Video] {
 		var r struct {
 			ItemList []ttItem `json:"itemList"`
 			Cursor   flexInt  `json:"cursor"`
+			Level    flexInt  `json:"level"`
 			HasMore  bool     `json:"hasMore"`
 		}
 		if err := json.Unmarshal(b, &r); err != nil {
@@ -822,7 +833,10 @@ func (c *Client) FollowFeed() dy.Pager[dy.Video] {
 		}
 		next := int64(r.Cursor)
 		more := r.HasMore && next != cursor
-		cursor = next
+		cursor, pullType = next, 2
+		if r.Level > 0 {
+			level = int64(r.Level)
+		}
 		return parseItems(r.ItemList), more, nil
 	})
 }
@@ -908,8 +922,22 @@ func (c *Client) SearchUsers(keyword string) ([]dy.User, error) {
 	return out, nil
 }
 
-// Profile fetches a creator's profile by secUid or uniqueId.
+// Profile fetches a creator's profile by secUid or uniqueId. Given a
+// uniqueId, a failed /api/user/detail/ falls back to the creator's page.
 func (c *Client) Profile(secUID string) (dy.User, error) {
+	u, err := c.userDetail(secUID)
+	if err == nil && u.ID == "" {
+		err = errors.New("tiktok: user detail is empty")
+	}
+	if err != nil && !strings.HasPrefix(secUID, "MS4w") {
+		if pu, perr := c.profileFromPage(secUID); perr == nil {
+			return pu, nil
+		}
+	}
+	return u, err
+}
+
+func (c *Client) userDetail(secUID string) (dy.User, error) {
 	param := "secUid=" + url.QueryEscape(secUID)
 	if !strings.HasPrefix(secUID, "MS4w") {
 		param = "uniqueId=" + url.QueryEscape(secUID)
@@ -928,6 +956,37 @@ func (c *Client) Profile(secUID string) (dy.User, error) {
 		return dy.User{}, err
 	}
 	return r.UserInfo.toUser(), nil
+}
+
+// profileFromPage reads the profile TikTok embeds in /@handle, which its own
+// profile header renders from; /api/user/detail/ can answer an empty body
+// where that page still has the data (#19).
+func (c *Client) profileFromPage(handle string) (dy.User, error) {
+	w := c.getWeb()
+	if w == nil {
+		return dy.User{}, errors.New("tiktok: no web page")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	path, _ := json.Marshal("/@" + url.PathEscape(handle))
+	js := "const r = await fetch(" + string(path) + `, { credentials: "include" });
+const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+const el = doc.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__");
+if (!el) return null;
+const d = JSON.parse(el.textContent).__DEFAULT_SCOPE__["webapp.user-detail"];
+return (d && d.userInfo) || null;`
+	raw, err := w.Eval(ctx, js)
+	if err != nil {
+		return dy.User{}, err
+	}
+	var info ttUserDetail
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return dy.User{}, err
+	}
+	if info.User.UniqueID == "" {
+		return dy.User{}, fmt.Errorf("tiktok: no profile data on /@%s", handle)
+	}
+	return info.toUser(), nil
 }
 
 // Posts pages through a creator's published videos.

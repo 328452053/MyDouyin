@@ -230,8 +230,16 @@ func (a *app) loadTikTokAccount() {
 			})
 			return
 		}
-		if me.ID != "" {
-			if full, perr := tt.Profile(me.ID); perr == nil {
+		// By handle, so a failed /api/user/detail/ can fall back to the
+		// profile page; the passport's name and zero counts otherwise stay.
+		key := me.Handle
+		if key == "" {
+			key = me.ID
+		}
+		var perr error
+		if key != "" {
+			var full dy.User
+			if full, perr = tt.Profile(key); perr == nil {
 				if full.Name != "" {
 					me.Name = full.Name
 				}
@@ -250,6 +258,9 @@ func (a *app) loadTikTokAccount() {
 		a.post(func() {
 			mine := a.buildTikTokMine(me)
 			if a.isTikTok() {
+				if perr != nil {
+					a.toast = "TikTok 个人资料没取到，昵称和关注数可能不准：" + perr.Error()
+				}
 				a.signedIn = true
 				a.me = me
 				if mine != nil {

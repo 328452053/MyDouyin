@@ -637,3 +637,71 @@ func TestTikTokNativeTranslateEndpointsAndCLAInfo(t *testing.T) {
 		t.Fatalf("TranslateSubtitle = %+v, %v", cues, err)
 	}
 }
+
+// #19: the following feed sends the fields TikTok requires, passes the level
+// it gets back, and a 400 saying "login required" asks for a login.
+func TestFollowFeedSendsPullTypeAndLevel(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var queries []string
+	page := 0
+	c.SetWeb(&stubWeb{reply: func(js string) ([]byte, error) {
+		rel := js[strings.Index(js, "/api/following/item_list/"):]
+		queries = append(queries, strings.ReplaceAll(rel[:strings.IndexByte(rel, '"')], `\u0026`, "&"))
+		page++
+		text := `{"statusCode":0,"cursor":"1733000000","level":3,"hasMore":true,"itemList":[{"id":"1","author":{"secUid":"MS4w_a"},"video":{"playAddr":"https://v16.tiktokcdn.com/a.mp4"}}]}`
+		if page == 2 {
+			text = `{"statusCode":0,"cursor":"1732000000","hasMore":false,"itemList":[{"id":"2","author":{"secUid":"MS4w_a"},"video":{"playAddr":"https://v16.tiktokcdn.com/b.mp4"}}]}`
+		}
+		return json.Marshal(map[string]any{"status": 200, "text": text})
+	}})
+	next := c.FollowFeed()
+	for range 2 {
+		if vs, err := next(); err != nil || len(vs) != 1 {
+			t.Fatalf("FollowFeed page = %v, %v", vs, err)
+		}
+	}
+	if !strings.Contains(queries[0], "cursor=0&pullType=1&level=1") {
+		t.Fatalf("first page query = %s", queries[0])
+	}
+	if !strings.Contains(queries[1], "cursor=1733000000&pullType=2&level=3") {
+		t.Fatalf("second page query = %s", queries[1])
+	}
+
+	c.SetWeb(&stubWeb{reply: func(string) ([]byte, error) {
+		return json.Marshal(map[string]any{"status": 400, "text": `{"statusCode":10201,"statusMsg":"login required"}`})
+	}})
+	if _, err := c.FollowFeed()(); !errors.Is(err, ErrNeedLogin) {
+		t.Fatalf("400 login required: got %v, want ErrNeedLogin", err)
+	}
+}
+
+// #19: when /api/user/detail/ answers an empty body, a profile asked for by
+// handle comes from the data embedded in the /@handle page.
+func TestProfileByHandleFallsBackToPage(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	c.SetWeb(&stubWeb{reply: func(js string) ([]byte, error) {
+		if strings.Contains(js, "webapp.user-detail") {
+			if !strings.Contains(js, `fetch("/@alice_tt"`) {
+				t.Errorf("page fetch js: %s", js[:80])
+			}
+			return []byte(`{"user":{"id":"1001","uniqueId":"alice_tt","nickname":"Alice","secUid":"MS4w_alice"},"stats":{"followerCount":1,"followingCount":2,"heartCount":5}}`), nil
+		}
+		return json.Marshal(map[string]any{"status": 200, "text": ""})
+	}})
+	u, err := c.Profile("alice_tt")
+	if err != nil {
+		t.Fatalf("Profile: %v", err)
+	}
+	if u.Name != "Alice" || u.ID != "MS4w_alice" || u.Following != 2 || u.Followers != 1 {
+		t.Fatalf("Profile = %+v", u)
+	}
+	if _, err := c.Profile("MS4w_alice"); !errors.Is(err, ErrVerify) {
+		t.Fatalf("Profile by secUid: got %v, want the API's ErrVerify", err)
+	}
+}
