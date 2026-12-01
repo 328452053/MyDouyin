@@ -30,6 +30,7 @@ import (
 	"douyin/internal/media"
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
+	"douyin/internal/tvbox"
 	"douyin/internal/yt"
 )
 
@@ -411,6 +412,7 @@ type app struct {
 	yt            *ytApp
 	ytWeb         ytWeb
 	rr            *rrApp
+	tv            *tvApp
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -450,6 +452,9 @@ type app struct {
 	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
 	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
+	newTVService         func(tvbox.Config) tvbox.Service
+	openTVStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native, vod bool) (players, error)
+	launchExternalPlayer func(p tvbox.ExternalPlayer, url, title string, headers map[string]string) error // defaults to tvbox.LaunchExternalPlayer
 
 	web       web  // the app's Douyin page, which logs in and writes (web.go)
 	signedIn  bool // WebKit holds a login
@@ -908,6 +913,7 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.biliApplyVolume(g, muted)
 	a.ytApplyVolume(g, muted)
 	a.rrApplyVolume(g, muted)
+	a.tvApplyVolume(g, muted)
 }
 
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
@@ -1090,6 +1096,7 @@ func (a *app) applyRate() {
 	a.biliApplySpeed(r)
 	a.ytApplySpeed(r)
 	a.rrApplySpeed(r)
+	a.tvApplySpeed(r)
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {
@@ -1519,6 +1526,10 @@ func (a *app) escape() {
 			return
 		}
 		a.rrPop()
+		return
+	}
+	if a.mode == modeTVBox {
+		a.tvEscape()
 		return
 	}
 	if a.dmSettingsOpen {
@@ -2553,6 +2564,9 @@ func (a *app) syncAwake() {
 	case a.rrPlaying() && a.rr.player != nil:
 		vp := a.rr.player.pl.vp
 		on, display = vp != nil && vp.Playing(), true
+	case (a.tvPlaying() || a.tvLivePlaying()) && a.tv.player != nil:
+		vp := a.tv.player.pl.vp
+		on, display = vp != nil && vp.Playing(), true
 	}
 	if on == (a.awake != nil) && (!on || display == a.awakeDisplay) {
 		return
@@ -3016,6 +3030,7 @@ func Run() error {
 			a.biliClose()
 			a.ytClose()
 			a.rrClose()
+			a.tvClose()
 			a.keepWatched()
 			if a.hub != nil {
 				_ = a.hub.Flush()
@@ -3056,6 +3071,9 @@ func Run() error {
 		case modeRenren:
 			a.ensureRR()
 			a.rrEnsureActiveLoaded()
+		case modeTVBox:
+			a.ensureTV()
+			a.tvEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

@@ -12,6 +12,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/hg"
 	"douyin/internal/rr"
+	"douyin/internal/tvbox"
 	"douyin/internal/yt"
 )
 
@@ -27,6 +28,7 @@ const (
 	modeBili
 	modeYouTube
 	modeRenren
+	modeTVBox
 )
 
 func (m appMode) String() string {
@@ -41,6 +43,8 @@ func (m appMode) String() string {
 		return "youtube"
 	case modeRenren:
 		return "renren"
+	case modeTVBox:
+		return "tvbox"
 	}
 	return "douyin"
 }
@@ -57,6 +61,8 @@ func parseAppMode(s string) appMode {
 		return modeYouTube
 	case "renren", "rrtv", "rrsp":
 		return modeRenren
+	case "tvbox", "tv", "mytv":
+		return modeTVBox
 	}
 	return modeDouyin
 }
@@ -79,6 +85,8 @@ func (a *app) windowTitle() string {
 		return "MyYouTube"
 	case modeRenren:
 		return "MyRenren"
+	case modeTVBox:
+		return "MyTV"
 	}
 	return "MyDouyin"
 }
@@ -95,6 +103,8 @@ func (a *app) brandLogo() *ui.Bitmap {
 		return youtubeLogo
 	case modeRenren:
 		return renrenLogo
+	case modeTVBox:
+		return tvboxLogo
 	}
 	return logo
 }
@@ -343,6 +353,8 @@ func (a *app) ensureYT() *ytApp {
 		}
 	}
 	y.svc = newSvc(cfg)
+	a.ytWeb.a = a
+	a.ytWeb.seedSigning(y.svc)
 	y.initImages(a)
 	a.yt = y
 	return y
@@ -352,6 +364,7 @@ func (a *app) ensureYT() *ytApp {
 // keeping the player page on the stack so returning resumes cleanly.
 func (a *app) ytSuspend() {
 	if a.yt != nil {
+		a.yt.prefetch.close()
 		a.ytCloseLogin()
 		a.ytCloseVerify()
 		a.yt.accountOpen = false
@@ -436,6 +449,73 @@ func (a *app) rrClose() {
 	a.rr = nil
 }
 
+func (a *app) tvDir() string {
+	if a.settingsFile == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(a.settingsFile), "tvbox")
+}
+
+func (a *app) tvConfig() tvbox.Config {
+	return tvbox.Config{
+		ProfileDir: a.tvDir(),
+		ProxyURL:   strings.TrimSpace(a.proxyURL),
+	}
+}
+
+// ensureTV lazily creates the MyTV state, pure-Go TVBox client and local
+// subscription/history store on first entry into MyTV mode.
+func (a *app) ensureTV() *tvApp {
+	if a.tv != nil {
+		return a.tv
+	}
+	cfg := a.tvConfig()
+	newSvc := a.newTVService
+	if newSvc == nil {
+		newSvc = func(c tvbox.Config) tvbox.Service { return tvbox.New(c) }
+	}
+	t := newTVApp(cfg, newSvc(cfg), tvbox.NewStore(cfg.ProfileDir))
+	t.initImages(a)
+	a.tv = t
+	return t
+}
+
+// tvSuspend checkpoints VOD progress and releases media playback when leaving
+// MyTV mode, keeping the player page on the stack so returning resumes.
+func (a *app) tvSuspend() {
+	if a.tv != nil {
+		a.tv.subDialogOpen = false
+		a.tv.siteMenuOpen = false
+		a.tvCheckpoint(true)
+		if tp := a.tv.player; tp != nil {
+			if tp.pl.vp != nil && !tp.finished {
+				tp.resume = tp.currentPos()
+			}
+			tp.releasePlayer()
+		}
+	}
+	a.mainVideo.hide()
+	a.mainVideo.player = nil
+}
+
+// tvClose cleans up MyTV resources on window close.
+func (a *app) tvClose() {
+	a.tvSuspend()
+	if a.tv != nil {
+		if a.tv.compUICancel != nil {
+			a.tv.compUICancel() // the dialog poller, which would outlive this MyTV
+		}
+		a.tv.releaseExtProxy()
+		if a.tv.store != nil {
+			_ = a.tv.store.Flush()
+		}
+		if cs := a.tv.companion(); cs != nil {
+			_ = cs.Close() // reaps the local Java T3 engine
+		}
+	}
+	a.tv = nil
+}
+
 // switchMode transitions cleanly between MyDouyin, MyHongguo, MyTikTok, MyBili,
 // MyYouTube, and MyRenren, releasing active media from the outgoing mode and
 // lazily initializing the target mode.
@@ -487,12 +567,18 @@ func (a *app) switchMode(next appMode) {
 		a.ytSuspend()
 	case a.mode == modeRenren:
 		a.rrSuspend()
+	case a.mode == modeTVBox:
+		a.tvSuspend()
 	}
 
 	if (a.mode == modeTikTok) != (next == modeTikTok) {
 		a.swapVideoState(next == modeTikTok)
 	}
+	leftYouTube := a.mode == modeYouTube && next != modeYouTube
 	a.mode = next
+	if leftYouTube {
+		a.ytWeb.touch() // shorten idle timeout after leaving YouTube
+	}
 	if a.win != nil {
 		a.win.SetTitle(a.windowTitle())
 	}
@@ -510,6 +596,9 @@ func (a *app) switchMode(next appMode) {
 	case modeRenren:
 		a.ensureRR()
 		a.rrEnsureActiveLoaded()
+	case modeTVBox:
+		a.ensureTV()
+		a.tvEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -638,6 +727,13 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			title:    "MyRenren",
 			subtitle: "人人视频 · 美剧韩剧 · 弹幕",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘6", "Ctrl+6"),
+		},
+		{
+			mode:     modeTVBox,
+			icon:     tvboxLogo,
+			title:    "MyTV",
+			subtitle: "TVBox 订阅 · T4 / CMS · 直播",
+			hint:     onOff(runtime.GOOS == "darwin", "⌘7", "Ctrl+7"),
 		},
 	}
 

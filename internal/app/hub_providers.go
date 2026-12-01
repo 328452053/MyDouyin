@@ -27,6 +27,8 @@ func (a *app) hubEnsure(src hub.Source) {
 		a.ensureYT()
 	case hub.Renren:
 		a.ensureRR()
+	case hub.TVBox:
+		a.ensureTV()
 	}
 }
 
@@ -51,6 +53,9 @@ func (a *app) hubProviders() []hub.Provider {
 	}
 	if a.rr != nil && a.rr.svc != nil {
 		ps = append(ps, rrHubProvider{a: a, r: a.rr})
+	}
+	if a.tv != nil && a.tv.svc != nil {
+		ps = append(ps, newTVHubProvider(a.tv))
 	}
 	return ps
 }

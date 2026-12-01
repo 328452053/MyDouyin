@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"io"
+	"strings"
 	"structs"
 	"sync"
 	"sync/atomic"
@@ -98,7 +99,10 @@ func openStreamOptions(ctx context.Context, url string, opts StreamOptions, vod,
 	if opts.SABR != nil && opts.SABR.Live {
 		vod = false // a broadcast's playlist grows from a few segments: AVPlayer must treat it as live
 	}
-	if len(opts.DecryptKey) == 0 && opts.Client == nil && opts.DASH == nil && opts.SABR == nil { // AVFoundation fetches it itself
+	isHTTP := strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://")
+	ext := urlExt(url, "")
+	needsProxy := isHTTP && (ext == ".m3u8" || ext == ".mkv" || ext == ".webm")
+	if len(opts.DecryptKey) == 0 && opts.Client == nil && opts.DASH == nil && opts.SABR == nil && !opts.FilterAds && !needsProxy { // AVFoundation fetches it itself
 		return openStream(url, opts.Headers, vod, pixels)
 	}
 	proxyURL, release, err := localProxy.registerOptions(ctx, url, opts, vod)
@@ -219,6 +223,22 @@ func (l *Live) Position() time.Duration {
 	return 0
 }
 
+// Duration returns the total VOD duration reported by AVPlayerItem, or 0 when
+// unknown or playing a live stream.
+func (l *Live) Duration() time.Duration {
+	defer autorelease()()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.closed && l.vod && l.item != 0 {
+		if end := objc.Send[cmTime](l.item, sel("duration")); end.valid() && end.Flags&(4|8|16) == 0 {
+			if d := end.dur(); d > 0 {
+				return d
+			}
+		}
+	}
+	return 0
+}
+
 func (l *Live) Seeking() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -294,7 +314,8 @@ func (l *Live) poll(deadline *time.Time) (ui.VideoFrame, error, bool) {
 	if l.closed {
 		return ui.VideoFrame{}, io.EOF, true
 	}
-	if objc.Send[int](l.item, sel("status")) == 2 { // failed
+	status := objc.Send[int](l.item, sel("status"))
+	if status == 2 { // failed
 		return ui.VideoFrame{}, itemError(l.item), true
 	}
 	if l.seekDone != nil && l.seekDone.Load() {
@@ -306,8 +327,11 @@ func (l *Live) poll(deadline *time.Time) (ui.VideoFrame, error, bool) {
 	at := objc.Send[cmTime](l.player, sel("currentTime"))
 	if l.vod && !l.paused && l.seekDone == nil {
 		end := objc.Send[cmTime](l.item, sel("duration"))
-		if at.valid() && end.valid() && at.dur() >= end.dur() {
+		if at.valid() && end.valid() && end.dur() > 0 && at.dur() >= end.dur() {
 			return ui.VideoFrame{}, io.EOF, true
+		}
+		if status == 1 && objc.Send[float32](l.player, sel("rate")) == 0 {
+			l.player.Send(sel("setRate:"), l.speed)
 		}
 	}
 	if l.paused {

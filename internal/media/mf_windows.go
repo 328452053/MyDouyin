@@ -317,6 +317,17 @@ func (l *Live) Position() time.Duration {
 	return l.vp.Position()
 }
 
+// Duration returns the total VOD duration reported by Media Foundation, or 0
+// when unknown or playing a live stream.
+func (l *Live) Duration() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || !l.vod || l.vp == nil {
+		return 0
+	}
+	return l.vp.Duration()
+}
+
 func (l *Live) Play() {
 	l.mu.Lock()
 	defer l.mu.Unlock()

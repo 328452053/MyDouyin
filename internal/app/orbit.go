@@ -652,6 +652,19 @@ func (a *app) topRight(c *ui.Context) {
 					a.rrOpenLogin()
 				}
 			}
+		} else if a.mode == modeTVBox && a.tv != nil {
+			t := a.tv
+			btn := ui.ButtonBase(c.Key("tv-subs")).Height(32).PaddingX(12).Gap(6).Radius(16).
+				AlignItems(ui.Center).FocusRing(false).Label("片源")
+			on := t.subDialogOpen
+			btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
+				Border(1, onOff(on, pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
+				ui.Icon(c, iconLayers).Size(14, 14).TextColor(onOff(on, pal.accent, pal.text))
+				ui.Text(c, "片源").FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
+			})
+			if btn.Clicked() {
+				a.tvOpenSubDialog()
+			}
 		}
 		ui.Box(c.Key("settings-wrap")).Children(func() {
 			if iconButton(c.Key("settings"), iconSettings, 16, onOff(a.settingsOpen, pal.strong, pal.muted), "设置").Clicked() {

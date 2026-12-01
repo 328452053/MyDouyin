@@ -238,12 +238,13 @@ const (
 	settingsPlay settingsPage = iota
 	settingsDanmaku
 	settingsHongguo
+	settingsTV
 	settingsKeys
 	settingsAccount
 	settingsUpdate
 )
 
-var settingsPageNames = [...]string{"播放", "弹幕", "红果短剧", "快捷键", "账号", "更新"}
+var settingsPageNames = [...]string{"播放", "弹幕", "红果短剧", "MyTV", "快捷键", "账号", "更新"}
 
 // openSettings opens the settings on page p rather than the mode's own.
 func (a *app) openSettings(p settingsPage) {
@@ -255,7 +256,14 @@ func (a *app) openSettings(p settingsPage) {
 // opens on the mode's own page.
 func (a *app) settingsDialog(c *ui.Context) {
 	if a.settingsOpen && !a.settingsWasOpen {
-		a.settingsPage = onOff(a.mode == modeHongguo, settingsHongguo, settingsPlay)
+		switch a.mode {
+		case modeHongguo:
+			a.settingsPage = settingsHongguo
+		case modeTVBox:
+			a.settingsPage = settingsTV
+		default:
+			a.settingsPage = settingsPlay
+		}
 	}
 	// The signer's fields apply as they lose focus, the page or the dialog
 	// closing with them.
@@ -523,6 +531,8 @@ func (a *app) settingsBody(c *ui.Context) {
 				field("hgSignerToken", &a.hgSignerTokenBox, &a.hgSignerToken, "Token", "红果签名服务 Token")
 			})
 		})
+	case settingsTV:
+		a.tvSettings(c, group, row)
 	case settingsKeys:
 		for _, g := range keyGroups {
 			group(g.title, func() {

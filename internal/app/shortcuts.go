@@ -172,6 +172,10 @@ func (a *app) seekBy() func(d time.Duration) {
 		if a.rrPlaying() && a.rr.player != nil {
 			return func(d time.Duration) { a.rrSeekRelative(d) }
 		}
+	case modeTVBox:
+		if a.tvPlaying() && a.tv.player != nil {
+			return func(d time.Duration) { a.tvSeekRelative(d) }
+		}
 	}
 	return nil
 }
@@ -201,6 +205,8 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	case a.ytPlaying() && a.yt.player != nil:
 		keys = nil
 	case a.rrPlaying() && a.rr.player != nil:
+		keys = nil
+	case (a.tvPlaying() || a.tvLivePlaying()) && a.tv.player != nil:
 		keys = nil
 	case s != nil:
 		keys = douyinKeys

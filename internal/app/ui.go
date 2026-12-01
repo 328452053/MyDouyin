@@ -88,6 +88,8 @@ func (a *app) view(c *ui.Context) {
 		a.mainVideo.off = !a.ytPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.ytModalOpen() || a.picViewer.open
 	case modeRenren:
 		a.mainVideo.off = !a.rrPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.rrModalOpen() || a.picViewer.open
+	case modeTVBox:
+		a.mainVideo.off = !(a.tvPlaying() || a.tvLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.tvModalOpen() || a.picViewer.open
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
@@ -111,8 +113,9 @@ func (a *app) view(c *ui.Context) {
 	ytSearchFocused := a.mode == modeYouTube && a.yt != nil && c.Focused(a.yt.searchBox)
 	rrInputFocused := a.mode == modeRenren && a.rr != nil &&
 		(c.Focused(a.rr.searchBox) || c.Focused(a.rr.mobileBox) || c.Focused(a.rr.smsCodeBox))
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.hubUI.open
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
+	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
@@ -120,6 +123,7 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key4, func() { a.switchMode(modeBili) })
 		c.OnShortcut(ui.Cmd, ui.Key5, func() { a.switchMode(modeYouTube) })
 		c.OnShortcut(ui.Cmd, ui.Key6, func() { a.switchMode(modeRenren) })
+		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
 	}
 	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
 		letters := !modalOpen && !textFocused
@@ -139,6 +143,10 @@ func (a *app) view(c *ui.Context) {
 	if a.rrPlaying() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.rrStepEpisode(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.rrStepEpisode(-1) })
+	}
+	if a.tvPlaying() && !modalOpen && !textFocused {
+		onArrow(c, ui.KeyDown, true, func() { a.tvStepEpisode(1) })
+		onArrow(c, ui.KeyUp, true, func() { a.tvStepEpisode(-1) })
 	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
 	a.playerKeys(c, modalOpen || textFocused)
@@ -178,6 +186,10 @@ func (a *app) view(c *ui.Context) {
 		root.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
 		c.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
 	}
+	if (a.tvPlaying() || a.tvLivePlaying()) && !modalOpen && !textFocused {
+		root.OnShortcut(0, ui.KeySpace, a.tvTogglePlay)
+		c.OnShortcut(0, ui.KeySpace, a.tvTogglePlay)
+	}
 	root.Children(func() {
 		if a.mode == modeHongguo {
 			a.hgView(c)
@@ -193,6 +205,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		if a.mode == modeRenren {
 			a.rrView(c)
+			return
+		}
+		if a.mode == modeTVBox {
+			a.tvView(c)
 			return
 		}
 		if chat := a.liveChat; chat != nil && chat.view != nil {
@@ -364,6 +380,10 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeRenren {
 		a.rrLoginDialog(c)
 		a.rrAccountDialog(c)
+	}
+	if a.mode == modeTVBox {
+		a.tvSiteMenu(c)
+		a.tvSubDialog(c)
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	if a.toast != "" {
@@ -1690,6 +1710,8 @@ func (a *app) showsPlayer() bool {
 		return a.biliPlaying() || a.biliLivePlaying()
 	case modeRenren:
 		return a.rrPlaying()
+	case modeTVBox:
+		return a.tvPlaying() || a.tvLivePlaying()
 	case modeYouTube:
 		return a.ytPlaying()
 	}

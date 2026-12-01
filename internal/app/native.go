@@ -103,7 +103,9 @@ func (s *nativeSurface) video(c *ui.Context, p videoPlayer, cover bool, viewport
 	// AVPlayerLayer advances independently. UI wakes for seeking/readiness, the
 	// progress clock, or real danmaku; it no longer redraws every decoded frame.
 	delay := 500 * time.Millisecond
-	if stream.live.Seeking() || !stream.layer.Ready() || stream.Playing() && stream.live.UntilEnd() < time.Second {
+	if !stream.layer.Ready() {
+		delay = 16 * time.Millisecond
+	} else if stream.live.Seeking() || stream.Playing() && stream.live.UntilEnd() < time.Second {
 		delay = 30 * time.Millisecond
 	}
 	c.After(delay)

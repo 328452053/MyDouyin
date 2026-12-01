@@ -810,12 +810,20 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season) {
 }
 
 func (a *app) openHGStreamDefault(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error) {
+	return openStreamPlayers(ctx, rawURL, opts, native, true)
+}
+
+// openStreamPlayers opens rawURL paused: natively where the platform can, a
+// VOD (seekable) or a live stream as vod says.
+func openStreamPlayers(ctx context.Context, rawURL string, opts media.StreamOptions, native, vod bool) (players, error) {
 	var pl players
 	var err error
 	if native {
-		pl.live, err = media.OpenNativeWithOptions(ctx, rawURL, opts, true)
-	} else {
+		pl.live, err = media.OpenNativeWithOptions(ctx, rawURL, opts, vod)
+	} else if vod {
 		pl.live, err = media.OpenVideoWithOptions(ctx, rawURL, opts)
+	} else {
+		pl.live, err = media.OpenLiveWithOptions(ctx, rawURL, opts)
 	}
 	if err != nil {
 		return players{}, err

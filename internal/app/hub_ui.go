@@ -57,6 +57,8 @@ func (a *app) currentHubSource() hub.Source {
 		return hub.YouTube
 	case modeRenren:
 		return hub.Renren
+	case modeTVBox:
+		return hub.TVBox
 	}
 	return hub.Douyin
 }
@@ -340,6 +342,10 @@ func (a *app) hubImages(src hub.Source) *images {
 		if a.rr != nil {
 			return a.rr.img
 		}
+	case hub.TVBox:
+		if a.tv != nil {
+			return a.tv.img
+		}
 	}
 	return a.img
 }
@@ -388,6 +394,9 @@ func (a *app) hubOpenItem(it hub.Item) {
 			epSID = strconv.FormatInt(it.Ref, 10)
 		}
 		a.rrOpenDramaAt(rr.Drama{ID: it.ID, Title: it.Title, CoverURL: it.Cover}, epSID, it.Episode, it.Progress)
+	case hub.TVBox:
+		a.switchMode(modeTVBox)
+		a.tvHubOpen(it)
 	default:
 		a.switchMode(modeDouyin)
 		if it.Live || a.c == nil {
@@ -418,6 +427,9 @@ func (a *app) hubOpenNative(src hub.Source, q string) {
 	case hub.Renren:
 		a.switchMode(modeRenren)
 		a.rrSearch(q)
+	case hub.TVBox:
+		a.switchMode(modeTVBox)
+		a.tvSearch(q)
 	default:
 		a.switchMode(modeDouyin)
 		a.query = q
@@ -723,7 +735,7 @@ const (
 )
 
 func hubPortrait(src hub.Source) bool {
-	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo || src == hub.Renren
+	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo || src == hub.Renren || src == hub.TVBox
 }
 
 func hubSourceColor(src hub.Source) ui.Color {
@@ -738,6 +750,8 @@ func hubSourceColor(src hub.Source) ui.Color {
 		return youtubeAccent
 	case hub.Renren:
 		return renrenAccent
+	case hub.TVBox:
+		return tvboxAccent
 	}
 	return douyinAccent
 }
