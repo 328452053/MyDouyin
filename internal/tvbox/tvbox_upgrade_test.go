@@ -830,6 +830,37 @@ func TestMediaClientDirectFirstAndProxyFallback(t *testing.T) {
 	}
 }
 
+func TestMediaClientSendsTVBoxUAWhenSiteGivesNone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ua := r.UserAgent(); ua == "" || strings.HasPrefix(ua, "Go-http-client") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		io.WriteString(w, r.UserAgent())
+	}))
+	defer srv.Close()
+	c := New(Config{})
+
+	for _, tc := range []struct{ siteUA, want string }{
+		{"", TVBoxUserAgent},
+		{"MySite/1.0", "MySite/1.0"},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/index.m3u8", nil)
+		if tc.siteUA != "" {
+			req.Header.Set("User-Agent", tc.siteUA)
+		}
+		resp, err := c.MediaClient().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(body) != tc.want {
+			t.Fatalf("site UA %q: status %d, server saw %q, want %q", tc.siteUA, resp.StatusCode, body, tc.want)
+		}
+	}
+}
+
 func TestNormalizeTitleKeepsCommentarySeparate(t *testing.T) {
 	if NormalizeTitle("蜘蛛侠：平行宇宙[电影解说]") == NormalizeTitle("蜘蛛侠：平行宇宙") {
 		t.Fatal("[电影解说] should not merge with the main movie title")

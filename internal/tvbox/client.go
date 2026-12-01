@@ -171,6 +171,11 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	if req == nil || req.URL == nil {
 		return m.c.directTr.RoundTrip(req)
 	}
+	if req.Header.Get("User-Agent") == "" {
+		// CDNs such as vip.dytt-cinema.com answer 403 to Go's default UA.
+		req = req.Clone(req.Context())
+		req.Header.Set("User-Agent", m.c.ua)
+	}
 	if isLoopbackHost(req.URL.Hostname()) {
 		// Streams proxied by the T3 engine keep it from idling out.
 		if release := m.c.companion().holdForMedia(req.URL.Host); release != nil {
