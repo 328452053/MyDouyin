@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,9 +26,11 @@ type stubYTService struct {
 	libraryFn    func(ctx context.Context, browseID, cont string) (yt.FeedPage, error)
 	ownersFn     func(items []yt.Video)
 	searchFn     func(ctx context.Context, query, cont string) (yt.FeedPage, error)
-	suggestFn    func(ctx context.Context, query string) ([]string, error)
-	watchFn      func(ctx context.Context, videoID string) (*yt.WatchSession, error)
-	commentsFn   func(ctx context.Context, token string) (yt.CommentPage, error)
+	suggestFn     func(ctx context.Context, query string) ([]string, error)
+	watchFn       func(ctx context.Context, videoID string) (*yt.WatchSession, error)
+	watchDetailFn func(ctx context.Context, videoID, channelID string, needPage bool) (yt.VideoDetail, error)
+	fetchTextFn   func(ctx context.Context, rawURL string) (string, error)
+	commentsFn    func(ctx context.Context, token string) (yt.CommentPage, error)
 	channelFn    func(ctx context.Context, channelID, cont string) (yt.ChannelInfo, error)
 	fetchSubFn   func(ctx context.Context, track yt.SubtitleTrack) ([]yt.SubtitleCue, error)
 	transSubFn   func(ctx context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error)
@@ -39,11 +42,15 @@ type stubYTService struct {
 	logoutFn     func() error
 	accountFn    func(ctx context.Context) (yt.Account, error)
 
-	hasSession bool
-	account    yt.Account
-	proxies    []string
-	likedCalls int
-	subCalls   int
+	hasSession   bool
+	fastReady    bool
+	mediaClient  *http.Client
+	account      yt.Account
+	proxies      []string
+	likedCalls   int
+	subCalls     int
+	signedJSURL  string
+	signedSTS    int
 }
 
 func (s *stubYTService) Home(ctx context.Context, cont string) (yt.FeedPage, error) {
@@ -123,6 +130,32 @@ func (s *stubYTService) Watch(ctx context.Context, videoID string) (*yt.WatchSes
 		return fn(ctx, videoID)
 	}
 	return &yt.WatchSession{VideoID: videoID}, nil
+}
+
+func (s *stubYTService) WatchDetail(ctx context.Context, videoID, channelID string, needPage bool) (yt.VideoDetail, error) {
+	s.mu.Lock()
+	fn := s.watchDetailFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, videoID, channelID, needPage)
+	}
+	return yt.VideoDetail{}, nil
+}
+
+func (s *stubYTService) SetSigning(jsURL string, sts int) {
+	s.mu.Lock()
+	s.signedJSURL = jsURL
+	s.signedSTS = sts
+	if sts > 0 {
+		s.fastReady = true
+	}
+	s.mu.Unlock()
+}
+
+func (s *stubYTService) FastWatchReady() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fastReady
 }
 
 func (s *stubYTService) Comments(ctx context.Context, token string) (yt.CommentPage, error) {
@@ -270,12 +303,24 @@ func (s *stubYTService) SetProxy(raw string) error {
 	return nil
 }
 
-func (s *stubYTService) MediaClient() *http.Client { return nil }
+func (s *stubYTService) MediaClient() *http.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mediaClient
+}
 func (s *stubYTService) MediaHeaders() map[string]string {
 	return map[string]string{"Origin": "https://www.youtube.com"}
 }
 func (s *stubYTService) Image(context.Context, string) ([]byte, error)     { return nil, nil }
-func (s *stubYTService) FetchText(context.Context, string) (string, error) { return "", nil }
+func (s *stubYTService) FetchText(ctx context.Context, rawURL string) (string, error) {
+	s.mu.Lock()
+	fn := s.fetchTextFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, rawURL)
+	}
+	return "", nil
+}
 func (s *stubYTService) HomeSigning(context.Context) (yt.PageSigning, error) {
 	return yt.PageSigning{}, nil
 }
@@ -1040,5 +1085,233 @@ func TestYTSeekShowsSpinnerUntilVideoPlaysOn(t *testing.T) {
 	tt.Advance(150 * time.Millisecond)
 	if spinner() {
 		t.Fatal("spinner stays after the video plays on")
+	}
+}
+
+func TestYTWatchStartsStreamBeforeDetailArrives(t *testing.T) {
+	releaseDetail := make(chan struct{})
+	svc := &stubYTService{
+		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
+			return &yt.WatchSession{
+				VideoID:         videoID,
+				DetailPending:   true,
+				AccountPending:  true,
+				ServerABRURL:    "https://rr1.googlevideo.com/videoplayback",
+				UstreamerConfig: []byte("cfg"),
+				Formats:         []yt.Format{{Itag: 137, MimeType: "video/mp4", Codecs: "avc1.640028", Height: 1080, Width: 1920, FPS: 30, IsVideo: true}},
+				Detail:          yt.VideoDetail{Video: yt.Video{ID: videoID, Title: "Fast Start", DurationSec: 120}},
+			}, nil
+		},
+		watchDetailFn: func(context.Context, string, string, bool) (yt.VideoDetail, error) {
+			<-releaseDetail
+			return yt.VideoDetail{
+				SubCountText:  "120万订阅",
+				LikesText:     "9.8万",
+				Liked:         true,
+				Subscribed:    true,
+				CommentsToken: "cmt-later",
+				Related:       []yt.Video{{ID: "LXb3EKWsInQ", Title: "Related Async"}},
+			}, nil
+		},
+		commentsFn: func(_ context.Context, token string) (yt.CommentPage, error) {
+			return yt.CommentPage{TotalText: "5", Items: []yt.Comment{{ID: "c1", Author: "Bob", Text: token}}}, nil
+		},
+	}
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 128),
+		settingsFile: filepath.Join(t.TempDir(), "settings.json"),
+		volume:       1,
+		speed:        1,
+		newYTService: func(yt.Config) yt.Service { return svc },
+		prepareYTSABR: func(_ context.Context, _ yt.Service, ws *yt.WatchSession) (string, []byte, error) {
+			return ws.ServerABRURL, nil, nil
+		},
+		openYTStream: func(context.Context, string, media.StreamOptions, bool) (players, error) {
+			return players{vp: &fakeHGVideoPlayer{dur: 120 * time.Second, volume: 1, speed: 1}}, nil
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+	a.switchMode(modeYouTube)
+	a.ytOpenVideo(yt.Video{ID: "M7lc1UVf-VE"})
+
+	// Stream must open and play while WatchDetail is still blocked.
+	waitYTPost(t, a, tt, func() bool { return a.yt.player != nil && a.yt.player.pl.vp != nil })
+	if len(a.yt.player.detail.Related) != 0 {
+		t.Fatal("expected related videos not populated before WatchDetail finishes")
+	}
+
+	close(releaseDetail)
+	waitYTPost(t, a, tt, func() bool {
+		return len(a.yt.player.detail.Related) == 1 && len(a.yt.player.comments.items) == 1
+	})
+	if d := a.yt.player.detail; !d.Liked || !d.Subscribed || d.SubCountText != "120万订阅" || d.LikesText != "9.8万" {
+		t.Fatalf("WatchDetail not merged: %+v", d)
+	}
+}
+
+func TestYTWebJSCacheSigningSeedAndIdlePolicy(t *testing.T) {
+	cacheDir := t.TempDir()
+	var fetches int
+	svc := &stubYTService{
+		fetchTextFn: func(_ context.Context, rawURL string) (string, error) {
+			fetches++
+			return "/* " + rawURL + " */", nil
+		},
+	}
+	a := &app{cacheDir: cacheDir, mode: modeYouTube}
+	w := &ytWeb{a: a}
+
+	// Immutable player and BotGuard scripts hit disk cache on the second fetch.
+	u1 := "https://www.youtube.com/s/player/b485e332/player_es6.vflset/zh_CN/base.js"
+	got1, err := w.fetchCachedText(context.Background(), svc, u1)
+	if err != nil || got1 == "" || fetches != 1 {
+		t.Fatalf("first fetch: got=%q err=%v fetches=%d", got1, err, fetches)
+	}
+	got2, err := w.fetchCachedText(context.Background(), svc, u1)
+	if err != nil || got2 != got1 || fetches != 1 {
+		t.Fatalf("cached fetch should not hit network: got=%q err=%v fetches=%d", got2, err, fetches)
+	}
+	if !w.hasCachedText(u1) {
+		t.Fatal("expected hasCachedText true after cache write")
+	}
+
+	// Signing snapshot persists and seeds a fresh service on startup.
+	w.saveSigningSnapshot(u1, 20779)
+	w2 := &ytWeb{a: &app{cacheDir: cacheDir}}
+	w2.seedSigning(svc)
+	if svc.signedJSURL != u1 || svc.signedSTS != 20779 {
+		t.Fatalf("seedSigning = (%q, %d), want (%q, 20779)", svc.signedJSURL, svc.signedSTS, u1)
+	}
+
+	// Cache prunes old immutable JS files to ytJSCacheMaxFiles.
+	for i := range ytJSCacheMaxFiles + 2 {
+		u := "https://www.google.com/js/th/hash" + string(rune('a'+i)) + ".js"
+		if _, err := w.fetchCachedText(context.Background(), svc, u); err != nil {
+			t.Fatalf("fetch %s: %v", u, err)
+		}
+	}
+	entries, err := os.ReadDir(w.jsCacheDir())
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	jsCount := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".js") {
+			jsCount++
+		}
+	}
+	if jsCount > ytJSCacheMaxFiles {
+		t.Fatalf("expected at most %d cached JS files, got %d", ytJSCacheMaxFiles, jsCount)
+	}
+
+	// Idle timeout stays long inside YouTube mode and drops short when leaving it.
+	if got := w.idleTimeout(); got != ytWebIdleInYT {
+		t.Fatalf("idleTimeout in YouTube = %v, want %v", got, ytWebIdleInYT)
+	}
+	a.mode = modeDouyin
+	if got := w.idleTimeout(); got != ytWebIdleAway {
+		t.Fatalf("idleTimeout away from YouTube = %v, want %v", got, ytWebIdleAway)
+	}
+}
+
+func TestYTHoverPrefetchDebouncesConsumesOnceAndPreconnects(t *testing.T) {
+	var watchCalls int
+	var preconnectHits int
+	var mu sync.Mutex
+	mediaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/generate_204" {
+			mu.Lock()
+			preconnectHits++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mediaSrv.Close()
+
+	svc := &stubYTService{
+		fastReady:   true,
+		mediaClient: mediaSrv.Client(),
+		homeFn: func(context.Context, string) (yt.FeedPage, error) {
+			return yt.FeedPage{Items: []yt.Video{{ID: "M7lc1UVf-VE", Title: "Hover Card"}}}, nil
+		},
+		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
+			mu.Lock()
+			watchCalls++
+			mu.Unlock()
+			return &yt.WatchSession{
+				VideoID:         videoID,
+				ServerABRURL:    mediaSrv.URL + "/videoplayback?n=abc",
+				UstreamerConfig: []byte("cfg"),
+				Formats:         []yt.Format{{Itag: 137, MimeType: "video/mp4", Codecs: "avc1.640028", Height: 1080, Width: 1920, FPS: 30, IsVideo: true}},
+				Detail:          yt.VideoDetail{Video: yt.Video{ID: videoID, Title: "Hover Card", DurationSec: 120}},
+			}, nil
+		},
+	}
+	a := withRoots(&app{
+		pages:        []*page{stub("推荐", 1)},
+		posted:       make(chan func(), 128),
+		settingsFile: filepath.Join(t.TempDir(), "settings.json"),
+		volume:       1,
+		speed:        1,
+		newYTService: func(yt.Config) yt.Service { return svc },
+		prepareYTSABR: func(_ context.Context, _ yt.Service, ws *yt.WatchSession) (string, []byte, error) {
+			return ws.ServerABRURL, nil, nil
+		},
+		openYTStream: func(context.Context, string, media.StreamOptions, bool) (players, error) {
+			return players{vp: &fakeHGVideoPlayer{dur: 120 * time.Second, volume: 1, speed: 1}}, nil
+		},
+	})
+	tt := newTester(a)
+	t.Cleanup(func() { a.ytClose() })
+	a.switchMode(modeYouTube)
+	waitYTPost(t, a, tt, func() bool { return len(a.yt.home.items) == 1 })
+
+	r, ok := tt.Find("Hover Card")
+	if !ok {
+		t.Fatalf("card not found; texts=%q", tt.Texts())
+	}
+	// Hover starts debounce; before ytHoverPrefetchDelay no Watch call runs.
+	tt.Move(r.X+10, r.Y+10)
+	tt.Advance(50 * time.Millisecond)
+	mu.Lock()
+	early := watchCalls
+	mu.Unlock()
+	if early != 0 {
+		t.Fatalf("watch called before hover debounce: %d", early)
+	}
+
+	// Past debounce, Watch prefetches once and warms /generate_204.
+	tt.Advance(200 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		gotW, gotP := watchCalls, preconnectHits
+		mu.Unlock()
+		if gotW == 1 && gotP == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	gotW, gotP := watchCalls, preconnectHits
+	mu.Unlock()
+	if gotW != 1 || gotP != 1 {
+		t.Fatalf("expected 1 hover prefetch + 1 preconnect, got watch=%d preconnect=%d", gotW, gotP)
+	}
+
+	// Clicking the hovered card consumes the cached WatchSession with zero extra Watch call.
+	if err := tt.Click("Hover Card"); err != nil {
+		t.Fatal(err)
+	}
+	waitYTPost(t, a, tt, func() bool { return a.yt.player != nil && a.yt.player.pl.vp != nil })
+	mu.Lock()
+	afterClick := watchCalls
+	mu.Unlock()
+	if afterClick != 1 {
+		t.Fatalf("click should reuse prefetched WatchSession, got %d Watch calls", afterClick)
 	}
 }

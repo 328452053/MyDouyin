@@ -85,7 +85,19 @@ var (
 	reSingleQuoteStr = regexp.MustCompile(`'((?:[^'\\]|\\[\s\S])*)'`)
 	reCodecParam     = regexp.MustCompile(`codecs="([^"]+)"`)
 	rePlayerJSURL    = regexp.MustCompile(`"jsUrl":"([^"]+)"`)
+	rePlayerSTS      = regexp.MustCompile(`signatureTimestamp[:=]\s*(\d+)`)
 )
+
+// ExtractSTS reads YouTube's signatureTimestamp from player base.js,
+// returning 0 when absent.
+func ExtractSTS(baseJS string) int {
+	m := rePlayerSTS.FindStringSubmatch(baseJS)
+	if len(m) < 2 {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
 
 // extractBotGuardChallenge parses the embedded window.ytAtN(...) BotGuard
 // challenge from a YouTube HTML page.

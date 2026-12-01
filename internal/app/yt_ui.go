@@ -612,6 +612,9 @@ func (a *app) ytVideoCard(c *ui.Context, y *ytApp, v yt.Video) ui.Element {
 				ui.Text(c, v.Title).FontSize(14).FontWeight(500).TextColor(titleColor).MaxLines(2)
 			})
 		})
+		if mainBtn.Hovered() {
+			a.ytNoteCardHover(c, v)
+		}
 		if mainBtn.Clicked() {
 			a.ytOpenVideo(v)
 		}

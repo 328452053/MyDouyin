@@ -84,9 +84,10 @@ type SABRSource struct {
 	// playlists list the newest segments fetched instead of a fixed timeline.
 	Live bool
 
-	OnReload func(ctx context.Context, reloadToken string) (SABRReloadResult, error)
-	OnMintPo func(ctx context.Context) ([]byte, error)
-	OnSolveN func(ctx context.Context, origN string) (string, error)
+	OnReload  func(ctx context.Context, reloadToken string) (SABRReloadResult, error)
+	OnMintPo  func(ctx context.Context) ([]byte, error)
+	OnSolveN  func(ctx context.Context, origN string) (string, error)
+	OnBackoff func(wait time.Duration)
 }
 
 type sabrTrackState struct {
@@ -1067,8 +1068,12 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 			// would have shown (4 to 24 s, measured 2026-11-30): waited out
 			// whole, that is one hop, not one every five seconds, which a long
 			// ad would run out of.
+			wait := time.Duration(parsed.backoffMs) * time.Millisecond
 			trace = append(trace, fmt.Sprintf("backoff:%dms", parsed.backoffMs))
-			if serr := sabrWait(ctx, time.Duration(parsed.backoffMs)*time.Millisecond); serr != nil {
+			if p.src.OnBackoff != nil && wait >= 2*time.Second {
+				p.src.OnBackoff(wait)
+			}
+			if serr := sabrWait(ctx, wait); serr != nil {
 				return nil, serr
 			}
 			continue

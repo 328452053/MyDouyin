@@ -149,12 +149,15 @@ type BotGuardChallenge struct {
 	InterpreterJS  string
 }
 
-// WatchSession holds everything returned by fetching /watch?v=<id> once:
-// full video metadata, SABR streaming inputs, subtitles, chapters, related
-// videos, comment continuation, and optional BotGuard/player JS metadata.
+// WatchSession holds playback metadata, SABR streaming inputs, subtitles, and
+// optional BotGuard/player JS metadata. When DetailPending or AccountPending
+// is true, Watch returned without waiting for /next or TV OAuth state so
+// playback starts immediately and WatchDetail fills the rest asynchronously.
 type WatchSession struct {
 	VideoID         string
 	Detail          VideoDetail
+	DetailPending   bool
+	AccountPending  bool
 	ServerABRURL    string
 	UstreamerConfig []byte
 	HLSManifestURL  string
@@ -267,6 +270,9 @@ type Service interface {
 	Search(ctx context.Context, query, continuation string) (FeedPage, error)
 	Suggest(ctx context.Context, query string) ([]string, error)
 	Watch(ctx context.Context, videoID string) (*WatchSession, error)
+	WatchDetail(ctx context.Context, videoID, channelID string, needPage bool) (VideoDetail, error)
+	SetSigning(playerJSURL string, sts int)
+	FastWatchReady() bool
 	HomeSigning(ctx context.Context) (PageSigning, error)
 	Comments(ctx context.Context, token string) (CommentPage, error)
 	Channel(ctx context.Context, channelID, continuation string) (ChannelInfo, error)

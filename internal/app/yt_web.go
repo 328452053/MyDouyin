@@ -2,14 +2,19 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,8 +25,11 @@ import (
 )
 
 const (
-	ytWebOriginURL = "https://www.youtube.com/robots.txt"
-	ytWebIdle      = 3 * time.Minute
+	ytWebOriginURL    = "https://www.youtube.com/robots.txt"
+	ytWebIdleInYT     = 15 * time.Minute
+	ytWebIdleAway     = 15 * time.Second
+	ytJSCacheMaxFiles = 4
+	ytSigningCacheTTL = 24 * time.Hour
 )
 
 // ytWeb is an on-demand lightweight hidden WebView (WKWebView / WebView2) that
@@ -31,25 +39,179 @@ const (
 //
 // All HTTP fetches (watch HTML, base.js, BotGuard interpreter, WAA Create &
 // GenerateIT) run in pure Go through yt.Service's netproxy so manual in-app
-// proxy settings always work.
+// proxy settings always work, and outside opMu so network latency never stalls
+// concurrent video clicks.
 type ytWeb struct {
-	a      *app
-	v      *mygo.WebView
-	idle   *time.Timer
+	// UI-thread-only lifecycle fields (never lock opMu on the UI thread).
+	a       *app
+	v       *mygo.WebView
+	idle    *time.Timer
 	idleGen int
-	busy   int
-	closed bool
+	busy    int
+	closed  bool
 
+	// Worker-thread fields guarded by opMu (never held across w.a.call or HTTP I/O).
 	opMu        sync.Mutex
+	lastPage    *mygo.Page
+	pageReady   bool
 	minterReady bool
 	minterExp   time.Time
+	attesting   chan struct{}
 	loadedJSURL string
 
-	// The latest watch page's BotGuard challenge and ytcfg, which every
+	// The latest watch/home page's BotGuard challenge and ytcfg, which every
 	// attestation reuses: poTokens from a WaaCreate challenge are trusted for
 	// about a minute of a video only.
 	bgCh  *yt.BotGuardChallenge
 	bgCfg string
+}
+
+type ytSigningSnapshot struct {
+	PlayerJSURL string    `json:"playerJsUrl"`
+	STS         int       `json:"sts"`
+	SavedAt     time.Time `json:"savedAt"`
+}
+
+func (w *ytWeb) jsCacheDir() string {
+	if w.a == nil || w.a.cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(w.a.cacheDir, "yt-js")
+}
+
+func isImmutableYTJSURL(rawURL string) bool {
+	return strings.Contains(rawURL, "/s/player/") || strings.Contains(rawURL, "/js/th/")
+}
+
+func ytJSCachePath(dir, rawURL string) string {
+	sum := sha256.Sum256([]byte(rawURL))
+	return filepath.Join(dir, hex.EncodeToString(sum[:8])+".js")
+}
+
+func (w *ytWeb) hasCachedText(rawURL string) bool {
+	dir := w.jsCacheDir()
+	if dir == "" || !isImmutableYTJSURL(rawURL) {
+		return false
+	}
+	st, err := os.Stat(ytJSCachePath(dir, rawURL))
+	return err == nil && st.Size() > 0
+}
+
+func (w *ytWeb) fetchCachedText(ctx context.Context, svc yt.Service, rawURL string) (string, error) {
+	dir := w.jsCacheDir()
+	cacheable := dir != "" && isImmutableYTJSURL(rawURL)
+	if cacheable {
+		if b, err := os.ReadFile(ytJSCachePath(dir, rawURL)); err == nil && len(b) > 0 {
+			return string(b), nil
+		}
+	}
+	text, err := svc.FetchText(ctx, rawURL)
+	if err != nil {
+		return "", err
+	}
+	if cacheable && len(text) > 0 {
+		writeYTJSCache(dir, rawURL, text)
+	}
+	return text, nil
+}
+
+func writeFileAtomic(dir, dst string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".yt-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func writeYTJSCache(dir, rawURL, text string) {
+	if err := writeFileAtomic(dir, ytJSCachePath(dir, rawURL), []byte(text)); err != nil {
+		return
+	}
+	pruneYTJSCache(dir, ytJSCacheMaxFiles)
+}
+
+func pruneYTJSCache(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		mod  time.Time
+	}
+	var jsFiles []item
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			jsFiles = append(jsFiles, item{path: filepath.Join(dir, e.Name()), mod: info.ModTime()})
+		}
+	}
+	if len(jsFiles) <= keep {
+		return
+	}
+	sort.Slice(jsFiles, func(i, j int) bool { return jsFiles[i].mod.After(jsFiles[j].mod) })
+	for _, old := range jsFiles[keep:] {
+		_ = os.Remove(old.path)
+	}
+}
+
+func (w *ytWeb) loadSigningSnapshot() ytSigningSnapshot {
+	dir := w.jsCacheDir()
+	if dir == "" {
+		return ytSigningSnapshot{}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "signing.json"))
+	if err != nil {
+		return ytSigningSnapshot{}
+	}
+	var snap ytSigningSnapshot
+	if err := json.Unmarshal(b, &snap); err != nil {
+		return ytSigningSnapshot{}
+	}
+	if snap.PlayerJSURL == "" || snap.STS <= 0 || snap.SavedAt.IsZero() || time.Since(snap.SavedAt) > ytSigningCacheTTL {
+		return ytSigningSnapshot{}
+	}
+	return snap
+}
+
+func (w *ytWeb) saveSigningSnapshot(jsURL string, sts int) {
+	dir := w.jsCacheDir()
+	if dir == "" || jsURL == "" || sts <= 0 {
+		return
+	}
+	b, err := json.Marshal(ytSigningSnapshot{PlayerJSURL: jsURL, STS: sts, SavedAt: time.Now()})
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(dir, filepath.Join(dir, "signing.json"), b)
+}
+
+func (w *ytWeb) seedSigning(svc yt.Service) {
+	if svc == nil {
+		return
+	}
+	if snap := w.loadSigningSnapshot(); snap.STS > 0 {
+		svc.SetSigning(snap.PlayerJSURL, snap.STS)
+	}
 }
 
 func (w *ytWeb) open() error {
@@ -76,10 +238,14 @@ func (w *ytWeb) open() error {
 	}
 	v.Page().SetAudioMuted(true)
 	w.v = v
-	w.minterReady = false
-	w.minterExp = time.Time{}
-	w.loadedJSURL = ""
 	return nil
+}
+
+func (w *ytWeb) idleTimeout() time.Duration {
+	if w.a != nil && w.a.mode == modeYouTube {
+		return ytWebIdleInYT
+	}
+	return ytWebIdleAway
 }
 
 func (w *ytWeb) touch() {
@@ -92,7 +258,7 @@ func (w *ytWeb) touch() {
 		return
 	}
 	gen := w.idleGen
-	w.idle = time.AfterFunc(ytWebIdle, func() {
+	w.idle = time.AfterFunc(w.idleTimeout(), func() {
 		w.a.post(func() { w.expire(gen) })
 	})
 }
@@ -101,7 +267,7 @@ func (w *ytWeb) expire(gen int) {
 	if gen != w.idleGen || w.v == nil {
 		return
 	}
-	if w.busy > 0 {
+	if w.busy > 0 || (w.a != nil && w.a.mode == modeYouTube && w.a.yt != nil && w.a.yt.player != nil) {
 		w.touch()
 		return
 	}
@@ -113,9 +279,6 @@ func (w *ytWeb) destroy() {
 		w.v.Destroy()
 		w.v = nil
 	}
-	w.minterReady = false
-	w.minterExp = time.Time{}
-	w.loadedJSURL = ""
 	w.touch()
 }
 
@@ -144,25 +307,55 @@ func (w *ytWeb) ensurePage(ctx context.Context) (*mygo.Page, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	w.opMu.Lock()
+	if p != w.lastPage {
+		w.lastPage = p
+		w.pageReady = false
+		w.minterReady = false
+		w.minterExp = time.Time{}
+		w.loadedJSURL = ""
+	}
+	ready := w.pageReady
+	w.opMu.Unlock()
+	if ready {
+		return p, nil
+	}
+
 	start := time.Now()
 	for {
 		// A new WebView's about:blank is already complete: wait for robots.txt
 		// to commit, or the signer and BotGuard land in a window it replaces.
+		w.opMu.Lock()
+		if w.lastPage == p && w.pageReady {
+			w.opMu.Unlock()
+			return p, nil
+		}
 		st, evalErr := p.EvalContext(ctx, `return (location.origin === "https://www.youtube.com" && document.readyState === "complete") ? "ready" : "wait"`)
 		if evalErr == nil && st == "ready" {
+			if w.lastPage == p {
+				w.pageReady = true
+			}
+			w.opMu.Unlock()
 			return p, nil
 		}
 		if time.Since(start) > 4*time.Second {
 			// Even if robots.txt is blocked without system proxy, a loaded JS context can still execute.
 			if _, e2 := p.EvalContext(ctx, `return "ok"`); e2 == nil {
+				if w.lastPage == p {
+					w.pageReady = true
+				}
+				w.opMu.Unlock()
 				return p, nil
 			}
+			w.opMu.Unlock()
 			return nil, errors.New("YouTube 后台签名环境初始化超时")
 		}
+		w.opMu.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(80 * time.Millisecond):
+		case <-time.After(40 * time.Millisecond):
 		}
 	}
 }
@@ -173,8 +366,6 @@ func (w *ytWeb) PrepareSABR(ctx context.Context, svc yt.Service, ws *yt.WatchSes
 	if ws == nil || ws.ServerABRURL == "" {
 		return "", nil, errors.New("缺少 SABR 流地址")
 	}
-	w.opMu.Lock()
-	defer w.opMu.Unlock()
 	defer w.use()()
 
 	p, err := w.ensurePage(ctx)
@@ -182,35 +373,141 @@ func (w *ytWeb) PrepareSABR(ctx context.Context, svc yt.Service, ws *yt.WatchSes
 		return "", nil, err
 	}
 
+	if ws.BgChallenge != nil {
+		w.opMu.Lock()
+		w.bgCh, w.bgCfg = ws.BgChallenge, ws.YTCfgRaw
+		w.opMu.Unlock()
+	}
+
 	solvedURL = ws.ServerABRURL
-	if uObj, uerr := url.Parse(ws.ServerABRURL); uerr == nil {
-		if origN := uObj.Query().Get("n"); origN != "" && ws.PlayerJSURL != "" {
-			newN, serr := w.solveNLocked(ctx, p, svc, ws.PlayerJSURL, origN)
-			if serr == nil && (newN == "" || newN == origN) {
-				// Retry once with a fresh base.js compilation if the cached solver returned n unchanged.
-				w.loadedJSURL = ""
-				newN, serr = w.solveNLocked(ctx, p, svc, ws.PlayerJSURL, origN)
-			}
-			if serr != nil {
+	var uObj *url.URL
+	var origN, jsURL string
+	if parsed, uerr := url.Parse(ws.ServerABRURL); uerr == nil {
+		uObj = parsed
+		origN = parsed.Query().Get("n")
+		jsURL = ws.PlayerJSURL
+		if jsURL == "" {
+			w.opMu.Lock()
+			jsURL = w.loadedJSURL
+			w.opMu.Unlock()
+		}
+	}
+	needN := origN != "" && jsURL != ""
+
+	var (
+		wg      sync.WaitGroup
+		signErr error
+		attErr  error
+	)
+	if needN {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			signErr = w.loadSigner(ctx, p, svc, jsURL)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		attErr = w.attest(ctx, p, svc, false)
+	}()
+	wg.Wait()
+	if signErr != nil {
+		return "", nil, fmt.Errorf("解析播放参数失败：%w", signErr)
+	}
+	if attErr != nil {
+		return "", nil, fmt.Errorf("生成播放凭据失败：%w", attErr)
+	}
+
+	newN, tok, err := w.solveAndMint(ctx, p, origN, needN, ws.VideoID)
+	if err != nil {
+		w.opMu.Lock()
+		w.pageReady = false
+		if needN {
+			w.loadedJSURL = ""
+		}
+		w.minterReady = false
+		w.opMu.Unlock()
+		if p, err = w.ensurePage(ctx); err != nil {
+			return "", nil, err
+		}
+		if needN {
+			if serr := w.loadSigner(ctx, p, svc, jsURL); serr != nil {
 				return "", nil, fmt.Errorf("解析播放参数失败：%w", serr)
 			}
-			if newN != "" && newN != origN {
-				q := uObj.Query()
-				q.Set("n", newN)
-				uObj.RawQuery = q.Encode()
-				solvedURL = uObj.String()
-			}
+		}
+		if aerr := w.attest(ctx, p, svc, true); aerr != nil {
+			return "", nil, fmt.Errorf("生成播放凭据失败：%w", aerr)
+		}
+		newN, tok, err = w.solveAndMint(ctx, p, origN, needN, ws.VideoID)
+		if err != nil {
+			return "", nil, err
 		}
 	}
 
-	if ws.BgChallenge != nil {
-		w.bgCh, w.bgCfg = ws.BgChallenge, ws.YTCfgRaw
+	if needN && (newN == "" || newN == origN) {
+		// Retry once with a fresh base.js compilation if the cached solver returned n unchanged.
+		w.opMu.Lock()
+		w.loadedJSURL = ""
+		w.opMu.Unlock()
+		if serr := w.loadSigner(ctx, p, svc, jsURL); serr != nil {
+			return "", nil, fmt.Errorf("解析播放参数失败：%w", serr)
+		}
+		var serr error
+		newN, serr = w.evalSolveN(ctx, p, origN)
+		if serr != nil {
+			return "", nil, fmt.Errorf("解析播放参数失败：%w", serr)
+		}
 	}
-	poToken, err = w.mintPoLocked(ctx, p, svc, ws.VideoID)
+
+	if needN && newN != "" && newN != origN && uObj != nil {
+		q := uObj.Query()
+		q.Set("n", newN)
+		uObj.RawQuery = q.Encode()
+		solvedURL = uObj.String()
+	}
+	return solvedURL, tok, nil
+}
+
+func (w *ytWeb) solveAndMint(ctx context.Context, p *mygo.Page, origN string, wantN bool, videoID string) (string, []byte, error) {
+	argsJSON, _ := json.Marshal(struct {
+		OrigN   string `json:"origN"`
+		WantN   bool   `json:"wantN"`
+		VideoID string `json:"videoID"`
+	}{OrigN: origN, WantN: wantN, VideoID: videoID})
+
+	js := fmt.Sprintf(`return JSON.stringify(await (async () => {
+		const a = %s;
+		let n = "";
+		if (a.wantN) {
+			if (typeof window.__ytSolveN !== "function") throw new Error("solver missing");
+			n = String(window.__ytSolveN(a.origN) || "");
+		}
+		if (typeof window.__ytMintPo !== "function") throw new Error("minter not ready");
+		const tok = await window.__ytMintPo(a.videoID);
+		return { ok: true, n, tok };
+	})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(argsJSON))
+
+	w.opMu.Lock()
+	raw, err := p.EvalContext(ctx, js)
+	w.opMu.Unlock()
 	if err != nil {
-		return "", nil, fmt.Errorf("生成播放凭据失败：%w", err)
+		return "", nil, err
 	}
-	return solvedURL, poToken, nil
+	var out struct {
+		OK  bool   `json:"ok"`
+		N   string `json:"n"`
+		Tok string `json:"tok"`
+		Err string `json:"err"`
+	}
+	if s, ok := raw.(string); !ok || json.Unmarshal([]byte(s), &out) != nil || !out.OK || out.Tok == "" {
+		return "", nil, fmt.Errorf("生成播放凭据失败：%s", out.Err)
+	}
+	tok, err := decodeWebSafeB64(out.Tok)
+	if err != nil {
+		return "", nil, fmt.Errorf("解码播放凭据失败：%w", err)
+	}
+	return out.N, tok, nil
 }
 
 // ytPrewarm, on entering MyYouTube, gets playback signing ready before the
@@ -231,33 +528,82 @@ func (a *app) ytPrewarm() {
 	}()
 }
 
-// Prewarm readies the n-parameter solver and the BotGuard minter from the home
-// page, which the first video would otherwise wait on.
-func (w *ytWeb) Prewarm(ctx context.Context, svc yt.Service) error {
-	signing, err := svc.HomeSigning(ctx) // outside opMu: a video opened meanwhile goes ahead
-	if err != nil {
-		return err
-	}
+func (w *ytWeb) isWarm(jsURL string) bool {
 	w.opMu.Lock()
 	defer w.opMu.Unlock()
+	return w.pageReady && w.minterReady && time.Now().Before(w.minterExp) && (jsURL == "" || w.loadedJSURL == jsURL)
+}
+
+// Prewarm readies the n-parameter solver and the BotGuard minter from the home
+// page before the first video click.
+func (w *ytWeb) Prewarm(ctx context.Context, svc yt.Service) error {
 	defer w.use()()
 
-	p, err := w.ensurePage(ctx)
-	if err != nil {
-		return err
+	type homeRes struct {
+		signing yt.PageSigning
+		err     error
 	}
-	if w.bgCh == nil && signing.BgChallenge != nil {
-		w.bgCh, w.bgCfg = signing.BgChallenge, signing.YTCfgRaw
+	homeCh := make(chan homeRes, 1)
+	go func() {
+		s, err := svc.HomeSigning(ctx)
+		homeCh <- homeRes{signing: s, err: err}
+	}()
+
+	p, pErr := w.ensurePage(ctx)
+	if pErr == nil {
+		if snap := w.loadSigningSnapshot(); snap.PlayerJSURL != "" && w.hasCachedText(snap.PlayerJSURL) {
+			_ = w.loadSigner(ctx, p, svc, snap.PlayerJSURL)
+		}
 	}
-	if w.loadedJSURL == "" && signing.PlayerJSURL != "" {
-		if err := w.loadSignerLocked(ctx, p, svc, signing.PlayerJSURL); err != nil {
+
+	hr := <-homeCh
+	if hr.err != nil {
+		return hr.err
+	}
+	if pErr != nil {
+		var err error
+		p, err = w.ensurePage(ctx)
+		if err != nil {
 			return err
 		}
 	}
-	if w.bgCh == nil { // WaaCreate's challenge would leave the first video a minute's tokens
-		return errors.New("首页没有 BotGuard 验证题")
+
+	signing := hr.signing
+	w.opMu.Lock()
+	if w.bgCh == nil && signing.BgChallenge != nil {
+		w.bgCh, w.bgCfg = signing.BgChallenge, signing.YTCfgRaw
 	}
-	return w.attestLocked(ctx, p, svc)
+	hasBG := w.bgCh != nil
+	needSigner := signing.PlayerJSURL != "" && w.loadedJSURL != signing.PlayerJSURL
+	w.opMu.Unlock()
+
+	var (
+		wg      sync.WaitGroup
+		signErr error
+		attErr  error
+	)
+	if needSigner {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			signErr = w.loadSigner(ctx, p, svc, signing.PlayerJSURL)
+		}()
+	}
+	if hasBG {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			attErr = w.attest(ctx, p, svc, false)
+		}()
+	} else {
+		// WaaCreate's challenge would leave the first video a minute's tokens.
+		attErr = errors.New("首页没有 BotGuard 验证题")
+	}
+	wg.Wait()
+	if signErr != nil {
+		return signErr
+	}
+	return attErr
 }
 
 // SolveN deciphers a SABR URL n-parameter using the cached player_es6 base.js
@@ -266,39 +612,80 @@ func (w *ytWeb) SolveN(ctx context.Context, svc yt.Service, jsURL, origN string)
 	if origN == "" || jsURL == "" {
 		return origN, nil
 	}
-	w.opMu.Lock()
-	defer w.opMu.Unlock()
 	defer w.use()()
 
 	p, err := w.ensurePage(ctx)
 	if err != nil {
 		return "", err
 	}
-	return w.solveNLocked(ctx, p, svc, jsURL, origN)
+	if err := w.loadSigner(ctx, p, svc, jsURL); err != nil {
+		return "", err
+	}
+	return w.evalSolveN(ctx, p, origN)
 }
 
 // MintPoToken mints a fresh content-bound poToken for videoID using the cached
 // BotGuard minter (re-initializing automatically if expired).
 func (w *ytWeb) MintPoToken(ctx context.Context, svc yt.Service, videoID string) ([]byte, error) {
-	w.opMu.Lock()
-	defer w.opMu.Unlock()
 	defer w.use()()
 
 	p, err := w.ensurePage(ctx)
 	if err != nil {
 		return nil, err
 	}
-	w.minterReady = false // force fresh mint when called as recovery callback
-	return w.mintPoLocked(ctx, p, svc, videoID)
+	if err := w.attest(ctx, p, svc, true); err != nil {
+		return nil, err
+	}
+	_, tok, err := w.solveAndMint(ctx, p, "", false, videoID)
+	if err != nil {
+		w.opMu.Lock()
+		w.minterReady = false
+		w.opMu.Unlock()
+		return nil, err
+	}
+	return tok, nil
 }
 
-// attestLocked runs BotGuard for an integrity token, which mints poTokens
-// for hours, unless the minter holds one still fresh.
-func (w *ytWeb) attestLocked(ctx context.Context, p *mygo.Page, svc yt.Service) error {
-	if w.minterReady && time.Now().Before(w.minterExp) {
-		return nil
+// attest runs BotGuard for a long-lived integrity token outside opMu,
+// deduplicating concurrent callers via w.attesting.
+func (w *ytWeb) attest(ctx context.Context, p *mygo.Page, svc yt.Service, force bool) error {
+	for {
+		w.opMu.Lock()
+		if !force && w.minterReady && time.Now().Before(w.minterExp) {
+			w.opMu.Unlock()
+			return nil
+		}
+		if ch := w.attesting; ch != nil {
+			w.opMu.Unlock()
+			select {
+			case <-ch:
+				force = false
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if force {
+			w.minterReady = false
+		}
+		done := make(chan struct{})
+		w.attesting = done
+		ch := w.bgCh
+		cfgJSON := w.bgCfg
+		w.opMu.Unlock()
+
+		err := w.runAttest(ctx, p, svc, ch, cfgJSON)
+		w.opMu.Lock()
+		if w.attesting == done {
+			w.attesting = nil
+		}
+		close(done)
+		w.opMu.Unlock()
+		return err
 	}
-	ch := w.bgCh
+}
+
+func (w *ytWeb) runAttest(ctx context.Context, p *mygo.Page, svc yt.Service, ch *yt.BotGuardChallenge, cfgJSON string) error {
 	if ch == nil {
 		var err error
 		ch, err = svc.WaaCreate(ctx)
@@ -309,7 +696,7 @@ func (w *ytWeb) attestLocked(ctx context.Context, p *mygo.Page, svc yt.Service) 
 	interpJS := ch.InterpreterJS
 	if interpJS == "" && ch.InterpreterURL != "" {
 		var err error
-		interpJS, err = svc.FetchText(ctx, ch.InterpreterURL)
+		interpJS, err = w.fetchCachedText(ctx, svc, ch.InterpreterURL)
 		if err != nil {
 			return fmt.Errorf("下载 BotGuard 脚本失败：%w", err)
 		}
@@ -318,7 +705,6 @@ func (w *ytWeb) attestLocked(ctx context.Context, p *mygo.Page, svc yt.Service) 
 		return errors.New("BotGuard 脚本为空")
 	}
 
-	cfgJSON := w.bgCfg
 	if strings.TrimSpace(cfgJSON) == "" {
 		cfgJSON = "{}"
 	}
@@ -357,7 +743,9 @@ func (w *ytWeb) attestLocked(ctx context.Context, p *mygo.Page, svc yt.Service) 
 		return { ok: true, bgResp, ua: navigator.userAgent };
 	})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(initArgs))
 
+	w.opMu.Lock()
 	rawRes, err := p.EvalContext(ctx, jsSnap)
+	w.opMu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -396,54 +784,26 @@ func (w *ytWeb) attestLocked(ctx context.Context, p *mygo.Page, svc yt.Service) 
 		return { ok: true };
 	})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(itArg))
 
+	w.opMu.Lock()
 	rawM, err := p.EvalContext(ctx, jsMinter)
-	if err != nil {
-		return err
+	if err == nil {
+		var mRes struct {
+			OK  bool   `json:"ok"`
+			Err string `json:"err"`
+		}
+		if s, ok := rawM.(string); !ok || json.Unmarshal([]byte(s), &mRes) != nil || !mRes.OK {
+			err = fmt.Errorf("WebPO Minter 初始化失败：%s", mRes.Err)
+		} else {
+			ttl := time.Duration(ttlSecs) * time.Second
+			if ttl > 10*time.Minute {
+				ttl -= 10 * time.Minute
+			}
+			w.minterReady = true
+			w.minterExp = time.Now().Add(ttl)
+		}
 	}
-	var mRes struct {
-		OK  bool   `json:"ok"`
-		Err string `json:"err"`
-	}
-	if s, ok := rawM.(string); !ok || json.Unmarshal([]byte(s), &mRes) != nil || !mRes.OK {
-		return fmt.Errorf("WebPO Minter 初始化失败：%s", mRes.Err)
-	}
-
-	ttl := time.Duration(ttlSecs) * time.Second
-	if ttl > 10*time.Minute {
-		ttl -= 10 * time.Minute
-	}
-	w.minterReady = true
-	w.minterExp = time.Now().Add(ttl)
-	return nil
-}
-
-func (w *ytWeb) mintPoLocked(ctx context.Context, p *mygo.Page, svc yt.Service, videoID string) ([]byte, error) {
-	if err := w.attestLocked(ctx, p, svc); err != nil {
-		return nil, err
-	}
-
-	vidArg, _ := json.Marshal(videoID)
-	jsMint := fmt.Sprintf(`return JSON.stringify(await (async () => {
-		if (typeof window.__ytMintPo !== "function") throw new Error("minter not ready");
-		const tok = await window.__ytMintPo(%s);
-		return { ok: true, tok };
-	})().catch(e => ({ ok: false, err: String(e && e.message || e) })))`, string(vidArg))
-
-	rawTok, err := p.EvalContext(ctx, jsMint)
-	if err != nil {
-		w.minterReady = false
-		return nil, err
-	}
-	var tokRes struct {
-		OK  bool   `json:"ok"`
-		Tok string `json:"tok"`
-		Err string `json:"err"`
-	}
-	if s, ok := rawTok.(string); !ok || json.Unmarshal([]byte(s), &tokRes) != nil || !tokRes.OK || tokRes.Tok == "" {
-		w.minterReady = false
-		return nil, fmt.Errorf("铸造 poToken 失败：%s", tokRes.Err)
-	}
-	return decodeWebSafeB64(tokRes.Tok)
+	w.opMu.Unlock()
+	return err
 }
 
 func decodeWebSafeB64(s string) ([]byte, error) {
@@ -551,13 +911,15 @@ func unwrapYTPlayerIIFE(code string) (string, error) {
 	return body, nil
 }
 
-// loadSignerLocked compiles base.js at jsURL into the n-parameter solver,
-// unless it is the one loaded.
-func (w *ytWeb) loadSignerLocked(ctx context.Context, p *mygo.Page, svc yt.Service, jsURL string) error {
-	if w.loadedJSURL == jsURL {
+// loadSigner compiles base.js at jsURL into the n-parameter solver unless loaded.
+func (w *ytWeb) loadSigner(ctx context.Context, p *mygo.Page, svc yt.Service, jsURL string) error {
+	w.opMu.Lock()
+	already := w.loadedJSURL == jsURL
+	w.opMu.Unlock()
+	if already {
 		return nil
 	}
-	code, err := svc.FetchText(ctx, jsURL)
+	code, err := w.fetchCachedText(ctx, svc, jsURL)
 	if err != nil {
 		return fmt.Errorf("下载播放器脚本失败：%w", err)
 	}
@@ -569,6 +931,7 @@ func (w *ytWeb) loadSignerLocked(ctx context.Context, p *mygo.Page, svc yt.Servi
 	if err != nil {
 		return err
 	}
+	sts := yt.ExtractSTS(code)
 	loaderArgs, _ := json.Marshal(struct {
 		Body   string `json:"body"`
 		Signer string `json:"signer"`
@@ -604,26 +967,35 @@ func (w *ytWeb) loadSignerLocked(ctx context.Context, p *mygo.Page, svc yt.Servi
 		}
 	})())`, string(loaderArgs))
 
+	w.opMu.Lock()
+	if w.loadedJSURL == jsURL {
+		w.opMu.Unlock()
+		return nil
+	}
 	raw, err := p.EvalContext(ctx, jsLoad)
+	if err == nil {
+		var res struct {
+			OK  bool   `json:"ok"`
+			Err string `json:"err"`
+		}
+		if s, ok := raw.(string); !ok || json.Unmarshal([]byte(s), &res) != nil || !res.OK {
+			err = fmt.Errorf("编译 base.js 签名器失败：%s", res.Err)
+		} else {
+			w.loadedJSURL = jsURL
+		}
+	}
+	w.opMu.Unlock()
 	if err != nil {
 		return err
 	}
-	var res struct {
-		OK  bool   `json:"ok"`
-		Err string `json:"err"`
+	if sts > 0 {
+		svc.SetSigning(jsURL, sts)
+		w.saveSigningSnapshot(jsURL, sts)
 	}
-	if s, ok := raw.(string); !ok || json.Unmarshal([]byte(s), &res) != nil || !res.OK {
-		return fmt.Errorf("编译 base.js 签名器失败：%s", res.Err)
-	}
-	w.loadedJSURL = jsURL
 	return nil
 }
 
-func (w *ytWeb) solveNLocked(ctx context.Context, p *mygo.Page, svc yt.Service, jsURL, origN string) (string, error) {
-	if err := w.loadSignerLocked(ctx, p, svc, jsURL); err != nil {
-		return "", err
-	}
-
+func (w *ytWeb) evalSolveN(ctx context.Context, p *mygo.Page, origN string) (string, error) {
 	nArg, _ := json.Marshal(origN)
 	jsCall := fmt.Sprintf(`return JSON.stringify((() => {
 		try {
@@ -633,9 +1005,11 @@ func (w *ytWeb) solveNLocked(ctx context.Context, p *mygo.Page, svc yt.Service, 
 			return { ok: false, err: String(e && e.message || e) };
 		}
 	})())`, string(nArg))
+	w.opMu.Lock()
 	raw, err := p.EvalContext(ctx, jsCall)
 	if err != nil {
 		w.loadedJSURL = ""
+		w.opMu.Unlock()
 		return "", err
 	}
 	var out struct {
@@ -645,7 +1019,9 @@ func (w *ytWeb) solveNLocked(ctx context.Context, p *mygo.Page, svc yt.Service, 
 	}
 	if s, ok := raw.(string); !ok || json.Unmarshal([]byte(s), &out) != nil || !out.OK || out.N == "" {
 		w.loadedJSURL = ""
+		w.opMu.Unlock()
 		return "", fmt.Errorf("求解 n 参数失败：%s", out.Err)
 	}
+	w.opMu.Unlock()
 	return out.N, nil
 }

@@ -141,7 +141,8 @@ type ytApp struct {
 	sugSeq        int
 	suggestDelay  time.Duration
 
-	player *ytPlayer
+	player   *ytPlayer
+	prefetch ytWatchPrefetch
 
 	authChecked       bool
 	signedIn          bool

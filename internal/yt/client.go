@@ -48,6 +48,8 @@ type Client struct {
 	session         persistedSession
 	visitorData     string
 	clientVersion   string
+	playerJSURL     string
+	sts             int
 	tvClientID      string
 	tvClientSecret  string
 	tvClientVersion string
@@ -481,6 +483,29 @@ func (c *Client) pageSigning(htmlStr string, ytCfg map[string]any, ytCfgRaw stri
 	return s
 }
 
+// SetSigning records the loaded player script URL and signatureTimestamp so
+// Watch can call /youtubei/v1/player directly instead of downloading /watch HTML.
+func (c *Client) SetSigning(playerJSURL string, sts int) {
+	c.mu.Lock()
+	if playerJSURL != "" {
+		c.playerJSURL = playerJSURL
+	}
+	if sts > 0 {
+		c.sts = sts
+	}
+	c.mu.Unlock()
+}
+
+// FastWatchReady reports whether signatureTimestamp is known so lightweight
+// /youtubei/v1/player lookups (including hover prefetches) can run without
+// downloading a full /watch HTML page.
+func (c *Client) FastWatchReady() bool {
+	c.mu.RLock()
+	ok := c.sts > 0
+	c.mu.RUnlock()
+	return ok
+}
+
 // HomeSigning reads the home page's signing material, to get playback
 // signing ready before any video is opened.
 func (c *Client) HomeSigning(ctx context.Context) (PageSigning, error) {
@@ -489,7 +514,19 @@ func (c *Client) HomeSigning(ctx context.Context) (PageSigning, error) {
 		return PageSigning{}, err
 	}
 	ytCfg, ytCfgRaw := extractYTCfg(htmlStr)
-	return c.pageSigning(htmlStr, ytCfg, ytCfgRaw), nil
+	signing := c.pageSigning(htmlStr, ytCfg, ytCfgRaw)
+	c.mu.Lock()
+	if ver := asString(ytCfg["INNERTUBE_CLIENT_VERSION"]); ver != "" {
+		c.clientVersion = ver
+	}
+	if vis := asString(ytCfg["VISITOR_DATA"]); vis != "" {
+		c.visitorData = vis
+	}
+	if signing.PlayerJSURL != "" {
+		c.playerJSURL = signing.PlayerJSURL
+	}
+	c.mu.Unlock()
+	return signing, nil
 }
 
 // watchPage is a watch page and what Watch reads first from it.
@@ -541,58 +578,8 @@ func (c *Client) readWatchPage(ctx context.Context, path, cookie string) (watchP
 	return wp, nil
 }
 
-// Watch fetches /watch?v=<videoID> once and parses video detail, SABR playback
-// metadata, subtitles, chapters, related videos, comments token, player JS URL,
-// and embedded BotGuard challenge.
-func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, error) {
-	id := ExtractVideoID(videoID)
-	if id == "" {
-		return nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
-	}
-
-	// The watch page is anonymous: a TV OAuth login has no web cookies, so
-	// the account's like and subscription come from the TV client meanwhile.
-	var tvState chan map[string]any
-	if c.hasOAuth() {
-		tvState = make(chan map[string]any, 1)
-		go func() {
-			doc, _ := c.postTVInnerTube(ctx, "next", map[string]any{"videoId": id})
-			tvState <- doc
-		}()
-	}
-
-	wp, err := c.loadWatchPage(ctx, "/watch?v="+id+"&hl=zh-CN")
-	if err != nil {
-		return nil, err
-	}
-	htmlStr, ytCfg, playerResp := wp.html, wp.ytCfg, wp.player
-	signing := c.pageSigning(htmlStr, ytCfg, wp.ytCfgRaw)
-
-	var initData map[string]any
-	if idRaw := extractJSONObject(htmlStr, "var ytInitialData = "); idRaw != nil {
-		_ = json.Unmarshal(idRaw, &initData)
-	}
-
-	sess := &WatchSession{
-		VideoID:       id,
-		ClientVersion: asString(ytCfg["INNERTUBE_CLIENT_VERSION"]),
-		VisitorData:   asString(ytCfg["VISITOR_DATA"]),
-		YTCfgRaw:      signing.YTCfgRaw,
-		BgChallenge:   signing.BgChallenge,
-		PlayerJSURL:   signing.PlayerJSURL,
-	}
-	if sess.ClientVersion == "" {
-		sess.ClientVersion = defaultClientVersion
-	} else {
-		c.mu.Lock()
-		c.clientVersion = sess.ClientVersion
-		if sess.VisitorData != "" {
-			c.visitorData = sess.VisitorData
-		}
-		c.mu.Unlock()
-	}
-
-	// Playability status.
+func populateWatchFromPlayer(sess *WatchSession, playerResp map[string]any) {
+	id := sess.VideoID
 	status := playability(playerResp)
 	if status != "" && status != "OK" {
 		reason := asString(getPath(playerResp, "playabilityStatus", "reason"))
@@ -603,7 +590,6 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 		sess.NeedSignIn = status == "LOGIN_REQUIRED"
 	}
 
-	// Basic videoDetails.
 	vd := asMap(playerResp["videoDetails"])
 	durSec := asInt(vd["lengthSeconds"])
 	detail := VideoDetail{
@@ -620,19 +606,8 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 		FullDescription: asString(vd["shortDescription"]),
 	}
 	sess.IsLive = detail.IsLive
-	if initData != nil {
-		parseWatchInitialData(initData, &detail)
-		detail.Chapters = parseChapters(initData, detail.FullDescription)
-	}
-	if tvState != nil {
-		if doc := <-tvState; doc != nil {
-			detail.Liked = tvLiked(doc, id)
-			detail.Subscribed = tvSubscribed(doc, detail.ChannelID)
-		}
-	}
 	sess.Detail = detail
 
-	// Streaming data.
 	sd := asMap(playerResp["streamingData"])
 	sess.ServerABRURL = asString(sd["serverAbrStreamingUrl"])
 	sess.HLSManifestURL = asString(sd["hlsManifestUrl"])
@@ -643,7 +618,164 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 		}
 	}
 	sess.Subtitles = parseCaptions(playerResp)
+}
+
+func (c *Client) watchViaPlayer(ctx context.Context, id string, sts int, jsURL string) (*WatchSession, bool) {
+	playerResp, err := c.postInnerTube(ctx, "player", map[string]any{
+		"videoId": id,
+		"playbackContext": map[string]any{
+			"contentPlaybackContext": map[string]any{
+				"signatureTimestamp": sts,
+			},
+		},
+	})
+	if err != nil {
+		return nil, false
+	}
+	c.mu.RLock()
+	cver, vis := c.clientVersion, c.visitorData
+	c.mu.RUnlock()
+	sess := &WatchSession{
+		VideoID:        id,
+		ClientVersion:  cver,
+		VisitorData:    vis,
+		PlayerJSURL:    jsURL,
+		DetailPending:  true,
+		AccountPending: c.hasOAuth(),
+	}
+	populateWatchFromPlayer(sess, playerResp)
+	if sess.PlayabilityErr == "" && (sess.ServerABRURL != "" || sess.HLSManifestURL != "") {
+		sess.Detail.Chapters = parseChapters(nil, sess.Detail.FullDescription)
+		return sess, true
+	}
+	if sess.NeedSignIn {
+		// Retry on /watch when web sign-in cookies exist; otherwise report bot check immediately.
+		if c.cfg.WebCookies != nil && c.cfg.WebCookies() != "" {
+			return nil, false
+		}
+		sess.DetailPending = false
+		sess.AccountPending = false
+		return sess, true
+	}
+	// Stale signatureTimestamp or rejected /player payload: clear sts and fall back to /watch.
+	c.mu.Lock()
+	if c.sts == sts {
+		c.sts = 0
+	}
+	c.mu.Unlock()
+	return nil, false
+}
+
+// Watch fetches playback metadata for videoID. When signatureTimestamp is
+// known from base.js, it calls /youtubei/v1/player directly (~15-60 KB JSON)
+// and leaves sidebar/account details to WatchDetail; otherwise it falls back
+// to /watch HTML. Neither path blocks playback on TV OAuth state.
+func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, error) {
+	id := ExtractVideoID(videoID)
+	if id == "" {
+		return nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
+	}
+
+	c.mu.RLock()
+	sts, jsURL := c.sts, c.playerJSURL
+	c.mu.RUnlock()
+	if sts > 0 {
+		if sess, ok := c.watchViaPlayer(ctx, id, sts, jsURL); ok {
+			return sess, nil
+		}
+	}
+
+	wp, err := c.loadWatchPage(ctx, "/watch?v="+id+"&hl=zh-CN")
+	if err != nil {
+		return nil, err
+	}
+	htmlStr, ytCfg, playerResp := wp.html, wp.ytCfg, wp.player
+	signing := c.pageSigning(htmlStr, ytCfg, wp.ytCfgRaw)
+
+	var initData map[string]any
+	if idRaw := extractJSONObject(htmlStr, "var ytInitialData = "); idRaw != nil {
+		_ = json.Unmarshal(idRaw, &initData)
+	}
+
+	sess := &WatchSession{
+		VideoID:        id,
+		ClientVersion:  asString(ytCfg["INNERTUBE_CLIENT_VERSION"]),
+		VisitorData:    asString(ytCfg["VISITOR_DATA"]),
+		YTCfgRaw:       signing.YTCfgRaw,
+		BgChallenge:    signing.BgChallenge,
+		PlayerJSURL:    signing.PlayerJSURL,
+		AccountPending: c.hasOAuth(),
+	}
+	if sess.ClientVersion == "" {
+		sess.ClientVersion = defaultClientVersion
+	} else {
+		c.mu.Lock()
+		c.clientVersion = sess.ClientVersion
+		if sess.VisitorData != "" {
+			c.visitorData = sess.VisitorData
+		}
+		if signing.PlayerJSURL != "" {
+			c.playerJSURL = signing.PlayerJSURL
+		}
+		c.mu.Unlock()
+	}
+
+	populateWatchFromPlayer(sess, playerResp)
+	if initData != nil {
+		parseWatchInitialData(initData, &sess.Detail)
+		sess.Detail.Chapters = parseChapters(initData, sess.Detail.FullDescription)
+	}
 	return sess, nil
+}
+
+// WatchDetail fetches the non-blocking watch page metadata (likes, channel
+// subscriber count, chapters, related videos, comments token) via WEB /next
+// and the signed-in account's liked/subscribed state via TV /next concurrently.
+func (c *Client) WatchDetail(ctx context.Context, videoID, channelID string, needPage bool) (VideoDetail, error) {
+	id := ExtractVideoID(videoID)
+	if id == "" {
+		return VideoDetail{}, fmt.Errorf("yt: 无效视频 ID %q", videoID)
+	}
+	needTV := c.hasOAuth()
+	if !needPage && !needTV {
+		return VideoDetail{}, nil
+	}
+
+	var (
+		wg       sync.WaitGroup
+		pageDoc  map[string]any
+		pageErr  error
+		tvDoc    map[string]any
+	)
+	if needPage {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pageDoc, pageErr = c.postInnerTube(ctx, "next", map[string]any{"videoId": id})
+		}()
+	}
+	if needTV {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tvDoc, _ = c.postTVInnerTube(ctx, "next", map[string]any{"videoId": id})
+		}()
+	}
+	wg.Wait()
+
+	detail := VideoDetail{Video: Video{ID: id, ChannelID: channelID}}
+	if pageDoc != nil {
+		parseWatchInitialData(pageDoc, &detail)
+		detail.Chapters = parseChapters(pageDoc, detail.FullDescription)
+	}
+	if tvDoc != nil {
+		detail.Liked = tvLiked(tvDoc, id)
+		detail.Subscribed = tvSubscribed(tvDoc, detail.ChannelID)
+	}
+	if pageDoc == nil && tvDoc == nil && pageErr != nil {
+		return VideoDetail{}, pageErr
+	}
+	return detail, nil
 }
 
 func (c *Client) Comments(ctx context.Context, token string) (CommentPage, error) {

@@ -260,3 +260,102 @@ func TestWatchUsesWebSignInWhenYouTubeWantsOne(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchFastPlayerPathAndAsyncDetail(t *testing.T) {
+	cfgB64 := base64.StdEncoding.EncodeToString([]byte("fast-cfg"))
+	var watchHits, playerHits, webNextHits, tvNextHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/watch":
+			watchHits++
+			http.Error(w, "should not fetch /watch when sts is valid", http.StatusInternalServerError)
+		case "/youtubei/v1/player":
+			playerHits++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if sts := asInt(getPath(body, "playbackContext", "contentPlaybackContext", "signatureTimestamp")); sts != 20779 {
+				t.Errorf("signatureTimestamp = %d, want 20779", sts)
+			}
+			_, _ = w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"M7lc1UVf-VE","title":"Fast Video","author":"Fast Chan","channelId":"UCfast1234567890123456","lengthSeconds":"180","shortDescription":"0:00 Intro\n0:30 Body\n1:00 Outro"},"streamingData":{"serverAbrStreamingUrl":"https://rr1.googlevideo.com/videoplayback?n=abc","adaptiveFormats":[{"itag":137,"mimeType":"video/mp4; codecs=\"avc1.640028\"","width":1920,"height":1080,"fps":30,"bitrate":3000000}]},"playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":{"videoPlaybackUstreamerConfig":"` + cfgB64 + `"}}}}`))
+		case "/youtubei/v1/next":
+			if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+				tvNextHits++
+				_, _ = w.Write([]byte(`{"contents":{"likeButtonRenderer":{"target":{"videoId":"M7lc1UVf-VE"},"likeStatus":"LIKE"},"subscribeButtonRenderer":{"channelId":"UCfast1234567890123456","subscribed":true}}}`))
+				return
+			}
+			webNextHits++
+			_, _ = w.Write([]byte(`{"contents":{"twoColumnWatchNextResults":{"results":{"results":{"contents":[{"videoPrimaryInfoRenderer":{"viewCount":{"videoViewCountRenderer":{"shortViewCount":{"simpleText":"1.2M views"}}}}},{"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"subscriberCountText":{"simpleText":"500K subscribers"}}}}},{"itemSectionRenderer":{"sectionIdentifier":"comment-item-section","contents":[{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"tok-async"}}}}]}}]}},"secondaryResults":{"secondaryResults":{"results":[{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":"LXb3EKWsInQ","metadata":{"lockupMetadataViewModel":{"title":{"content":"Next Vid"}}}}}]}}}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(Config{ProfileDir: t.TempDir(), HTTPClient: srv.Client(), BaseURL: srv.URL})
+	c.mu.Lock()
+	c.session.OAuth = &oauthToken{AccessToken: "tok", ExpiresAt: time.Now().Add(time.Hour)}
+	c.mu.Unlock()
+	if got := ExtractSTS(`foo={signatureTimestamp:20779,bar:1}`); got != 20779 {
+		t.Fatalf("ExtractSTS = %d, want 20779", got)
+	}
+	c.SetSigning(srv.URL+"/s/player/abc/base.js", 20779)
+
+	ws, err := c.Watch(context.Background(), "M7lc1UVf-VE")
+	if err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	if watchHits != 0 || playerHits != 1 || webNextHits != 0 || tvNextHits != 0 {
+		t.Fatalf("hits after Watch: watch=%d player=%d webNext=%d tvNext=%d", watchHits, playerHits, webNextHits, tvNextHits)
+	}
+	if !ws.DetailPending || !ws.AccountPending || ws.PlayerJSURL != srv.URL+"/s/player/abc/base.js" {
+		t.Fatalf("unexpected fast WatchSession flags: detailPending=%v accountPending=%v js=%q", ws.DetailPending, ws.AccountPending, ws.PlayerJSURL)
+	}
+	if ws.Detail.Title != "Fast Video" || len(ws.Detail.Chapters) != 3 {
+		t.Fatalf("unexpected basic detail: title=%q chapters=%d", ws.Detail.Title, len(ws.Detail.Chapters))
+	}
+
+	det, err := c.WatchDetail(context.Background(), ws.VideoID, ws.Detail.ChannelID, ws.DetailPending)
+	if err != nil {
+		t.Fatalf("WatchDetail: %v", err)
+	}
+	if webNextHits != 1 || tvNextHits != 1 {
+		t.Fatalf("WatchDetail hits: webNext=%d tvNext=%d", webNextHits, tvNextHits)
+	}
+	if det.CommentsToken != "tok-async" || len(det.Related) != 1 || !det.Liked || !det.Subscribed || det.SubCountText != "500K subscribers" {
+		t.Fatalf("unexpected WatchDetail: %+v", det)
+	}
+}
+
+func TestWatchFastPlayerFallsBackOnStaleSTS(t *testing.T) {
+	var playerHits, watchHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtubei/v1/player":
+			playerHits++
+			_, _ = w.Write([]byte(`{"playabilityStatus":{"status":"UNPLAYABLE","reason":"stale sts"}}`))
+		case "/watch":
+			watchHits++
+			_, _ = w.Write([]byte(`<script>ytcfg.set({"INNERTUBE_CLIENT_VERSION":"2.20261125.00.00","PLAYER_JS_URL":"/s/player/new/base.js"});var ytInitialPlayerResponse = {"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"M7lc1UVf-VE","title":"Fallback"},"streamingData":{"serverAbrStreamingUrl":"https://rr1.googlevideo.com/videoplayback"}};</script>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(Config{HTTPClient: srv.Client(), BaseURL: srv.URL})
+	c.SetSigning(srv.URL+"/s/player/old/base.js", 19999)
+	ws, err := c.Watch(context.Background(), "M7lc1UVf-VE")
+	if err != nil {
+		t.Fatalf("Watch fallback: %v", err)
+	}
+	if playerHits != 1 || watchHits != 1 || ws.Detail.Title != "Fallback" || ws.DetailPending {
+		t.Fatalf("unexpected fallback result: playerHits=%d watchHits=%d title=%q pending=%v", playerHits, watchHits, ws.Detail.Title, ws.DetailPending)
+	}
+	// Stale sts was cleared, so a second Watch goes directly to /watch without retrying /player.
+	if _, err := c.Watch(context.Background(), "M7lc1UVf-VE"); err != nil {
+		t.Fatalf("second Watch: %v", err)
+	}
+	if playerHits != 1 || watchHits != 2 {
+		t.Fatalf("expected stale sts cleared: playerHits=%d watchHits=%d", playerHits, watchHits)
+	}
+}

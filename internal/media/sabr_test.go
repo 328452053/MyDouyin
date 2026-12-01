@@ -746,3 +746,35 @@ func TestSABRAdSlotsAreDeclined(t *testing.T) {
 		t.Fatalf("ssap_playback_info = %v, want cue-1 declined (state 11) for 60000ms", got)
 	}
 }
+
+func TestSABROnBackoffNotifiesLongWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		var nrp pbWriter
+		nrp.varint(4, 12000) // 12s pre-roll backoff
+		w.Header().Set("Content-Type", "application/vnd.yt-ump")
+		_, _ = w.Write(writeUMPParts([]umpPart{{typ: umpPartNextRequestPolicy, data: nrp.buf}}))
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var gotWait time.Duration
+	src := &SABRSource{
+		VideoID:         "vid1",
+		StreamingURL:    srv.URL + "/videoplayback",
+		UstreamerConfig: []byte("cfg"),
+		Video:           SABRTrack{Itag: 136, Width: 1280, Height: 720},
+		OnBackoff: func(wait time.Duration) {
+			gotWait = wait
+			cancel() // abort wait immediately once callback fires
+		},
+	}
+	_, err := newSABRPlan(ctx, ctx, srv.Client(), src, nil)
+	if err == nil {
+		t.Fatal("expected cancellation error after OnBackoff")
+	}
+	if gotWait != 12*time.Second {
+		t.Fatalf("OnBackoff wait = %v, want 12s", gotWait)
+	}
+}

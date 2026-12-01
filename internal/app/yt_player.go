@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
+	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -20,10 +23,205 @@ import (
 )
 
 const (
-	ytDrawerTabComments = 0
-	ytDrawerTabChapters = 1
-	ytDrawerTabRelated  = 2
+	ytDrawerTabComments  = 0
+	ytDrawerTabChapters  = 1
+	ytDrawerTabRelated   = 2
+	ytHoverPrefetchDelay = 180 * time.Millisecond
+	ytPrefetchTTL        = 60 * time.Second
+	ytPrefetchMaxEntries = 4
 )
+
+type ytPrefetchEntry struct {
+	done    chan struct{}
+	ws      *yt.WatchSession
+	err     error
+	readyAt time.Time
+}
+
+type ytWatchPrefetch struct {
+	// UI-thread only.
+	hoverID    string
+	hoverSince time.Time
+	lastSeenAt time.Time
+	activeID   string
+	activeStop context.CancelFunc
+
+	mu      sync.Mutex
+	entries map[string]*ytPrefetchEntry
+	order   []string
+}
+
+func (p *ytWatchPrefetch) removeOrderLocked(videoID string) {
+	for i, id := range p.order {
+		if id == videoID {
+			p.order = append(p.order[:i], p.order[i+1:]...)
+			return
+		}
+	}
+}
+
+func (p *ytWatchPrefetch) close() {
+	if p.activeStop != nil {
+		p.activeStop()
+		p.activeStop = nil
+	}
+	p.hoverID = ""
+	p.activeID = ""
+	p.mu.Lock()
+	clear(p.entries)
+	p.order = nil
+	p.mu.Unlock()
+}
+
+func (p *ytWatchPrefetch) hasFresh(videoID string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.entries[videoID]
+	if !ok {
+		return false
+	}
+	select {
+	case <-e.done:
+		return e.err == nil && e.ws != nil && now.Sub(e.readyAt) < ytPrefetchTTL
+	default:
+		return true
+	}
+}
+
+func (p *ytWatchPrefetch) putInFlight(videoID string) *ytPrefetchEntry {
+	e := &ytPrefetchEntry{done: make(chan struct{})}
+	p.mu.Lock()
+	if p.entries == nil {
+		p.entries = make(map[string]*ytPrefetchEntry, ytPrefetchMaxEntries)
+	}
+	if _, exists := p.entries[videoID]; !exists {
+		if len(p.order) >= ytPrefetchMaxEntries {
+			evict := p.order[0]
+			p.order = p.order[1:]
+			delete(p.entries, evict)
+		}
+		p.order = append(p.order, videoID)
+	}
+	p.entries[videoID] = e
+	p.mu.Unlock()
+	return e
+}
+
+func (p *ytWatchPrefetch) deleteIf(videoID string, target *ytPrefetchEntry) {
+	p.mu.Lock()
+	if p.entries[videoID] == target {
+		delete(p.entries, videoID)
+		p.removeOrderLocked(videoID)
+	}
+	p.mu.Unlock()
+}
+
+// Consumes the entry so retries always fetch fresh state.
+func (p *ytWatchPrefetch) take(ctx context.Context, videoID string) (*yt.WatchSession, bool) {
+	p.mu.Lock()
+	e, ok := p.entries[videoID]
+	if ok {
+		delete(p.entries, videoID)
+		p.removeOrderLocked(videoID)
+	}
+	p.mu.Unlock()
+	if !ok || e == nil {
+		return nil, false
+	}
+	select {
+	case <-e.done:
+	case <-ctx.Done():
+		return nil, false
+	}
+	if e.err != nil || e.ws == nil || time.Since(e.readyAt) >= ytPrefetchTTL {
+		return nil, false
+	}
+	return e.ws, true
+}
+
+func ytPreconnectMedia(ctx context.Context, svc yt.Service, rawURL string) {
+	if svc == nil || rawURL == "" {
+		return
+	}
+	client := svc.MediaClient()
+	if client == nil {
+		return
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, u.Scheme+"://"+u.Host+"/generate_204", nil)
+	if err != nil {
+		return
+	}
+	for k, v := range svc.MediaHeaders() {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+}
+
+func (a *app) ytNoteCardHover(c *ui.Context, v yt.Video) {
+	y := a.yt
+	if y == nil || y.svc == nil || v.ID == "" || v.IsLive || !y.svc.FastWatchReady() {
+		return
+	}
+	if y.player != nil && y.player.video.ID == v.ID {
+		return
+	}
+	now := c.Now()
+	p := &y.prefetch
+	if p.hoverID != v.ID || now.Sub(p.lastSeenAt) > ytHoverPrefetchDelay+120*time.Millisecond {
+		p.hoverID = v.ID
+		p.hoverSince = now
+	}
+	p.lastSeenAt = now
+	elapsed := now.Sub(p.hoverSince)
+	if elapsed < ytHoverPrefetchDelay {
+		c.After(ytHoverPrefetchDelay - elapsed)
+		return
+	}
+	if p.hasFresh(v.ID, now) {
+		return
+	}
+	if p.activeStop != nil && p.activeID != v.ID {
+		p.activeStop()
+		p.activeStop = nil
+	}
+	pctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	p.activeID = v.ID
+	p.activeStop = cancel
+	entry := p.putInFlight(v.ID)
+	svc := y.svc
+	vid := v.ID
+	go func() {
+		ws, err := svc.Watch(pctx, vid)
+		if err != nil || ws == nil || ws.PlayabilityErr != "" {
+			entry.err = err
+			if err == nil {
+				entry.err = errors.New("unplayable")
+			}
+			close(entry.done)
+			p.deleteIf(vid, entry)
+			cancel()
+			return
+		}
+		entry.ws = ws
+		entry.readyAt = time.Now()
+		close(entry.done)
+		if ws.ServerABRURL != "" {
+			ytPreconnectMedia(pctx, svc, ws.ServerABRURL)
+		}
+		cancel()
+	}()
+}
 
 type ytReplyThread struct {
 	open    bool
@@ -420,7 +618,11 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 	native := a.win != nil && media.NativeAvailable
 	openFn := a.openYTStream
 	if openFn == nil {
-		openFn = a.openHGStreamDefault
+		if native && resume == 0 {
+			openFn = a.openYTStreamNativeImmediate
+		} else {
+			openFn = a.openHGStreamDefault
+		}
 	}
 	prepFn := a.prepareYTSABR
 	if prepFn == nil {
@@ -434,9 +636,15 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 	go func() {
 		start := time.Now()
 		var watched, signed time.Duration
-		wctx, wcancel := context.WithTimeout(ctx, ytRequestTimeout)
-		ws, err := svc.Watch(wctx, videoID)
-		wcancel()
+		var ws *yt.WatchSession
+		var err error
+		if cached, ok := y.prefetch.take(ctx, videoID); ok {
+			ws = cached
+		} else {
+			wctx, wcancel := context.WithTimeout(ctx, ytRequestTimeout)
+			ws, err = svc.Watch(wctx, videoID)
+			wcancel()
+		}
 		watched = time.Since(start)
 		if err != nil {
 			a.post(func() {
@@ -486,6 +694,30 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 			}
 		})
 
+		if ws.DetailPending || ws.AccountPending {
+			needPage := ws.DetailPending
+			needAccount := ws.AccountPending
+			chID := ws.Detail.ChannelID
+			go func() {
+				dctx, dcancel := context.WithTimeout(ctx, ytRequestTimeout)
+				det, derr := svc.WatchDetail(dctx, videoID, chID, needPage)
+				dcancel()
+				if derr != nil {
+					return
+				}
+				a.post(func() {
+					if a.yt != y || y.player != yp || yp.loadGen != gen {
+						return
+					}
+					mergeYTWatchDetail(yp, det, needAccount)
+					if yp.detail.CommentsToken != "" && yp.comments.token == "" {
+						yp.comments.token = yp.detail.CommentsToken
+						a.ytLoadComments(yp, true)
+					}
+				})
+			}()
+		}
+
 		if ws.PlayabilityErr != "" {
 			a.post(func() {
 				if a.yt != y || y.player != yp || yp.loadGen != gen {
@@ -518,6 +750,9 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 					err = fmt.Errorf("未找到可硬件解码的视频轨")
 				} else {
 					selH, selFPS = vFmt.Res(), vFmt.FPS
+					if a.prepareYTSABR == nil && !a.ytWeb.isWarm(ws.PlayerJSURL) {
+						go ytPreconnectMedia(ctx, svc, ws.ServerABRURL)
+					}
 					var solvedURL string
 					var poToken []byte
 					solvedURL, poToken, err = prepFn(ctx, svc, ws)
@@ -538,6 +773,15 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 							OnMintPo: func(mctx context.Context) ([]byte, error) {
 								a.ytWeb.a = a
 								return a.ytWeb.MintPoToken(mctx, svc, ws.VideoID)
+							},
+							OnBackoff: func(wait time.Duration) {
+								secs := max(1, int(math.Ceil(wait.Seconds())))
+								a.post(func() {
+									if a.yt != y || y.player != yp || yp.loadGen != gen {
+										return
+									}
+									yp.status = fmt.Sprintf("YouTube 前贴片等待（约 %d 秒）…", secs)
+								})
 							},
 							OnSolveN: func(sctx context.Context, origN string) (string, error) {
 								jsMu.Lock()
@@ -623,6 +867,74 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 			yp.playMedia(a.loudness(), a.muted)
 		})
 	}()
+}
+
+func (a *app) openYTStreamNativeImmediate(ctx context.Context, rawURL string, opts media.StreamOptions, _ bool) (players, error) {
+	live, err := media.OpenNativeWithOptions(ctx, rawURL, opts, true)
+	if err != nil {
+		return players{}, err
+	}
+	if ctx.Err() != nil {
+		live.Close()
+		return players{}, ctx.Err()
+	}
+	var w, h int
+	if opts.SABR != nil {
+		w, h = opts.SABR.Video.Width, opts.SABR.Video.Height
+	}
+	return players{
+		live: live,
+		vp:   &streamPlayer{live: live, native: true, width: w, height: h},
+	}, nil
+}
+
+func mergeYTWatchDetail(yp *ytPlayer, det yt.VideoDetail, applyAccount bool) {
+	if det.Title != "" && yp.detail.Title == "" {
+		yp.detail.Title = det.Title
+		yp.video.Title = det.Title
+	}
+	if det.Author != "" {
+		yp.detail.Author = det.Author
+		yp.video.Author = det.Author
+	}
+	if det.ChannelID != "" {
+		yp.detail.ChannelID = det.ChannelID
+		yp.video.ChannelID = det.ChannelID
+	}
+	if det.AuthorAvatar != "" {
+		yp.detail.AuthorAvatar = det.AuthorAvatar
+		yp.video.AuthorAvatar = det.AuthorAvatar
+	}
+	if det.SubCountText != "" {
+		yp.detail.SubCountText = det.SubCountText
+	}
+	if det.ViewText != "" {
+		yp.detail.ViewText = det.ViewText
+		yp.video.ViewText = det.ViewText
+	}
+	if det.PublishText != "" {
+		yp.detail.PublishText = det.PublishText
+		yp.video.PublishText = det.PublishText
+	}
+	if det.LikesText != "" {
+		yp.detail.LikesText = det.LikesText
+	}
+	if det.FullDescription != "" {
+		yp.detail.FullDescription = det.FullDescription
+	}
+	if len(det.Chapters) > 0 {
+		yp.detail.Chapters = det.Chapters
+	}
+	if len(det.Related) > 0 {
+		yp.detail.Related = det.Related
+	}
+	if det.CommentsToken != "" {
+		yp.detail.CommentsToken = det.CommentsToken
+	}
+	if applyAccount {
+		yp.detail.Liked = det.Liked
+		yp.detail.Subscribed = det.Subscribed
+	}
 }
 
 func ytFormatToSABR(f yt.Format) media.SABRTrack {
@@ -1023,6 +1335,12 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 
 		at := yp.at()
 		dur := yp.duration()
+		if yp.pl.vp != nil && yp.errMsg == "" {
+			if err := yp.pl.vp.Err(); err != nil && !errors.Is(err, io.EOF) {
+				yp.errMsg = err.Error()
+				yp.releasePlayer()
+			}
+		}
 		if yp.pl.vp != nil && !yp.paused {
 			yp.lastAt = at
 			yp.resume = at
@@ -1583,7 +1901,7 @@ func (a *app) ytDrawerRelated(c *ui.Context, y *ytApp, yp *ytPlayer, width float
 		if y.img != nil && v.Cover != "" {
 			cover = y.img.getSized(v.Cover, thumbEdge)
 		}
-		if sideRow(c, "ytrel:"+v.ID, v.Title, true, cover, v.DurationText, width, false, func() {
+		row := sideRow(c, "ytrel:"+v.ID, v.Title, true, cover, v.DurationText, width, false, func() {
 			ui.Text(c, v.Author).FontSize(12).TextColor(pal.faint).SingleLine()
 			if v.ViewText != "" {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -1591,7 +1909,11 @@ func (a *app) ytDrawerRelated(c *ui.Context, y *ytApp, yp *ytPlayer, width float
 					ui.Text(c, v.ViewText).FontSize(12).TextColor(pal.faint).SingleLine()
 				})
 			}
-		}).Clicked() {
+		})
+		if row.Hovered() {
+			a.ytNoteCardHover(c, v)
+		}
+		if row.Clicked() {
 			a.ytOpenVideo(v)
 		}
 	}).Grow(1).Padding(4, 8, 12, 8)
