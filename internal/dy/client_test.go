@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"douyin/internal/media"
 	"douyin/internal/sign"
 	"encoding/json"
 	"encoding/pem"
@@ -871,6 +872,43 @@ func TestVideosCommentSearchPrompt(t *testing.T) {
 	}
 }
 
+func TestVideosLoudness(t *testing.T) {
+	const play = `"play_addr":{"url_list":["https://example.org/aweme/v1/play?id=a"]}`
+	for _, tc := range []struct {
+		name, meta string // meta is the JSON in video.meta's string
+		want       media.LoudnessMeta
+	}{
+		{"as the feed sends it: volume_info's Integrated wins", "", media.LoudnessMeta{Valid: true, LUFS: -23.152, Peak: 0.49545}},
+		{"numbers in strings", `{"loudness":"-11.7","peak":"0.81283"}`, media.LoudnessMeta{Valid: true, LUFS: -11.7, Peak: 0.81283}},
+		{"bare numbers", `{"loudness":-7.5,"peak":1}`, media.LoudnessMeta{Valid: true, LUFS: -7.5, Peak: 1}},
+		{"volume_info as an object", `{"loudness":"-9","volume_info":{"Loudness":-9.9,"Peak":0.5}}`, media.LoudnessMeta{Valid: true, LUFS: -9.9, Peak: 0.5}},
+		{"volume_info without Metrics", `{"loudness":"-9","peak":"1","volume_info":"{\"Loudness\":-9.9}"}`, media.LoudnessMeta{Valid: true, LUFS: -9.9, Peak: 1}},
+		{"broken volume_info keeps the top level", `{"loudness":"-9","peak":"1","volume_info":"{\"Loudness\":"}`, media.LoudnessMeta{Valid: true, LUFS: -9, Peak: 1}},
+		{"peak alone is no loudness", `{"peak":"1","format":"dash"}`, media.LoudnessMeta{}},
+		{"loudness empty", `{"loudness":"","peak":"1"}`, media.LoudnessMeta{}},
+		{"out of range", `{"loudness":"-75","peak":"1"}`, media.LoudnessMeta{}},
+		{"malformed", `{"loudness":"-9",`, media.LoudnessMeta{}},
+		{"no meta", "-", media.LoudnessMeta{}},
+	} {
+		meta := feedMeta
+		switch tc.meta {
+		case "":
+		case "-":
+			meta = `""`
+		default:
+			b, _ := json.Marshal(tc.meta)
+			meta = string(b)
+		}
+		var list awemeList
+		if err := json.Unmarshal([]byte(`{"aweme_list":[{"aweme_id":"v","video":{"meta":`+meta+`,`+play+`}}]}`), &list); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if vs := videos(list.List); len(vs) != 1 || vs[0].Loudness != tc.want {
+			t.Errorf("%s: got %+v, want %+v", tc.name, vs, tc.want)
+		}
+	}
+}
+
 // The suggest_words endpoint answers with no status_code.
 func TestCommentSearchPrompt(t *testing.T) {
 	body := `{"StabilityStatistics":{"1":"1"},"data":[{"source":"inbox","type":"inbox","words":[{"word":" "},{"word":"《奇遇》全集解说","id":"1"}]}]}`
@@ -912,26 +950,33 @@ func TestMixVideosFrom(t *testing.T) {
 	}
 }
 
+// feedMeta is a video.meta as the feed sent it, JSON in a string.
+const feedMeta = `"{\"bright_ratio_mean\":\"0.0139\",\"brightness_mean\":\"70.1773\",\"diff_overexposure_ratio\":\"0.0006\",\"enable_manual_ladder\":\"1\",\"format\":\"dash\",\"gear_vqm\":\"{\\\"1080p_720p\\\":0,\\\"720p_540p\\\":2}\",\"hrids\":\"260309002\",\"is_cdn_peak\":\"false\",\"is_spatial_video\":\"0\",\"isad\":\"0\",\"loudness\":\"-23.2\",\"net_info\":\"{\\\"dns_list\\\":{},\\\"c_isp\\\":3}\",\"overexposure_ratio_mean\":\"0.0018\",\"peak\":\"0.49545\",\"qprf\":\"1.000\",\"r_1\":\"8.477e+00\",\"r_10\":\"9.389e-03\",\"r_11\":\"8.790e-02\",\"r_2\":\"9.490e-02\",\"r_3\":\"2.362e-05\",\"r_4\":\"7.799e-02\",\"r_6\":\"4.200e-04\",\"r_7\":\"1.320e-02\",\"r_8\":\"5.504e-04\",\"r_9\":\"1.899e-03\",\"sdgs\":\"[\\\"1080_1_1\\\",\\\"720_1_1\\\",\\\"720_2_1\\\",\\\"720_3_1\\\",\\\"540_2_1\\\"]\",\"sr_potential\":\"{\\\"v1.0\\\":{\\\"score\\\":57.75}}\",\"sr_score\":\"1.000\",\"std_brightness\":\"4.8469\",\"strategy_tokens\":\"[\\\"online\\\",\\\"model01_0919\\\",\\\"model02_0919\\\",\\\"remove_vqe4lite\\\"]\",\"title_info\":\"{\\\"avg_br_pc\\\":62,\\\"bottom_res_add\\\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\\\"bullet_zone\\\":0,\\\"mean_br_l\\\":[0,0,0,0,0,0],\\\"pc60_br_l\\\":[0,0,0,0,0,0],\\\"progress_bar\\\":[0,0,0],\\\"ratio_br_l\\\":[0,0,0,0,0,0],\\\"ratio_br_l_thre220\\\":[0,0,0,0,0,0],\\\"ratio_edge_l\\\":[0,0,0,0,0,0],\\\"std_br_l\\\":[0,0,0,0,0,0],\\\"top_res_add\\\":[0,0,0,0,0,0,0],\\\"version\\\":\\\"v1.0\\\"}\",\"video_meta\":\"{\\\"enable_ssl\\\":false,\\\"enable_adaptive\\\":true,\\\"volume\\\":{\\\"loudness\\\":-23.2,\\\"peak\\\":0.49545,\\\"maximum_momentary_loudness\\\":0,\\\"maximum_short_term_loudness\\\":0,\\\"loudness_range_start\\\":0,\\\"loudness_range_end\\\":0,\\\"loudness_range\\\":0,\\\"version\\\":0}}\",\"volume_info\":\"{\\\"Loudness\\\":-23.2,\\\"LoudnessRangeStart\\\":-27,\\\"Version\\\":2,\\\"LoudnessRange\\\":4.7,\\\"LoudnessRangeEnd\\\":-22.4,\\\"MaximumMomentaryLoudness\\\":-14.6,\\\"MaximumShortTermLoudness\\\":-20.2,\\\"Metrics\\\":{\\\"Version\\\":\\\"1.4.2\\\",\\\"Loudness\\\":{\\\"Integrated\\\":-23.152},\\\"Phase\\\":{\\\"RMSDownmixDiff\\\":-0.019},\\\"RMSStats\\\":{\\\"RTotal\\\":-26.637,\\\"LRDiff\\\":-0.017,\\\"LTotal\\\":-26.654,\\\"Peak\\\":-6.081}},\\\"Peak\\\":0.49545}\",\"vqs_origin\":\"65.58\"}"`
+
 // feedJSON is a page of n videos shaped like /aweme/v1/web/tab/feed/'s,
-// with suggest_words as Douyin sends them when withSuggest.
-func feedJSON(n int, withSuggest bool) []byte {
+// with suggest_words and video.meta as Douyin sends them when asked.
+func feedJSON(n int, withSuggest, withMeta bool) []byte {
 	const info = `"info":"{\"End\":0,\"Start\":0,\"ecpm_boost_tag\":false,\"log_pb\":\"{\\\"reason\\\":\\\"gq_impr_click_aweme_feedbar_rankv1:15\\\"}\",\"qrec_for_search\":\"{}\"}"`
 	var items []string
 	for i := range n {
+		meta := ""
+		if withMeta {
+			meta = `"meta":` + feedMeta + `,`
+		}
 		suggest := ""
 		if withSuggest {
 			suggest = `,"suggest_words":{"suggest_words":[{"hint_text":"大家都在搜：","icon_url":"","scene":"comment_top_rec","words":[{` + info + `,"word":"小聖云南美猴王","word_id":"7663385276849362203"},{` + info + `,"word":"第二个词","word_id":"2"}]},{"hint_text":"","scene":"detail_inbox_rex","words":[{` + info + `,"word":"收件箱","word_id":"3"}]},{"hint_text":"相关搜索","scene":"feed_bottom_rec","words":[{` + info + `,"word":"底部","word_id":"4"}]}]}`
 		}
-		items = append(items, fmt.Sprintf(`{"aweme_id":"77026852015366996%02d","desc":"视频 %d","create_time":1764000000,"author":{"nickname":"作者","uid":"1","sec_uid":"MS4wLjAB","avatar_thumb":{"url_list":["https://p3.douyinpic.com/a.jpeg"]}},"video":{"duration":15000,"cover":{"url_list":["https://p3.douyinpic.com/c.jpeg"]},"play_addr":{"width":1080,"height":1920,"data_size":3000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0a&ratio=1080p"]},"bit_rate":[{"gear_name":"normal_1080_0","is_h265":0,"format":"mp4","play_addr":{"width":1080,"height":1920,"data_size":3000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0b&ratio=1080p"]}},{"gear_name":"normal_720_0","is_h265":0,"format":"mp4","play_addr":{"width":720,"height":1280,"data_size":2000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0c&ratio=720p"]}}]},"statistics":{"digg_count":10,"comment_count":2,"collect_count":1,"share_count":0}%s}`, i, i, suggest))
+		items = append(items, fmt.Sprintf(`{"aweme_id":"77026852015366996%02d","desc":"视频 %d","create_time":1764000000,"author":{"nickname":"作者","uid":"1","sec_uid":"MS4wLjAB","avatar_thumb":{"url_list":["https://p3.douyinpic.com/a.jpeg"]}},"video":{"duration":15000,%s"cover":{"url_list":["https://p3.douyinpic.com/c.jpeg"]},"play_addr":{"width":1080,"height":1920,"data_size":3000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0a&ratio=1080p"]},"bit_rate":[{"gear_name":"normal_1080_0","is_h265":0,"format":"mp4","play_addr":{"width":1080,"height":1920,"data_size":3000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0b&ratio=1080p"]}},{"gear_name":"normal_720_0","is_h265":0,"format":"mp4","play_addr":{"width":720,"height":1280,"data_size":2000000,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v0c&ratio=720p"]}}]},"statistics":{"digg_count":10,"comment_count":2,"collect_count":1,"share_count":0}%s}`, i, i, meta, suggest))
 	}
 	return []byte(`{"status_code":0,"aweme_list":[` + strings.Join(items, ",") + `]}`)
 }
 
 // Feed's work after the reply arrives: decoding a 20-video page and videos().
 func BenchmarkParseFeed(b *testing.B) {
-	for _, withSuggest := range []bool{false, true} {
-		body := feedJSON(20, withSuggest)
-		b.Run(fmt.Sprintf("suggest_words=%v", withSuggest), func(b *testing.B) {
+	for _, tc := range []struct{ suggest, meta bool }{{false, false}, {true, false}, {true, true}} {
+		body := feedJSON(20, tc.suggest, tc.meta)
+		b.Run(fmt.Sprintf("suggest_words=%v/meta=%v", tc.suggest, tc.meta), func(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			b.ReportAllocs()
 			for b.Loop() {
@@ -939,7 +984,7 @@ func BenchmarkParseFeed(b *testing.B) {
 				if err := json.Unmarshal(body, &r); err != nil {
 					b.Fatal(err)
 				}
-				if vs := videos(r.List); len(vs) != 20 || (withSuggest && vs[19].CommentSearch.Word == "") {
+				if vs := videos(r.List); len(vs) != 20 || (tc.suggest && vs[19].CommentSearch.Word == "") || vs[19].Loudness.Valid != tc.meta {
 					b.Fatalf("parsed %d videos", len(vs))
 				}
 			}

@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"douyin/internal/media"
 	"douyin/internal/sign"
 )
 
@@ -96,6 +97,8 @@ type Video struct {
 	Subtitles []SubtitleTrack // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
 
 	CommentSearch SearchPrompt // the 大家都在搜 word Douyin shows atop the video's comments, if any
+
+	Loudness media.LoudnessMeta // the integrated loudness and peak the service measured, if it gave them
 }
 
 // SearchPrompt is a word Douyin suggests searching, with the label it shows before it.
@@ -809,11 +812,12 @@ type aweme struct {
 		FollowStatus int    `json:"follow_status"`
 	}
 	Video struct {
-		Duration int  `json:"duration"`
-		Cover    addr `json:"cover"`
-		Origin   addr `json:"origin_cover"`
-		Wide     addr `json:"universal_cover_horizontal169_big"`
-		PlayAddr addr `json:"play_addr"`
+		Duration int    `json:"duration"`
+		Meta     string `json:"meta"` // JSON in a string; see parseVideoMetaLoudness
+		Cover    addr   `json:"cover"`
+		Origin   addr   `json:"origin_cover"`
+		Wide     addr   `json:"universal_cover_horizontal169_big"`
+		PlayAddr addr   `json:"play_addr"`
 		Gears    []struct {
 			Name   string `json:"gear_name"`
 			H265   int    `json:"is_h265"`
@@ -900,9 +904,75 @@ func videos(list []aweme) []Video {
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, Qualities: qs, CommentSearch: a.commentSearchPrompt()})
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, Qualities: qs, CommentSearch: a.commentSearchPrompt(),
+			Loudness: parseVideoMetaLoudness(a.Video.Meta)})
 	}
 	return out
+}
+
+// metaFloat is a number Douyin sends bare or in a string ("-11.7"); ok tells
+// a value that came from one that was absent or unreadable.
+type metaFloat struct {
+	v  float64
+	ok bool
+}
+
+func (f *metaFloat) UnmarshalJSON(b []byte) error {
+	if v, err := strconv.ParseFloat(strings.Trim(string(b), `"`), 64); err == nil {
+		*f = metaFloat{v, true}
+	}
+	return nil
+}
+
+func (f metaFloat) or(g metaFloat) metaFloat {
+	if f.ok {
+		return f
+	}
+	return g
+}
+
+// parseVideoMetaLoudness reads the loudness Douyin measured from video.meta,
+// which the feed sends as JSON in a string, with numbers in strings:
+//
+//	{"loudness":"-11.7","peak":"1","volume_info":"{\"Loudness\":-11.7,\"Peak\":1,\"Metrics\":{\"Loudness\":{\"Integrated\":-11.66}}}"}
+//
+// volume_info, JSON in a string or an object, is the finer measure and wins.
+// Its Metrics.RMSStats.Peak is on another scale and is not read.
+func parseVideoMetaLoudness(raw string) media.LoudnessMeta {
+	if !strings.Contains(raw, "oudness") { // loudness, Loudness
+		return media.LoudnessMeta{}
+	}
+	var m struct {
+		Loudness   metaFloat       `json:"loudness"`
+		Peak       metaFloat       `json:"peak"`
+		VolumeInfo json.RawMessage `json:"volume_info"`
+	}
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return media.LoudnessMeta{}
+	}
+	var vi struct {
+		Loudness metaFloat `json:"Loudness"`
+		Peak     metaFloat `json:"Peak"`
+		Metrics  struct {
+			Loudness struct {
+				Integrated metaFloat `json:"Integrated"`
+			} `json:"Loudness"`
+		} `json:"Metrics"`
+	}
+	if b := m.VolumeInfo; len(b) > 0 {
+		if b[0] == '"' {
+			var s string
+			if json.Unmarshal(b, &s) == nil {
+				b = []byte(s)
+			}
+		}
+		_ = json.Unmarshal(b, &vi) // a broken volume_info leaves the top-level fields
+	}
+	lufs := vi.Metrics.Loudness.Integrated.or(vi.Loudness).or(m.Loudness)
+	if !lufs.ok {
+		return media.LoudnessMeta{}
+	}
+	return media.NewLoudnessMeta(lufs.v, vi.Peak.or(m.Peak).v)
 }
 
 // getJSON calls Get and decodes the body into v, which must carry status_code.
