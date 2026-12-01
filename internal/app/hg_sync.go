@@ -521,7 +521,7 @@ func (a *app) hgSyncProgress(series hg.Series, ep hg.Episode, pos, dur time.Dura
 		Duration:     dur,
 		UpdatedAt:    now,
 		EpisodeCount: series.EpisodeCount,
-		BookType:     au.histBy[series.ID].BookType,
+		BookType:     cmp.Or(au.histBy[series.ID].BookType, hg.BookTypeForContent(ep.ContentType), hg.BookTypeForContent(series.ContentType)),
 	}
 	if au.upBusy {
 		au.upPending = &p

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
 )
 
@@ -151,7 +152,10 @@ func NewAccountService(c *Client) *AccountService {
 		s.sessionPath = filepath.Join(filepath.Dir(profilePath), sessionFileName)
 	}
 	s.device = func(ctx context.Context) (deviceIdentity, error) {
-		return loadDeviceIdentity(ctx, profilePath, func(ctx context.Context) {
+		if profilePath == "" {
+			return deviceIdentity{}, ErrNoProfileDir
+		}
+		return loadDeviceIdentity(ctx, newProfileStore(profilePath), func(ctx context.Context) {
 			// Any anonymous read registers the guest device first.
 			_, _ = c.sdkClient().SearchCues(ctx)
 		})
@@ -163,11 +167,7 @@ func NewAccountService(c *Client) *AccountService {
 	return s
 }
 
-func loadDeviceIdentity(ctx context.Context, profilePath string, register func(context.Context)) (deviceIdentity, error) {
-	if profilePath == "" {
-		return deviceIdentity{}, ErrNoProfileDir
-	}
-	store := newProfileStore(profilePath)
+func loadDeviceIdentity(ctx context.Context, store sdk.ProfileStore, register func(context.Context)) (deviceIdentity, error) {
 	p, err := store.Load(ctx)
 	if (p == nil || p.DeviceID == "") && register != nil {
 		register(ctx)
