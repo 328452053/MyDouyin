@@ -33,6 +33,9 @@ type ErrorInfo struct {
 	Retryable       bool
 	CanResetDevice  bool
 	CanOpenSettings bool
+	// CanInstallCodec offers the one-click install of Microsoft's free HEVC
+	// Video Extension: Hongguo serves every quality as HEVC only.
+	CanInstallCodec bool
 }
 
 func ClassifyError(err error) ErrorInfo {
@@ -112,9 +115,10 @@ func ClassifyError(err error) ErrorInfo {
 		}
 	case isMF && mf.codecMissing():
 		return ErrorInfo{
-			Kind:      ErrKindCodecUnsupported,
-			Message:   fmt.Sprintf("Windows 没能为这集 HEVC(H.265) 视频找到可用的解码器（%#x）。没装「HEVC 视频扩展」的请到微软商店安装，已经装了的请重试", mf.hr),
-			Retryable: true,
+			Kind:            ErrKindCodecUnsupported,
+			Message:         fmt.Sprintf("这集是 HEVC(H.265) 视频，Windows 还缺少它的解码器（%#x）。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动接着播", mf.hr),
+			Retryable:       true,
+			CanInstallCodec: true,
 		}
 	case isMF && (mf.code == mfErrAborted || mf.code == mfErrNetwork), isNoPictureStall(err):
 		return ErrorInfo{

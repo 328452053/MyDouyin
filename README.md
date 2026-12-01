@@ -20,7 +20,7 @@
 
 **开源原生七合一视频桌面客户端（macOS / Windows）**
 
-**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内集成 **抖音（MyDouyin）**、**红果短剧（MyHongguo）**、**TikTok（MyTikTok）**、**哔哩哔哩（MyBili）**、**YouTube（MyYouTube）**、**人人视频（MyRenren）** 与 **TVBox 影视（MyTV）** 七种模式，原生支持 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg、Node/Deno、yt-dlp 或 HEVC 商店扩展，打开即可通过系统硬件解码观看六大平台内容，以及你自己添加的 TVBox 订阅、OpenList / WebDAV 网盘与直播源。国内平台直连，海外平台走代理，互不干扰。
+**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内集成 **抖音（MyDouyin）**、**红果短剧（MyHongguo）**、**TikTok（MyTikTok）**、**哔哩哔哩（MyBili）**、**YouTube（MyYouTube）**、**人人视频（MyRenren）** 与 **TVBox 影视（MyTV）** 七种模式，原生支持 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg、Node/Deno 或 yt-dlp，打开即可通过系统硬件解码观看六大平台内容，以及你自己添加的 TVBox 订阅、OpenList / WebDAV 网盘与直播源。国内平台直连，海外平台走代理，互不干扰。
 
 **简体中文** · [English](README.en.md)
 
@@ -226,7 +226,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 ### Windows 10 / 11（x64）安装步骤
 
 1. 直接下载安装程序 `mydouyin-setup-<版本>-amd64.exe` 或免安装压缩包 `mydouyin-<版本>-windows-amd64.tar.gz`（Cloudflare 加速源 `https://dl.imclawd.tech/mydouyin/`，或前往 [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest)）。
-2. 直接运行即可播放各模式视频并显示 HEIC 封面，**无需安装 FFmpeg、yt-dlp 或微软商店 HEIF/HEVC 扩展**。若使用 Windows N / KN 精简版，请先在「设置 › 应用 › 可选功能」中安装 Media Feature Pack。
+2. 直接运行即可播放各模式视频并显示 HEIC 封面，**无需安装 FFmpeg、yt-dlp 或微软商店 HEIF 扩展**。红果短剧只提供 HEVC(H.265) 视频，没装 HEVC 解码器的电脑在播放时点「一键安装」即可装上微软官方免费的 HEVC 视频扩展。若使用 Windows N / KN 精简版，请先在「设置 › 应用 › 可选功能」中安装 Media Feature Pack。
 3. 首次运行若触发 Windows SmartScreen 拦截，点击「更多信息 › 仍要运行」；如需校验文件完整性，可比对附带的 `SHA256SUMS`。
 
 ### 常用快捷键一览
@@ -282,7 +282,11 @@ MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 m
 
 ### Windows 上使用需要额外安装 FFmpeg、yt-dlp 或微软商店 HEIC/HEVC 扩展吗？
 
-不需要。Windows 版视频直接由系统自带的 Media Foundation 硬件解码，不附带 FFmpeg，YouTube 采用内置纯 Go SABR 解析也无需 Node/Deno/yt-dlp；红果短剧的签名 HEIC 封面由内置纯 Go `h265/heic` 解码器直接解码并转为本地 JPEG 缓存。仅 Windows N / KN 精简版需要先安装系统可选功能 Media Feature Pack。
+不需要 FFmpeg、yt-dlp 和 HEIC 扩展。Windows 版视频直接由系统自带的 Media Foundation 硬件解码，不附带 FFmpeg，YouTube 采用内置纯 Go SABR 解析也无需 Node/Deno/yt-dlp；红果短剧的签名 HEIC 封面由内置纯 Go `h265/heic` 解码器直接解码并转为本地 JPEG 缓存。
+
+红果短剧的视频全部是 HEVC(H.265)，需要微软的 HEVC 视频扩展。没装的话，播放时点「一键安装」，会从微软商店装上免费的「HEVC Video Extensions from Device Manufacturer」，装好自动接着播。如果关闭了 Windows 更新，微软商店装不了任何应用，需要先恢复 Windows 更新。请不要从第三方网站下载付费版的安装包，它们过不了授权校验（错误 0xc00db3b3）。
+
+仅 Windows N / KN 精简版需要先安装系统可选功能 Media Feature Pack。
 
 ### Mac 长时间刷视频会把缓存写满硬盘吗？
 

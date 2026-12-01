@@ -441,6 +441,8 @@ type app struct {
 	hgSignerTokenFocused bool
 	settingsWasOpen      bool // as of the last frame, so the dialog knows it opened or closed
 	hgResetBusy          bool
+	hevc                 hevcFix                                        // the one-click HEVC Video Extension install, Windows only
+	installHEVCExt       func(context.Context, func(int)) (bool, error) // test hook; nil means media.InstallHEVC
 	douyinStarted        bool
 	newHGService         func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
 	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)

@@ -413,12 +413,29 @@ func (a *app) hgErrorBanner(c *ui.Context, key string, info hg.ErrorInfo, onRetr
 	if info.Kind == hg.ErrKindNone {
 		return
 	}
+	msg := info.Message
+	if info.CanInstallCodec {
+		msg = a.hevcFixMessage(info)
+	}
 	ui.Row(c.Key("hg-err:"+key)).Padding(14, 16).Gap(12).Radius(12).AlignItems(ui.Center).
 		Background(pal.raised).Border(1, pal.accent.Alpha(0.32)).Children(func() {
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, info.Message).FontSize(13).TextColor(pal.text).MaxLines(2)
+			ui.Text(c, msg).FontSize(13).TextColor(pal.text).MaxLines(3)
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if info.CanInstallCodec {
+				switch a.hevc.state {
+				case hevcFixInstalling:
+					ui.Button(c.Key("hevc:"+key), "安装中…").Disabled(true)
+				case hevcFixIdle, hevcFixServiceOff, hevcFixFailed:
+					if ui.Button(c.Key("hevc:"+key), "一键安装").Clicked() {
+						a.installHEVC(onRetry)
+					}
+				}
+				if a.hevc.state == hevcFixFailed && ui.Button(c.Key("store:"+key), "打开微软商店").Clicked() {
+					_ = openExternalBrowser(hevcStoreURL)
+				}
+			}
 			if ui.Button(c.Key("retry:"+key), "重试").Clicked() && onRetry != nil {
 				onRetry()
 			}

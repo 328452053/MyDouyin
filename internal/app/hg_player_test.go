@@ -1466,6 +1466,24 @@ func TestHGPlayerAutoRecoversOnceOnPlaybackNetworkErrorAndStopsOnCodecError(t *t
 	if !tt.HasText("HEVC 视频扩展") {
 		t.Fatalf("expected HEVC extension guidance banner, got texts=%q", tt.Texts())
 	}
+
+	// 一键安装 installs the free extension, then replays the episode on its own.
+	a.installHEVCExt = func(_ context.Context, progress func(int)) (bool, error) {
+		progress(60)
+		return false, nil
+	}
+	if err := tt.Click("一键安装"); err != nil {
+		t.Fatalf("no 一键安装 on the codec banner: %v (texts=%q)", err, tt.Texts())
+	}
+	waitUntil(t, a, tt, "replay after the install", func() bool {
+		mu.Lock()
+		n := len(*opened)
+		mu.Unlock()
+		return n >= 4 && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+	if a.hevc.state != hevcFixInstalled {
+		t.Fatalf("hevc state = %v, want installed", a.hevc.state)
+	}
 }
 
 // In 网页全屏 a vertical drama's window can be as narrow as the video (#12):

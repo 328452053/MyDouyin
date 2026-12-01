@@ -57,7 +57,7 @@
         "codeRepository": "https://github.com/margbug01/MyDouyin",
         "featureList": [
           "单窗口七模式集成：MyDouyin（抖音）、MyHongguo（红果短剧）、MyTikTok（TikTok）、MyBili（哔哩哔哩）、MyYouTube（YouTube）、MyRenren（人人视频）、MyTV（TVBox 影视），⌘1–⌘7 一键秒切",
-          "红果短剧电脑版免登录看免费真人短剧、漫剧与 AI 剧，无需安卓模拟器或商店 HEVC 扩展",
+          "红果短剧电脑版免登录看免费真人短剧、漫剧与 AI 剧，无需安卓模拟器，Windows 缺 HEVC 解码器时一键安装微软免费扩展",
           "TikTok WebVTT 多语言字幕自动译中、YouTube 纯 Go SABR 硬件播放与中英双语字幕（无需 Node/Deno/yt-dlp/FFmpeg）",
           "B站 DASH 转 HLS 原生硬解、6 分钟分段长视频弹幕、番剧、直播与评论区链内直达",
           "人人视频纯 Go 直连追美剧韩剧日剧电影与动漫，阿里云 CDN 优先自动容灾、多季选集、全部/精选弹幕与零复制登录",
@@ -136,7 +136,7 @@
             "name": "Windows 上使用需要额外安装 FFmpeg、yt-dlp 或微软商店 HEVC 扩展吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 流客户端与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。"
+              "text": "不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 流客户端与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或 HEIF 扩展。红果短剧的视频全部是 HEVC，缺解码器时在播放器里点一键安装，即可装上微软官方免费的 HEVC 视频扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。"
             }
           },
           {
@@ -1858,7 +1858,7 @@
                 </div>
                 <div class="mode-pills">
                   <span class="mode-pill" data-i18n="hgPill1">全程免登录</span>
-                  <span class="mode-pill" data-i18n="hgPill2">免 HEVC 扩展</span>
+                  <span class="mode-pill" data-i18n="hgPill2">HEVC 一键安装</span>
                   <span class="mode-pill" data-i18n="hgPill3">默认绕过代理直连</span>
                 </div>
               </div>
@@ -2317,7 +2317,7 @@
                 </div>
                 <pre class="code">irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex</pre>
                 <ol class="install-steps">
-                  <li data-i18n="winS1">下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg、yt-dlp 或商店 HEVC 扩展。</li>
+                  <li data-i18n="winS1">下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或 yt-dlp；看红果缺 HEVC 解码器时，在播放器里一键安装微软免费扩展。</li>
                   <li data-i18n="winS2">首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</li>
                   <li data-i18n="winS3">启动后按 Ctrl+1–Ctrl+7 切换七种模式，按 Ctrl+Shift+T 切换窗口置顶。</li>
                 </ol>
@@ -2355,7 +2355,7 @@
           </details>
           <details class="faq-item">
             <summary data-i18n="q5">Windows 上使用需要装 FFmpeg、yt-dlp 或微软商店 HEVC 扩展吗？</summary>
-            <p data-i18n="a5">不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 解析与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</p>
+            <p data-i18n="a5">不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 解析与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或 HEIF 扩展。红果短剧的视频全部是 HEVC，缺解码器时在播放器里点「一键安装」，即可装上微软官方免费的 HEVC 视频扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</p>
           </details>
           <details class="faq-item">
             <summary data-i18n="q6">红果短剧遇到地区限制、代理异常或加载不出来怎么办？</summary>
@@ -2492,7 +2492,7 @@
           dy6t: "按需轻量签名与零写盘解码", dy6d: "macOS 禁用持久媒体磁盘缓存避免刷满硬盘；仅在点赞、评论等写操作时按需拉起约 80 MB 签名页，闲置 10 秒自动释放，单实例防互踢登录。",
           hgBannerT: "红果短剧模式（MyHongguo）：不用安卓模拟器，电脑端免登录免费看全集",
           hgBannerD: "按 ⌘2 / Ctrl+2 进入，支持真人剧、漫剧、AI剧与影视剧全集观看，内置纯 Go 流式解密与 HEIC 封面解码，Mac 和 Windows 开箱即看。",
-          hgPill1: "全程免登录", hgPill2: "免 HEVC 扩展", hgPill3: "默认绕过代理直连",
+          hgPill1: "全程免登录", hgPill2: "HEVC 一键安装", hgPill3: "默认绕过代理直连",
           hg1t: "双星引力场：真人剧与漫剧同屏", hg1d: "首页以 3:4 竖版海报呈现左翼真人剧与右翼漫剧，支持「双星 / 真人剧 / 漫剧 / 追剧」四种视图、滚轮无限换批、搜索联想与短剧热搜榜。",
           hg2t: "全频道找剧：发现、榜单与分类", hg2d: "覆盖剧集榜与演员榜、多条件分类筛选、按日期浏览每日上新及分类搜索，点演员直达全部作品；追剧页无收藏时默认展示「最近观看」。",
           hg3t: "全集选集、多季切换与预热", hg3d: "详情页集成评分、热度、简介、多季切换、分组选集、剧评与楼中楼回复；缓存近期 16 部剧集并后台预热目标集，点「开始播放」跳过解析等待。",
@@ -2560,7 +2560,7 @@
           macS2: "首次打开如被 Gatekeeper 拦截，运行上方命令或在「系统设置 › 隐私与安全性」点击「仍要打开」。",
           macS3: "启动后按 ⌘1–⌘7 在抖音、红果短剧、TikTok、B站、YouTube、人人视频与 MyTV 间切换，按 ⌘⇧T 置顶窗口。",
           winPsLabel: "PowerShell 一键安装命令",
-          winS1: "下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg、yt-dlp 或商店 HEVC 扩展。",
+          winS1: "下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或 yt-dlp；看红果缺 HEVC 解码器时，在播放器里一键安装微软免费扩展。",
           winS2: "首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
           winS3: "启动后按 Ctrl+1–Ctrl+7 切换七种模式，按 Ctrl+Shift+T 切换窗口置顶。",
           faqTitle: "常见问题：七模式桌面端使用解答",
@@ -2573,7 +2573,7 @@
           q4: "MyTikTok 和 MyYouTube 如何配置代理？会影响抖音、红果、B站或人人视频吗？",
           a4: "不会影响。进入 MyTikTok（⌘3）或 MyYouTube（⌘5）后，海外请求、媒体拉流与字幕翻译默认自动识别系统代理（代理开关 5 秒内自动跟进），也可以在「设置 › 海外网络代理（TikTok / YouTube 共用）」手动填入 http:// 或 socks5:// 代理。该设置只作用于 TikTok、YouTube 与 MyTV（MyTV 的视频流先直连、失败才走代理，局域网与 Tailscale 地址始终直连），抖音、红果短剧、B站与人人视频继续直连。",
           q5: "Windows 上使用需要装 FFmpeg、yt-dlp 或微软商店 HEVC 扩展吗？",
-          a5: "不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 解析与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或微软商店付费 HEIF/HEVC 扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
+          a5: "不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 解析与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或 HEIF 扩展。红果短剧的视频全部是 HEVC，缺解码器时在播放器里点「一键安装」，即可装上微软官方免费的 HEVC 视频扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
           q6: "红果短剧遇到地区限制、代理异常或加载不出来怎么办？",
           a6: "点击右上角齿轮打开「设置 › 红果短剧 (MyHongguo)」，确认「绕过系统代理直连」处于开启状态（默认已开启）。如果匿名设备遇到限流，点击「重置匿名设备」即可重新生成匿名身份并恢复加载。",
           q7: "macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？",
@@ -2625,7 +2625,7 @@
           dy6t: "Zero Disk Cache & On-Demand Signing", dy6d: "Disables persistent AVFoundation disk cache on macOS; write actions open an ~80 MB signing page only when needed and destroy it after 10 seconds idle.",
           hgBannerT: "MyHongguo: Watch Hongguo Short & Animated Dramas Without Android Emulators",
           hgBannerD: "Press Cmd+2 / Ctrl+2 for login-free live-action, animated, and AI dramas on desktop with built-in pure-Go CENC decryption and HEIC cover decoding.",
-          hgPill1: "Zero Login Needed", hgPill2: "No HEVC Store Pack", hgPill3: "Direct Bypass by Default",
+          hgPill1: "Zero Login Needed", hgPill2: "One-Click HEVC Setup", hgPill3: "Direct Bypass by Default",
           hg1t: "Dual-Wing Orbit: Live-Action & Animated", hg1d: "Balanced 3:4 portrait poster wings for live-action and animated dramas with Dual, Live-action, Animated, and Tracking views plus trending search.",
           hg2t: "Full Discovery, Rankings & Filters", hg2d: "Series and actor rankings, multi-row filters, daily new releases, typed search, and clickable cast profiles; Tracking defaults to Recent Watch when empty.",
           hg3t: "Grouped Episodes, Multi-Season & Prewarm", hg3d: "Ratings, heat scores, synopsis, season switching, grouped episodes, and nested reviews; caches 16 recent titles and prewarms target episodes for instant start.",
@@ -2693,7 +2693,7 @@
           macS2: "If macOS blocks the unnotarized build, run the command above or click Open Anyway in System Settings › Privacy & Security.",
           macS3: "Press Cmd+1–Cmd+7 to switch across all seven modes, and Cmd+Shift+T to pin Always on Top.",
           winPsLabel: "One-line PowerShell installer",
-          winS1: "Run the installer or extract the portable archive. No FFmpeg, yt-dlp, or Store HEVC extension needed.",
+          winS1: "Run the installer or extract the portable archive. No FFmpeg or yt-dlp needed. If Hongguo needs an HEVC decoder, install Microsoft's free extension with one click in the player.",
           winS2: "Choose More info › Run anyway if SmartScreen warns; Windows N/KN editions need the OS Media Feature Pack.",
           winS3: "Press Ctrl+1–Ctrl+7 to switch across all seven modes, and Ctrl+Shift+T to toggle Always on Top.",
           faqTitle: "FAQ: 7-in-1 Native Desktop Client Questions",
@@ -2706,7 +2706,7 @@
           q4: "How do I configure a proxy for MyTikTok and MyYouTube without affecting domestic modes?",
           a4: "MyTikTok (Cmd+3) and MyYouTube (Cmd+5) share the Overseas Proxy setting, which automatically detects your OS system proxy when left blank (picking up changes within 5s) or accepts a manual http:// / socks5:// proxy. MyTV also uses it for site requests, but its video streams try a direct connection first and LAN and Tailscale addresses always stay direct. Douyin, Hongguo, bilibili, and Renren Video stay direct and unaffected.",
           q5: "Do I need FFmpeg, yt-dlp, or Microsoft Store HEVC extensions on Windows?",
-          a5: "No. Windows builds decode video natively through Media Foundation, stream YouTube via pure-Go SABR (no Node/Deno/yt-dlp), and decode Hongguo HEIC covers in pure Go with zero Store packs. Only Windows N/KN editions need the OS Media Feature Pack.",
+          a5: "No. Windows builds decode video natively through Media Foundation, stream YouTube via pure-Go SABR (no Node/Deno/yt-dlp), and decode Hongguo HEIC covers in pure Go. Hongguo videos are all HEVC: if the decoder is missing, click One-click install in the player to add Microsoft's free HEVC Video Extension. Only Windows N/KN editions need the OS Media Feature Pack.",
           q6: "What if Hongguo fails to load behind a proxy or hits anonymous limits?",
           a6: "Open Settings › MyHongguo in the top-right corner and make sure direct connection (bypassing system proxy) is enabled (default on). Click Reset anonymous device to generate a fresh session if rate-limited.",
           q7: "How do I open MyDouyin on macOS if Gatekeeper says it cannot be verified?",

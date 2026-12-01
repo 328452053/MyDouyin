@@ -425,6 +425,7 @@ func TestClassifyError(t *testing.T) {
 		wantRetry       bool
 		wantReset       bool
 		wantOpenSetting bool
+		wantInstall     bool
 	}{
 		{
 			name:     "nil",
@@ -485,16 +486,18 @@ func TestClassifyError(t *testing.T) {
 			wantOpenSetting: true,
 		},
 		{
-			name:      "mf missing hevc codec",
-			err:       errors.New("video: Media Foundation could not play the video (error 4, 0xc00d5212)"),
-			wantKind:  ErrKindCodecUnsupported,
-			wantRetry: true,
+			name:        "mf missing hevc codec",
+			err:         errors.New("video: Media Foundation could not play the video (error 4, 0xc00d5212)"),
+			wantKind:    ErrKindCodecUnsupported,
+			wantRetry:   true,
+			wantInstall: true,
 		},
 		{
-			name:      "mf decode error",
-			err:       errors.New("video: Media Foundation could not play the video (error 3, 0xc00d36b4)"),
-			wantKind:  ErrKindCodecUnsupported,
-			wantRetry: true,
+			name:        "mf decode error",
+			err:         errors.New("video: Media Foundation could not play the video (error 3, 0xc00d36b4)"),
+			wantKind:    ErrKindCodecUnsupported,
+			wantRetry:   true,
+			wantInstall: true,
 		},
 		{
 			// What mygo's loadMediaFoundation returns on a Windows N without its
@@ -553,6 +556,9 @@ func TestClassifyError(t *testing.T) {
 			}
 			if info.CanOpenSettings != tc.wantOpenSetting {
 				t.Fatalf("CanOpenSettings = %v, want %v", info.CanOpenSettings, tc.wantOpenSetting)
+			}
+			if info.CanInstallCodec != tc.wantInstall {
+				t.Fatalf("CanInstallCodec = %v, want %v", info.CanInstallCodec, tc.wantInstall)
 			}
 			if tc.err != nil && info.Message == "" {
 				t.Fatal("Message is empty for non-nil error")

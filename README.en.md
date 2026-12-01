@@ -20,7 +20,7 @@
 
 **Open-source native 7-in-1 video desktop client (macOS / Windows)**
 
-**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok), **MyBili** (bilibili), **MyYouTube** (YouTube), **MyRenren** (Renren Video), and **MyTV** (TVBox subscriptions, OpenList / WebDAV drives, and live TV that you add yourself) inside one window without Electron, Android emulators, FFmpeg binaries, Node/Deno/yt-dlp, or paid Windows Store HEVC extensions. Domestic platforms connect directly, and overseas platforms go through a separate proxy.
+**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok), **MyBili** (bilibili), **MyYouTube** (YouTube), **MyRenren** (Renren Video), and **MyTV** (TVBox subscriptions, OpenList / WebDAV drives, and live TV that you add yourself) inside one window without Electron, Android emulators, FFmpeg binaries, or Node/Deno/yt-dlp. Domestic platforms connect directly, and overseas platforms go through a separate proxy.
 
 [简体中文](README.md) · **English**
 
@@ -226,7 +226,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 ### Windows 10 / 11 (x64)
 
 1. Download `mydouyin-setup-<version>-amd64.exe` (or the portable archive `mydouyin-<version>-windows-amd64.tar.gz`) from [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest).
-2. Run directly to play videos across all seven modes and render HEIC covers with **no FFmpeg, yt-dlp, or Windows Store HEIF/HEVC extension required**. Windows N and KN editions need the **Media Feature Pack** under **Settings › Apps › Optional features**.
+2. Run directly to play videos across all seven modes and render HEIC covers with **no FFmpeg, yt-dlp, or Windows Store HEIF extension required**. Hongguo serves HEVC (H.265) video only; on a PC without an HEVC decoder, click **一键安装** (One-click install) in the player to add Microsoft's free HEVC Video Extension. Windows N and KN editions need the **Media Feature Pack** under **Settings › Apps › Optional features**.
 3. If Windows SmartScreen warns on first launch, choose **More info › Run anyway** and verify checksums against `SHA256SUMS` if desired.
 
 ### Keyboard shortcuts
@@ -277,7 +277,11 @@ Yes. MyDouyin includes a native **MyHongguo** mode that runs directly on macOS (
 
 ### Do I need FFmpeg, yt-dlp, or Microsoft Store HEIF/HEVC extensions on Windows?
 
-No. Windows builds decode video natively through Windows Media Foundation with no bundled FFmpeg, stream YouTube via the built-in pure-Go SABR client with no Node/Deno/yt-dlp, and decode Hongguo's signed HEIC covers with an embedded pure-Go `h265/heic` decoder cached locally as JPEG. Only Windows N and KN editions need the built-in OS Media Feature Pack.
+Not FFmpeg, yt-dlp, or the HEIF extension. Windows builds decode video natively through Windows Media Foundation with no bundled FFmpeg, stream YouTube via the built-in pure-Go SABR client with no Node/Deno/yt-dlp, and decode Hongguo's signed HEIC covers with an embedded pure-Go `h265/heic` decoder cached locally as JPEG.
+
+Hongguo's videos are all HEVC (H.265), which needs Microsoft's HEVC Video Extension. If it is missing, click **一键安装** in the player. MyDouyin installs the free "HEVC Video Extensions from Device Manufacturer" from the Microsoft Store and resumes the episode. The Store cannot install anything while Windows Update is disabled, so turn Windows Update back on first. Do not sideload the paid package from third-party sites, because it fails the license check (error 0xc00db3b3).
+
+Only Windows N and KN editions need the built-in OS Media Feature Pack.
 
 ### Does MyDouyin fill up disk space when watching videos on macOS?
 
