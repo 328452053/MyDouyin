@@ -84,7 +84,6 @@ type players struct {
 	ap   *audio.Player // nil when the clip has no audio, and for a stream, whose sound live plays
 	dec  *paced        // vp's decoder for a file, whose clock stands in for a missing audio's
 	live *media.Live   // AVPlayer for a streamed video or live room
-	path string        // an optional local source, used by save
 	// stream is which of liveCandidates a live room plays, more whether
 	// others are left after it.
 	stream int
@@ -283,6 +282,7 @@ type app struct {
 	orbit        orbitState               // 引力场 state (orbit.go)
 	winBg        string                   // the window's background color, as last set (view)
 	img          *images                  // covers and avatars
+	imgFailShown bool                     // a TikTok picture's failure was told once (imageFailed)
 	emoji        map[string]string        // Douyin's emoji by name, as [微笑], once a text asked for them (emojiSpans)
 	emojiList    []dy.Emoji               // Douyin's emojis in official order for the picker
 	emojiLoading bool                     // emoji list request in flight
@@ -2178,7 +2178,8 @@ func (a *app) prepare(s *slot) {
 	}()
 }
 
-// save downloads the chosen source to Downloads; streaming does not retain a full file.
+// save downloads the video at the chosen quality to Downloads, through the
+// platform's own client: streaming does not retain a full file.
 func (a *app) save(s *slot) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -2186,16 +2187,15 @@ func (a *app) save(s *slot) {
 		return
 	}
 	s.saved = "保存中…"
-	src, v, quality := s.path, s.v, a.quality
+	u := videoQuality(s.v, a.quality).URL
+	dst := filepath.Join(home, "Downloads", fileName("抖音", s.v))
+	download := a.c.Download
+	if a.isTikTok() && a.tt != nil {
+		dst = filepath.Join(home, "Downloads", fileName("TikTok", s.v))
+		download = a.tt.Download
+	}
 	go func() {
-		var dst string
-		var err error
-		if src != "" {
-			dst, err = copyTo(src, filepath.Join(home, "Downloads"), fileName(v))
-		} else {
-			dst = filepath.Join(home, "Downloads", fileName(v))
-			err = a.c.Download(videoQuality(v, quality).URL, dst)
-		}
+		err := download(u, dst)
 		a.post(func() {
 			if err != nil {
 				s.saved = "下载失败：" + err.Error()
@@ -2207,43 +2207,16 @@ func (a *app) save(s *slot) {
 	}()
 }
 
-// fileName is a video's name in Downloads: its author and id, without the
-// characters a file name cannot have.
-func fileName(v dy.Video) string {
+// fileName is a video's name in Downloads: its platform, author and id,
+// without the characters a file name cannot have.
+func fileName(platform string, v dy.Video) string {
 	name := strings.Map(func(r rune) rune {
 		if strings.ContainsRune(`/\:*?"<>|`, r) || r < ' ' {
 			return '_'
 		}
 		return r
 	}, v.Author)
-	return "抖音-" + name + "-" + v.ID + ".mp4"
-}
-
-// copyTo copies src into dir as name, through a .part file so a failed copy
-// leaves nothing half-written, and returns the path.
-func copyTo(src, dir, name string) (string, error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return "", err
-	}
-	defer in.Close()
-	dst := filepath.Join(dir, name)
-	out, err := os.Create(dst + ".part")
-	if err != nil {
-		return "", err
-	}
-	_, err = io.Copy(out, in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(dst+".part", dst)
-	}
-	if err != nil {
-		os.Remove(dst + ".part")
-		return "", err
-	}
-	return dst, nil
+	return platform + "-" + name + "-" + v.ID + ".mp4"
 }
 
 var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
@@ -2987,7 +2960,8 @@ func Run() error {
 	a.live = &page{title: "直播", next: c.LiveRooms(), grid: true, liveOnly: true, restart: c.LiveRooms, covers: liveCovers}
 	a.drama = picksPage(c, "短剧", 300214) // 精选's 小剧场: Douyin's own 短剧 page comes rendered, with no list to read
 	a.pages = []*page{a.home}
-	a.img = newImages(c.Image, a.post)
+	a.img = newImages(a.fetchImage, a.post)
+	a.img.failed = a.imageFailed
 	a.img.cacheDir = a.coverCacheDir()
 	a.img.releasePixels = true
 	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, c.SetSaved, c.SetCommentLiked

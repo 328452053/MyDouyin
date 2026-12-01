@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -138,6 +139,19 @@ func (a *app) fetchImage(u string) ([]byte, error) {
 		return a.c.Image(u)
 	}
 	return nil, errors.New("image client unavailable")
+}
+
+// imageFailed tells, once a run, why a TikTok cover or avatar did not load:
+// they come from abroad, and a grey grid alone says nothing of why.
+func (a *app) imageFailed(err error) {
+	if !a.isTikTok() || a.imgFailShown {
+		return
+	}
+	a.imgFailShown = true
+	if ue := (*url.Error)(nil); errors.As(err, &ue) {
+		err = ue.Err // the address is long and says nothing
+	}
+	a.toast = "TikTok 图片没加载出来：" + err.Error()
 }
 
 // openActiveLogin launches the login flow for the currently active platform.

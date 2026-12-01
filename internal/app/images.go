@@ -24,7 +24,8 @@ type images struct {
 	cacheDir      string        // optional bounded disk cache of scaled cover bytes
 	frame         int
 	bytes         int
-	releasePixels bool // true on GPU windows: drop CPU pixels after GPU upload
+	releasePixels bool        // true on GPU windows: drop CPU pixels after GPU upload
+	failed        func(error) // on the main thread, when a picture fails to load
 }
 
 type picture struct {
@@ -137,6 +138,9 @@ func (im *images) load(url string, p *picture, maxEdge int) {
 	<-im.slots
 	im.post(func() {
 		p.loading, p.bmp, p.failed = false, bmp, err != nil
+		if err != nil && im.failed != nil {
+			im.failed(err)
+		}
 		if bmp != nil {
 			w, h := bmp.Size()
 			p.bytes = w * h * 4

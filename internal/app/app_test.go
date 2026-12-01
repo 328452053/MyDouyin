@@ -365,26 +365,14 @@ func TestStepFollowsCommentsDrawer(t *testing.T) {
 	}
 }
 
-// A video saves under a clean name with its bytes intact and no .part left;
-// a missing source fails without leaving anything.
+// A video saves under its platform's name, without the characters a file
+// name cannot have.
 func TestSave(t *testing.T) {
-	if got := fileName(dy.Video{ID: "7", Author: "a/b:c*"}); got != "抖音-a_b_c_-7.mp4" {
+	if got := fileName("抖音", dy.Video{ID: "7", Author: "a/b:c*"}); got != "抖音-a_b_c_-7.mp4" {
 		t.Fatalf("name %q", got)
 	}
-	src, dir := t.TempDir(), t.TempDir()
-	os.WriteFile(src+"/v.mp4", []byte("video bytes"), 0o644)
-	dst, err := copyTo(src+"/v.mp4", dir, "x.mp4")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(dst); string(b) != "video bytes" {
-		t.Fatalf("copied %q", b)
-	}
-	if _, err := copyTo(src+"/none.mp4", dir, "y.mp4"); err == nil {
-		t.Fatal("a missing source saved")
-	}
-	if ls, _ := os.ReadDir(dir); len(ls) != 1 {
-		t.Fatalf("left %d files", len(ls))
+	if got := fileName("TikTok", dy.Video{ID: "7", Author: "a"}); got != "TikTok-a-7.mp4" {
+		t.Fatalf("name %q", got)
 	}
 }
 
