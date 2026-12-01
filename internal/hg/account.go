@@ -735,6 +735,7 @@ func hydrateSeries(ctx context.Context, c *Client, ids []string) (map[string]Ser
 		for _, d := range details {
 			if d.Series != nil {
 				m := mapSeriesDetail(d.Series)
+				c.noteContentType(m.ID, m.ContentType)
 				out[m.ID] = m
 			}
 		}

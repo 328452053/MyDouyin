@@ -10,13 +10,40 @@ import (
 
 const expirySafetyMargin = 30 * time.Second
 
-func SelectStream(pb Playback, preferredQuality string, preferH264 bool) (chosen Stream, candidates []string) {
-	usable := make([]Stream, 0, len(pb.Streams))
+// IsSupportedCodec reports whether the system players can decode codec.
+// bytevc2 is ByteDance's own VVC-family codec, which neither AVPlayer nor
+// Media Foundation decodes; an empty or unknown codec is assumed playable.
+func IsSupportedCodec(codec string) bool {
+	c := strings.NewReplacer(".", "", "-", "", "_", "", " ", "").Replace(strings.ToLower(strings.TrimSpace(codec)))
+	switch c {
+	case "bytevc2", "vvc", "vvc1", "vvi1", "h266":
+		return false
+	}
+	return true
+}
+
+// PlayableStreams is the streams with an address and a decodable codec. When
+// every stream with an address is undecodable they are all returned, so the
+// caller fails on the codec rather than on an empty playback.
+func PlayableStreams(pb Playback) []Stream {
+	var usable, decodable []Stream
 	for _, s := range pb.Streams {
-		if strings.TrimSpace(s.URL) != "" || strings.TrimSpace(s.BackupURL) != "" {
-			usable = append(usable, s)
+		if strings.TrimSpace(s.URL) == "" && strings.TrimSpace(s.BackupURL) == "" {
+			continue
+		}
+		usable = append(usable, s)
+		if IsSupportedCodec(s.Codec) {
+			decodable = append(decodable, s)
 		}
 	}
+	if len(decodable) > 0 {
+		return decodable
+	}
+	return usable
+}
+
+func SelectStream(pb Playback, preferredQuality string, preferH264 bool) (chosen Stream, candidates []string) {
+	usable := PlayableStreams(pb)
 	if len(usable) == 0 {
 		return Stream{}, nil
 	}
