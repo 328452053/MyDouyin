@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1090,5 +1092,77 @@ func TestPlayResolvesDwnzAndInlineHeaders(t *testing.T) {
 	}
 	if pr.URL != "https://cdn.example/clip.mp4" || pr.Headers["Referer"] != "https://site.example/" || pr.Headers["User-Agent"] != "CustomUA" {
 		t.Fatalf("inline headers result = %+v", pr)
+	}
+}
+
+func TestMediaClientSlowDirectHotSwitchesToProxy(t *testing.T) {
+	origWin, origStall, origMin, origBody := slowDirectWindow, slowDirectStallTimeout, slowDirectMinBytes, slowDirectMinBodyBytes
+	slowDirectWindow = 60 * time.Millisecond
+	slowDirectStallTimeout = 200 * time.Millisecond
+	slowDirectMinBytes = 32 << 10
+	slowDirectMinBodyBytes = 32 << 10
+	t.Cleanup(func() {
+		slowDirectWindow, slowDirectStallTimeout, slowDirectMinBytes, slowDirectMinBodyBytes = origWin, origStall, origMin, origBody
+	})
+
+	payload := make([]byte, 128<<10)
+	for i := range payload {
+		payload[i] = byte((i*31 + 7) & 0xff)
+	}
+
+	var directHits, proxyHits atomic.Int32
+	directSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directHits.Add(1)
+		w.Header().Set("Content-Type", "video/mp2t")
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		fl, _ := w.(http.Flusher)
+		for off := 0; off < len(payload); off += 2048 {
+			end := min(off+2048, len(payload))
+			if _, err := w.Write(payload[off:end]); err != nil {
+				return
+			}
+			if fl != nil {
+				fl.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(35 * time.Millisecond):
+			}
+		}
+	}))
+	defer directSrv.Close()
+
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		http.ServeContent(w, r, "seg0.ts", time.Unix(0, 0), bytes.NewReader(payload))
+	}))
+	defer proxySrv.Close()
+
+	c := New(Config{ProxyURL: proxySrv.URL})
+	du, _ := url.Parse(directSrv.URL)
+	c.directTr = &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, du.Host)
+		},
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, "http://slow.overseas.example/seg0.ts", nil)
+	resp, err := c.MediaClient().Do(req)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("hot-switched stream bytes mismatch: got %d bytes, want %d", len(got), len(payload))
+	}
+	if proxyHits.Load() != 1 || directHits.Load() != 1 || !c.prefersProxy("slow.overseas.example") {
+		t.Fatalf("expected 1 direct + 1 proxy switch and cached preference: direct=%d proxy=%d prefers=%v",
+			directHits.Load(), proxyHits.Load(), c.prefersProxy("slow.overseas.example"))
 	}
 }
