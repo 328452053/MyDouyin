@@ -705,3 +705,40 @@ func TestProfileByHandleFallsBackToPage(t *testing.T) {
 		t.Fatalf("Profile by secUid: got %v, want the API's ErrVerify", err)
 	}
 }
+
+// #19: the accounts followed come from /api/user/list/ (scene 21), each page
+// asking from the minCursor the last one ended at.
+func TestFollowingPagesByMinCursor(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var queries []string
+	c.SetWeb(&stubWeb{reply: func(js string) ([]byte, error) {
+		rel := js[strings.Index(js, "/api/user/list/"):]
+		queries = append(queries, strings.ReplaceAll(rel[:strings.IndexByte(rel, '"')], `\u0026`, "&"))
+		text := `{"hasMore":true,"maxCursor":0,"minCursor":1447292191,"statusCode":0,"total":2,"userList":[{"stats":{"followerCount":4600000,"followingCount":239,"heartCount":11600000},"statsV2":{"followerCount":"4621619"},"user":{"id":"6","uniqueId":"bob","nickname":"Bob","secUid":"MS4w_bob","avatarThumb":"https://p16.tiktokcdn.com/bob.jpg","signature":"hi"}}]}`
+		if len(queries) == 2 {
+			text = `{"hasMore":false,"maxCursor":0,"minCursor":1400000000,"statusCode":0,"userList":[{"user":{"id":"7","uniqueId":"carol","secUid":"MS4w_carol"}}]}`
+		}
+		return json.Marshal(map[string]any{"status": 200, "text": text})
+	}})
+	next := c.Following()
+	var got []dy.User
+	for {
+		us, err := next()
+		if err != nil {
+			t.Fatalf("Following: %v", err)
+		}
+		if len(us) == 0 {
+			break
+		}
+		got = append(got, us...)
+	}
+	if len(got) != 2 || got[0].ID != "MS4w_bob" || got[0].Name != "Bob" || got[0].Handle != "bob" || got[0].Followers != 4600000 || got[0].Avatar == "" || got[1].Name != "carol" {
+		t.Fatalf("Following = %+v", got)
+	}
+	if len(queries) != 2 || !strings.Contains(queries[0], "scene=21&count=30&maxCursor=0&minCursor=0") || !strings.Contains(queries[1], "maxCursor=0&minCursor=1447292191") {
+		t.Fatalf("queries = %q", queries)
+	}
+}

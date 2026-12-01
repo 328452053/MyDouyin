@@ -310,7 +310,7 @@ func (a *app) view(c *ui.Context) {
 						switch {
 						case p == a.picks:
 							a.tabsRow(c)
-						case p == a.follow:
+						case p == a.follow || p == a.ttFollow:
 							a.followsRow(c)
 						case a.isMine(p):
 							a.mineHeader(c)
@@ -540,11 +540,15 @@ func (a *app) searchList(c *ui.Context) {
 // followsRow runs along the top of 关注: the accounts followed, each a
 // picture over its name, which opens its videos.
 func (a *app) followsRow(c *ui.Context) {
-	if a.followMsg != "" {
-		ui.Text(c, a.followMsg).FontSize(12).TextColor(pal.faint).Margin(4, 24, 8, 24)
+	msg, us := a.followMsg, a.follows
+	if a.isTikTok() {
+		msg, us = a.ttFollowMsg, a.ttFollows
+	}
+	if msg != "" {
+		ui.Text(c, msg).FontSize(12).TextColor(pal.faint).Margin(4, 24, 8, 24)
 		return
 	}
-	a.usersRow(c.Key("follows"), a.follows)
+	a.usersRow(c.Key("follows"), us)
 }
 
 // usersRow is accounts in a row, each a picture over its name, which opens

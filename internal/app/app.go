@@ -422,6 +422,8 @@ type app struct {
 	ttRegion             string
 	ttFeed               *page
 	ttFollow             *page
+	ttFollows            []dy.User // the TikTok accounts followed, atop its 关注
+	ttFollowMsg          string    // why they did not load
 	ttLive               *page
 	dySnap               *platformSnapshot
 	ttSnap               *platformSnapshot

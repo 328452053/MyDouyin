@@ -3,6 +3,7 @@ package app
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -311,5 +312,36 @@ func TestTikTokAutoLoginRestoresSession(t *testing.T) {
 	}
 	if a.me.Name != "测试账号" || a.me.ID != "MS4w_me" || a.mine["作品"] == nil {
 		t.Fatalf("unexpected TikTok auto-login account: me=%+v mine=%v", a.me, a.mine)
+	}
+}
+
+// #19: MyTikTok's 关注 shows the accounts followed along its top, as Douyin's
+// does, and one opens that account's page; a failed load says why.
+func TestTikTokFollowPageShowsAccountsFollowed(t *testing.T) {
+	f := &page{title: "关注", grid: true, done: true}
+	var opened string
+	a := withRoots(&app{pages: []*page{f}, posted: make(chan func(), 8), signedIn: true})
+	a.mode, a.ttFollow = modeTikTok, f
+	a.follows = []dy.User{{ID: "dy-sec", Name: "抖音的关注"}}
+	a.ttFollows = []dy.User{{ID: "MS4w_bob", Name: "Bob", Handle: "bob"}, {ID: "MS4w_carol", Name: "Carol", Handle: "carol"}}
+	a.openAuthorFn = func(_ *page, name, id string) { opened = name + "|" + id }
+	tt := newTester(a)
+	if dir := os.Getenv("DY_TT_FOLLOW_SHOT"); dir != "" {
+		shoot(t, tt, filepath.Join(dir, "tt-follows.png"))
+	}
+	if !tt.HasText("Bob") || !tt.HasText("Carol") || tt.HasText("抖音的关注") {
+		t.Fatal("关注 should show the TikTok accounts followed, not Douyin's")
+	}
+	if err := tt.Click("Carol"); err != nil {
+		t.Fatal(err)
+	}
+	if opened != "Carol|MS4w_carol" {
+		t.Fatalf("opened %q", opened)
+	}
+
+	a.ttFollows, a.ttFollowMsg = nil, "关注列表没载入：tiktok: need login"
+	tt.Frame()
+	if !tt.HasText("关注列表没载入：tiktok: need login") {
+		t.Fatal("a failed load should say why")
 	}
 }

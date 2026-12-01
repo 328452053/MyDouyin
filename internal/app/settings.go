@@ -634,6 +634,7 @@ func (a *app) settingsBody(c *ui.Context) {
 						a.me = dy.User{}
 						a.mine = nil
 						a.mineTab = ""
+						a.ttFollows, a.ttFollowMsg = nil, ""
 						a.ttWeb.destroy()
 						a.toast = "已退出 TikTok"
 					} else {

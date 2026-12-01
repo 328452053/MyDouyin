@@ -278,6 +278,25 @@ func (a *app) loadTikTokAccount() {
 				}
 			}
 		})
+
+		// The accounts followed, atop 关注 as on Douyin (#19); after the
+		// profile, so a long list does not hold it up.
+		var us []dy.User
+		var ferr error
+		next := tt.Following()
+		for {
+			var batch []dy.User
+			if batch, ferr = next(); ferr != nil || len(batch) == 0 {
+				break
+			}
+			us = append(us, batch...)
+		}
+		a.post(func() {
+			a.ttFollows, a.ttFollowMsg = us, ""
+			if ferr != nil && len(us) == 0 {
+				a.ttFollowMsg = "关注列表没载入：" + ferr.Error()
+			}
+		})
 	}()
 }
 

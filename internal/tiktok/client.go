@@ -841,6 +841,39 @@ func (c *Client) FollowFeed() dy.Pager[dy.Video] {
 	})
 }
 
+// Following pages through the accounts the signed-in user follows, as
+// TikTok's web app lists them (scene 21): maxCursor stays 0 and minCursor
+// carries on from each page.
+func (c *Client) Following() dy.Pager[dy.User] {
+	minCursor := int64(0)
+	return pager(func() ([]dy.User, bool, error) {
+		q := fmt.Sprintf("scene=21&count=30&maxCursor=0&minCursor=%d", minCursor)
+		b, err := c.call(http.MethodGet, "/api/user/list/", q, "")
+		if err != nil {
+			return nil, false, err
+		}
+		if err := checkTikTokStatus(b); err != nil {
+			return nil, false, err
+		}
+		var r struct {
+			UserList  []ttUserDetail `json:"userList"`
+			MinCursor flexInt        `json:"minCursor"`
+			HasMore   bool           `json:"hasMore"`
+		}
+		if err := json.Unmarshal(b, &r); err != nil {
+			return nil, false, err
+		}
+		out := make([]dy.User, len(r.UserList))
+		for i, u := range r.UserList {
+			out[i] = u.toUser()
+		}
+		next := int64(r.MinCursor)
+		more := r.HasMore && next != minCursor
+		minCursor = next
+		return out, more, nil
+	})
+}
+
 // Search pages through TikTok videos matching keyword.
 func (c *Client) Search(keyword string) dy.Pager[dy.Video] {
 	offset := 0

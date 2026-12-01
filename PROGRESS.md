@@ -5,6 +5,7 @@
 - **登录态下没实测**：本机和 ego lite 都没有 TikTok 登录。匿名实测：旧参数 `count&cursor` 回 400 `missing required fields`，补上 `pullType`、`level` 后变成 400 `login required`（字段校验已通过）；登录后能否拿到关注的视频、翻页时 `level` 的取值，要用真账号确认。
 - **个人资料走主页内嵌数据兜底**：`/api/user/detail/` 匿名时对任何账号都回 200 空正文（TikTok 自己的主页也是），资料改从 WebView 里同源取 `/@handle` 的 `webapp.user-detail`，每次约 1 秒。兜底只对按 handle 查询生效。
 - **别人主页的资料头部仍只走接口**：`openAuthor` 只拿到昵称和 secUid，没有 handle，接口回空时头部不显示；要修得先把作者的 `uniqueId` 一路带到 `openAuthor`。
+- **关注列表（「关注」页顶部那一排）**：走 `/api/user/list/?scene=21`，`maxCursor` 恒为 0、`minCursor` 接上一页，和网页版查自己关注时一样不带 secUid。匿名实测：不带 secUid 回 400 `not login`；带别人的 secUid 能拿到真实列表（`@tiktok` 的 2 个关注），返回结构已按这份数据核对过。登录后查自己这条没实测。和抖音一样登录后一次拉完，关注几千人时要翻很多页。点头像打开对方作品页，资料头部仍只走 `/api/user/detail/`（见上一条）。
 - **作品/喜欢标签切换时一闪而过的 `verification required (empty…)`**：同样是 profile 类接口（`post/item_list`）回空正文，匿名下 TikTok 自己的主页也是 0 个作品，没法在未登录时定位，这次没改。
 
 ## MyTV 网盘扫码登录的已知局限（2026-12-01，用饭太硬实测）
