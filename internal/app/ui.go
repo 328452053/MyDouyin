@@ -103,7 +103,7 @@ func (a *app) view(c *ui.Context) {
 	defer a.saveSettings()
 
 	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
-	commentInputFocused := a.isShortVideo() && a.sheet != nil && !a.sheet.related && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
+	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == sheetTabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
 	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
 	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
@@ -2469,32 +2469,27 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	winW, _ := c.Size()
 	panelW := sideW(winW)
 	ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
-		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
-			tab := func(label string, on bool) bool {
-				b := ui.ButtonBase(c.Key(label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
+		ui.Row(c).Padding(10, 8, 6, 14).Gap(12).AlignItems(ui.Center).Children(func() {
+			for t := range sheetTabs {
+				t := sheetTab(t)
+				if !a.tabShows(t, sh.v) {
+					continue
+				}
+				label := sheetTabs[t].label
+				if t == sheetTabComments && sh.total > 0 {
+					label += " " + count(sh.total)
+				}
+				on := sh.tab == t
+				b := ui.ButtonBase(c.Key(t)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
 				b.Children(func() {
-					color, weight := pal.muted, 500
-					if on {
-						color, weight = pal.strong, 700
-					}
-					ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(color)
+					ui.Text(c, label).FontSize(13.5).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
 					bar := ui.Box(c).Width(14).Height(2).Radius(1)
 					if on {
 						bar.Background(pal.accent)
 					}
 				})
-				return b.Clicked()
-			}
-			if tab("评论 "+count(sh.total), !sh.related) {
-				sh.related = false
-			}
-			if !a.isTikTok() {
-				if tab("相关推荐", sh.related) {
-					sh.related = true
-					sh.draft.emojiOpen = false
-					if len(sh.rel) == 0 {
-						a.moreRelated()
-					}
+				if b.Clicked() && !on {
+					a.showSheetTab(sh, t)
 				}
 			}
 			ui.Box(c).Grow(1)
@@ -2502,12 +2497,16 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 				a.sheet = nil
 			}
 		})
-		if sh.related {
+		if sh.tab != sheetTabComments {
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 				listFoot(c)
-				a.relatedList(c, sh, panelW)
+				a.sheetVideoList(c, sh, sh.tab, panelW)
 			})
 			return
+		}
+		a.loadCommentSearchPrompt(sh)
+		if sh.searchPrompt.Word != "" {
+			a.searchPromptBar(c, sh.searchPrompt)
 		}
 		sh.rows = sh.rows[:0]
 		for i, cm := range sh.items {
@@ -2853,37 +2852,88 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 	})
 }
 
-// relatedList is the 相关推荐 tab: the videos Douyin relates to the one
-// playing, in rows as B 站's (sideRow) in a panel panelW wide, each of which
-// plays it.
-func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
-	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
-		for i, v := range sh.rel {
-			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, false, func() {
-				ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+// searchPromptBar is the word Douyin suggests searching atop the comments,
+// 大家都在搜's; a press searches it.
+func (a *app) searchPromptBar(c *ui.Context, p dy.SearchPrompt) {
+	hint := strings.TrimRight(p.Hint, "：: ")
+	if hint == "" {
+		hint = "大家都在搜"
+	}
+	ui.Row(c).Padding(0, 8, 4, 8).Children(func() {
+		b := ui.ButtonBase(c.Key("search-prompt")).Row().Grow(1).MinWidth(0).Padding(6, 8).Gap(6).Radius(8).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(hint + "：" + p.Word)
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			ui.Icon(c, iconSearch).Size(13, 13).Shrink(0).TextColor(pal.faint)
+			ui.Text(c, hint+"：").FontSize(13).TextColor(pal.faint).SingleLine().Shrink(0)
+			ui.Text(c, p.Word).FontSize(13).TextColor(commentLinkColor).MaxLines(1).Shrink(1).MinWidth(0)
+		})
+		if b.Clicked() {
+			a.search(p.Word)
+		}
+	})
+}
+
+// sheetVideoList is a tab of videos beside the comments, 合集's, TA的作品's
+// or 相关推荐's, in rows as B 站's (sideRow) in a panel panelW wide, the one
+// playing tinted; a row pressed plays it.
+func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float32) {
+	f := sh.feed(t)
+	vs, busy, done, msg := f.videos()
+	ui.Scroll(c.Key(t)).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
+		if t == sheetTabMix {
+			head := sh.v.Mix.Name
+			if sh.v.Mix.Updated > 0 {
+				head += fmt.Sprintf(" · 更新至第 %d 集", sh.v.Mix.Updated)
+			}
+			ui.Row(c).Padding(4, 10, 4, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, head).FontSize(12).TextColor(pal.faint).MaxLines(1).Grow(1).Shrink(1).MinWidth(0)
+				if f.startCursor > 0 && ui.Link(c.Key("earlier"), "查看更早剧集（从第 1 集）", "").FontSize(12).TextColor(commentLinkColor).Shrink(0).Clicked() {
+					a.earlierEpisodes(sh)
+				}
+			})
+		}
+		for i, v := range vs {
+			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, v.ID == sh.v.ID, func() {
+				ui.Text(c, sheetVideoSub(t, v)).FontSize(12).TextColor(pal.faint).SingleLine()
 			})
 			if b.Hovered() {
 				a.img.get(v.Poster) // what the stage shows until the video does
 			}
 			if b.Clicked() {
-				a.playRelated(i)
+				a.playSheetVideo(sh, t, i)
 			}
 		}
 		ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
 			switch {
-			case sh.relBusy:
+			case busy:
 				ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
-			case sh.relMsg != "":
-				ui.Text(c, sh.relMsg).FontSize(12).TextColor(pal.faint)
-			case !sh.relDone && len(sh.rel) > 0:
-				if ui.Button(c.Key("more-related"), "更多").Clicked() {
-					a.moreRelated()
+			case msg != "":
+				ui.Text(c, msg).FontSize(12).TextColor(pal.faint)
+			case !done && len(vs) > 0:
+				if ui.Button(c.Key("more"), "更多").Clicked() {
+					a.moreFeed(sh, t)
 				}
-			case len(sh.rel) == 0:
-				ui.Text(c, "没有相关推荐").FontSize(12).TextColor(pal.faint)
+			case len(vs) == 0:
+				ui.Text(c, sheetTabs[t].empty).FontSize(12).TextColor(pal.faint)
 			}
 		})
 	})
+}
+
+// sheetVideoSub is the line under a video of tab t: a series' episode, the
+// author's on another's list.
+func sheetVideoSub(t sheetTab, v dy.Video) string {
+	likes := "♥ " + count(v.Likes)
+	switch {
+	case t == sheetTabMix && v.Mix.Episode > 0:
+		return fmt.Sprintf("第 %d 集 · %s", v.Mix.Episode, likes)
+	case t == sheetTabAuthor:
+		return likes
+	}
+	return "@" + v.Author + " · " + likes
 }
 
 // sideRow is a video in a player's side panel, panelW wide, as bilibili.com

@@ -344,16 +344,16 @@ func TestStepFollowsCommentsDrawer(t *testing.T) {
 		t.Fatalf("step to v1: idx=%d reused=%v prevReleased=%v", p.idx, a.sheet == prefetched, p.list[0].comments == nil)
 	}
 
-	a.sheet.related = true
+	a.sheet.tab = sheetTabRelated
 	a.lastNav = time.Time{}
 	a.step(1)
-	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || !a.sheet.related || p.list[1].comments != nil {
+	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || a.sheet.tab != sheetTabRelated || p.list[1].comments != nil {
 		t.Fatalf("step to v2 with related tab: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[1].comments == nil)
 	}
 
 	a.lastNav = time.Time{}
 	a.step(-1)
-	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || !a.sheet.related || p.list[2].comments != nil {
+	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || a.sheet.tab != sheetTabRelated || p.list[2].comments != nil {
 		t.Fatalf("step back to v1: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[2].comments == nil)
 	}
 
@@ -905,7 +905,7 @@ func TestRelatedTab(t *testing.T) {
 	p := stub("推荐", 1)
 	ready(t, p.list[0])
 	a := withRoots(&app{pages: []*page{p}})
-	a.sheet = &sheet{done: true, relDone: true, rel: []dy.Video{{ID: "1", Desc: "相关一", Author: "甲"}, {ID: "2", Desc: "相关二", Author: "乙"}}}
+	a.sheet = &sheet{done: true, rel: &sheetFeed{done: true, items: []dy.Video{{ID: "1", Desc: "相关一", Author: "甲"}, {ID: "2", Desc: "相关二", Author: "乙"}}}}
 	tt := newTester(a)
 	if tt.HasText("相关二") {
 		t.Fatal("related shown before its tab")
