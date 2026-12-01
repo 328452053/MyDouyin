@@ -671,6 +671,10 @@ func (a *app) hgNewView(c *ui.Context, h *hgApp) {
 }
 
 func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
+	if a.hgTrackSourceBar(c, h) {
+		a.hgCloudTrackView(c, h)
+		return
+	}
 	var favs, recent []hg.WatchEntry
 	if h.hist != nil {
 		favs = h.hist.Favorites()
@@ -820,7 +824,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 		fav       bool
 	)
 	if h.hist != nil && p.seriesID != "" {
-		histEntry, hasHist = h.hist.Get(p.seriesID)
+		histEntry, hasHist = hgMergedProgress(h, p.seriesID)
 		fav = h.hist.IsFavorited(p.seriesID)
 	}
 
@@ -952,6 +956,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 					if favBtn.Clicked() {
 						a.hgToggleFavorite(p.series)
 					}
+					a.hgReserveButton(c, h, p.series)
 				})
 			})
 		})

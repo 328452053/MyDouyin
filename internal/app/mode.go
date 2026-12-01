@@ -184,6 +184,9 @@ func (a *app) reconfigureHG() {
 		}
 		a.hg.cfg = cfg
 		a.hg.err = ""
+		if api := a.hg.auth.api; api != nil {
+			api.Reconfigure(cfg)
+		}
 		a.hg.initImages(a)
 		a.hgRetryIfErrored()
 		return
@@ -238,6 +241,7 @@ func (a *app) resetHGDevice() {
 // so returning to MyHongguo resumes at the saved position.
 func (a *app) hgSuspend() {
 	if a.hg != nil {
+		a.hgCloseAuthDialogs()
 		a.hg.closeStackPrefetch()
 		if a.hg.player != nil {
 			hp := a.hg.player

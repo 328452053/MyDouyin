@@ -250,6 +250,9 @@ type hgApp struct {
 
 	// Active episode player controller (PR-5).
 	player *hgPlayer
+
+	// Signed-in Hongguo account and its cloud data (hg_sync.go).
+	auth hgAuth
 }
 
 func newHGApp(cfg hg.Config) *hgApp {
@@ -411,6 +414,9 @@ func (a *app) hgSelectRoot(r hgRootKind) {
 		h.root = r
 		h.stack = nil
 		a.hgEnsureRootLoaded()
+		if r == hgRootTrack {
+			a.hgRefreshCloud()
+		}
 		return
 	}
 	if len(h.stack) > 0 {
@@ -430,6 +436,7 @@ func (a *app) hgEnsureActiveLoaded() {
 	if a.hg == nil {
 		return
 	}
+	a.hgCheckAuth()
 	a.hgLoadHotSearch()
 	if top := a.hg.top(); top != nil {
 		if top.kind == hgPagePlayer {
@@ -494,6 +501,7 @@ func (a *app) hgRefreshRoot() {
 		a.hgLoadNewReleases(true)
 	case hgRootTrack:
 		h.trackList = ui.ListState{}
+		a.hgRefreshCloud()
 	}
 }
 
@@ -1118,7 +1126,7 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 			p.episodes = slices.Clone(cached.episodes)
 			p.epLoaded = true
 			if h.hist != nil {
-				if entry, ok := h.hist.Get(seed.ID); ok {
+				if entry, ok := hgMergedProgress(h, seed.ID); ok {
 					p.epGroup = hgResumeEpisodeIndex(p.episodes, entry) / hgEpisodeGroupSize
 				}
 			}
@@ -1176,7 +1184,7 @@ func (a *app) hgPrefetchDetailTargetEpisode(p *hgPage) {
 	}
 	idx := 0
 	if h.hist != nil && p.seriesID != "" {
-		if entry, ok := h.hist.Get(p.seriesID); ok {
+		if entry, ok := hgMergedProgress(h, p.seriesID); ok {
 			idx = hgResumeEpisodeIndex(p.episodes, entry)
 		}
 	}
@@ -1265,7 +1273,7 @@ func (a *app) hgFetchDetailEpisodes(p *hgPage, gen int, id string) {
 				p.series.ReleaseStatus = hg.ReleaseUpcoming
 			}
 			if h.hist != nil {
-				if entry, ok := h.hist.Get(id); ok {
+				if entry, ok := hgMergedProgress(h, id); ok {
 					idx := hgResumeEpisodeIndex(eps, entry)
 					p.epGroup = idx / hgEpisodeGroupSize
 				}
@@ -1460,6 +1468,7 @@ func (a *app) hgToggleFavorite(series hg.Series) {
 	} else {
 		a.toast = "已取消追剧"
 	}
+	a.hgSyncFavorite(series, fav)
 }
 
 func (a *app) hgRemoveHistory(seriesID string) {
