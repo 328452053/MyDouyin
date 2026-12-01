@@ -297,6 +297,10 @@ No. When entering **MyTikTok** (`Cmd+3` / `Ctrl+3`) or **MyYouTube** (`Cmd+5` / 
 
 MyTV uses this proxy for subscription and site API requests. Video streams try a direct connection first, so domestic CDNs do not reject them for coming through an overseas proxy. When the direct connection fails, MyTV uses the proxy and remembers that host for 30 minutes. LAN, `.local`, and Tailscale (`100.64.0.0/10`) addresses always connect directly, so drives on a NAS are not affected.
 
+When the MyTV proxy is left empty, subscription and site API requests connect directly. Only TMDB (lists and posters) follows the OS system proxy, so the TMDB key test passes without a manual proxy.
+
+If you use a rule-based tool such as Clash, route all ByteDance domains directly, not just `GEOSITE,douyin`. Douyin's captcha and login pages use shared domains such as `zijieapi.com`, `bytedance.com`, and `byteimg.com`. If those go through an overseas node, one session shows both domestic and overseas IPs, and the captcha fails with "网络环境较差 [5014]". Use the rule order `GEOSITE,tiktok,PROXY`, then `GEOSITE,bytedance,DIRECT`, then `GEOSITE,cn,DIRECT`. The `bytedance` list also contains tiktok.com, so the tiktok rule must come first.
+
 ### Does MyTV come with content? Do alist-tvbox PG subscriptions work?
 
 MyTV has no built-in sources. Open **片源管理 (Sources)** in MyTV and add a TVBox subscription, an OpenList / WebDAV drive, or an M3U / TXT live source.

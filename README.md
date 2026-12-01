@@ -302,6 +302,10 @@ MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 m
 
 MyTV 用这个代理访问订阅和站点接口；视频流先直连，国内 CDN 不会因为走了海外代理被拒，直连失败才改走代理并记住该域名 30 分钟。局域网、`.local` 与 Tailscale（`100.64.0.0/10`）地址始终直连，NAS 上的网盘不受代理影响。
 
+MyTV 的海外代理留空时，订阅和站点接口保持直连；只有 TMDB（片单与海报）会自动跟随系统代理，不用再手动填写也能通过 TMDB 密钥测试。
+
+如果用 Clash 一类的分流工具，请把字节跳动的域名整个设为直连，不要只直连 `GEOSITE,douyin`。抖音的验证码和登录页会用到 `zijieapi.com`、`bytedance.com`、`byteimg.com` 等公共域名，这些域名走海外节点时，同一个会话会同时出现国内和海外 IP，验证码会报「网络环境较差 [5014]」。推荐的规则顺序是 `GEOSITE,tiktok,PROXY` → `GEOSITE,bytedance,DIRECT` → `GEOSITE,cn,DIRECT`。`bytedance` 列表里也包含 tiktok.com，所以 tiktok 那条要放在前面。
+
 ### MyTV 自带片源吗？alist-tvbox 的 PG 订阅能用吗？
 
 MyTV 不自带任何片源。进入 MyTV 后打开「片源管理」，添加 TVBox 订阅、OpenList / WebDAV 网盘或 M3U / TXT 直播源即可使用。
