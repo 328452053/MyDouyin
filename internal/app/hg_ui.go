@@ -677,6 +677,10 @@ func (a *app) hgNewView(c *ui.Context, h *hgApp) {
 }
 
 func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
+	if a.hgTrackSourceBar(c, h) {
+		a.hgCloudTrackView(c, h)
+		return
+	}
 	var favs, recent []hg.WatchEntry
 	if h.hist != nil {
 		favs = h.hist.Favorites()
@@ -839,7 +843,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 		fav       bool
 	)
 	if h.hist != nil && p.seriesID != "" {
-		histEntry, hasHist = h.hist.Get(p.seriesID)
+		histEntry, hasHist = hgMergedProgress(h, p.seriesID)
 		fav = h.hist.IsFavorited(p.seriesID)
 	}
 
@@ -928,10 +932,21 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 				// Primary CTA + Favorite toggle
 				ui.Row(c.Key("hg-detail-actions")).Gap(10).Margin(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 					if s.IsUpcoming() && len(p.episodes) == 0 {
-						reserved := a.hgReserved(p.seriesID)
-						label := onOff(reserved, "已预约", "预约上线提醒")
+						localRes := a.hgLocalReserved(p.seriesID)
+						cloudRes := a.hgCloudReserved(p.seriesID)
+						reserved := localRes || cloudRes
+						busy := h.auth.reserveBusy[p.seriesID]
+						label := "预约上线提醒"
+						switch {
+						case busy:
+							label = "预约中…"
+						case localRes:
+							label = "已预约"
+						case cloudRes:
+							label = "已预约 · 开启本机提醒"
+						}
 						rb := ui.ButtonBase(c.Key("hg-detail-reserve")).Height(38).PaddingX(20).Gap(8).Radius(10).
-							AlignItems(ui.Center).FocusRing(false).Label(label)
+							AlignItems(ui.Center).FocusRing(false).Label(label).Disabled(busy)
 						if reserved {
 							rb.Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.4))
 						} else {

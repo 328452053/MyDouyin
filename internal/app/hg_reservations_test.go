@@ -191,3 +191,76 @@ func TestHGReleaseTick(t *testing.T) {
 		t.Fatal("the timer switched to 红果")
 	}
 }
+
+// Signed in, reserving an upcoming series saves locally for desktop
+// notifications and submits to the Hongguo account through one button; when
+// cloud reservations later show it online, the local unread notice fires once.
+func TestHGReserveSyncsCloudAndCloudOnlineNotifiesOnce(t *testing.T) {
+	acct := &fakeHGAccount{
+		loggedIn: true,
+		account:  hg.Account{BizUserID: "1", Name: "追剧达人"},
+	}
+	svc := &stubHGService{
+		getSeriesFn: func(_ context.Context, id string) (hg.Series, error) {
+			return hg.Series{ID: id, Title: "新季测试", ReleaseStatus: hg.ReleaseUpcoming}, nil
+		},
+		episodesFn: func(context.Context, string) ([]hg.Episode, error) { return nil, nil },
+		seasonsFn: func(context.Context, string) ([]hg.Season, error) {
+			return []hg.Season{
+				{SeriesID: "6001", Label: "第1季", EpisodeCount: 40, ReleaseStatus: hg.ReleaseReleased},
+				{SeriesID: "6002", Label: "第2季", ReleaseStatus: hg.ReleaseUpcoming, StatusText: "待上线"},
+			}, nil
+		},
+	}
+	a, tt := newHGTestApp(t, svc)
+	a.newHGAccount = func(hg.Service) hgAccountAPI { return acct }
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	waitUntil(t, a, tt, "initial cloud sync", func() bool { return a.hg.auth.resvLoaded })
+
+	a.hgOpenDetail(hg.Series{ID: "6002", Title: "新季测试", ReleaseStatus: hg.ReleaseUpcoming})
+	tt.Frame()
+	waitUntil(t, a, tt, "seasons loaded", func() bool { return tt.HasText("第2季 · 待上线") })
+	if err := tt.Click("预约上线提醒"); err != nil {
+		t.Fatalf("%v; texts=%q", err, tt.Texts())
+	}
+	waitUntil(t, a, tt, "cloud reserve synced", func() bool {
+		acct.mu.Lock()
+		defer acct.mu.Unlock()
+		return len(acct.reserves) == 1 && !a.hg.auth.reserveBusy["6002"]
+	})
+	if _, ok := a.hg.res.Get("6002"); !ok {
+		t.Fatal("local reservation missing after signed-in reserve")
+	}
+	if !tt.HasText("已预约「新季测试」") {
+		t.Fatalf("expected cloud confirmation toast, got %q", tt.Texts())
+	}
+
+	// Simulate the series going online on the Hongguo cloud side.
+	acct.mu.Lock()
+	acct.upcoming = nil
+	acct.online = []hg.CloudReservation{{
+		Series:   hg.Series{ID: "6002", Title: "新季测试", EpisodeCount: 24},
+		Online:   true,
+		Playable: true,
+	}}
+	acct.mu.Unlock()
+
+	a.hgRefreshCloud()
+	waitUntil(t, a, tt, "cloud refresh done", func() bool { return !a.hg.auth.resvLoading })
+	e, ok := a.hg.res.Get("6002")
+	if !ok || !e.Online() || e.EpisodeCount != 24 {
+		t.Fatalf("expected local reservation marked online from cloud, got %+v (%v)", e, ok)
+	}
+	if a.hg.res.UnreadOnlineCount() != 1 || !tt.HasText("预约新剧已上线：《新季测试》") {
+		t.Fatalf("expected unread badge and toast, unread=%d texts=%q", a.hg.res.UnreadOnlineCount(), tt.Texts())
+	}
+
+	// Second refresh must be idempotent (no duplicate toast).
+	a.toast = ""
+	a.hgRefreshCloud()
+	waitUntil(t, a, tt, "second cloud refresh", func() bool { return !a.hg.auth.resvLoading })
+	if a.toast != "" {
+		t.Fatalf("duplicate toast on second cloud refresh: %q", a.toast)
+	}
+}

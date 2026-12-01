@@ -434,7 +434,7 @@ func (h *hgApp) savedPosition(seriesID string, ep hg.Episode) time.Duration {
 	if h == nil || h.hist == nil || seriesID == "" {
 		return 0
 	}
-	entry, ok := h.hist.Get(seriesID)
+	entry, ok := hgMergedProgress(h, seriesID)
 	if !ok {
 		return 0
 	}
@@ -613,7 +613,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 			}
 			idx := 0
 			if h.hist != nil {
-				if entry, ok := h.hist.Get(id); ok {
+				if entry, ok := hgMergedProgress(h, id); ok {
 					idx = hgResumeEpisodeIndex(eps, entry)
 				}
 			}
@@ -1097,6 +1097,7 @@ func (a *app) hgCheckpoint(force bool) {
 	hp.savedAt = now
 	_ = h.hist.RecordProgressAsync(hp.series, ep, pos)
 	a.hgRecordWatch(hp.series, ep, pos)
+	a.hgSyncProgress(hp.series, ep, pos, hp.duration(), force)
 }
 
 // hgStopPlayer checkpoints progress, releases active media, clears hp, and exits theater.

@@ -514,6 +514,7 @@ func (a *app) settingsBody(c *ui.Context) {
 					a.reconfigureHG()
 				}
 			})
+			a.hgAccountSettingsRow(c, row)
 			row("匿名设备", "出问题时可以重置", func() {
 				b := ui.Button(c.Key("hg-reset-device"), onOff(a.hgResetBusy, "重置中…", "重置"))
 				if a.hgResetBusy {
@@ -548,9 +549,7 @@ func (a *app) settingsBody(c *ui.Context) {
 	case settingsAccount:
 		if a.mode == modeHongguo {
 			group("", func() {
-				row("红果短剧账号", "免登录使用：追剧、观看记录和预约提醒都存在本机", func() {
-					ui.Text(c, "匿名模式").FontSize(13).TextColor(pal.muted).SingleLine()
-				})
+				a.hgAccountSettingsRow(c, row)
 			})
 			return
 		}

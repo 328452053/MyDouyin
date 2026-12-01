@@ -312,10 +312,10 @@ func TestHongguoSettingsAccount(t *testing.T) {
 	tt := newTester(a)
 	a.openSettings(settingsAccount)
 	tt.Frame()
-	if !tt.HasText("红果短剧账号") || !tt.HasText("匿名模式") {
+	if !tt.HasText("红果账号") {
 		t.Fatalf("红果 account page: %q", tt.Texts())
 	}
-	for _, s := range []string{"抖音账号", "扫码登录", "TikTok 账号"} {
+	for _, s := range []string{"抖音账号", "TikTok 账号"} {
 		if tt.HasText(s) {
 			t.Fatalf("红果 account page shows %s: %q", s, tt.Texts())
 		}

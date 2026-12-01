@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"log"
 	"path/filepath"
 	"strings"
@@ -29,8 +31,8 @@ const (
 	hgReleaseCheckEvery = time.Hour
 )
 
-// hgReserved tells whether seriesID is reserved.
-func (a *app) hgReserved(seriesID string) bool {
+// hgLocalReserved tells whether seriesID is reserved on this device.
+func (a *app) hgLocalReserved(seriesID string) bool {
 	if a.hg == nil || a.hg.res == nil || seriesID == "" {
 		return false
 	}
@@ -38,19 +40,38 @@ func (a *app) hgReserved(seriesID string) bool {
 	return ok
 }
 
+// hgCloudReserved tells whether seriesID is in the signed-in account's upcoming reservations.
+func (a *app) hgCloudReserved(seriesID string) bool {
+	if a.hg == nil || !a.hg.auth.signedIn || seriesID == "" {
+		return false
+	}
+	return hgCloudReservedIn(&a.hg.auth, seriesID)
+}
+
+// hgReserved tells whether seriesID is reserved on this device or in the signed-in account.
+func (a *app) hgReserved(seriesID string) bool {
+	return a.hgLocalReserved(seriesID) || a.hgCloudReserved(seriesID)
+}
+
 // hgToggleReservation reserves s, a series to come, season of the series
-// it is one of, or drops its reservation.
+// it is one of, or drops its local reservation. When signed in, adding a
+// reservation also submits it to the Hongguo account.
 func (a *app) hgToggleReservation(s hg.Series, season string) {
 	h := a.ensureHG()
 	if h.res == nil || s.ID == "" {
 		return
 	}
+	cloudRes := a.hgCloudReserved(s.ID)
 	if _, ok := h.res.Get(s.ID); ok {
 		if err := h.res.Unreserve(s.ID); err != nil {
 			a.toast = "取消预约失败：" + err.Error()
 			return
 		}
-		a.toast = "已取消预约"
+		if cloudRes {
+			a.toast = "已取消本机上线提醒（红果账号预约请在手机端管理）"
+		} else {
+			a.toast = "已取消预约"
+		}
 		return
 	}
 	expected := s.DisplayStatus()
@@ -69,7 +90,52 @@ func (a *app) hgToggleReservation(s hg.Series, season string) {
 		a.toast = "预约失败：" + err.Error()
 		return
 	}
+	if h.auth.api != nil && h.auth.signedIn && !cloudRes && !strings.HasPrefix(s.ID, "reservation:") {
+		a.toast = "已开启本机上线提醒，正在同步红果账号…"
+		a.hgReserve(s)
+		return
+	}
+	if cloudRes {
+		a.toast = "已开启本机上线提醒"
+		return
+	}
 	a.toast = "已预约，上线后会提醒你"
+}
+
+// hgApplyCloudOnlineReservations reconciles locally tracked reservations
+// against cloud reservations that have transitioned to online, firing the
+// same idempotent toast and desktop notification as batch polling.
+func (a *app) hgApplyCloudOnlineReservations(h *hgApp, online []hg.CloudReservation) {
+	if h == nil || h.res == nil || len(online) == 0 {
+		return
+	}
+	now := time.Now()
+	var out []hg.ReservationEntry
+	for _, r := range online {
+		if !r.Playable || r.Series.ID == "" {
+			continue
+		}
+		epCount := r.Series.EpisodeCount
+		if epCount <= 0 {
+			epCount = 1
+		}
+		e, newly, err := h.res.MarkOnline(r.Series.ID, epCount, now)
+		if err != nil {
+			log.Printf("hongguo: reservations: %v", err)
+		}
+		if newly {
+			out = append(out, e)
+		}
+	}
+	switch {
+	case len(out) == 1:
+		a.toast = "预约新剧已上线：《" + out[0].Title + "》"
+	case len(out) > 1:
+		a.toast = fmt.Sprintf("%d 部预约的剧已上线", len(out))
+	}
+	for _, e := range out {
+		a.hgNotifyRelease(h.svc, e)
+	}
 }
 
 // hgSeasonLabel is a season's pill: its name and, for one to come, its
@@ -180,8 +246,9 @@ func (a *app) hgNotifyRelease(svc hg.Service, e hg.ReservationEntry) {
 		var cover []byte
 		if svc != nil && e.CoverURL != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			cover, _ = svc.Image(ctx, e.CoverURL)
+			raw, _ := svc.Image(ctx, e.CoverURL)
 			cancel()
+			cover = hgNotificationImage(raw)
 		}
 		n := mygo.NewNotification(mygo.NotificationOptions{
 			ID:    hgReleaseNotice + e.SeriesID,
@@ -193,6 +260,26 @@ func (a *app) hgNotifyRelease(svc hg.Service, e hg.ReservationEntry) {
 			log.Printf("hongguo: release notification: %v", err)
 		}
 	}()
+}
+
+// hgNotificationImage normalizes cover bytes into PNG/JPEG for OS desktop
+// notifications (converting Hongguo's HEIC covers when needed).
+func hgNotificationImage(raw []byte) []byte {
+	if len(raw) < 4 {
+		return nil
+	}
+	if bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G'}) || bytes.HasPrefix(raw, []byte{0xFF, 0xD8, 0xFF}) {
+		return raw
+	}
+	rgba, err := decodeNativeImage(raw, 256)
+	if err != nil || rgba == nil {
+		return nil
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, rgba, &jpeg.Options{Quality: 85}); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 // hgOpenReleaseNotice opens in 红果 the series a release notification id is

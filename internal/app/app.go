@@ -447,6 +447,7 @@ type app struct {
 	installHEVCExt       func(context.Context, func(int)) (bool, error) // test hook; nil means media.InstallHEVC
 	douyinStarted        bool
 	newHGService         func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
+	newHGAccount         func(hg.Service) hgAccountAPI       // test hook for the Hongguo account service
 	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newBiliService       func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
 	openBiliStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
@@ -1432,6 +1433,9 @@ func (a *app) escape() {
 		return
 	}
 	if a.mode == modeHongguo {
+		if a.hgCloseAuthDialogs() {
+			return
+		}
 		if a.theater || a.fullScreen() {
 			a.setFullScreen(false)
 			return
