@@ -978,3 +978,13 @@ func TestParseFolderItems(t *testing.T) {
 		t.Fatalf("items = %+v", r.items)
 	}
 }
+
+// Relative references anywhere in a config resolve against its URL, as
+// FongMi's Decoder.fix does; a .js address keeps the "./" in its query.
+func TestFixRelativeRefs(t *testing.T) {
+	in := `{"spider":"./pg.jar","sites":[{"ext":"./lib/tokenm.json$$$./lib/douban.json"},{"ext":"{'token': './lib/tokenm.json'}"},{"api":"../drpy/a.js?f=./x"}]}`
+	want := `{"spider":"http://h/pg/pg.jar","sites":[{"ext":"http://h/pg/lib/tokenm.json$$$http://h/pg/lib/douban.json"},{"ext":"{'token': 'http://h/pg/lib/tokenm.json'}"},{"api":"http://h/drpy/a.js?f=./x"}]}`
+	if got := fixRelativeRefs("http://h/pg/jsm.json", in); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}

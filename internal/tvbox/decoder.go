@@ -67,7 +67,32 @@ func (c *Client) loadConfig(ctx context.Context, subURL, depotURL string, depth 
 	if text == "" {
 		return nil, fmt.Errorf("tvbox: subscription %s is empty", subURL)
 	}
+	if isHTTP(finalURL) && strings.HasPrefix(text, "{") {
+		text = fixRelativeRefs(finalURL, text)
+	}
 	return c.parseConfig(ctx, text, subURL, finalURL, depotURL, depth)
+}
+
+// jsURIRe is FongMi's JS_URI kept inside one quoted string: its ".+?" can
+// run across quotes on a config written on one line.
+var jsURIRe = regexp.MustCompile(`"\.{1,2}/[^"]*?\.js\?[^"]*"`)
+
+// fixRelativeRefs rewrites every "./" and "../" in config text against the
+// config's URL, as FongMi's Decoder.fix does, so references inside a value
+// resolve too: PG's ext "./lib/tokenm.json$$$./lib/douban.json" and
+// {'token': './lib/tokenm.json'}. In a quoted ".js?" address only the
+// leading reference resolves; its query keeps its own.
+func fixRelativeRefs(base, data string) string {
+	dot, dotdot := resolveRef(base, "./"), resolveRef(base, "../")
+	const js1, js2 = "\x00JS1\x00", "\x00JS2\x00"
+	data = jsURIRe.ReplaceAllStringFunc(data, func(m string) string {
+		m = strings.ReplaceAll(m, `"./`, `"`+dot)
+		m = strings.ReplaceAll(m, `"../`, `"`+dotdot)
+		return strings.NewReplacer("../", js2, "./", js1).Replace(m)
+	})
+	data = strings.ReplaceAll(data, "../", dotdot)
+	data = strings.ReplaceAll(data, "./", dot)
+	return strings.NewReplacer(js1, "./", js2, "../").Replace(data)
 }
 
 // parseConfig parses decoded config text fetched from finalURL (empty for

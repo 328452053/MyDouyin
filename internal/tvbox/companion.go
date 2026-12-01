@@ -510,15 +510,22 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 		}
 	}
 	args := []string{
+		// The JVM flags of upstream xiugou-tv's own client: converted dex
+		// bytecode is verified on load, as a bad class let through can crash
+		// the JVM during GC; dex2jar on a large spider jar (PG's 3.8 MB pg.jar)
+		// runs out of heap below 768m; and ExitGuard needs the security manager
+		// allowed to stop a spider's System.exit from killing the engine.
+		// file.encoding stays the JDK default (UTF-8 since JDK 18): spiders'
+		// new String(bytes) relies on it.
 		"-Djava.awt.headless=true",
+		"-Xverify:all",
 		"-Xms24m",
-		// Upstream xiugou-tv's own ceiling: dex2jar on a large spider jar
-		// (PG's 3.8 MB pg.jar) runs out of heap at 192m.
 		"-Xmx768m",
+		"-XX:MaxMetaspaceSize=128m",
 		"-XX:+UseSerialGC",
 		"-XX:MaxHeapFreeRatio=30",
 		"-XX:MinHeapFreeRatio=10",
-		"-Dfile.encoding=UTF-8",
+		"-Djava.security.manager=allow",
 		"-jar", jar,
 		"--port=0",
 		"--stdin-watch=on",
