@@ -6,8 +6,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,23 +15,30 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
 )
 
-// ErrStoreServiceOff reports that the Store could not install anything
-// because the Windows Update service is disabled or will not start.
-var ErrStoreServiceOff = errors.New("media: Windows Update service is off, so the Store cannot install apps")
+// hevcProductID is "HEVC Video Extensions from Device Manufacturer", the free
+// Store listing of Microsoft's HEVC decoder.
+const hevcProductID = "9N4WGH0Z6VHQ"
 
-// hevcInstallScript installs "HEVC Video Extensions from Device Manufacturer"
-// (9N4WGH0Z6VHQ, free) through the Store's own AppInstallManager, the API
-// winget's msstore source ends in. Calling it directly skips winget, which is
-// missing on some machines and whose older builds fail the Store's certificate
-// pinning (0x8A15005E). It prints one line per state: installed, progress N,
-// done, or error CODE.
-const hevcInstallScript = `$ErrorActionPreference = 'Stop'
+const hevcInstalledScript = `if (Get-AppxPackage -Name 'Microsoft.HEVCVideoExtension*') { 'installed' } else { 'missing' }`
+
+// hevcAddScript deploys a downloaded package. AppX deployment needs neither
+// the Store nor the Windows Update service.
+const hevcAddScript = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { Add-AppxPackage -Path %s; 'done' } catch { 'error 0x{0:X8}' -f $_.Exception.HResult }
+`
+
+// hevcStoreScript asks the Store's own AppInstallManager to install the
+// product, for when the download above fails. It prints progress N, then done
+// or error CODE.
+const hevcStoreScript = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try {
-  if (Get-AppxPackage -Name 'Microsoft.HEVCVideoExtension*') { 'installed'; exit 0 }
-  $id = '9N4WGH0Z6VHQ'
+  $id = '` + hevcProductID + `'
   Add-Type -AssemblyName System.Runtime.WindowsRuntime
   $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + "`" + `1' })[0]
   function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $task.Wait(-1) | Out-Null; $task.Result }
@@ -65,20 +72,83 @@ try {
 }
 `
 
-// InstallHEVC installs Microsoft's free HEVC Video Extension and reports the
-// download progress (0-100). already is true when it was installed before,
-// in which case a decode failure has some other cause.
+// InstallHEVC installs Microsoft's free HEVC Video Extension and reports its
+// progress (0-100). already is true when it was installed before, in which
+// case a decode failure has some other cause.
+//
+// It downloads the package the Store would fetch straight from Microsoft's
+// CDN and deploys it, so it works where the Store does not (Windows Update
+// disabled, LTSC, Store blocked by policy); the Store install is the
+// fallback.
 func InstallHEVC(ctx context.Context, progress func(int)) (already bool, err error) {
+	if progress == nil {
+		progress = func(int) {}
+	}
+	if res, _ := runPowerShell(ctx, hevcInstalledScript, nil); res == "installed" {
+		return true, nil
+	}
+	downloadErr := sideloadHEVC(ctx, progress)
+	if downloadErr == nil {
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	res, err := runPowerShell(ctx, hevcStoreScript, progress)
+	if res == "done" {
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err == nil {
+		err = fmt.Errorf("Store: %s", strings.TrimPrefix(res, "error "))
+	}
+	return false, fmt.Errorf("media: HEVC install failed: %v; %v", downloadErr, err)
+}
+
+// sideloadHEVC downloads the newest HEVC package this Windows can run from
+// Microsoft's CDN, checks it, and deploys it.
+func sideloadHEVC(ctx context.Context, progress func(int)) error {
+	client := &http.Client{}
+	build := uint16(windows.RtlGetVersion().BuildNumber)
+	f, err := resolveStorePackage(ctx, client, hevcProductID, build)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "mydouyin-hevc-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, f.Name+".appxbundle")
+	if err := downloadStoreFile(ctx, client, f, path, func(p int) { progress(p * 9 / 10) }); err != nil {
+		return err
+	}
+	res, err := runPowerShell(ctx, fmt.Sprintf(hevcAddScript, "'"+strings.ReplaceAll(path, "'", "''")+"'"), nil)
+	if err != nil {
+		return err
+	}
+	if res != "done" {
+		return fmt.Errorf("media: Add-AppxPackage %s: %s", f.Name, strings.TrimPrefix(res, "error "))
+	}
+	progress(100)
+	return nil
+}
+
+// runPowerShell runs script in a hidden window, passes its "progress N"
+// lines on, and returns its last other line.
+func runPowerShell(ctx context.Context, script string, progress func(int)) (string, error) {
 	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-EncodedCommand", encodePowerShell(hevcInstallScript))
+		"-EncodedCommand", encodePowerShell(script))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if err := cmd.Start(); err != nil {
-		return false, fmt.Errorf("media: start PowerShell: %w", err)
+		return "", fmt.Errorf("media: start PowerShell: %w", err)
 	}
 	result := ""
 	sc := bufio.NewScanner(out)
@@ -90,27 +160,15 @@ func InstallHEVC(ctx context.Context, progress func(int)) (already bool, err err
 			}
 			continue
 		}
-		if line == "installed" || line == "done" || strings.HasPrefix(line, "error ") {
+		if line != "" && !strings.HasPrefix(line, "#< CLIXML") && !strings.HasPrefix(line, "<Objs") {
 			result = line
 		}
 	}
 	waitErr := cmd.Wait()
-	switch {
-	case result == "installed":
-		return true, nil
-	case result == "done":
-		return false, nil
-	case ctx.Err() != nil:
-		return false, ctx.Err()
+	if result == "" {
+		return "", fmt.Errorf("media: PowerShell exited without a result: %v", waitErr)
 	}
-	code, _ := strings.CutPrefix(result, "error ")
-	switch code {
-	case "0x8007041D", "0x80070422": // service request timeout, service disabled
-		return false, ErrStoreServiceOff
-	case "":
-		return false, fmt.Errorf("media: HEVC install exited without a result: %v", waitErr)
-	}
-	return false, fmt.Errorf("media: HEVC install failed (%s)", code)
+	return result, nil
 }
 
 func encodePowerShell(script string) string {

@@ -279,7 +279,7 @@ Yes. MyDouyin includes a native **MyHongguo** mode that runs directly on macOS (
 
 Not FFmpeg, yt-dlp, or the HEIF extension. Windows builds decode video natively through Windows Media Foundation with no bundled FFmpeg, stream YouTube via the built-in pure-Go SABR client with no Node/Deno/yt-dlp, and decode Hongguo's signed HEIC covers with an embedded pure-Go `h265/heic` decoder cached locally as JPEG.
 
-Hongguo's videos are all HEVC (H.265), which needs Microsoft's HEVC Video Extension. If it is missing, click **一键安装** in the player. MyDouyin installs the free "HEVC Video Extensions from Device Manufacturer" from the Microsoft Store and resumes the episode. The Store cannot install anything while Windows Update is disabled, so turn Windows Update back on first. Do not sideload the paid package from third-party sites, because it fails the license check (error 0xc00db3b3).
+Hongguo's videos are all HEVC (H.265), which needs Microsoft's HEVC Video Extension. If it is missing, click **一键安装** in the player. MyDouyin downloads the free "HEVC Video Extensions from Device Manufacturer" straight from Microsoft's download servers, verifies it, installs it, and resumes the episode, usually within seconds. This skips the Microsoft Store, so it works with Windows Update disabled, on stripped-down editions, and where the Store is blocked; MyDouyin falls back to the Store only when Microsoft's servers are unreachable. Do not sideload the paid package from third-party sites, because it fails the license check (error 0xc00db3b3).
 
 Only Windows N and KN editions need the built-in OS Media Feature Pack.
 

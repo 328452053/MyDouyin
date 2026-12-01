@@ -284,7 +284,7 @@ MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 m
 
 不需要 FFmpeg、yt-dlp 和 HEIC 扩展。Windows 版视频直接由系统自带的 Media Foundation 硬件解码，不附带 FFmpeg，YouTube 采用内置纯 Go SABR 解析也无需 Node/Deno/yt-dlp；红果短剧的签名 HEIC 封面由内置纯 Go `h265/heic` 解码器直接解码并转为本地 JPEG 缓存。
 
-红果短剧的视频全部是 HEVC(H.265)，需要微软的 HEVC 视频扩展。没装的话，播放时点「一键安装」，会从微软商店装上免费的「HEVC Video Extensions from Device Manufacturer」，装好自动接着播。如果关闭了 Windows 更新，微软商店装不了任何应用，需要先恢复 Windows 更新。请不要从第三方网站下载付费版的安装包，它们过不了授权校验（错误 0xc00db3b3）。
+红果短剧的视频全部是 HEVC(H.265)，需要微软的 HEVC 视频扩展。没装的话，播放时点「一键安装」，会直接从微软的下载服务器取免费的「HEVC Video Extensions from Device Manufacturer」，校验后装上，装好自动接着播，一般几秒钟。这一步不经过微软商店，关了 Windows 更新、精简版系统或商店被禁用的电脑也能装；只有连不上微软服务器时才退回商店安装。请不要从第三方网站下载付费版的安装包，它们过不了授权校验（错误 0xc00db3b3）。
 
 仅 Windows N / KN 精简版需要先安装系统可选功能 Media Feature Pack。
 

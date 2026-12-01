@@ -427,7 +427,7 @@ func (a *app) hgErrorBanner(c *ui.Context, key string, info hg.ErrorInfo, onRetr
 				switch a.hevc.state {
 				case hevcFixInstalling:
 					ui.Button(c.Key("hevc:"+key), "安装中…").Disabled(true)
-				case hevcFixIdle, hevcFixServiceOff, hevcFixFailed:
+				case hevcFixIdle, hevcFixFailed:
 					if ui.Button(c.Key("hevc:"+key), "一键安装").Clicked() {
 						a.installHEVC(onRetry)
 					}
