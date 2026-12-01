@@ -256,7 +256,7 @@ func hgStartPrewarm(pb hg.Playback, quality string, client *http.Client) (string
 	if strings.TrimSpace(pb.AudioURL) != "" {
 		return "", nil
 	}
-	opts := media.StreamOptions{Client: client}
+	opts := media.StreamOptions{Client: client, LoudnessNorm: loudnessNormNow.Load()}
 	if pb.Protected {
 		key, err := hg.DecodeKeyHex(pb.KeyHex)
 		if err != nil {
@@ -392,6 +392,7 @@ func (hp *hgPlayer) applyVolume(gain float64, muted bool) {
 		return
 	}
 	if hp.pl.live != nil {
+		hp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		hp.pl.live.SetMuted(muted)
 		hp.pl.live.SetVolume(gain)
 	}
@@ -862,6 +863,7 @@ func (a *app) openHGStreamDefault(ctx context.Context, rawURL string, opts media
 func openStreamPlayers(ctx context.Context, rawURL string, opts media.StreamOptions, native, vod bool) (players, error) {
 	var pl players
 	var err error
+	opts.LoudnessNorm = loudnessNormNow.Load()
 	if native {
 		pl.live, err = media.OpenNativeWithOptions(ctx, rawURL, opts, vod)
 	} else if vod {

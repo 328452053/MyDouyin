@@ -293,6 +293,7 @@ func (tp *tvPlayer) ended(at, dur time.Duration) bool {
 
 func (tp *tvPlayer) applyVolume(gain float64, muted bool) {
 	if tp.pl.live != nil {
+		tp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		tp.pl.live.SetMuted(muted)
 		tp.pl.live.SetVolume(gain)
 	}

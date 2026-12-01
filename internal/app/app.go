@@ -309,6 +309,7 @@ type app struct {
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
+	loudnessNorm   bool          // 音量均衡: level every stream's loudness
 	dmOff          bool          // bullet comments hidden
 	dmStyle        danmakuStyle  // bullet-comment speed, font size, stroke, opacity
 	dmMergeOff     bool          // repeats each shown, rather than folded into one as 来了×12
@@ -885,6 +886,10 @@ func (a *app) setLiveQuality(q string) {
 // reads as it plays; the view sets it.
 var volumeNow atomicFloat
 
+// loudnessNormNow is whether streams level their loudness (音量均衡): a
+// stream takes it as it opens, and again whenever its sound is set.
+var loudnessNormNow atomic.Bool
+
 // atomicFloat is a float64 that goroutines read and write.
 type atomicFloat struct{ bits atomic.Uint64 }
 
@@ -910,6 +915,7 @@ func (a *app) setVolume(v float64, muted bool) {
 				s.ap.SetVolume(g)
 			}
 			if s.live != nil {
+				s.live.SetLoudnessNorm(loudnessNormNow.Load())
 				s.live.SetVolume(g)
 			}
 		}
@@ -919,6 +925,13 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.ytApplyVolume(g, muted)
 	a.rrApplyVolume(g, muted)
 	a.tvApplyVolume(g, muted)
+}
+
+// setLoudnessNorm turns 音量均衡 on or off for every stream, open or not.
+func (a *app) setLoudnessNorm(on bool) {
+	a.loudnessNorm = on
+	loudnessNormNow.Store(on)
+	a.setVolume(a.volume, a.muted) // each player sets its sound with loudnessNormNow
 }
 
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
@@ -2518,10 +2531,12 @@ func liveCandidates(v dy.Video, quality string, preferH264 bool) []string {
 func (a *app) openLiveCandidate(ctx context.Context, url string, native bool) (players, error) {
 	var pl players
 	var err error
+	opts := a.liveOptions()
+	opts.LoudnessNorm = loudnessNormNow.Load()
 	if native {
-		pl.live, err = media.OpenNativeWithOptions(ctx, url, a.liveOptions(), false)
+		pl.live, err = media.OpenNativeWithOptions(ctx, url, opts, false)
 	} else {
-		pl.live, err = media.OpenLiveWithOptions(ctx, url, a.liveOptions())
+		pl.live, err = media.OpenLiveWithOptions(ctx, url, opts)
 	}
 	if err != nil {
 		return players{}, err
@@ -2597,7 +2612,7 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 		}
 		return players{}, lastErr
 	}
-	url, opts := videoQuality(v, quality).URL, a.videoOptions(v)
+	url, opts := videoQuality(v, quality).URL, a.vodOptions(v)
 	useNative := native && !a.isTikTok()
 	switch {
 	case useNative:
@@ -2605,7 +2620,7 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 			pl.live, _ = preload.Open()
 		}
 		if pl.live == nil {
-			pl.live, err = media.OpenNative(ctx, url, opts.Headers, true)
+			pl.live, err = media.OpenNativeWithOptions(ctx, url, opts, true)
 		}
 	default:
 		if preload != nil {
@@ -2761,6 +2776,7 @@ func (a *app) syncAwake() {
 func (pl players) play(sound bool) {
 	pl.vp.Play()
 	if pl.live != nil {
+		pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.live.SetMuted(!sound)
 		pl.live.SetVolume(volumeNow.Load())
 		pl.live.Play()

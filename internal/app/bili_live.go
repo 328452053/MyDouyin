@@ -140,6 +140,7 @@ func (lp *biliLivePlayer) applyVolume(gain float64, muted bool) {
 		return
 	}
 	if lp.pl.live != nil {
+		lp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		lp.pl.live.SetMuted(muted)
 		lp.pl.live.SetVolume(gain)
 	}
@@ -309,6 +310,7 @@ func (a *app) biliLoadLiveInfo(lp *biliLivePlayer, p *biliPage) {
 func (a *app) openBiliLiveDefault(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error) {
 	var pl players
 	var err error
+	opts.LoudnessNorm = loudnessNormNow.Load()
 	if native {
 		pl.live, err = media.OpenNativeWithOptions(ctx, rawURL, opts, false)
 	} else {

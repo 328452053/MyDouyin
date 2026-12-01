@@ -366,6 +366,7 @@ func (rp *rrPlayer) applyVolume(gain float64, muted bool) {
 		return
 	}
 	if rp.pl.live != nil {
+		rp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		rp.pl.live.SetMuted(muted)
 		rp.pl.live.SetVolume(gain)
 	}
