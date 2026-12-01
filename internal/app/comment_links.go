@@ -13,7 +13,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var commentLinkColor = ui.Hex("#f9cc66")
+var (
+	commentLinkColor      = ui.Hex("#f9cc66")
+	commentLinkLightColor = ui.Hex("#b86b00")
+)
+
+func commentLinkInk() ui.Color {
+	if pal.dark {
+		return commentLinkColor
+	}
+	return commentLinkLightColor
+}
 
 var (
 	dyVideoLink = regexp.MustCompile(`(?:/video/|/note/|/share/video/|/share/note/|[?&]modal_id=)(\d{6,})`)
@@ -89,10 +99,11 @@ func (a *app) followDouyinShort(raw string) {
 // own at the rune searchIcons keeps.
 func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size float32) {
 	pics := emojiPics{}
+	linkInk := commentLinkInk()
 	searchIcons := map[int]bool{}
 	draw := func(p *ui.Painter, at int, r ui.Rect) {
 		if searchIcons[at] {
-			p.Icon(iconSearch, r, commentLinkColor)
+			p.Icon(iconSearch, r, linkInk)
 			return
 		}
 		pics.draw(p, at, r)
@@ -124,11 +135,11 @@ func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size floa
 			if link.Kind == dy.CommentSearch {
 				searchIcons[offset] = true
 				offset++
-				el = ui.Link(c.Key(fmt.Sprint(link.Start)), "", "").FontSize(size).TextColor(commentLinkColor).Label(label).Children(func() {
+				el = ui.Link(c.Key(fmt.Sprint(link.Start)), "", "").FontSize(size).TextColor(linkInk).Label(label).Children(func() {
 					ui.RichText(c, ui.Span{Text: label}, ui.Span{Text: "\uFFFC", ObjectWidth: size * 0.95, ObjectHeight: size * 0.85, ObjectDescent: size * 0.1})
 				})
 			} else {
-				el = ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(commentLinkColor)
+				el = ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(linkInk)
 			}
 			if el.Clicked() {
 				switch link.Kind {

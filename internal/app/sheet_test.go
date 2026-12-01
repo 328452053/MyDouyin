@@ -362,12 +362,16 @@ func TestCommentSearchLinkIcon(t *testing.T) {
 			}
 			return append(runs, [2]int{x, x})
 		}
+		wantLink := color.RGBA{0xf9, 0xcc, 0x66, 255}
+		if !pal.dark {
+			wantLink = color.RGBA{0xb8, 0x6b, 0x00, 255}
+		}
 		for x := 0; x < img.Bounds().Dx(); x++ {
 			var isBlue, isYellow bool
 			for y := int((r.Y + 2) * sx); y < int((r.Y+r.H-2)*sx); y++ {
 				c := img.RGBAAt(x, y)
 				isBlue = isBlue || (c.B > 200 && c.R < 60 && c.G < 60)
-				isYellow = isYellow || near(c, color.RGBA{0xf9, 0xcc, 0x66, 255})
+				isYellow = isYellow || near(c, wantLink)
 			}
 			blues, yellows = run(blues, x, isBlue), run(yellows, x, isYellow)
 		}

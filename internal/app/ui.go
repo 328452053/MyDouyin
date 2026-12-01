@@ -2868,7 +2868,7 @@ func (a *app) searchPromptBar(c *ui.Context, p dy.SearchPrompt) {
 		b.Children(func() {
 			ui.Icon(c, iconSearch).Size(13, 13).Shrink(0).TextColor(pal.faint)
 			ui.Text(c, hint+"：").FontSize(13).TextColor(pal.faint).SingleLine().Shrink(0)
-			ui.Text(c, p.Word).FontSize(13).TextColor(commentLinkColor).MaxLines(1).Shrink(1).MinWidth(0)
+			ui.Text(c, p.Word).FontSize(13).TextColor(commentLinkInk()).MaxLines(1).Shrink(1).MinWidth(0)
 		})
 		if b.Clicked() {
 			a.search(p.Word)
@@ -2890,7 +2890,7 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 			}
 			ui.Row(c).Padding(4, 10, 4, 10).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, head).FontSize(12).TextColor(pal.faint).MaxLines(1).Grow(1).Shrink(1).MinWidth(0)
-				if f.startCursor > 0 && ui.Link(c.Key("earlier"), "查看更早剧集（从第 1 集）", "").FontSize(12).TextColor(commentLinkColor).Shrink(0).Clicked() {
+				if f.startCursor > 0 && ui.Link(c.Key("earlier"), "查看更早剧集（从第 1 集）", "").FontSize(12).TextColor(commentLinkInk()).Shrink(0).Clicked() {
 					a.earlierEpisodes(sh)
 				}
 			})
