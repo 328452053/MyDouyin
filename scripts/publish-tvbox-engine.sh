@@ -12,8 +12,10 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-upstream=qfw66/xiugou-tv
-version=1.3.0
+upstream=${TVBOX_ENGINE_UPSTREAM:-margbug01/xiugou-tv}
+win_runtime_repo=${TVBOX_ENGINE_WIN_RUNTIME_REPO:-qfw66/xiugou-tv}
+win_runtime_tag=${TVBOX_ENGINE_WIN_RUNTIME_TAG:-v1.3.0}
+version=1.3.1
 upload=1
 out=
 upload_only=
@@ -24,6 +26,8 @@ public_url=${R2_PUBLIC_URL:-https://dl.imclawd.tech/mydouyin}
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) version=$2; shift 2 ;;
+    --upstream) upstream=$2; shift 2 ;;
+    --win-runtime-tag) win_runtime_tag=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --no-upload) upload=0; shift ;;
     --upload-only) upload_only=$2; shift 2 ;;
@@ -56,7 +60,7 @@ mkdir -p "$out"
 commit=$(git ls-remote "https://github.com/$upstream.git" "refs/tags/$tag" | cut -f1)
 [[ -n $commit ]] || { echo "tag $tag not found in $upstream" >&2; exit 1; }
 cat > "$work/SOURCE.txt" <<EOF
-MyTV Android source engine, built from xiugou-tv $tag (GPL-3.0).
+MyTV Android source engine, built from $upstream $tag (GPL-3.0).
 Upstream: https://github.com/$upstream/tree/$commit
 Source:   $public_url/tvbox-engine-$version-source.tar.gz
 EOF
@@ -69,15 +73,16 @@ tar -xzf "$src_tgz" -C "$work/legal" --strip-components 1 '*/LICENSE' '*/THIRD_P
 
 echo "==> macOS arm64: building from source"
 mac=$out/tvbox-engine-$version-darwin-arm64.zip
-"$repo/scripts/build-tvbox-engine.sh" --ref "$tag" --bundle-jre --zip "$mac"
+"$repo/scripts/build-tvbox-engine.sh" --repo "https://github.com/$upstream.git" --ref "$tag" --bundle-jre --out-dir "$work/built" --zip "$mac"
 (cd "$work" && zip -q "$mac" SOURCE.txt)
 
-echo "==> Windows x64: repackaging the upstream portable release"
-gh release download "$tag" -R "$upstream" -p "*windows-x64-*portable.zip" -D "$work"
+echo "==> Windows x64: combining upstream runtime ($win_runtime_repo $win_runtime_tag) with newly built companion-service.jar"
+gh release download "$win_runtime_tag" -R "$win_runtime_repo" -p "*windows-x64-*portable.zip" -D "$work"
 mkdir -p "$work/win" "$work/winpkg"
 unzip -q "$work"/*portable.zip 'companion/dist/*' 'runtime/jre/*' -d "$work/win"
 cp -R "$work/win/companion/dist/." "$work/winpkg/"
 cp -R "$work/win/runtime/jre" "$work/winpkg/jre"
+cp "$work/built/companion-service.jar" "$work/winpkg/companion-service.jar"
 cp "$work/SOURCE.txt" "$work/legal/LICENSE" "$work/legal/THIRD_PARTY_LICENSES.md" "$work/winpkg/"
 [[ -f $work/winpkg/companion-service.jar && -f $work/winpkg/jre/bin/javaw.exe ]] || { echo "unexpected upstream layout" >&2; exit 1; }
 (cd "$work/winpkg" && zip -qr "$out/tvbox-engine-$version-windows-amd64.zip" .)

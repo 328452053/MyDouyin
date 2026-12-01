@@ -516,3 +516,66 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 		}
 	})
 }
+
+func TestStreamProxyMPDBridge(t *testing.T) {
+	vFile, aFile, vInitRange, vIndexRange, aInitRange, aIndexRange := buildSynthDASHFiles()
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dash/video.mpd":
+			w.Header().Set("Content-Type", "application/dash+xml")
+			fmt.Fprintf(w, `<MPD type="static" mediaPresentationDuration="PT1S">
+<Period duration="PT1S">
+  <AdaptationSet>
+    <ContentComponent contentType="video"/>
+    <Representation id="1080_av01" bandwidth="500000" codecs="av01.0.08M.08" mimeType="video/mp4" width="1920" height="1080" frameRate="30">
+      <BaseURL>%s/av01.m4s</BaseURL>
+      <SegmentBase indexRange="%s"><Initialization range="%s"/></SegmentBase>
+    </Representation>
+    <Representation id="1080_avc" bandwidth="400000" codecs="avc1.640033" mimeType="video/mp4" width="1920" height="1080" frameRate="30.000">
+      <BaseURL>%s/video.m4s</BaseURL>
+      <SegmentBase indexRange="%s"><Initialization range="%s"/></SegmentBase>
+    </Representation>
+    <Representation id="360_avc" bandwidth="100000" codecs="avc1.64001e" mimeType="video/mp4" width="640" height="360" frameRate="30">
+      <BaseURL>%s/small.m4s</BaseURL>
+      <SegmentBase indexRange="%s"><Initialization range="%s"/></SegmentBase>
+    </Representation>
+  </AdaptationSet>
+  <AdaptationSet>
+    <ContentComponent contentType="audio"/>
+    <Representation id="aac_hi" bandwidth="128000" codecs="mp4a.40.2" mimeType="audio/mp4">
+      <BaseURL>audio.m4s</BaseURL>
+      <SegmentBase indexRange="%s"><Initialization range="%s"/></SegmentBase>
+    </Representation>
+  </AdaptationSet>
+</Period>
+</MPD>`, srv.URL, vIndexRange, vInitRange, srv.URL, vIndexRange, vInitRange, srv.URL, vIndexRange, vInitRange, aIndexRange, aInitRange)
+		case "/video.m4s":
+			http.ServeContent(w, r, "video.m4s", time.Unix(0, 0), bytes.NewReader(vFile))
+		case "/dash/audio.m4s":
+			http.ServeContent(w, r, "audio.m4s", time.Unix(0, 0), bytes.NewReader(aFile))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	proxyURL, release, err := localProxy.registerOptions(context.Background(), srv.URL+"/dash/video.mpd", StreamOptions{}, true)
+	if err != nil {
+		t.Fatalf("registerOptions(.mpd): %v", err)
+	}
+	defer release()
+	if !strings.HasSuffix(proxyURL, "/stream.m3u8") {
+		t.Fatalf("MPD proxy URL = %q, want /stream.m3u8", proxyURL)
+	}
+	resp, err := http.Get(proxyURL)
+	if err != nil {
+		t.Fatalf("GET %s: %v", proxyURL, err)
+	}
+	master, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.HasPrefix(string(master), "#EXTM3U") {
+		t.Fatalf("unexpected bridged playlist:\n%s", master)
+	}
+}

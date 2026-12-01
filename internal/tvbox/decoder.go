@@ -188,7 +188,7 @@ func (c *Client) parseConfig(ctx context.Context, text, subURL, finalURL, depotU
 			api = resolveSpiderAPI(finalURL, api)
 			cfg.Diag.EnabledType3++
 		} else {
-			api = resolveRef(finalURL, api)
+			api = unwrapLocalProxyURL(resolveRef(finalURL, api))
 		}
 		s := Site{
 			Key:         strings.TrimSpace(string(rs.Key)),
@@ -498,7 +498,7 @@ func parseLives(items []json.RawMessage, base string) []LiveSource {
 		}
 		if u := strings.TrimSpace(firstNonEmpty(string(l.URL), string(l.API))); u != "" {
 			out = append(out, LiveSource{
-				Name: firstNonEmpty(string(l.Name), string(l.Group), "直播"), URL: resolveRef(base, u),
+				Name: firstNonEmpty(string(l.Name), string(l.Group), "直播"), URL: unwrapLocalProxyURL(resolveRef(base, u)),
 				Type: l.Type.v, EPG: string(l.EPG), Headers: headers,
 			})
 			continue
@@ -510,7 +510,7 @@ func parseLives(items []json.RawMessage, base string) []LiveSource {
 			for _, u := range ch.URLs {
 				u := strings.TrimSpace(string(u))
 				if target := legacyLiveProxyTarget(u); target != "" {
-					out = append(out, LiveSource{Name: firstNonEmpty(string(ch.Name), group), URL: resolveRef(base, target), Headers: headers})
+					out = append(out, LiveSource{Name: firstNonEmpty(string(ch.Name), group), URL: unwrapLocalProxyURL(resolveRef(base, target)), Headers: headers})
 				} else if u != "" {
 					direct = append(direct, u)
 				}
@@ -764,6 +764,74 @@ func resolveSpiderPath(base, ref string) string {
 func isHTTP(s string) bool {
 	l := strings.ToLower(s)
 	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
+// unwrapLocalProxyURL strips Android TVBox go-proxy wrappers when the desktop
+// client has no local go-proxy service:
+//   - port 10079: "http://127.0.0.1:10079/<mode>/<ttl>/<proxy|null>/<target>"
+//     (unwrapped when <target> is a non-loopback http(s) URL)
+//   - port 10078: "http://127.0.0.1:10078/p/<threads>/<proxy>/<chunk>/<base64>[/<name>]"
+//     (PG's multi-threaded proxy wrapper around 127.0.0.1:9978/9979 or upstream URLs)
+func unwrapLocalProxyURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if !isHTTP(s) {
+		return raw
+	}
+	u, err := url.Parse(s)
+	if err != nil || !isLoopbackHost(u.Hostname()) {
+		return raw
+	}
+	switch u.Port() {
+	case "10079":
+		// Find the embedded target after scheme + authority so the target's own
+		// query string stays intact.
+		afterScheme := strings.Index(s, "://")
+		if afterScheme < 0 {
+			return raw
+		}
+		pathStart := strings.IndexByte(s[afterScheme+3:], '/')
+		if pathStart < 0 {
+			return raw
+		}
+		rest := s[afterScheme+3+pathStart:]
+		idx := strings.Index(rest, "/https://")
+		if idx < 0 {
+			idx = strings.Index(rest, "/http://")
+		}
+		if idx < 0 {
+			return raw
+		}
+		inner := rest[idx+1:]
+		iu, err := url.Parse(inner)
+		if err != nil || !isHTTP(inner) || iu.Hostname() == "" || isLoopbackHost(iu.Hostname()) {
+			return raw
+		}
+		return inner
+	case "10078":
+		segs := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+		if len(segs) < 5 || segs[0] != "p" {
+			return raw
+		}
+		b64 := segs[4]
+		if unescaped, err := url.PathUnescape(b64); err == nil {
+			b64 = unescaped
+		}
+		dec := decodeBase64Loose(b64)
+		if dec == nil {
+			return raw
+		}
+		inner := strings.TrimSpace(string(dec))
+		iu, err := url.Parse(inner)
+		if err != nil || !isHTTP(inner) || iu.Hostname() == "" {
+			return raw
+		}
+		if isLoopbackHost(iu.Hostname()) && (iu.Port() == "10078" || iu.Port() == "10079") {
+			return raw
+		}
+		return inner
+	default:
+		return raw
+	}
 }
 
 // localPath converts file:// URLs and ~/ paths into filesystem paths.

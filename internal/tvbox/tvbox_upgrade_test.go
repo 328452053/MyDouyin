@@ -988,3 +988,42 @@ func TestFixRelativeRefs(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
+
+func TestUnwrapLocalProxyURL(t *testing.T) {
+	cfg, err := New(Config{}).ParseTextConfig(context.Background(), `{
+		"sites": [
+			{"key":"bf","name":"暴風","type":1,"api":"http://127.0.0.1:10079/p/0/proxy/https://bfzyapi.com/api.php/provide/vod?"},
+			{"key":"lz","name":"量子","type":1,"api":"http://127.0.0.1:10079/p/0/proxy/http://cj.lziapi.com/api.php/provide/vod/?"},
+			{"key":"ok","name":"直连","type":1,"api":"https://360zy.com/api.php/seaxml/vod/"}
+		],
+		"lives": [
+			{"name":"公网代理","url":"http://127.0.0.1:10079/c/3600/proxy/https://fanmingming.com/txt?url=https://a/b.m3u"},
+			{"name":"本地服务","url":"http://127.0.0.1:10079/c/3600/null/http://127.0.0.1:35456/tv.m3u"}
+		]
+	}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAPIs := []string{
+		"https://bfzyapi.com/api.php/provide/vod?",
+		"http://cj.lziapi.com/api.php/provide/vod/?",
+		"https://360zy.com/api.php/seaxml/vod/",
+	}
+	for i, want := range wantAPIs {
+		if cfg.Sites[i].API != want {
+			t.Errorf("site[%d].API = %q, want %q", i, cfg.Sites[i].API, want)
+		}
+	}
+	if cfg.Lives[0].URL != "https://fanmingming.com/txt?url=https://a/b.m3u" {
+		t.Errorf("live[0].URL = %q", cfg.Lives[0].URL)
+	}
+	if cfg.Lives[1].URL != "http://127.0.0.1:10079/c/3600/null/http://127.0.0.1:35456/tv.m3u" {
+		t.Errorf("loopback target should not be unwrapped: %q", cfg.Lives[1].URL)
+	}
+	// Port 10078 wraps a base64-encoded inner URL (e.g. PG's quark proxy on 127.0.0.1:9978).
+	inner9978 := "http://127.0.0.1:9978/proxy?do=quark&file_id=abc&file_name=ep1.mkv"
+	wrapped10078 := "http://127.0.0.1:10078/p/32/null/131072/" + url.PathEscape(base64.StdEncoding.EncodeToString([]byte(inner9978))) + "/ep1.mkv"
+	if got := unwrapLocalProxyURL(wrapped10078); got != inner9978 {
+		t.Errorf("unwrap 10078 = %q, want %q", got, inner9978)
+	}
+}

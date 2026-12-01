@@ -426,3 +426,35 @@ func TestStreamProxyRouteClient(t *testing.T) {
 		t.Fatalf("a stream with a Client made %d requests through it, want 2", own.Load())
 	}
 }
+
+func TestStreamProxySingleLineURLPlaylist(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/proxy/token":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegURL")
+			io.WriteString(w, srv.URL+"/real/index.m3u8")
+		case "/real/index.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/proxy/token", nil, true)
+	if err != nil {
+		t.Fatalf("register single-line URL playlist: %v", err)
+	}
+	defer release()
+	resp, err := http.Get(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.HasPrefix(string(body), "#EXTM3U") || !strings.Contains(string(body), "/seg.ts?u=") {
+		t.Fatalf("rewritten playlist = %q", string(body))
+	}
+}

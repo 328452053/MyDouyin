@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -427,19 +428,35 @@ func (m *companion) release(p *companionProc) {
 	}
 }
 
-// holdForMedia counts a media request to the running engine's own proxy
-// (host "127.0.0.1:<port>") as in use until the returned release is called.
+// holdForMedia counts a media request to the running engine's own RPC or
+// embedded spider proxy ports (e.g. spring.jar on 5001, FongMi proxy on
+// 9978/9979, auxiliary 6677) as in use until the returned release is called.
 // It returns nil for any other host.
 func (m *companion) holdForMedia(host string) func() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.proc
-	if p == nil || p.baseURL != "http://"+host {
+	if p == nil || !isCompanionMediaHost(p, host) {
 		return nil
 	}
 	p.inflight++
 	var once sync.Once
 	return func() { once.Do(func() { m.release(p) }) }
+}
+
+func isCompanionMediaHost(p *companionProc, host string) bool {
+	if p.baseURL == "http://"+host {
+		return true
+	}
+	h, port, err := net.SplitHostPort(host)
+	if err != nil || !isLoopbackHost(h) {
+		return false
+	}
+	switch port {
+	case strconv.Itoa(p.port), "5001", "9978", "9979", "6677":
+		return true
+	}
+	return false
 }
 
 type releaseOnClose struct {

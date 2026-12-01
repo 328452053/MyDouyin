@@ -248,7 +248,7 @@ func urlExt(rawURL, fallback string) string {
 	}
 	ext := strings.ToLower(path.Ext(u.Path))
 	switch ext {
-	case ".mp4", ".m4v", ".mov", ".m3u8", ".ts", ".m4s", ".aac", ".mp3", ".webm", ".mkv", ".key":
+	case ".mp4", ".m4v", ".mov", ".m3u8", ".mpd", ".ts", ".m4s", ".aac", ".mp3", ".webm", ".mkv", ".key":
 		return ext
 	default:
 		return fallback
@@ -261,6 +261,27 @@ func isPlaylistResponse(rawURL, contentType string) bool {
 		return true
 	}
 	return urlExt(rawURL, "") == ".m3u8"
+}
+
+func isDASHManifestResponse(rawURL, contentType string) bool {
+	ct := strings.ToLower(contentType)
+	if strings.Contains(ct, "dash+xml") {
+		return true
+	}
+	return urlExt(rawURL, "") == ".mpd"
+}
+
+// singleLineHTTPURL returns s when a spider proxy answers a playlist request
+// with a single plain-text http(s) URL instead of a 302 redirect.
+func singleLineHTTPURL(s string) string {
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return s
 }
 
 // ExposeProxy exposes an HTTP(S) media stream through the local loopback proxy
@@ -449,8 +470,8 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		for k, v := range hdrs {
 			req.Header.Set(k, v)
 		}
-		wantPlaylist := ext == ".m3u8"
-		if !wantPlaylist {
+		wantManifest := ext == ".m3u8" || ext == ".mpd"
+		if !wantManifest {
 			if vod {
 				req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", vodHeadCacheSize-1))
 			} else {
@@ -468,8 +489,34 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			return "", nil, fmt.Errorf("media: HTTP %d", resp.StatusCode)
 		}
 		ct := resp.Header.Get("Content-Type")
-		if isPlaylistResponse(resp.Request.URL.String(), ct) {
+		if isDASHManifestResponse(resp.Request.URL.String(), ct) {
+			body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxPlaylistBytes+1))
+			resp.Body.Close()
+			if rerr != nil {
+				routeCancel()
+				return "", nil, rerr
+			}
+			if len(body) > maxPlaylistBytes {
+				routeCancel()
+				return "", nil, errors.New("media: DASH manifest too large")
+			}
+			dashSrc, perr := parseMPD(body, resp.Request.URL)
+			if perr != nil {
+				routeCancel()
+				return "", nil, perr
+			}
+			dashCtx, dashCancel := context.WithTimeout(ctx, 15*time.Second)
+			dp, derr := newDASHPlan(dashCtx, client, dashSrc, hdrs)
+			dashCancel()
+			if derr != nil {
+				routeCancel()
+				return "", nil, derr
+			}
+			route.dash = dp
 			ext = ".m3u8"
+		} else if isPlaylistResponse(resp.Request.URL.String(), ct) {
+			ext = ".m3u8"
+			playlistURL := resp.Request.URL
 			body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxPlaylistBytes+1))
 			resp.Body.Close()
 			if rerr != nil {
@@ -480,7 +527,29 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				routeCancel()
 				return "", nil, errors.New("media: playlist too large")
 			}
-			if !strings.HasPrefix(strings.TrimSpace(string(body)), "#EXTM3U") {
+			trimmed := strings.TrimSpace(string(body))
+			if !strings.HasPrefix(trimmed, "#EXTM3U") {
+				if nextURL := singleLineHTTPURL(trimmed); nextURL != "" {
+					req2, err2 := http.NewRequestWithContext(probeCtx, http.MethodGet, nextURL, nil)
+					if err2 == nil {
+						for k, v := range hdrs {
+							req2.Header.Set(k, v)
+						}
+						if resp2, err2 := fetch(client, req2); err2 == nil {
+							if resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
+								if body2, rerr2 := io.ReadAll(io.LimitReader(resp2.Body, maxPlaylistBytes+1)); rerr2 == nil && len(body2) <= maxPlaylistBytes {
+									body = body2
+									trimmed = strings.TrimSpace(string(body2))
+									playlistURL = resp2.Request.URL
+									route.source = resp2.Request.URL.String()
+								}
+							}
+							resp2.Body.Close()
+						}
+					}
+				}
+			}
+			if !strings.HasPrefix(trimmed, "#EXTM3U") {
 				routeCancel()
 				return "", nil, errors.New("media: invalid HLS playlist")
 			}
@@ -488,11 +557,11 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			if route.filterAds {
 				playlistText, _ = filterM3U8Ads(playlistText)
 			}
-			rewritten := route.rewritePlaylist(probeCtx, playlistText, resp.Request.URL, addr, token)
+			rewritten := route.rewritePlaylist(probeCtx, playlistText, playlistURL, addr, token)
 			route.cachedBody = []byte(rewritten)
 			route.cachedType = "application/vnd.apple.mpegurl"
 			route.cachedAt = time.Now()
-		} else if vod && !wantPlaylist {
+		} else if vod && !wantManifest {
 			if resp.StatusCode == http.StatusPartialContent {
 				total, hasTotal := parseContentRangeTotal(resp.Header.Get("Content-Range"))
 				head, rerr := io.ReadAll(io.LimitReader(resp.Body, vodHeadCacheSize))

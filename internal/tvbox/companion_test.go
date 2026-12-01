@@ -639,6 +639,42 @@ func TestCompanionIdleReclaim(t *testing.T) {
 	}
 }
 
+func TestCompanionHoldForEmbeddedProxyPorts(t *testing.T) {
+	c := newCompanionClient(t, Config{})
+	p := &companionProc{
+		baseURL: "http://127.0.0.1:49510",
+		port:    49510,
+		idle:    time.NewTimer(time.Hour),
+	}
+	defer p.idle.Stop()
+	c.companion().mu.Lock()
+	c.companion().proc = p
+	c.companion().mu.Unlock()
+	defer func() {
+		c.companion().mu.Lock()
+		c.companion().proc = nil
+		c.companion().mu.Unlock()
+	}()
+
+	for _, host := range []string{"127.0.0.1:49510", "127.0.0.1:5001", "127.0.0.1:9979", "127.0.0.1:9978", "localhost:6677"} {
+		rel := c.companion().holdForMedia(host)
+		if rel == nil {
+			t.Fatalf("holdForMedia(%q) = nil, want non-nil release", host)
+		}
+		if p.inflight != 1 {
+			t.Fatalf("holdForMedia(%q) inflight = %d, want 1", host, p.inflight)
+		}
+		rel()
+		if p.inflight != 0 {
+			t.Fatalf("after release(%q) inflight = %d, want 0", host, p.inflight)
+		}
+	}
+	if rel := c.companion().holdForMedia("127.0.0.1:5244"); rel != nil {
+		rel()
+		t.Fatal("unrelated local port 5244 should not hold companion")
+	}
+}
+
 func TestCompanionLaunchFailures(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake java is a shell script")

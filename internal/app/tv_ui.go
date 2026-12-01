@@ -1680,6 +1680,11 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 			if a.rrPill(c, "tv-set-engine-cfg", "手动配置", t.compConfigOpen) {
 				t.compConfigOpen = !t.compConfigOpen
 			}
+			if compReady(st) && st.EngineDir != "" {
+				if a.rrPill(c, "tv-set-engine-update", tvFirst(t.compInstallProg, "更新引擎"), false) {
+					a.tvInstallCompanion("")
+				}
+			}
 			if t.compBusy && st.Running {
 				ui.Text(c, "处理中…").FontSize(11.5).TextColor(pal.faint)
 			}

@@ -795,9 +795,9 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 		}
 		return nil, ErrNoPlayableURL
 	}
-	res.URL = safeMediaURL(res.URL)
+	res.URL = safeMediaURL(unwrapLocalProxyURL(res.URL))
 	for i := range res.Streams {
-		res.Streams[i].URL = safeMediaURL(res.Streams[i].URL)
+		res.Streams[i].URL = safeMediaURL(unwrapLocalProxyURL(res.Streams[i].URL))
 	}
 	res.NeedExternalHint = SuggestExternalPlayerHint(res.URL, res.Format, runtime.GOOS)
 	return res, nil

@@ -97,7 +97,7 @@ mkdir -p "$BUILD" "$DIST"
 echo "==> Cloning $REPO ($REF)..."
 git clone --depth 1 --branch "$REF" "$REPO" "$SRC"
 
-CP="$(find "$SRC/companion/lib" "$SRC/companion/lib-unidbg" -name '*.jar' | tr '\n' ':')"
+CP="$(find "$SRC/companion/lib" "$SRC/companion/lib-unidbg" -name '*.jar' ! -name 'json-2*.jar' | sort | tr '\n' ':')"
 
 echo "==> Compiling android-bridge..."
 find "$SRC/android-bridge/src" -name '*.java' > "$WORK/bridge.list"

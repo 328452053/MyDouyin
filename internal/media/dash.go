@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -766,6 +767,357 @@ func formatHLSFrameRate(raw string) string {
 	}
 	if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
 		return fmt.Sprintf("%.3f", v)
+	}
+	return ""
+}
+
+type mpdDoc struct {
+	Duration string      `xml:"mediaPresentationDuration,attr"`
+	BaseURLs []string    `xml:"BaseURL"`
+	Periods  []mpdPeriod `xml:"Period"`
+}
+
+type mpdPeriod struct {
+	Duration       string             `xml:"duration,attr"`
+	BaseURLs       []string           `xml:"BaseURL"`
+	AdaptationSets []mpdAdaptationSet `xml:"AdaptationSet"`
+}
+
+type mpdAdaptationSet struct {
+	ContentType       string                `xml:"contentType,attr"`
+	MimeType          string                `xml:"mimeType,attr"`
+	Codecs            string                `xml:"codecs,attr"`
+	Width             int                   `xml:"width,attr"`
+	Height            int                   `xml:"height,attr"`
+	FrameRate         string                `xml:"frameRate,attr"`
+	BaseURLs          []string              `xml:"BaseURL"`
+	SegmentBase       *mpdSegmentBase       `xml:"SegmentBase"`
+	ContentComponents []mpdContentComponent `xml:"ContentComponent"`
+	Representations   []mpdRepresentation   `xml:"Representation"`
+}
+
+type mpdContentComponent struct {
+	ContentType string `xml:"contentType,attr"`
+}
+
+type mpdRepresentation struct {
+	ID          string          `xml:"id,attr"`
+	Bandwidth   int             `xml:"bandwidth,attr"`
+	Codecs      string          `xml:"codecs,attr"`
+	MimeType    string          `xml:"mimeType,attr"`
+	Width       int             `xml:"width,attr"`
+	Height      int             `xml:"height,attr"`
+	FrameRate   string          `xml:"frameRate,attr"`
+	BaseURLs    []string        `xml:"BaseURL"`
+	SegmentBase *mpdSegmentBase `xml:"SegmentBase"`
+}
+
+type mpdSegmentBase struct {
+	IndexRange     string `xml:"indexRange,attr"`
+	Initialization *struct {
+		Range string `xml:"range,attr"`
+	} `xml:"Initialization"`
+}
+
+// parseMPD extracts the best native-compatible video track and AAC audio track
+// from an ISO-BMFF on-demand DASH MPD (SegmentBase + Initialization ranges) so
+// it can be bridged through newDASHPlan on both macOS and Windows.
+func parseMPD(data []byte, manifestURL *url.URL) (*DASHSource, error) {
+	var doc mpdDoc
+	if err := xml.Unmarshal(bytes.TrimPrefix(bytes.TrimSpace(data), []byte("\ufeff")), &doc); err != nil {
+		return nil, fmt.Errorf("media: invalid DASH MPD: %w", err)
+	}
+	dur := parseISODuration(doc.Duration)
+	mpdBases := resolveMPDBases([]*url.URL{manifestURL}, doc.BaseURLs)
+
+	var videos []DASHTrack
+	var audios []DASHTrack
+
+	for _, period := range doc.Periods {
+		if dur <= 0 {
+			dur = parseISODuration(period.Duration)
+		}
+		periodBases := resolveMPDBases(mpdBases, period.BaseURLs)
+		for _, as := range period.AdaptationSets {
+			asBases := resolveMPDBases(periodBases, as.BaseURLs)
+			asKind := mpdMediaKind(as.ContentType, as.MimeType, as.Codecs, as.ContentComponents)
+			for _, rep := range as.Representations {
+				seg := rep.SegmentBase
+				if seg == nil {
+					seg = as.SegmentBase
+				}
+				if seg == nil || seg.Initialization == nil {
+					continue
+				}
+				initRange := strings.TrimSpace(seg.Initialization.Range)
+				indexRange := strings.TrimSpace(seg.IndexRange)
+				if _, _, ok := ParseByteRange(initRange); !ok {
+					continue
+				}
+				if _, _, ok := ParseByteRange(indexRange); !ok {
+					continue
+				}
+				repBases := resolveMPDBases(asBases, rep.BaseURLs)
+				urls := make([]string, 0, len(repBases))
+				for _, u := range repBases {
+					if u != nil && (u.Scheme == "http" || u.Scheme == "https") {
+						urls = append(urls, u.String())
+					}
+				}
+				if len(urls) == 0 {
+					continue
+				}
+				codecs := firstNonEmptyStr(rep.Codecs, as.Codecs)
+				mimeType := firstNonEmptyStr(rep.MimeType, as.MimeType)
+				kind := asKind
+				if kind == "" {
+					kind = mpdMediaKind("", mimeType, codecs, nil)
+				}
+				w, h := rep.Width, rep.Height
+				if w == 0 {
+					w = as.Width
+				}
+				if h == 0 {
+					h = as.Height
+				}
+				track := DASHTrack{
+					URLs:       urls,
+					InitRange:  initRange,
+					IndexRange: indexRange,
+					Bandwidth:  rep.Bandwidth,
+					Codecs:     codecs,
+					Width:      w,
+					Height:     h,
+					FrameRate:  firstNonEmptyStr(rep.FrameRate, as.FrameRate),
+				}
+				switch kind {
+				case "video":
+					videos = append(videos, track)
+				case "audio":
+					audios = append(audios, track)
+				}
+			}
+		}
+		if len(videos) > 0 {
+			break // first Period carrying playable tracks
+		}
+	}
+
+	video, ok := pickMPDVideo(videos)
+	if !ok {
+		return nil, errors.New("media: unsupported DASH manifest (no SegmentBase video track)")
+	}
+	src := &DASHSource{
+		Video:    video,
+		Duration: dur,
+	}
+	if audio, ok := pickMPDAudio(audios); ok {
+		src.Audio = &audio
+	}
+	return src, nil
+}
+
+func resolveMPDBases(parents []*url.URL, rawBases []string) []*url.URL {
+	if len(rawBases) == 0 {
+		return parents
+	}
+	var out []*url.URL
+	seen := make(map[string]bool, len(rawBases))
+	for _, raw := range rawBases {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		ref, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if ref.IsAbs() {
+			s := ref.String()
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, ref)
+			}
+			continue
+		}
+		for _, p := range parents {
+			if p == nil {
+				continue
+			}
+			res := p.ResolveReference(ref)
+			s := res.String()
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, res)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return parents
+	}
+	return out
+}
+
+func mpdMediaKind(contentType, mimeType, codecs string, comps []mpdContentComponent) string {
+	check := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		switch {
+		case s == "video" || strings.HasPrefix(s, "video/"):
+			return "video"
+		case s == "audio" || strings.HasPrefix(s, "audio/"):
+			return "audio"
+		}
+		return ""
+	}
+	if k := check(contentType); k != "" {
+		return k
+	}
+	for _, c := range comps {
+		if k := check(c.ContentType); k != "" {
+			return k
+		}
+	}
+	if k := check(mimeType); k != "" {
+		return k
+	}
+	c := strings.ToLower(strings.TrimSpace(codecs))
+	switch {
+	case strings.HasPrefix(c, "avc"), strings.HasPrefix(c, "hvc"), strings.HasPrefix(c, "hev"),
+		strings.HasPrefix(c, "av01"), strings.HasPrefix(c, "vp09"), strings.HasPrefix(c, "vp9"):
+		return "video"
+	case strings.HasPrefix(c, "mp4a"), strings.HasPrefix(c, "opus"),
+		strings.HasPrefix(c, "ac-3"), strings.HasPrefix(c, "ec-3"), strings.HasPrefix(c, "flac"):
+		return "audio"
+	}
+	return ""
+}
+
+func mpdVideoCodecRank(codecs string) int {
+	c := strings.ToLower(strings.TrimSpace(codecs))
+	switch {
+	case strings.HasPrefix(c, "avc1"), strings.HasPrefix(c, "avc3"):
+		return 3
+	case strings.HasPrefix(c, "hvc1"):
+		return 2
+	case strings.HasPrefix(c, "hev1"):
+		return 1
+	default:
+		return 0
+	}
+}
+
+func pickMPDVideo(tracks []DASHTrack) (DASHTrack, bool) {
+	if len(tracks) == 0 {
+		return DASHTrack{}, false
+	}
+	hasNative := false
+	for _, t := range tracks {
+		if mpdVideoCodecRank(t.Codecs) > 0 {
+			hasNative = true
+			break
+		}
+	}
+	bestIdx := -1
+	for i, t := range tracks {
+		r := mpdVideoCodecRank(t.Codecs)
+		if hasNative && r == 0 {
+			continue
+		}
+		if bestIdx < 0 {
+			bestIdx = i
+			continue
+		}
+		b := tracks[bestIdx]
+		br := mpdVideoCodecRank(b.Codecs)
+		if t.Height != b.Height {
+			if t.Height > b.Height {
+				bestIdx = i
+			}
+			continue
+		}
+		if r != br {
+			if r > br {
+				bestIdx = i
+			}
+			continue
+		}
+		if t.Bandwidth > b.Bandwidth {
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return DASHTrack{}, false
+	}
+	return tracks[bestIdx], true
+}
+
+func pickMPDAudio(tracks []DASHTrack) (DASHTrack, bool) {
+	if len(tracks) == 0 {
+		return DASHTrack{}, false
+	}
+	isAAC := func(codecs string) bool {
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(codecs)), "mp4a")
+	}
+	hasAAC := false
+	for _, t := range tracks {
+		if isAAC(t.Codecs) {
+			hasAAC = true
+			break
+		}
+	}
+	bestIdx := -1
+	for i, t := range tracks {
+		if hasAAC && !isAAC(t.Codecs) {
+			continue
+		}
+		if bestIdx < 0 || t.Bandwidth > tracks[bestIdx].Bandwidth {
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return DASHTrack{}, false
+	}
+	return tracks[bestIdx], true
+}
+
+func parseISODuration(s string) time.Duration {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if !strings.HasPrefix(s, "PT") {
+		return 0
+	}
+	s = s[2:]
+	var total float64
+	numStart := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || c == '.' {
+			continue
+		}
+		v, err := strconv.ParseFloat(s[numStart:i], 64)
+		numStart = i + 1
+		if err != nil || v < 0 {
+			return 0
+		}
+		switch c {
+		case 'H':
+			total += v * 3600
+		case 'M':
+			total += v * 60
+		case 'S':
+			total += v
+		}
+	}
+	if total <= 0 {
+		return 0
+	}
+	return time.Duration(total * float64(time.Second))
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
 	}
 	return ""
 }

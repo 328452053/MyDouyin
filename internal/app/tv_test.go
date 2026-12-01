@@ -2352,10 +2352,11 @@ func TestTVCompanionInstallFromBanner(t *testing.T) {
 	}
 }
 
-// 一键安装 on the settings page installs the official package with no path.
+// 一键安装 on the settings page installs the official package with no path,
+// and once installed with a local engine dir offers 更新引擎 without opening 手动配置.
 func TestTVCompanionOneClickInstall(t *testing.T) {
 	svc := newFakeTVService()
-	svc.compNext = tvbox.CompanionStatus{Installed: true, JavaPath: "/engine/jre/bin/java"}
+	svc.compNext = tvbox.CompanionStatus{Installed: true, EngineDir: "/engine", JavaPath: "/engine/jre/bin/java"}
 	a, tt, _ := newTVTestApp(t, svc)
 	a.switchMode(modeTVBox)
 	tv := a.tv
@@ -2364,6 +2365,11 @@ func TestTVCompanionOneClickInstall(t *testing.T) {
 	waitTV(t, a, tt, "installed", func() bool { return !tv.compInstallBusy && tt.HasText("安卓源引擎已安装") })
 	if _, comp := svc.logs(); !strings.HasSuffix(comp, ",install:") {
 		t.Fatalf("engine calls = %s, want the official package", comp)
+	}
+	tvClickScrolled(t, a, tt, "更新引擎")
+	waitTV(t, a, tt, "updated", func() bool { return !tv.compInstallBusy })
+	if _, comp := svc.logs(); strings.Count(comp, "install:") != 2 {
+		t.Fatalf("engine calls = %s, want second install from 更新引擎", comp)
 	}
 }
 
