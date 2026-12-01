@@ -197,7 +197,7 @@ MyTV 自己不带影片。第一次进入时，在「片源管理」里添加订
 | **直播源** | 添加 M3U 或 TXT 直播源后，在「直播」里按频道分组（M3U 的 `group-title`）切台观看。 |
 | **投屏与外部播放器** | 自动发现局域网中的 DLNA（UPnP）电视并投屏，播放页显示投屏状态，可随时停止。也可以把当前视频交给本机已安装的外部播放器：macOS 识别 IINA、mpv、Infuse、VLC 与 Movist Pro，Windows 识别 PotPlayer、mpv、VLC 与 MPC-HC。 |
 | **网盘扫码登录** | 订阅里的网盘爬虫要求扫码时，应用内直接弹出二维码；订阅带配置站时，播放失败后的「重新扫码」会替你打开配置站里对应网盘的登录入口，关掉登录弹窗后自动重播。 |
-| **可选的安卓源引擎** | 订阅里的安卓 JAR / 脚本站点（type 3）需要另装安卓源引擎（Java 17+），普通订阅、网盘与直播用不到。引擎是独立进程，基于 GPL-3.0 的 [xiugou-tv](https://github.com/qfw66/xiugou-tv)，不打包进 MyDouyin，可用 `./scripts/build-tvbox-engine.sh` 构建，再在「设置 → MyTV」填写本地 `.zip` 路径或下载地址安装。引擎在需要时才启动，随应用退出；Windows 优先使用 `javaw.exe`，不弹控制台窗口。 |
+| **可选的安卓源引擎** | 订阅里的安卓 JAR / 脚本站点（type 3）需要另装安卓源引擎，普通订阅、网盘与直播用不到。在「设置 → MyTV」点「一键安装」，或点片源提示条里的「安装安卓源引擎」即可，安装包自带 Java，不用另装（macOS 约 110 MB，Windows 约 210 MB，Windows 版还带 Python、Node 与 PHP 运行时）。引擎是独立进程，基于 GPL-3.0 的 [xiugou-tv](https://github.com/qfw66/xiugou-tv)，不打包进 MyDouyin；也可以用 `./scripts/build-tvbox-engine.sh` 自己构建，再在「手动配置」里填本地 `.zip` 路径。引擎在需要时才启动，随应用退出；Windows 优先使用 `javaw.exe`，不弹控制台窗口。 |
 
 ## 实测性能与资源占用数据
 
