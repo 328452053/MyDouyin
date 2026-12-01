@@ -168,7 +168,7 @@
             "name": "MyTV 自带片源吗？alist-tvbox 的 PG 订阅能用吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "MyTV 不自带任何片源，进入后在「片源管理」里添加 TVBox 订阅、OpenList / WebDAV 网盘或 M3U / TXT 直播源即可使用。alist-tvbox 的 PG 订阅（/sub/pg）在电脑上用不了，请改填后台「系统配置 → T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能播放。"
+              "text": "MyTV 不自带任何片源，进入后在「片源管理」里添加 TVBox 订阅、OpenList / WebDAV 网盘或 M3U / TXT 直播源即可使用。推荐填 alist-tvbox 后台「系统配置 → T4 接口」里的 /t4/{token} 地址，不用装引擎，阿里、夸克、115 网盘和插件源都能播放；PG 订阅（/sub/pg）在设置里一键安装安卓源引擎后也能用。"
             }
           }
         ]
@@ -2140,7 +2140,7 @@
                 <article class="card">
                   <span class="card-num">01</span>
                   <h4 data-i18n="tv1t">TVBox 订阅与 alist-tvbox</h4>
-                  <p data-i18n="tv1d">粘贴订阅链接或整段配置，兼容 FongMi 格式的加密配置与多仓库订阅，支持 T4 与 CMS（type 0 / 1）站点。alist-tvbox 填后台「T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能播；PG 订阅在电脑上不支持。</p>
+                  <p data-i18n="tv1d">粘贴订阅链接或整段配置，兼容 FongMi 格式的加密配置与多仓库订阅，支持 T4 与 CMS（type 0 / 1）站点。alist-tvbox 填后台「T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能播；PG 订阅装好安卓源引擎后也能用。</p>
                 </article>
                 <article class="card">
                   <span class="card-num">02</span>
@@ -2371,7 +2371,7 @@
           </details>
           <details class="faq-item">
             <summary data-i18n="q9">MyTV 自带片源吗？alist-tvbox 的 PG 订阅能用吗？</summary>
-            <p data-i18n="a9">MyTV 不自带任何片源，进入后在「片源管理」里添加 TVBox 订阅、OpenList / WebDAV 网盘或 M3U / TXT 直播源即可使用。alist-tvbox 的 PG 订阅（/sub/pg）在电脑上用不了，请改填后台「系统配置 → T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能播放。</p>
+            <p data-i18n="a9">MyTV 不自带任何片源，进入后在「片源管理」里添加 TVBox 订阅、OpenList / WebDAV 网盘或 M3U / TXT 直播源即可使用。推荐填 alist-tvbox 后台「系统配置 → T4 接口」里的 /t4/{token} 地址，不用装引擎，阿里、夸克、115 网盘和插件源都能播放；PG 订阅（/sub/pg）在设置里一键安装安卓源引擎后也能用。</p>
           </details>
         </div>
       </div>
@@ -2539,7 +2539,7 @@
           tvBannerT: "影视模式（MyTV）：TVBox 订阅、网盘、直播与投屏",
           tvBannerD: "按 ⌘7 / Ctrl+7 进入，纯 Go 实现的 TVBox 客户端。自身不带片源，在「片源管理」里添加订阅、网盘或直播源后即可看片；左侧悬浮导航集成跨平台历史及发现、片库、网盘、直播与我的。",
           tvPill1: "T4 / CMS 订阅 · alist-tvbox", tvPill2: "OpenList / WebDAV 网盘", tvPill3: "DLNA 投屏 · 外部播放器",
-          tv1t: "TVBox 订阅与 alist-tvbox", tv1d: "粘贴订阅链接或整段配置，兼容 FongMi 格式的加密配置与多仓库订阅，支持 T4 与 CMS（type 0 / 1）站点。alist-tvbox 填后台「T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能播；PG 订阅在电脑上不支持。",
+          tv1t: "TVBox 订阅与 alist-tvbox", tv1d: "粘贴订阅链接或整段配置，兼容 FongMi 格式的加密配置与多仓库订阅，支持 T4 与 CMS（type 0 / 1）站点。alist-tvbox 填后台「T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能播；PG 订阅装好安卓源引擎后也能用。",
           tv2t: "OpenList / WebDAV 网盘直连", tv2d: "连接 OpenList（AList）或 WebDAV（群晖、坚果云等），在应用内浏览目录、按文件名搜索并直接播放，自动加载同名 SRT / ASS 字幕；MKV 由纯 Go 转封装为 fMP4 后交给系统硬解。",
           tv3t: "发现页与全网搜片", tv3d: "发现页默认用豆瓣热门，填 TMDB 密钥后改用 TMDB 片单与高清海报；一次搜索并发查询所有片源并显示进度，同时接入全局「在所有来源中搜索」与跨平台历史。",
           tv4t: "原生硬解、去广告与 4K 海外源", tv4d: "AVFoundation / Media Foundation 硬解，线路不可用时自动换线，支持倍速、跳过片头片尾、m3u8 插播广告过滤、外挂与在线字幕；部分影片可一键匹配英语原声的 4K 海外源，匹配不到自动切回站内源。",
@@ -2581,7 +2581,7 @@
           q8: "使用 MyDouyin 安全吗？七种模式的登录凭证和追剧记录存在哪里？",
           a8: "代码完全开源、零遥测、不上传任何统计信息。各模式登录凭证（含 bilibili-session.json、youtube-session.json 与 0600 权限的 renren-session.json）、跨平台全局历史（hub.json）、追剧列表与播放进度只保存在本机系统配置目录中（macOS 位于 ~/Library/Application Support，Windows 位于 %APPDATA%），MyTV 的片源、收藏与观看记录存于 Douyin/tvbox 目录。覆盖安装或应用内更新均完整保留。",
           q9: "MyTV 自带片源吗？alist-tvbox 的 PG 订阅能用吗？",
-          a9: "MyTV 不自带任何片源，进入后在「片源管理」里添加 TVBox 订阅、OpenList / WebDAV 网盘或 M3U / TXT 直播源即可使用。alist-tvbox 的 PG 订阅（/sub/pg）在电脑上用不了，请改填后台「系统配置 → T4 接口」里的 /t4/{token} 地址，阿里、夸克、115 网盘和插件源都能播放。",
+          a9: "MyTV 不自带任何片源，进入后在「片源管理」里添加 TVBox 订阅、OpenList / WebDAV 网盘或 M3U / TXT 直播源即可使用。推荐填 alist-tvbox 后台「系统配置 → T4 接口」里的 /t4/{token} 地址，不用装引擎，阿里、夸克、115 网盘和插件源都能播放；PG 订阅（/sub/pg）在设置里一键安装安卓源引擎后也能用。",
           creditsTitle: "致谢与友情链接", thanksHead: "开源致谢", thanksIntro: "本项目的实现借鉴并受益于以下优秀开源项目与社区贡献者：",
           thMygo: "提供 Go 跨平台原生桌面界面、系统原生播放与增量更新底座。", thHg: "开源红果短剧协议分析与 Go SDK 及上游及时修复。",
           thPurego: "支持免 CGo 直接调用系统原生动态库。", thH265: "纯 Go HEVC / HEIC 图像解码，让 Windows 开箱显示红果封面。",
@@ -2672,7 +2672,7 @@
           tvBannerT: "MyTV: TVBox Subscriptions, Network Drives, Live TV & Casting",
           tvBannerD: "Press Cmd+7 / Ctrl+7 for a pure-Go TVBox client. It ships with no content: add a subscription, a drive, or a live source under Sources to start watching. The floating rail has cross-mode History plus Discover, Library, Drives, Live, and Mine.",
           tvPill1: "T4 / CMS Subscriptions · alist-tvbox", tvPill2: "OpenList / WebDAV Drives", tvPill3: "DLNA Casting · External Players",
-          tv1t: "TVBox Subscriptions & alist-tvbox", tv1d: "Paste a subscription URL or a whole config. Encrypted FongMi-format configs and multi-repo subscriptions work, with T4 and CMS (type 0 / 1) sites. For alist-tvbox, add the /t4/{token} address from its T4 API page to play Aliyun, Quark, and 115 drives and plugin sources. PG subscriptions do not work on the desktop.",
+          tv1t: "TVBox Subscriptions & alist-tvbox", tv1d: "Paste a subscription URL or a whole config. Encrypted FongMi-format configs and multi-repo subscriptions work, with T4 and CMS (type 0 / 1) sites. For alist-tvbox, add the /t4/{token} address from its T4 API page to play Aliyun, Quark, and 115 drives and plugin sources. PG subscriptions work once the Android engine is installed.",
           tv2t: "Direct OpenList / WebDAV Drives", tv2d: "Connect OpenList (AList) or WebDAV (Synology, Jianguoyun, and others) to browse folders, search by file name, and play files directly with same-name SRT / ASS subtitles. MKV files are remuxed to fMP4 in pure Go for the system decoder.",
           tv3t: "Discover & Search Every Source", tv3d: "Discover uses Douban trending lists by default, or TMDB lists and HD posters once you add a TMDB key. One search queries every source in parallel with progress, and MyTV joins the global cross-source search and history.",
           tv4t: "Native Decode, Ad Filtering & 4K Overseas Source", tv4d: "AVFoundation / Media Foundation hardware decode with automatic line switching, playback speed, intro and outro skipping, m3u8 mid-roll ad filtering, and external and online subtitles. Some titles can switch to an English-audio 4K overseas source, falling back to the site's own source when there is no match.",
@@ -2714,7 +2714,7 @@
           q8: "Is MyDouyin safe, and where are each mode's sessions and watch lists stored?",
           a8: "The source code is fully open with zero telemetry or analytics. All sessions (including bilibili-session.json, youtube-session.json, and 0600-permission renren-session.json), cross-mode history (hub.json), favorites, and resume timestamps stay strictly in local OS config folders (~/Library/Application Support on macOS, %APPDATA% on Windows) and persist across updates. MyTV keeps its sources, favorites, and history in the Douyin/tvbox folder.",
           q9: "Does MyTV come with content? Do alist-tvbox PG subscriptions work?",
-          a9: "MyTV has no built-in sources. Open Sources in MyTV and add a TVBox subscription, an OpenList / WebDAV drive, or an M3U / TXT live source. alist-tvbox PG subscriptions (/sub/pg) do not work on the desktop. Use the /t4/{token} address from System Config → T4 API in the alist-tvbox admin page instead, which plays Aliyun, Quark, and 115 drives and plugin sources.",
+          a9: "MyTV has no built-in sources. Open Sources in MyTV and add a TVBox subscription, an OpenList / WebDAV drive, or an M3U / TXT live source. The recommended way is the /t4/{token} address from System Config → T4 API in the alist-tvbox admin page, which needs no engine and plays Aliyun, Quark, and 115 drives and plugin sources. PG subscriptions (/sub/pg) also work after you install the Android engine in Settings.",
           creditsTitle: "Acknowledgements & Community Links", thanksHead: "Open-Source Credits", thanksIntro: "Built with and inspired by these open-source projects and contributors:",
           thMygo: "Native Go cross-platform UI, OS playback, and delta updates.", thHg: "Open-source Hongguo Short Drama protocol and Go SDK.",
           thPurego: "Calling native OS libraries from Go without CGo.", thH265: "Pure-Go HEVC / HEIC decoding for Windows drama covers.",

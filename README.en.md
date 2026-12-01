@@ -190,7 +190,7 @@ MyTV ships with no content. On first entry, open **片源管理 (Sources)** and 
 | Module | Capabilities |
 | --- | --- |
 | **TVBox subscription import** | Paste a subscription URL or a whole JSON config. Encrypted configs in the FongMi format and multi-repo subscriptions are supported. MyTV plays T4 sites and CMS sites (type 0 / 1, JSON and XML). A subscription is saved only after the whole config loads, so a failed import leaves nothing behind. |
-| **alist-tvbox** | Add the `/t4/{token}` address from **System Config → T4 API** in the alist-tvbox admin page. Aliyun, Quark, and 115 drives and plugin sources all work through it. PG subscriptions (`/sub/pg`) do not work on the desktop. |
+| **alist-tvbox** | Add the `/t4/{token}` address from **System Config → T4 API** in the alist-tvbox admin page. Aliyun, Quark, and 115 drives and plugin sources all work through it. PG subscriptions (`/sub/pg`) are mostly Android sites and work once the Android source engine is installed. |
 | **Network drives** | Connect OpenList (AList, with a password or token) or WebDAV (Synology, Jianguoyun, and others). Browse folders, search by file name, and play files directly. Same-name SRT / ASS subtitles load automatically. MKV files are remuxed to fMP4 in pure Go for the system player, so no codec install is needed. |
 | **Discover and search** | Discover uses Douban trending lists by default. With a TMDB key under **Settings → MyTV**, it uses TMDB lists and HD posters instead. One search queries every source in parallel and shows progress. MyTV also joins the top-bar cross-source search and the global history. |
 | **Native playback and ad filtering** | Hardware decoding through AVFoundation on macOS and Media Foundation on Windows. Supports multiple lines and episodes (an unavailable line switches to the next automatically), playback speed, intro and outro skipping, m3u8 mid-roll ad filtering, external subtitles, and online subtitle search (Simplified Chinese and English). For some titles, **4K 海外源 (4K overseas source)** finds an English-audio 4K stream and falls back to the site's own source when there is no match. |
@@ -301,7 +301,7 @@ MyTV uses this proxy for subscription and site API requests. Video streams try a
 
 MyTV has no built-in sources. Open **片源管理 (Sources)** in MyTV and add a TVBox subscription, an OpenList / WebDAV drive, or an M3U / TXT live source.
 
-alist-tvbox PG subscriptions (`/sub/pg`) do not work on the desktop, and MyTV says so on import. Use the `/t4/{token}` address from **System Config → T4 API** in the alist-tvbox admin page instead. Aliyun, Quark, and 115 drives and plugin sources all play through it. Android JAR and script sites (type 3) in a subscription need the optional Android source engine. Other sites work without it.
+The recommended way is the `/t4/{token}` address from **System Config → T4 API** in the alist-tvbox admin page. It needs no engine, and Aliyun, Quark, and 115 drives and plugin sources all play through it. PG subscriptions (`/sub/pg`) and other Android JAR and script sites (type 3) also work after you install the Android source engine in one click under **Settings → MyTV**. A few site spiders may not run on the desktop; pick another site when that happens.
 
 ### How do I open MyDouyin on macOS if Gatekeeper blocks an unnotarized app?
 
