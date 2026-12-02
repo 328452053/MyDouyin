@@ -166,6 +166,39 @@ func TestCloseToTray(t *testing.T) {
 	}
 }
 
+// ⌘= and ⌘- step 界面大小 up and down, ⌘0 puts it back, and the view lays
+// out in the zoomed size; the choice is kept across a restart (#37).
+func TestUIScale(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 3)}, settingsFile: file})
+	tt := newTester(a)
+	tt.SetSize(1400, 900) // room for the regular layout at 125%
+	tt.Frame()
+	step := func(mods ui.Modifiers, k ui.Key, want float32) {
+		t.Helper()
+		tt.Key(mods, k)
+		tt.Frame()
+		tt.Frame()
+		if got := a.zoomScale(); got != want {
+			t.Fatalf("scale = %v, want %v", got, want)
+		}
+		if w, exp := float64(a.regularSize[0]), float64(1400/want); math.Abs(w-exp) > 1 {
+			t.Fatalf("at %v the view is %v wide, want %v", want, w, exp)
+		}
+	}
+	step(ui.Cmd, ui.KeyEqual, 1.1)
+	step(ui.Cmd|ui.Shift, ui.KeyEqual, 1.25) // ⌘+ on a US keyboard
+	step(ui.Cmd, ui.KeyMinus, 1.1)
+	step(ui.Cmd, ui.Key0, 1)
+	step(ui.Cmd, ui.KeyMinus, 0.9)
+	a.saveSettings()
+	again := withRoots(&app{pages: []*page{stub("推荐", 3)}})
+	again.loadSettings(file)
+	if got := again.zoomScale(); got != 0.9 {
+		t.Fatalf("after restart scale = %v", got)
+	}
+}
+
 // Enter in the search box opens the search. Live: the search runs in the background.
 func TestLiveSearchEnter(t *testing.T) {
 	c := live(t)
