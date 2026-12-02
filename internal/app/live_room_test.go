@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -394,13 +395,23 @@ func TestLiveRoomSwitchesStreamWithoutPicture(t *testing.T) {
 		{Name: "原画", URL: first, H264: true},
 		{Name: "超清", URL: second, H264: true},
 	}}
-	var opened []string
+	var (
+		mu     sync.Mutex // opened is appended to by build's goroutine
+		opened []string
+	)
+	openedNow := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(opened)
+	}
 	bad := map[string]bool{first: true}
 	a := withRoots(&app{
 		pages:  []*page{p},
 		posted: make(chan func(), 64),
 		openLive: func(ctx context.Context, url string, native bool) (players, error) {
+			mu.Lock()
 			opened = append(opened, url)
+			mu.Unlock()
 			if bad[url] { // opens, as a stream Media Foundation cannot decode does
 				live, err := media.OpenVideo(ctx, "file://"+path, nil)
 				if err != nil {
@@ -419,7 +430,7 @@ func TestLiveRoomSwitchesStreamWithoutPicture(t *testing.T) {
 			case fn := <-a.posted:
 				fn()
 			case <-time.After(time.Until(end)):
-				t.Fatalf("%s: opened=%v stream=%d err=%v", what, opened, s.stream, s.err)
+				t.Fatalf("%s: opened=%v stream=%d err=%v", what, openedNow(), s.stream, s.err)
 			}
 		}
 	}
@@ -430,14 +441,16 @@ func TestLiveRoomSwitchesStreamWithoutPicture(t *testing.T) {
 		t.Fatal("the failure showed before switching streams")
 	}
 	settle("switch", func() bool { return s.vp != nil && s.stream == 1 })
-	if !slices.Equal(opened, []string{first, second}) {
-		t.Fatalf("opened %v", opened)
+	if got := openedNow(); !slices.Equal(got, []string{first, second}) {
+		t.Fatalf("opened %v", got)
 	}
 
 	bad[second] = true
 	s.liveFrom = 0
 	a.release(s)
+	mu.Lock()
 	opened = nil
+	mu.Unlock()
 	a.prepare(s)
 	settle("reopen", func() bool { return s.vp != nil })
 	for end := time.Now().Add(2 * time.Second); s.err == nil && time.Now().Before(end); {
@@ -449,16 +462,18 @@ func TestLiveRoomSwitchesStreamWithoutPicture(t *testing.T) {
 		}
 	}
 	tt.Frame()
-	if !slices.Equal(opened, []string{first, second}) || s.err == nil || !tt.HasText("视频暂时无法播放") {
-		t.Fatalf("all streams failing: opened=%v err=%v texts=%v", opened, s.err, tt.Texts())
+	if got := openedNow(); !slices.Equal(got, []string{first, second}) || s.err == nil || !tt.HasText("视频暂时无法播放") {
+		t.Fatalf("all streams failing: opened=%v err=%v texts=%v", got, s.err, tt.Texts())
 	}
+	mu.Lock()
 	opened = nil
+	mu.Unlock()
 	if err := tt.Click("重新加载"); err != nil {
 		t.Fatal(err)
 	}
-	settle("retry", func() bool { return len(opened) > 0 })
-	if opened[0] != first {
-		t.Fatalf("retry opened %v, want the first stream again", opened)
+	settle("retry", func() bool { return len(openedNow()) > 0 })
+	if got := openedNow(); got[0] != first {
+		t.Fatalf("retry opened %v, want the first stream again", got)
 	}
 	a.release(s)
 }
