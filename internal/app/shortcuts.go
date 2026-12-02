@@ -702,15 +702,17 @@ func (a *app) stageIndicator(c *ui.Context) {
 	c.AnimationFrame()
 	p *= p // ease in: slow to start fading, as Global Speed's
 	ui.Column(c.Key("stage-indicator")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().ZIndex(20).Children(func() {
-		ui.Row(c).AlignItems(ui.Baseline).Gap(8).PaddingY(12).PaddingX(24).Radius(100).
-			Background(ui.RGBA(0, 0, 0, 0.65)).Border(2, white.Alpha(0.3)). // over a white picture, 4.8:1 for the label
-			Opacity(1-p).Scale(0.95+0.1*p, 0.95+0.1*p).TransformOrigin(0.5, 0.5).Children(func() {
+		// About the size of boostBadge's pill, so it says the value without
+		// taking the eye from the video.
+		ui.Row(c).AlignItems(ui.Baseline).Gap(6).PaddingY(6).PaddingX(14).Radius(100).
+			Background(ui.RGBA(0, 0, 0, 0.65)).Border(1, white.Alpha(0.2)). // over a white picture, 4.8:1 for the label
+			Opacity(1-p).Scale(0.97+0.06*p, 0.97+0.06*p).TransformOrigin(0.5, 0.5).Children(func() {
 			if in.value == "" {
-				ui.Text(c, in.label).FontSize(18).FontWeight(600).TextColor(white)
+				ui.Text(c, in.label).FontSize(13).FontWeight(600).TextColor(white)
 				return
 			}
-			ui.Text(c, in.label).FontSize(15).TextColor(white.Alpha(0.75))
-			ui.Text(c, in.value).FontSize(28).FontWeight(600).FontFeatures("tnum").TextColor(white)
+			ui.Text(c, in.label).FontSize(12).TextColor(white.Alpha(0.75))
+			ui.Text(c, in.value).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(white)
 		})
 	})
 }
