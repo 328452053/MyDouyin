@@ -190,11 +190,17 @@ const signPageTimeout = 6 * time.Second
 // exists yet it loads signPage first, falling back to full douyinHome if the
 // lightweight host cannot initialize ticket-guard signing.
 func (w *web) page(ctx context.Context) (*mygo.Page, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var p *mygo.Page
 	var err error
 	var startedSign bool
 	var wantFull bool
 	w.a.call(func() {
+		if err = ctx.Err(); err != nil {
+			return
+		}
 		if w.v == nil {
 			if err = w.open(""); err == nil {
 				w.signOnly = true
@@ -224,17 +230,25 @@ func (w *web) page(ctx context.Context) (*mygo.Page, error) {
 			case "ready":
 				return p, nil
 			case "fallback":
-				if startedSign {
+				if startedSign && ctx.Err() == nil {
 					startedSign = false
 					wantFull = true
-					w.a.call(func() { _ = w.open(douyinHome) })
+					w.a.call(func() {
+						if ctx.Err() == nil {
+							_ = w.open(douyinHome)
+						}
+					})
 				}
 			}
 		}
-		if startedSign && time.Now().After(fallbackAt) {
+		if startedSign && time.Now().After(fallbackAt) && ctx.Err() == nil {
 			startedSign = false
 			wantFull = true
-			w.a.call(func() { _ = w.open(douyinHome) })
+			w.a.call(func() {
+				if ctx.Err() == nil {
+					_ = w.open(douyinHome)
+				}
+			})
 		}
 		poll := 150 * time.Millisecond
 		if time.Since(startAt) < time.Second {

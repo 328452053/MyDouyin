@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -375,5 +376,26 @@ func TestLoginJSDetectsSecondVerifyWithoutHookingNatives(t *testing.T) {
 	}
 	if !strings.Contains(captchaStateJS, `#uc-second-verify`) {
 		t.Fatalf("captchaStateJS missing #uc-second-verify")
+	}
+}
+
+func TestPageDoesNotReopenAfterCancel(t *testing.T) {
+	a := &app{posted: make(chan func(), 4)}
+	a.web.a = a
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.web.page(ctx)
+		done <- err
+	}()
+	// Simulate the UI goroutine cancelling ctx and destroying a.web right before
+	// running page's queued callback.
+	fn := <-a.posted
+	cancel()
+	fn()
+
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled page() = %v, want context.Canceled (must not reopen webview)", err)
 	}
 }
