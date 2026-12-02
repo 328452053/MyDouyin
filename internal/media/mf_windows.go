@@ -42,6 +42,15 @@ var ErrNoSystemPlayer = video.ErrUnsupported
 // on every Windows 10/11 machine without optional Store codec extensions.
 const PreferH264 = true
 
+// A live FLV's first playlist (flv_fmp4.go) starts at the newest keyframe
+// of the CDN's GOP cache with 3 s after it: Media Foundation buffers about
+// 3 s from the first segment before it plays, which it would otherwise wait
+// for as the stream comes.
+const (
+	fragStartBack = 3000 // ms
+	fragStartHold = 0    // ms
+)
+
 const sampleRate = 48000
 
 // WarmVideo pre-registers a loopback proxy route (buffering the initial head
