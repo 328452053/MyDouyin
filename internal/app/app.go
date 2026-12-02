@@ -442,6 +442,7 @@ type app struct {
 	dySnap               *platformSnapshot
 	ttSnap               *platformSnapshot
 	subtitlesOff         bool
+	subSize              float32 // 字幕大小, a scale of subSizes; 0 for 标准
 	subTranslateOff      bool
 	subtitleLang         string
 	subtitleOpen         bool

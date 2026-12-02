@@ -49,6 +49,7 @@ type settings struct {
 	TikTokRegion   string   `json:"tiktokRegion,omitempty"` // e.g. "US", "JP", "GB"
 	Subtitles      *bool    `json:"subtitles,omitempty"`    // nil or true shows WebVTT subtitles on TikTok
 	SubTranslate   *bool    `json:"subTranslate,omitempty"` // nil or true translates non-Chinese subtitles to Chinese
+	SubtitleSize   float32  `json:"subtitleSize,omitempty"` // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough     float64  `json:"seeThrough,omitempty"`   // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
@@ -102,6 +103,7 @@ func (s settings) equal(other settings) bool {
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
+		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
@@ -159,6 +161,7 @@ func (a *app) loadSettings(file string) {
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
+	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
@@ -219,6 +222,7 @@ func (a *app) current() settings {
 		TikTokRegion:   region,
 		Subtitles:      subs,
 		SubTranslate:   subTr,
+		SubtitleSize:   a.subSize,
 		SeeThrough:     a.seeThrough,
 		KeyBindings:    a.keyOverrides,
 	}
@@ -439,6 +443,19 @@ func (a *app) settingsBody(c *ui.Context) {
 				label := fmt.Sprintf("%gx", a.playSpeedStep())
 				if ui.Select(c.Key("speedStep"), &label, labels).Width(120).Label("调速步进选择").Changed() {
 					a.speedStep = speedSteps[slices.Index(labels, label)]
+				}
+			})
+			row("字幕大小", "所有播放页的字幕，会随画面大小自动缩放；播放时也能在字幕菜单里调", func() {
+				labels := make([]string, len(subSizes))
+				label := "标准"
+				for i, s := range subSizes {
+					labels[i] = s.label
+					if s.scale == a.subtitleScale() {
+						label = s.label
+					}
+				}
+				if ui.Select(c.Key("subtitleSize"), &label, labels).Width(120).Label("字幕大小选择").Changed() {
+					a.subSize = subSizes[slices.Index(labels, label)].scale
 				}
 			})
 			row("清晰度", "智能：按网速自动选择", func() {

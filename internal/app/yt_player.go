@@ -1363,15 +1363,16 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 				}
 				ui.Column(c.Key("yt-sub-overlay")).Absolute().Left(32).Right(32).Bottom(bottomOffset).
 					AlignItems(ui.Center).PassThrough().ZIndex(12).Children(func() {
-					ui.Column(c).Padding(6, 14).Gap(3).Radius(8).AlignItems(ui.Center).
+					size := a.subtitleFont(bounds.H)
+					ui.Column(c).Padding(size*0.38, size*0.85).Gap(3).Radius(8).AlignItems(ui.Center).
 						Background(ui.RGBA(0, 0, 0, 0.72)).PassThrough().Children(func() {
 						if cue.Translated != "" && cue.Translated != cue.Text {
-							ui.Text(c, cue.Translated).FontSize(16).FontWeight(600).TextColor(white)
-							if yp.subBilingual {
-								ui.Text(c, cue.Text).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.78))
+							ui.Text(c, cue.Translated).FontSize(size).FontWeight(600).TextColor(white)
+							if yp.subBilingual { // the original, smaller under it
+								ui.Text(c, cue.Text).FontSize(size * 0.78).TextColor(ui.RGBA(255, 255, 255, 0.78))
 							}
 						} else {
-							ui.Text(c, cue.Text).FontSize(15.5).FontWeight(500).TextColor(white)
+							ui.Text(c, cue.Text).FontSize(size).FontWeight(500).TextColor(white)
 						}
 					})
 				})
@@ -1697,6 +1698,7 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 					a.ytSelectSubtitle(yp, i)
 				}
 			}
+			a.subtitleSizeRow(c, "ytsub-size")
 		})
 	}
 	if yp.volumeOpen {

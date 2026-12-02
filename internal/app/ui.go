@@ -1143,7 +1143,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			if !wantControls {
 				subBottom = 72
 			}
-			a.subtitleOverlay(c, s, subAt, subBottom)
+			a.subtitleOverlay(c, s, subAt, subBottom, bounds.H)
 		}
 		if !a.clear && (s.v.Live == nil || !a.paused) {
 			isLive := s.v.Live != nil && a.liveChat != nil

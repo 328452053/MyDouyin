@@ -2754,3 +2754,36 @@ func TestTVSubtitleMenuItemsKeepApart(t *testing.T) {
 		}
 	}
 }
+
+// 字幕大小 in the subtitle menu makes the subtitles larger, and is kept.
+func TestTVSubtitleSize(t *testing.T) {
+	svc := newFakeTVService()
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "subtitles", func() bool { return a.tv.player != nil && len(a.tv.player.cues) > 0 })
+	tt.SetSize(1380, 994)
+	tvFrames(a, tt, 2)
+	before, ok := tt.Find("你好")
+	if !ok {
+		t.Fatalf("no subtitle shown: %q", tt.Texts())
+	}
+	if err := tt.Click("字幕：字幕"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tvFrames(a, tt, 1)
+	if err := tt.Click("字幕大小：特大"); err != nil {
+		t.Fatal(err)
+	}
+	tvFrames(a, tt, 2)
+	after, _ := tt.Find("你好")
+	if after.H < before.H*1.4 {
+		t.Fatalf("subtitle %v high, before %v", after.H, before.H)
+	}
+	if a.current().SubtitleSize != 1.5 {
+		t.Fatalf("saved 字幕大小 %v", a.current().SubtitleSize)
+	}
+}

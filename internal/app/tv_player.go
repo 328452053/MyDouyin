@@ -1711,7 +1711,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 			c.After(250 * time.Millisecond)
 		}
 
-		a.tvSubtitleOverlay(c, tp, at, onOff(wantControls, float32(76), 28))
+		a.tvSubtitleOverlay(c, tp, at, onOff(wantControls, float32(76), 28), bounds.H)
 		a.tvStageStatus(c, tp)
 		a.stageIndicator(c)
 
@@ -1724,7 +1724,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 }
 
 // tvSubtitleOverlay draws the external subtitle cue showing at at.
-func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, bottom float32) {
+func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, bottom, stageH float32) {
 	if tp.subIdx < 0 || len(tp.cues) == 0 || a.clear {
 		return
 	}
@@ -1734,9 +1734,10 @@ func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, b
 	}
 	ui.Row(c.Key("tv-subtitle-layer")).Absolute().Left(48).Right(48).Bottom(bottom).
 		Justify(ui.Center).AlignItems(ui.End).PassThrough().ZIndex(6).Children(func() {
-		ui.Box(c.Key("tv-subtitle-pill")).MaxWidth(760).Padding(6, 14).Radius(10).
+		size := a.subtitleFont(stageH)
+		ui.Box(c.Key("tv-subtitle-pill")).MaxWidth(size*44).Padding(size*0.36, size*0.82).Radius(10).
 			Background(ui.RGBA(0, 0, 0, 0.62)).PassThrough().Children(func() {
-			ui.Text(c, text).FontSize(17).FontWeight(600).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
+			ui.Text(c, text).FontSize(size).FontWeight(600).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
 		})
 	})
 }
@@ -2449,6 +2450,7 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 				a.tvSearchOnlineSubs(tp)
 			}
 		}
+		a.subtitleSizeRow(c, "tv-sub-size")
 	})
 }
 
