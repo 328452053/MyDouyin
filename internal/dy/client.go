@@ -40,7 +40,8 @@ type Client struct {
 	imSeq        atomic.Int32 // the IM requests' sequence
 	refresh      atomic.Int32 // the feed's page, which two lists of it share
 	// replyPageUntil holds a UnixNano deadline while Replies routes through
-	// pageGet after Douyin held direct Go requests back for verification.
+	// pageGet, and reads Douyin holds back for verification go to the page:
+	// after the page passed it, or answered replies the client could not.
 	replyPageUntil atomic.Int64
 	replyCooldown  time.Duration
 	nowFunc        func() time.Time
@@ -62,11 +63,19 @@ func (c *Client) cooldown() time.Duration {
 	return replyPageCooldown
 }
 
-// KeepReplyPage routes Replies through pageGet for the cooldown window, e.g.
-// after Douyin held back direct Go requests or after completing page verification.
+// KeepReplyPage routes Replies through pageGet for the cooldown window, and
+// reads held back for verification to the page, e.g. after completing page
+// verification: Douyin keeps holding back the client's then, not the page's.
 func (c *Client) KeepReplyPage() {
 	c.replyPageUntil.Store(c.now().Add(c.cooldown()).UnixNano())
 }
+
+// onPage tells whether reads go through the page (KeepReplyPage). Out of
+// it, a read held back for verification is ErrVerify without asking the
+// page: its hidden view, 0x0, would bring up the captcha at that size,
+// which Douyin's captcha keeps and fails as [5014][502] (#34). The app's
+// verification asks it from a page laid out instead.
+func (c *Client) onPage() bool { return c.now().UnixNano() < c.replyPageUntil.Load() }
 
 // ResetReplyPage lets the next Replies call try the direct Go client again.
 func (c *Client) ResetReplyPage() { c.replyPageUntil.Store(0) }
@@ -981,10 +990,11 @@ func (c *Client) getJSON(path, extra string, v interface{ code() int }) error {
 }
 
 // getJSONOrPage is getJSON that asks the app's page (pageGet) when the client
-// is held back for Douyin's verification or answered empty.
+// is answered empty, or held back for Douyin's verification while reads go
+// through the page (onPage).
 func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error {
 	b, err := c.call("GET", path, q, "")
-	if (errors.Is(err, ErrVerify) || (err == nil && len(b) == 0)) && c.web != nil {
+	if (errors.Is(err, ErrVerify) && c.onPage() || (err == nil && len(b) == 0)) && c.web != nil {
 		b, err = c.pageGet(path, q)
 	}
 	if err != nil {
@@ -1501,8 +1511,9 @@ func (c *Client) Comments(videoID string) Pager[Comment] {
 // Replies pages through the replies to a comment of a video. Their endpoint
 // wants the ticket guard's headers (guard.go): without the material, or
 // with it gone stale (an empty answer), the app's page gives it again and
-// the endpoint is asked once more; if direct requests are still held back or
-// return empty, it falls back to pageGet in the WebView.
+// the endpoint is asked once more; if it still answers empty, it falls back
+// to pageGet in the WebView. Held back for verification, it is ErrVerify
+// (onPage).
 func (c *Client) Replies(videoID, commentID string) Pager[Comment] {
 	const path = "/aweme/v1/web/comment/list/reply/"
 	cursor := 0
@@ -1510,7 +1521,7 @@ func (c *Client) Replies(videoID, commentID string) Pager[Comment] {
 		q := fmt.Sprintf("item_id=%s&comment_id=%s&cut_version=1&cursor=%d&count=20&item_type=0", videoID, commentID, cursor)
 		var b []byte
 		for try := 0; try < 2 && len(b) == 0; try++ {
-			if c.now().UnixNano() < c.replyPageUntil.Load() {
+			if c.onPage() {
 				var err error
 				if b, err = c.pageGet(path, q); err != nil {
 					return nil, false, err
@@ -1519,13 +1530,7 @@ func (c *Client) Replies(videoID, commentID string) Pager[Comment] {
 			}
 			h, err := guardHeaders(path, c.now())
 			if err == nil {
-				b, err = c.call("GET", path, q, "", h)
-				if errors.Is(err, ErrVerify) {
-					c.KeepReplyPage()
-					try-- // the same try, from the page
-					continue
-				}
-				if err != nil {
+				if b, err = c.call("GET", path, q, "", h); err != nil {
 					return nil, false, err
 				}
 			} else if !errors.Is(err, errNoGuard) {
