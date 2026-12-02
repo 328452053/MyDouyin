@@ -83,6 +83,7 @@ type proxyRoute struct {
 	dash        *dashPlan
 	sabr        *sabrPlan
 	mkvPlan     *mkvPlan
+	flv         *flvPlan
 	ctx         context.Context
 	cancel      context.CancelFunc
 
@@ -558,8 +559,28 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			routeCancel()
 			return "", nil, fmt.Errorf("media: HTTP %d", resp.StatusCode)
 		}
+		if !route.passthrough {
+			// An FLV, live or not, whatever its address says, which only
+			// its first bytes tell.
+			br := bufio.NewReaderSize(resp.Body, 64<<10)
+			resp.Body = struct {
+				io.Reader
+				io.Closer
+			}{br, resp.Body}
+			if sig, _ := br.Peek(9); isFLVHeader(sig) {
+				plan, ferr := newFLVPlan(probeCtx, routeCtx, client, source, hdrs, resp, vod, detach)
+				if ferr != nil {
+					routeCancel()
+					return "", nil, ferr
+				}
+				route.flv = plan
+				ext = ".m3u8"
+			}
+		}
 		ct := resp.Header.Get("Content-Type")
-		if isDASHManifestResponse(resp.Request.URL.String(), ct) {
+		if route.flv != nil {
+			// newFLVPlan has the body.
+		} else if isDASHManifestResponse(resp.Request.URL.String(), ct) {
 			body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxPlaylistBytes+1))
 			resp.Body.Close()
 			if rerr != nil {
@@ -758,6 +779,14 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		stop := context.AfterFunc(route.ctx, cancel)
 		defer stop()
 		route.mkvPlan.serve(reqCtx, w, r, leaf)
+		return
+	}
+	if route.flv != nil {
+		reqCtx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(route.ctx, cancel)
+		defer stop()
+		route.flv.serve(reqCtx, w, r, leaf)
 		return
 	}
 

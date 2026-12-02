@@ -18,6 +18,7 @@ const (
 	tsStreamAVC  = 0x1B
 	tsStreamHEVC = 0x24
 	tsStreamAAC  = 0x0F
+	tsStreamMP3  = 0x03 // MPEG-1 audio, as FFmpeg marks MP3
 
 	// Positive 90 kHz base offset (1.4 s, matching FFmpeg's mpegts muxdelay)
 	// ensures DTS/PTS never underflow below zero after elst trimming or B-frame
@@ -105,13 +106,16 @@ func muxDASHSegmentToTS(videoMeta *InitTrackMeta, videoSamples []fMP4Sample, aud
 				continue
 			}
 			pts := trackTicksTo90k(s.PTS, audioMeta)
-			adts := wrapAACWithADTS(s.Data, audioMeta)
+			payload := s.Data // MP3 frames frame themselves
+			if audioMeta.Codec == "aac" {
+				payload = wrapAACWithADTS(s.Data, audioMeta)
+			}
 			aItems = append(aItems, tsSample{
 				isVideo: false,
 				dts90k:  pts,
 				pts90k:  pts,
 				isSync:  true,
-				payload: adts,
+				payload: payload,
 			})
 		}
 	}
@@ -128,7 +132,14 @@ func muxDASHSegmentToTS(videoMeta *InitTrackMeta, videoSamples []fMP4Sample, aud
 		buf: make([]byte, 0, estBytes+4096),
 	}
 	m.writePAT()
-	m.writePMT(videoStreamType, hasAudio)
+	var audioStreamType byte
+	if hasAudio {
+		audioStreamType = tsStreamAAC
+		if audioMeta.Codec == "mp3" {
+			audioStreamType = tsStreamMP3
+		}
+	}
+	m.writePMT(videoStreamType, audioStreamType)
 
 	// Interleave video and audio packets in ascending DTS order.
 	vi, ai := 0, 0
@@ -271,10 +282,13 @@ func convertVideoToAnnexB(sample []byte, meta *InitTrackMeta, hintSync bool) ([]
 // tsAudioSupported reports why an audio track cannot go into the bridge's
 // ADTS framing, whose 2-bit profile holds AAC Main, LC, SSR and LTP; HE-AAC
 // rides as LC with its SBR in the payload. ParseInitTrack has already
-// refused codecs other than AAC.
+// refused codecs other than AAC; MP3, which an FLV may carry, goes as it is.
 func tsAudioSupported(meta *InitTrackMeta) error {
+	if meta != nil && meta.Codec == "mp3" {
+		return nil
+	}
 	if meta == nil || meta.Codec != "aac" {
-		return errors.New("media: the MPEG-TS bridge carries only AAC audio")
+		return errors.New("media: the MPEG-TS bridge carries only AAC and MP3 audio")
 	}
 	switch meta.AudioObjectType {
 	case 1, 2, 3, 4, 5, 29:
@@ -328,7 +342,8 @@ func (m *tsMuxer) writePAT() {
 	m.writePSI(tsPIDPAT, &m.ccPAT, sec)
 }
 
-func (m *tsMuxer) writePMT(videoStreamType byte, hasAudio bool) {
+// writePMT declares the video and, unless audioStreamType is 0, the audio.
+func (m *tsMuxer) writePMT(videoStreamType, audioStreamType byte) {
 	body := []byte{
 		0x00, 0x01, // program_number=1
 		0xC1,                                                 // version=0, current_next=1
@@ -339,9 +354,9 @@ func (m *tsMuxer) writePMT(videoStreamType byte, hasAudio bool) {
 		0xE0 | byte(tsPIDVideo>>8), byte(tsPIDVideo & 0xFF),
 		0xF0, 0x00,
 	}
-	if hasAudio {
+	if audioStreamType != 0 {
 		body = append(body,
-			tsStreamAAC,
+			audioStreamType,
 			0xE0|byte(tsPIDAudio>>8), byte(tsPIDAudio&0xFF),
 			0xF0, 0x00,
 		)

@@ -651,8 +651,16 @@ func parseESDS(payload []byte, meta *InitTrackMeta) error {
 		return errors.New("media: truncated esds")
 	}
 	asc, ok := findAudioSpecificConfig(payload[4:])
-	if !ok || len(asc) < 2 {
+	if !ok {
 		return errors.New("media: missing AudioSpecificConfig in esds")
+	}
+	return parseASC(asc, meta)
+}
+
+// parseASC reads an AAC AudioSpecificConfig into meta.
+func parseASC(asc []byte, meta *InitTrackMeta) error {
+	if len(asc) < 2 {
+		return errors.New("media: truncated AudioSpecificConfig")
 	}
 	aot := (asc[0] >> 3) & 0x1f
 	freqIdx := ((asc[0] & 0x07) << 1) | (asc[1] >> 7)
