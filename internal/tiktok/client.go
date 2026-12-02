@@ -429,7 +429,7 @@ const addParam = (k, v) => {
   if (!v || rel.includes(k + "=")) return;
   rel += (rel.includes("?") ? "&" : "?") + k + "=" + encodeURIComponent(v);
 };
-let wid = "", odinId = "", pageRegion = "", webIdTime = "", pageLoggedIn = false;
+let wid = "", odinId = "", pageRegion = "", webIdTime = "", pageCsrf = "", pageLoggedIn = false;
 try {
   const el = document.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__");
   if (el && el.textContent) {
@@ -440,10 +440,12 @@ try {
       if (ctx.odinId) odinId = String(ctx.odinId);
       if (ctx.region) pageRegion = String(ctx.region);
       if (ctx.webIdCreatedTime) webIdTime = String(ctx.webIdCreatedTime);
+      if (ctx.csrfToken) pageCsrf = String(ctx.csrfToken);
       if (ctx.user && (ctx.user.uid || ctx.user.secUid)) pageLoggedIn = true;
     }
   }
 } catch {}
+const postCsrf = csrfToken || pageCsrf;
 const isLogin = (goLoggedIn === "true" || pageLoggedIn || !!getCookie("sessionid"));
 addParam("WebIdLastTime", webIdTime || String(Math.floor(Date.now() / 1000)));
 addParam("channel", "tiktok_web");
@@ -486,7 +488,7 @@ const doFetch = async (targetUrl) => {
     const opts = { method, credentials: "include", headers };
     if (method === "POST") {
       headers["content-type"] = "application/x-www-form-urlencoded; charset=UTF-8";
-      if (csrfToken) headers["tt-csrf-token"] = csrfToken;
+      if (postCsrf) headers["tt-csrf-token"] = postCsrf;
       opts.body = body;
     }
     const r = await fetch(targetUrl, opts);
@@ -523,7 +525,7 @@ const doXHR = (targetUrl) => new Promise((resolve) => {
   xhr.setRequestHeader("Accept", "application/json, text/plain, */*");
   if (method === "POST") {
     xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
-    if (csrfToken) xhr.setRequestHeader("tt-csrf-token", csrfToken);
+    if (postCsrf) xhr.setRequestHeader("tt-csrf-token", postCsrf);
   }
   xhr.onload = () => {
     const fu = xhr.responseURL || targetUrl;
