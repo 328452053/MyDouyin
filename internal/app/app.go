@@ -409,11 +409,11 @@ type app struct {
 	upd      updates // checking for new versions and installing them (update.go)
 
 	// sendWatched tells Douyin a video was watched; a test puts its own (watched.go).
-	sendWatched  func(id, authorUID string) error
-	watched      []dy.Video // watched, not yet told
-	watchSending bool
-	watchTimer   *time.Timer
-	historyWait  int // 观看历史's gen while it waits for them to be told to load (freshHistory), 0 none
+	sendWatched func(id, authorUID string) error
+	watched     []dy.Video // watched, not yet told
+	telling     []dy.Video // the batch being told, nil when none
+	watchTimer  *time.Timer
+	historyWait int // 观看历史's gen while it waits for them to be told to load (freshHistory), 0 none
 
 	settingsOpen bool         // the settings dialog (settings.go)
 	settingsPage settingsPage // the page of it shown
@@ -3336,6 +3336,8 @@ func Run() error {
 				a.hideToTray()
 			}
 		})
+		// Leaving the window, the user may look for what was watched on the phone.
+		a.win.OnBlur(a.sendWatchedNow)
 		a.win.OnClosed(func() {
 			stopReleases()
 			a.hgClose()

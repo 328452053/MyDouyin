@@ -1917,7 +1917,7 @@ func TestWatchedBatches(t *testing.T) {
 		a.watch(s, watchedAfter+time.Second)
 		a.watch(s, watchedAfter+2*time.Second)
 	}
-	if !a.watchSending {
+	if a.telling == nil {
 		t.Fatalf("a full batch not sent: %d waiting", len(a.watched))
 	}
 	select {
@@ -1926,8 +1926,8 @@ func TestWatchedBatches(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the batch never finished")
 	}
-	if len(told) != watchBatch || told[0] != "0/u" || a.watchSending || len(a.watched) != 0 {
-		t.Fatalf("told %q, sending %v, waiting %d", told, a.watchSending, len(a.watched))
+	if len(told) != watchBatch || told[0] != "0/u" || a.telling != nil || len(a.watched) != 0 {
+		t.Fatalf("told %q, sending %v, waiting %d", told, a.telling != nil, len(a.watched))
 	}
 	a.signedIn = false
 	a.watch(&slot{v: dy.Video{ID: "x"}}, time.Minute)
@@ -1960,7 +1960,7 @@ func TestHistoryLoadsAnew(t *testing.T) {
 	a.mine["观看历史"] = h
 	settle := func() {
 		t.Helper()
-		for h.fetching || a.watchSending {
+		for h.fetching || a.telling != nil {
 			select {
 			case fn := <-a.posted:
 				fn()
@@ -2017,6 +2017,26 @@ func TestWatchedKeptOverQuit(t *testing.T) {
 	c.resumeWatched("me")
 	if len(c.watched) != 0 {
 		t.Fatal("kept after another account came")
+	}
+
+	// The window losing focus as it closes sets a batch off that the closing
+	// page cuts short: it is kept, with what came after it.
+	d := launch("me")
+	hold := make(chan struct{})
+	defer close(hold)
+	d.sendWatched = func(id, uid string) error { <-hold; return errors.New("窗口已关闭") }
+	d.markWatched(dy.Video{ID: "v3", AuthorUID: "u3"})
+	d.sendWatchedNow()
+	d.markWatched(dy.Video{ID: "v4", AuthorUID: "u4"})
+	d.watchTimer.Stop()
+	d.keepWatched()
+	e := launch("me")
+	e.resumeWatched("me")
+	if e.watchTimer != nil {
+		e.watchTimer.Stop()
+	}
+	if got := fmt.Sprint(e.watched); len(e.watched) != 2 || !strings.Contains(got, "v3") || !strings.Contains(got, "v4") {
+		t.Fatalf("queued after a close mid-batch: %v", got)
 	}
 }
 
