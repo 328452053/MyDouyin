@@ -135,8 +135,6 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyUp, true, func() { a.hgStepEpisode(-1) })
 	}
 	if a.biliPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyLeft, true, func() { a.biliSeekRelative(-5 * time.Second) })
-		onArrow(c, ui.KeyRight, true, func() { a.biliSeekRelative(5 * time.Second) })
 		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.biliStepPart(-1) })
 	}
@@ -158,37 +156,16 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1) })
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1) })
 	root := ui.Box(c).Fill()
-	if a.isShortVideo() && !giftOpen && !a.relations.open && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
-		// Space pauses wherever the focus is, as in MySpotify: on the box
+	shortVideoBlocked := giftOpen || a.relations.open || a.picViewer.open || a.upd.dialogOpen || liveInputFocused || commentInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
+	if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
+		// 播放/暂停 works wherever the focus is, as in MySpotify: on the box
 		// around everything it comes before a button the pointer focused,
-		// which would take it as a click; on the window, as nothing has
+		// which would take Space as a click; on the window, as nothing has
 		// the focus.
-		root.OnShortcut(0, ui.KeySpace, a.toggle)
-		c.OnShortcut(0, ui.KeySpace, a.toggle)
-	}
-	if a.hgPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.hgTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.hgTogglePlay)
-	}
-	if a.biliPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.biliTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.biliTogglePlay)
-	}
-	if a.biliLivePlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
-		c.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
-	}
-	if a.ytPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
-	}
-	if a.rrPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
-	}
-	if (a.tvPlaying() || a.tvLivePlaying()) && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.tvTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.tvTogglePlay)
+		for _, k := range a.bound(actPlayPause).combos {
+			root.OnShortcut(k.mods, k.key, toggle)
+			c.OnShortcut(k.mods, k.key, toggle)
+		}
 	}
 	root.Children(func() {
 		if a.mode == modeHongguo {
@@ -1625,7 +1602,9 @@ func (a *app) danmakuInput(c *ui.Context, s *slot) {
 // the pointer a play button and a close one. Escape closes it.
 func (a *app) pipView(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyEscape, func() { a.setPip(false); a.redraw() })
-	c.OnShortcut(0, ui.KeySpace, func() { a.toggle(); a.redraw() })
+	for _, k := range a.bound(actPlayPause).combos {
+		c.OnShortcut(k.mods, k.key, func() { a.toggle(); a.redraw() })
+	}
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1); a.redraw() })
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1); a.redraw() })
 	t := *ui.DarkTheme()

@@ -307,7 +307,11 @@ type app struct {
 	sugSeq int  // the search box's changes, the last of which a suggestion waits for
 	dms    *dms // the direct messages open beside the page, or nil
 
-	speed          float64       // 1 as recorded
+	speed          float64     // 1 as recorded
+	speedStep      float64     // 调速步进, one of speedSteps; 0 for the default
+	keys           keyBindings // every action's keys (shortcuts.go); zero for the defaults
+	keyOverrides   map[string]string
+	keyRec         *keyRecording // 快捷键 waiting for a key, nil otherwise
 	speedBits      atomic.Uint64 // speed for the decoders
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
@@ -1098,12 +1102,16 @@ func (a *app) toggleAlwaysOnTop() {
 	a.toast = onOff(a.alwaysOnTop, "已置顶窗口，"+seeThroughKeyName+" 调透明度", "已取消置顶")
 }
 
-// setSpeed plays every video at s, and the ones to come.
+// minSpeed and maxSpeed bound the speed; the menus' speeds are presets in it.
+const minSpeed, maxSpeed = 0.25, 4.0
+
+// setSpeed plays every video at s, kept within the bounds to the hundredth,
+// and the ones to come. What is not a speed plays at 1x.
 func (a *app) setSpeed(s float64) {
-	if !slices.Contains(speeds, s) {
+	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
 		s = 1
 	}
-	a.speed = s
+	a.speed = math.Round(min(max(s, minSpeed), maxSpeed)*100) / 100
 	a.applyRate()
 }
 
