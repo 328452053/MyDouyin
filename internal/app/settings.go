@@ -51,6 +51,7 @@ type settings struct {
 	SubTranslate   *bool    `json:"subTranslate,omitempty"` // nil or true translates non-Chinese subtitles to Chinese
 	SubtitleSize   float32  `json:"subtitleSize,omitempty"` // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough     float64  `json:"seeThrough,omitempty"`   // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
+	CloseToTray    bool     `json:"closeToTray,omitempty"`  // 关闭窗口时缩到托盘 rather than quit
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -105,6 +106,7 @@ func (s settings) equal(other settings) bool {
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
+		s.CloseToTray == other.CloseToTray &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -163,6 +165,7 @@ func (a *app) loadSettings(file string) {
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
+	a.closeToTray = s.CloseToTray
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -224,6 +227,7 @@ func (a *app) current() settings {
 		SubTranslate:   subTr,
 		SubtitleSize:   a.subSize,
 		SeeThrough:     a.seeThrough,
+		CloseToTray:    a.closeToTray,
 		KeyBindings:    a.keyOverrides,
 	}
 }
@@ -473,6 +477,9 @@ func (a *app) settingsBody(c *ui.Context) {
 					}
 					ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(a.seeThrough*100)))).FontSize(13).TextColor(pal.muted).Width(36)
 				})
+			})
+			row("关闭窗口时缩到托盘", "视频会先暂停；点托盘图标重新打开，右键托盘图标退出", func() {
+				ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label("关闭窗口时缩到托盘")
 			})
 		})
 		if a.isTikTok() || a.mode == modeYouTube {

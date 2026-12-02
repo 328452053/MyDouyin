@@ -144,6 +144,28 @@ func TestControls(t *testing.T) {
 	}
 }
 
+// Closing the window quits, unless 关闭窗口时缩到托盘 is on: then it pauses
+// the video and the app stays in the tray, though a quit still closes it.
+func TestCloseToTray(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
+	tt := newTester(a)
+	tt.Frame()
+	if a.paused || a.keepInTray() {
+		t.Fatalf("off: paused %v, kept", a.paused)
+	}
+	a.closeToTray = true
+	if !a.keepInTray() || !a.paused {
+		t.Fatalf("on: not kept or still playing (paused %v)", a.paused)
+	}
+	if !a.keepInTray() || !a.paused {
+		t.Fatal("a second close played the paused video again")
+	}
+	a.quitting = true
+	if a.keepInTray() {
+		t.Fatal("a quit was kept in the tray")
+	}
+}
+
 // Enter in the search box opens the search. Live: the search runs in the background.
 func TestLiveSearchEnter(t *testing.T) {
 	c := live(t)

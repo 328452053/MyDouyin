@@ -352,6 +352,11 @@ type app struct {
 	pipOn       bool
 	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
 	seeThrough  float64 // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	// closeToTray keeps the app in the tray when the window closes (#33);
+	// quitting is set once a quit is under way, which closes it all the same.
+	closeToTray bool
+	quitting    bool
+	tray        *mygo.Tray
 	dmText      string  // the bullet comment being written
 	dmBox       ui.Handle
 	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
@@ -3324,6 +3329,13 @@ func Run() error {
 			Content:              ui.View(a.view),
 		})
 		stopReleases := a.hgWatchReleases()
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+		a.win.OnClose(func(e *mygo.CloseEvent) {
+			if a.keepInTray() {
+				e.PreventDefault()
+				a.hideToTray()
+			}
+		})
 		a.win.OnClosed(func() {
 			stopReleases()
 			a.hgClose()
