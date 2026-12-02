@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -2097,8 +2096,7 @@ func formatClock(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", m, s)
 }
 
-func ytSupportsAV1Hardware() bool {
-	// Conservative default: keep H.264/AVC baseline across platforms; future
-	// enhancement can probe VTIsHardwareDecodeSupported('av01') on M3+ macOS.
-	return runtime.GOOS == ""
-}
+// ytSupportsAV1Hardware lets SABR pick AV1, and above 1080p, where the system
+// decodes AV1 in hardware and its player pipeline carries it: M3 and later
+// Macs; never Windows, whose MPEG-TS bridge cannot.
+func ytSupportsAV1Hardware() bool { return media.SupportsAV1Hardware() }

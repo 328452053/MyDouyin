@@ -1026,6 +1026,16 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 			tp.status = fmt.Sprintf("线路 %d 不可用，正在切换线路 %d…", (tp.lineIdx+len(tp.channel.URLs)-1)%len(tp.channel.URLs)+1, tp.lineIdx+1)
 			return
 		}
+		if !tp.live && errors.Is(err, media.ErrNeedsExternalPlayer) {
+			if _, ok := t.tvExternalPlayer(); ok && tp.ext != tvExtBuiltIn {
+				tp.resume = max(0, resume)
+				a.tvHandoff(tp, true)
+				return
+			}
+			reason := strings.TrimPrefix(err.Error(), media.ErrNeedsExternalPlayer.Error()+": ")
+			tp.errMsg = "内置播放器暂不支持此片源（" + reason + "），请点击「" + a.tvHandoffLabel() + "」使用外部播放器"
+			return
+		}
 		if !tp.live && a.tvFallbackVOD(tp) {
 			return
 		}

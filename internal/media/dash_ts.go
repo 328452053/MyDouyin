@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 )
 
@@ -54,7 +55,12 @@ func muxDASHSegmentToTS(videoMeta *InitTrackMeta, videoSamples []fMP4Sample, aud
 	default:
 		return nil, errors.New("media: unsupported video codec for MPEG-TS mux: " + videoMeta.Codec)
 	}
-	hasAudio := audioMeta != nil && audioMeta.Codec == "aac" && len(audioSamples) > 0
+	if audioMeta != nil {
+		if err := tsAudioSupported(audioMeta); err != nil {
+			return nil, err
+		}
+	}
+	hasAudio := audioMeta != nil && len(audioSamples) > 0
 
 	// ISO-BMFF trun v1 allows negative composition_time_offset (when B-frame
 	// reorder delay shifts raw DTS forward so tfdt stays non-negative). Compute
@@ -260,6 +266,21 @@ func convertVideoToAnnexB(sample []byte, meta *InitTrackMeta, hintSync bool) ([]
 		out.Write(nal)
 	}
 	return out.Bytes(), isKeyframe
+}
+
+// tsAudioSupported reports why an audio track cannot go into the bridge's
+// ADTS framing, whose 2-bit profile holds AAC Main, LC, SSR and LTP; HE-AAC
+// rides as LC with its SBR in the payload. ParseInitTrack has already
+// refused codecs other than AAC.
+func tsAudioSupported(meta *InitTrackMeta) error {
+	if meta == nil || meta.Codec != "aac" {
+		return errors.New("media: the MPEG-TS bridge carries only AAC audio")
+	}
+	switch meta.AudioObjectType {
+	case 1, 2, 3, 4, 5, 29:
+		return nil
+	}
+	return fmt.Errorf("media: the MPEG-TS bridge cannot frame AAC object type %d in ADTS; pick an AAC-LC track", meta.AudioObjectType)
 }
 
 func wrapAACWithADTS(raw []byte, meta *InitTrackMeta) []byte {

@@ -2636,3 +2636,36 @@ func TestTVMovyNodeAndEpisodeCarry(t *testing.T) {
 		t.Fatalf("back-to-site lost the position, seeks = %v", fp2.seekLog())
 	}
 }
+
+func TestTVNeedsExternalPlayerAutoHandoff(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Headers, svc.play.Subs = nil, nil
+	a, tt, _ := newTVTestApp(t, svc)
+	a.openTVStream = func(_ context.Context, _ string, _ media.StreamOptions, _, _ bool) (players, error) {
+		return players{}, fmt.Errorf("%w: MKV audio is A_TRUEHD", media.ErrNeedsExternalPlayer)
+	}
+	launched := make(chan string, 2)
+	a.launchExternalPlayer = func(p tvbox.ExternalPlayer, url, _ string, _ map[string]string) error {
+		launched <- p.Name + "|" + url
+		return nil
+	}
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tv.extPlayers = []tvbox.ExternalPlayer{{ID: "iina", Name: "IINA"}}
+
+	// With an external player available, ErrNeedsExternalPlayer hands off automatically.
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1", Title: "蓝光原盘"})
+	waitTV(t, a, tt, "auto handoff", func() bool { return a.tv.player != nil && a.tv.player.ext == tvExtHanded })
+	if got := <-launched; got != "IINA|http://cdn/ep.m3u8" {
+		t.Fatalf("launched = %q", got)
+	}
+
+	// Without an external player (or after switching back to built-in), it shows a clear hint instead of looping.
+	a.tv.extPlayers = nil
+	a.tvUseBuiltIn(a.tv.player)
+	waitTV(t, a, tt, "error hint", func() bool { return a.tv.player.errMsg != "" })
+	if !strings.Contains(a.tv.player.errMsg, "A_TRUEHD") || !strings.Contains(a.tv.player.errMsg, "外部播放器") {
+		t.Fatalf("errMsg = %q", a.tv.player.errMsg)
+	}
+}

@@ -2708,22 +2708,15 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 		return players{}, lastErr
 	}
 	url, opts := videoQuality(v, quality).URL, a.vodOptions(v)
-	useNative := native && !a.isTikTok()
-	switch {
-	case useNative:
-		if preload != nil {
-			pl.live, _ = preload.Open()
-		}
-		if pl.live == nil {
-			pl.live, err = media.OpenNativeWithOptions(ctx, url, opts, true)
-		}
-	default:
-		if preload != nil {
-			pl.live, _ = preload.OpenContext(ctx, false)
-		}
-		if pl.live == nil {
-			pl.live, err = media.OpenVideoWithOptions(ctx, url, opts)
-		}
+	// A native player shows AVPlayerLayer, TikTok's too: a stream opened
+	// with pixels for it would keep a BGRA pool it never reads.
+	if preload != nil {
+		pl.live, _ = preload.OpenContext(ctx, native)
+	}
+	if pl.live == nil && native {
+		pl.live, err = media.OpenNativeWithOptions(ctx, url, opts, true)
+	} else if pl.live == nil {
+		pl.live, err = media.OpenVideoWithOptions(ctx, url, opts)
 	}
 	if err != nil {
 		return players{}, err

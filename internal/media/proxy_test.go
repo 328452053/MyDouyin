@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
@@ -571,4 +572,83 @@ func TestStreamProxyRejectsNonMediaTextHead(t *testing.T) {
 	}
 	rel()
 	_ = pu
+}
+
+// testStsd is an stsd box whose sample entries are of types, 0x56 bytes each.
+func testStsd(types ...string) []byte {
+	b := binary.BigEndian.AppendUint32([]byte("stsd\x00\x00\x00\x00"), uint32(len(types)))
+	for _, typ := range types {
+		entry := make([]byte, 0x56)
+		binary.BigEndian.PutUint32(entry, 0x56)
+		copy(entry[4:], typ)
+		b = append(b, entry...)
+	}
+	return append(binary.BigEndian.AppendUint32(nil, uint32(len(b)+4)), b...)
+}
+
+func TestHEV1PatchRenamesEveryStsdEntry(t *testing.T) {
+	join := func(stsd []byte) []byte {
+		return bytes.Join([][]byte{[]byte("ftyp....moov....trak"), stsd, []byte("mdat: hev1 dvhe stay as they are")}, nil)
+	}
+	src := join(testStsd("avc1", "hev1", "dvhe"))
+	want := join(testStsd("avc1", "hvc1", "dvh1"))
+
+	inPlace := bytes.Clone(src)
+	patchHEV1InPlace(inPlace)
+	if !bytes.Equal(inPlace, want) {
+		t.Fatalf("in place:\n got %q\nwant %q", inPlace, want)
+	}
+	for _, chunk := range []int{1, 7, 33, len(src)} {
+		var out bytes.Buffer
+		pw := &hev1PatchWriter{dst: &out}
+		for rest := src; len(rest) > 0; {
+			n := min(chunk, len(rest))
+			if _, err := pw.Write(rest[:n]); err != nil {
+				t.Fatal(err)
+			}
+			rest = rest[n:]
+		}
+		if err := pw.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(out.Bytes(), want) {
+			t.Fatalf("%d-byte writes:\n got %q\nwant %q", chunk, out.Bytes(), want)
+		}
+	}
+}
+
+// A moov at the end of the file has its stsd past the cached head: the built-in
+// player gets it renamed, an external player gets the file as it is.
+func TestStreamProxyRenamesHEV1PastTheHeadButNotForExternalPlayers(t *testing.T) {
+	defer func(old bool) { rewriteHEV1 = old }(rewriteHEV1)
+	rewriteHEV1 = true
+
+	at := vodHeadCacheSize - 20 // the stsd straddles the head and the tail
+	file := bytes.Repeat([]byte{'x'}, vodHeadCacheSize+4096)
+	want := bytes.Clone(file)
+	copy(file[at:], testStsd("hev1", "dvhe"))
+	copy(want[at:], testStsd("hvc1", "dvh1"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(file))
+	}))
+	defer srv.Close()
+
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/moov-at-end.mp4", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if got := getText(t, pu); got != string(want) {
+		t.Fatalf("built-in player: stsd at %d not renamed (%q)", at, got[at:at+120])
+	}
+
+	ext, extRelease, err := ExposeProxy(context.Background(), srv.URL+"/moov-at-end.mp4", StreamOptions{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extRelease()
+	if got := getText(t, ext); got != string(file) {
+		t.Fatal("external player did not get the file's own bytes")
+	}
 }

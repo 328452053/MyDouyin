@@ -131,10 +131,6 @@ func (w *WarmVideo) Close() {
 	}
 }
 
-func (w *WarmVideo) Open() (*Live, error) {
-	return w.OpenContext(context.Background(), false)
-}
-
 func (w *WarmVideo) OpenContext(ctx context.Context, _ bool) (*Live, error) {
 	if w == nil {
 		return nil, errors.New("media: nil warm video")

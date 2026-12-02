@@ -543,9 +543,22 @@ func parseInitStsd(payload []byte, meta *InitTrackMeta) error {
 					return parseESDS(kb.payload(ep[hdrLen:], 0), meta)
 				}
 			}
+		default:
+			if name, ok := tsUncarriedCodecs[entry.typ]; ok {
+				return fmt.Errorf("media: the MPEG-TS bridge cannot carry %s; pick an H.264/HEVC + AAC track", name)
+			}
 		}
 	}
 	return errors.New("media: no supported avc/hevc/mp4a entry in stsd")
+}
+
+// tsUncarriedCodecs are the sample entries DASH and SABR sources offer that
+// the MPEG-TS bridge has no stream type or framing for.
+var tsUncarriedCodecs = map[[4]byte]string{
+	fourCC("dvh1"): "Dolby Vision", fourCC("dvhe"): "Dolby Vision",
+	fourCC("av01"): "AV1", fourCC("vp09"): "VP9",
+	fourCC("ec-3"): "E-AC-3 (Dolby Digital Plus)", fourCC("ac-3"): "AC-3",
+	fourCC("fLaC"): "FLAC", fourCC("Opus"): "Opus",
 }
 
 func parseAVCC(p []byte, meta *InitTrackMeta) error {
