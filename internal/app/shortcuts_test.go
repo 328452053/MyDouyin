@@ -17,24 +17,8 @@ import (
 // held past the keyboard's repeat, it plays at 2x until let go of, and the
 // speed chosen stays as it was; Z likes.
 func TestPlayerKeys(t *testing.T) {
-	f, err := media.Open("../../testdata/silent.mp4")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	vd, err := f.Video()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var speed atomic.Uint64
-	s := &slot{v: dy.Video{ID: "a", Duration: time.Minute}, players: players{dec: &paced{VideoDecoder: vd, speed: &speed}}}
-	defer s.dec.Close()
-	ready(t, s)
-	p := &page{title: "推荐", done: true, list: []*slot{s}}
-	a := withRoots(&app{pages: []*page{p}, speed: 1.5})
+	a, tt, s := newPlayingShortVideo(t)
 	a.setLiked = func(string, bool) error { return nil }
-	tt := newTester(a)
-	tt.Frame()
 
 	for _, key := range []ui.Key{ui.KeyRight, ui.KeyD} {
 		s.seeking, s.seekTarget = false, 0
@@ -64,6 +48,116 @@ func TestPlayerKeys(t *testing.T) {
 	tt.Frame()
 	if !s.v.Liked {
 		t.Fatal("Z did not like the video")
+	}
+}
+
+// newPlayingShortVideo is 推荐 playing a short video at 1.5x.
+func newPlayingShortVideo(t *testing.T) (*app, *ui.Tester, *slot) {
+	t.Helper()
+	f, err := media.Open("../../testdata/silent.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	vd, err := f.Video()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var speed atomic.Uint64
+	s := &slot{v: dy.Video{ID: "a", Duration: time.Minute}, players: players{dec: &paced{VideoDecoder: vd, speed: &speed}}}
+	t.Cleanup(func() { s.dec.Close() })
+	ready(t, s)
+	p := &page{title: "推荐", done: true, list: []*slot{s}}
+	a := withRoots(&app{pages: []*page{p}, speed: 1.5})
+	tt := newTester(a)
+	tt.Frame()
+	return a, tt, s
+}
+
+// Keys bound in 快捷键 replace the defaults: 播放/暂停 on P, and 前进 on .,
+// which keeps 前进's hold to play at 2x.
+func TestReboundPlayerKeys(t *testing.T) {
+	a, tt, s := newPlayingShortVideo(t)
+	a.bindKey(actPlayPause, keyCombo{0, ui.KeyP})
+	a.bindKey(actSeekForward, keyCombo{0, ui.KeyPeriod})
+
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if a.paused {
+		t.Fatal("Space still pauses")
+	}
+	tt.Key(0, ui.KeyP)
+	tt.Frame()
+	if !a.paused {
+		t.Fatal("P did not pause")
+	}
+	tt.Key(0, ui.KeyP)
+	tt.Frame()
+
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	tt.Frame()
+	if s.seeking {
+		t.Fatal("→ still seeks")
+	}
+	tt.Key(0, ui.KeyPeriod)
+	tt.Frame()
+	tt.Frame()
+	if !s.seeking || s.seekTarget != 5*time.Second {
+		t.Fatalf(". tapped: seeking %v to %v", s.seeking, s.seekTarget)
+	}
+	s.seeking, s.seekTarget = false, 0
+	tt.KeyDown(ui.KeyPeriod)
+	tt.Frame()
+	tt.KeyRepeat(0, ui.KeyPeriod)
+	tt.Frame()
+	if a.rate() != 2 {
+		t.Fatalf(". held: %gx", a.rate())
+	}
+	tt.KeyUp(ui.KeyPeriod)
+	tt.Frame()
+	if a.rate() != 1.5 || s.seeking {
+		t.Fatalf(". let go of: %gx, seeking %v", a.rate(), s.seeking)
+	}
+}
+
+// MyTV's player takes rebound keys: 播放/暂停, 网页全屏 and 加速.
+func TestReboundKeysMyTV(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Subs = nil
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "playing", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	a.bindKey(actPlayPause, keyCombo{0, ui.KeyP})
+	a.bindKey(actTheater, keyCombo{0, ui.KeyT})
+	a.bindKey(actSpeedUp, keyCombo{0, ui.KeyEqual})
+	for _, k := range []ui.Key{ui.KeyP, ui.KeyT, ui.KeyEqual} {
+		tt.Key(0, k)
+		tt.Frame()
+	}
+	if !a.tv.player.paused || !a.theater || a.speed != 1.25 {
+		t.Fatalf("P, T, =: paused %v, 网页全屏 %v, %gx", a.tv.player.paused, a.theater, a.speed)
+	}
+}
+
+// 哔哩哔哩's player seeks with 前进's keys too, and holding one plays at 2x.
+func TestReboundSeekBili(t *testing.T) {
+	a, tt := newBiliPlayingApp(t, &stubBiliService{})
+	a.bindKey(actSeekForward, keyCombo{0, ui.KeyPeriod})
+	tt.KeyDown(ui.KeyPeriod)
+	tt.Frame()
+	tt.KeyRepeat(0, ui.KeyPeriod)
+	tt.Frame()
+	if a.rate() != 2 {
+		t.Fatalf(". held in 哔哩哔哩: %gx", a.rate())
+	}
+	tt.KeyUp(ui.KeyPeriod)
+	tt.Frame()
+	if a.rate() != 1 {
+		t.Fatalf(". let go of: %gx", a.rate())
 	}
 }
 

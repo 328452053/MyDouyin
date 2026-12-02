@@ -213,6 +213,78 @@ func TestSpeedStepSetting(t *testing.T) {
 	}
 }
 
+// 快捷键 binds a key as it is pressed: a modifier alone waits, a key the app
+// keeps is refused, one another action has asks to 交换, and Esc cancels
+// without closing 设置. Only the changed keys are saved, read back on the next
+// launch, until 恢复默认.
+func TestKeyBindingSettings(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(file, []byte(`{"keyBindings":{"fullscreen":"Bogus+H","theater":"T","gone":"K"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	a.loadSettings(file)
+	if got := a.bound(actTheater).combos; len(got) != 1 || got[0] != (keyCombo{0, ui.KeyT}) {
+		t.Fatalf("theater read as %v", got)
+	}
+	if got := a.bound(actFullscreen).combos; got[0] != (keyCombo{0, ui.KeyH}) || len(a.keyOverrides) != 1 {
+		t.Fatalf("an invalid binding: fullscreen %v, overrides %v", got, a.keyOverrides)
+	}
+
+	a.openSettings(settingsKeys)
+	tt := newTester(a)
+	tt.Frame()
+	tvClickScrolled(t, a, tt, "修改加速的快捷键")
+	tt.Frame()
+	tt.Key(ui.Shift, ui.KeyUnknown)
+	tt.Key(0, ui.KeyW)
+	tt.Frame()
+	if a.keyRec == nil || !tt.HasText("W 留给了「上一个/下一个」") {
+		t.Fatalf("W while recording: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyJ)
+	tt.Frame()
+	if !tt.HasText("J 已用于「清屏」") {
+		t.Fatalf("J while recording: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.keyRec != nil || !a.settingsOpen || a.bound(actSpeedUp).name != "]" {
+		t.Fatalf("Esc at 交换: recording %v, 设置 open %v", a.keyRec, a.settingsOpen)
+	}
+	tvClickScrolled(t, a, tt, "修改加速的快捷键")
+	tt.Frame()
+	tt.Key(0, ui.KeyJ)
+	tt.Frame()
+	if err := tt.Click("交换"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.keyRec != nil || a.bound(actSpeedUp).name != "J" || a.bound(actClear).name != "]" {
+		t.Fatalf("after 交换: 加速 %q, 清屏 %q", a.bound(actSpeedUp).name, a.bound(actClear).name)
+	}
+
+	tvClickScrolled(t, a, tt, "修改减速的快捷键")
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.keyRec != nil || !a.settingsOpen || a.bound(actSpeedDown).name != "[" {
+		t.Fatalf("Esc: recording %v, 设置 open %v", a.keyRec, a.settingsOpen)
+	}
+
+	next := &app{}
+	next.loadSettings(file)
+	if next.bound(actSpeedUp).name != "J" || next.bound(actClear).name != "]" || next.bound(actTheater).name != "T" {
+		t.Fatalf("read back: %v", next.keyOverrides)
+	}
+
+	tvClickScrolled(t, a, tt, "恢复默认")
+	tt.Frame()
+	if b, _ := os.ReadFile(file); strings.Contains(string(b), "keyBindings") || a.bound(actSpeedUp).name != "]" {
+		t.Fatalf("after 恢复默认: %s", b)
+	}
+}
+
 // Existing settings without a speed stay at 1x; invalid values cannot reach
 // the audio/video players, and any other speed is kept within 0.25x to 4x.
 func TestLoadPlaybackSpeed(t *testing.T) {

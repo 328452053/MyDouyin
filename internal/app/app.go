@@ -304,8 +304,11 @@ type app struct {
 	sugSeq int  // the search box's changes, the last of which a suggestion waits for
 	dms    *dms // the direct messages open beside the page, or nil
 
-	speed          float64       // 1 as recorded
-	speedStep      float64       // 调速步进, one of speedSteps; 0 for the default
+	speed          float64     // 1 as recorded
+	speedStep      float64     // 调速步进, one of speedSteps; 0 for the default
+	keys           keyBindings // every action's keys (shortcuts.go); zero for the defaults
+	keyOverrides   map[string]string
+	keyRec         *keyRecording // 快捷键 waiting for a key, nil otherwise
 	speedBits      atomic.Uint64 // speed for the decoders
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again

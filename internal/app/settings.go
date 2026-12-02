@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -49,6 +50,10 @@ type settings struct {
 	Subtitles      *bool    `json:"subtitles,omitempty"`    // nil or true shows WebVTT subtitles on TikTok
 	SubTranslate   *bool    `json:"subTranslate,omitempty"` // nil or true translates non-Chinese subtitles to Chinese
 	SeeThrough     float64  `json:"seeThrough,omitempty"`   // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
+
+	// KeyBindings are the shortcuts bound to other keys than their defaults,
+	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
+	KeyBindings map[string]string `json:"keyBindings,omitempty"`
 }
 
 func (s settings) equal(other settings) bool {
@@ -97,7 +102,8 @@ func (s settings) equal(other settings) bool {
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
-		s.SeeThrough == other.SeeThrough
+		s.SeeThrough == other.SeeThrough &&
+		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
 // defaultSettings are a first launch's. HGDirect stays nil so unmarshaling
@@ -150,6 +156,7 @@ func (a *app) loadSettings(file string) {
 	a.setVolume(s.Volume, s.Muted)
 	a.setSpeed(s.PlaybackSpeed)
 	a.speedStep = s.SpeedStep
+	a.setKeyBindings(resolveKeys(s.KeyBindings))
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
@@ -213,6 +220,7 @@ func (a *app) current() settings {
 		Subtitles:      subs,
 		SubTranslate:   subTr,
 		SeeThrough:     a.seeThrough,
+		KeyBindings:    a.keyOverrides,
 	}
 }
 
@@ -563,17 +571,67 @@ func (a *app) settingsBody(c *ui.Context) {
 	case settingsTV:
 		a.tvSettings(c, group, row)
 	case settingsKeys:
+		pill := func(e ui.Element, name string, color ui.Color) {
+			e.Height(26).PaddingX(10).Radius(6).AlignItems(ui.Center).Background(pal.raised).Border(1, color).Children(func() {
+				ui.Text(c, name).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine()
+			})
+		}
 		for _, g := range keyGroups {
 			group(g.title, func() {
-				for _, k := range g.keys {
-					row(k.what, "", func() {
-						ui.Row(c).Height(26).PaddingX(10).Radius(6).AlignItems(ui.Center).Background(pal.raised).Border(1, pal.hairline).Children(func() {
-							ui.Text(c, k.name).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine()
+				for _, k := range g.fixed {
+					row(k.what, "", func() { pill(ui.Row(c), k.name, pal.hairline) })
+				}
+				for _, id := range g.acts {
+					act := keyActions[id]
+					r := a.keyRec
+					if r == nil || r.id != id {
+						row(act.what, "", func() {
+							b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label("修改" + act.what + "的快捷键")
+							pill(b, a.bound(id).name, onOff(b.Hovered(), pal.accent, pal.hairline))
+							if b.Clicked() {
+								a.keyRec = &keyRecording{id: id, focus: true, other: actNone}
+							}
+						})
+						continue
+					}
+					row(act.what, r.note, func() {
+						// It holds the focus, so that Escape comes to it before 设置,
+						// which would close.
+						rec := ui.Row(c.Key("key-rec")).Gap(8).Focusable().FocusRing(false).Label("录制" + act.what + "的快捷键").ObserveInput(a.recordKey)
+						rec.OnShortcut(0, ui.KeyEscape, func() { a.keyRec = nil })
+						if r.focus {
+							rec.Focus()
+							r.focus = false
+						} else if rec.FocusLeft() {
+							a.keyRec = nil
+						}
+						if r.other == actNone {
+							pill(rec, "按下新的快捷键，Esc 取消", pal.accent)
+							return
+						}
+						rec.Children(func() {
+							if ui.Button(c.Key("key-swap"), "交换").Clicked() {
+								a.bindKey(id, r.combo)
+								a.keyRec = nil
+							}
+							if ui.Button(c.Key("key-cancel"), "取消").Clicked() {
+								a.keyRec = nil
+							}
 						})
 					})
 				}
 			})
 		}
+		group("", func() {
+			row("恢复默认快捷键", "所有快捷键回到初始设置", func() {
+				b := ui.Button(c.Key("keys-reset"), "恢复默认")
+				if a.keyOverrides == nil {
+					b.Disabled(true)
+				} else if b.Clicked() {
+					a.resetKeys()
+				}
+			})
+		})
 	case settingsAccount:
 		if a.mode == modeHongguo {
 			group("", func() {
