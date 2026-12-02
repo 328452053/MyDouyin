@@ -1,5 +1,15 @@
 # PROGRESS
 
+## FLV 播放与 MyTV HEVC 一键安装的已知局限（2026-12-02，#30）
+
+- **Windows 上没有实机播过**：MSI 当天离线。FLV 转成的 HLS 用的是 DASH 已在线上使用的 MPEG-TS 桥（`muxDASHSegmentToTS`），ffmpeg 解码和 macOS AVPlayer 都实测过（`flv_test.go`、`flv_darwin_test.go`），MF 那一侧是推断。MyTV 的「一键安装」只在 headless 测试里点过。
+- **直播 FLV 比原流晚几秒**：每段在过了 2 秒后的第一个关键帧处切，播放列表凑够 2 段才给播放器，延迟大约是 2 到 3 个 GOP。
+- **不带 keyframes 索引的 FLV 点播会在后台整个读一遍**：边读边记录关键帧位置、切出分段，播放列表是 EVENT 型，读完才变成 VOD 并显示总时长；读完之前只能在已读的部分里拖动。流量大约是文件大小的一倍（加上播放时按 Range 取的部分）。
+- **服务器不支持 Range 的 FLV 点播按直播方式播**：只保留最近 8 段，不能拖回去。
+- **macOS 上 HEVC + MP3 的 FLV 没有声音**：HEVC 要转成 fMP4 给 AVPlayer，复用的 `remuxTSToFMP4` 只带 AAC。
+- **直播源遇到不支持的编码（VP6、Speex 等）只显示「播放失败」**：MyTV 只对点播接住 `ErrNeedsExternalPlayer` 自动交给外部播放器。
+- **「一键安装」装的一定是 HEVC 扩展**：MF 只说「找不到解码器」，不说缺哪种。MyTV 片源若是 AV1/VP9，装完会显示「扩展已经装好，但还是解不了」。
+
 ## TikTok「关注」页与个人资料的已知局限（2026-12-01，#19）
 
 - **登录态下没实测**：本机和 ego lite 都没有 TikTok 登录。匿名实测：旧参数 `count&cursor` 回 400 `missing required fields`，补上 `pullType`、`level` 后变成 400 `login required`（字段校验已通过）；登录后能否拿到关注的视频、翻页时 `level` 的取值，要用真账号确认。

@@ -1773,8 +1773,12 @@ func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool
 
 func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 	errMsg := tp.errMsg
+	needsCodec := false
 	if errMsg == "" && tp.pl.vp != nil && tp.pl.vp.Err() != nil && !errors.Is(tp.pl.vp.Err(), io.EOF) {
 		errMsg = "播放失败：" + tp.pl.vp.Err().Error()
+		if needsCodec = codecMissing(tp.pl.vp.Err()); needsCodec {
+			errMsg = a.hevcFixMessage("Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放")
+		}
 	}
 	if errMsg == "" && tp.detailErr != "" {
 		errMsg = tp.detailErr
@@ -1822,6 +1826,9 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 							a.tvOpenPanLogin("config")
 						}
 					}
+				}
+				if needsCodec {
+					a.hevcFixButtons(c, "tv", func() { a.tvRetry(tp) })
 				}
 				if tp.streamURL() != "" && tvPrimaryButton(c, "tv-err-ext", a.tvHandoffLabel(), 32) {
 					a.tvHandoff(tp, false)

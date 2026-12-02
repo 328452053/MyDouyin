@@ -2669,3 +2669,34 @@ func TestTVNeedsExternalPlayerAutoHandoff(t *testing.T) {
 		t.Fatalf("errMsg = %q", a.tv.player.errMsg)
 	}
 }
+
+// A MyTV video Windows has no decoder for offers the free HEVC extension,
+// as 红果 does, and plays again once it is in.
+func TestTVOffersHEVCInstall(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Subs = nil
+	a, tt, opened := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "playing", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	_, _, _, fp := opened.last()
+	fp.setErr(errors.New("video: Media Foundation could not play the video (error 4, 0xc00d5212)"))
+	tt.Frame()
+	if !tt.HasText("HEVC 视频扩展") {
+		t.Fatalf("no install offer: %q", tt.Texts())
+	}
+	installed := false
+	a.installHEVCExt = func(context.Context, func(int)) (bool, error) {
+		installed = true
+		return false, nil
+	}
+	if err := tt.Click("一键安装"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "played again", func() bool {
+		_, _, _, again := opened.last()
+		return installed && again != fp && a.tv.player.pl.vp != nil
+	})
+}
