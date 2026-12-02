@@ -147,6 +147,7 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyUp, true, func() { a.tvStepEpisode(-1) })
 	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
+	c.OnShortcut(0, ui.KeyBack, a.escape) // a mouse's back button
 	a.playerKeys(c, modalOpen || textFocused)
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 		if !c.ShortcutRepeated() {
