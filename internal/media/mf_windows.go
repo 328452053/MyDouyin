@@ -214,6 +214,7 @@ func newLive(vp *ui.VideoPlayer, release func(), vod bool, opts StreamOptions) *
 	if l.normEnabled {
 		l.applyVolumeLocked()
 	}
+	VideoDiagf("player open vod=%v", vod)
 	return l
 }
 
@@ -356,6 +357,7 @@ func (l *Live) Play() {
 	l.applyVolumeLocked()
 	l.vp.SetRate(l.speed)
 	l.vp.Play()
+	VideoDiagf("player play muted=%v rate=%v", l.muted, l.speed)
 }
 
 func (l *Live) Pause() {
@@ -367,6 +369,7 @@ func (l *Live) Pause() {
 	l.paused = true
 	l.vp.Pause()
 	l.syncMeterLocked()
+	VideoDiagf("player pause")
 }
 
 func (l *Live) SetSpeed(speed float64) {
@@ -426,6 +429,7 @@ func (l *Live) Seek(at time.Duration) {
 	if dur := l.vp.Duration(); dur > 0 {
 		at = min(at, max(0, dur-time.Millisecond))
 	}
+	VideoDiagf("player seek %v ready=%v", at, l.vp.Ready())
 	if !l.vp.Ready() && l.vp.Duration() == 0 {
 		l.pendingSeek = at
 		l.hasPending = true
