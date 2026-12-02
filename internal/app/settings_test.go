@@ -283,6 +283,14 @@ func TestKeyBindingSettings(t *testing.T) {
 	if b, _ := os.ReadFile(file); strings.Contains(string(b), "keyBindings") || a.bound(actSpeedUp).name != "]" {
 		t.Fatalf("after 恢复默认: %s", b)
 	}
+
+	// Rebinding a global player key onto X must swap both Douyin's X and
+	// Hongguo's X so neither disjoint mode stays in conflict with it.
+	a.bindKey(actSpeedUp, keyCombo{0, ui.KeyX})
+	if a.bound(actSpeedUp).name != "X" || a.bound(actComments).name != "]" || a.bound(actHGComments).name != "]" {
+		t.Fatalf("swap across disjoint scopes: speedUp=%q comments=%q hgComments=%q",
+			a.bound(actSpeedUp).name, a.bound(actComments).name, a.bound(actHGComments).name)
+	}
 }
 
 // Existing settings without a speed stay at 1x; invalid values cannot reach

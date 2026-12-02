@@ -338,34 +338,40 @@ func (a *app) setKeyBindings(b keyBindings) {
 	a.keys, a.keyOverrides = b, overrides
 }
 
-// keyOwner is the action other than id, and other than skip, that k
-// triggers where id's keys work; actNone when there is none.
-func (a *app) keyOwner(id, skip keyActionID, k keyCombo) keyActionID {
+// keyOwners returns every action other than id (and skip) that k triggers
+// where id's keys work.
+func keyOwners(b *keyBindings, id, skip keyActionID, k keyCombo) []keyActionID {
+	var out []keyActionID
 	for other := range actCount {
-		if other != id && other != skip && keyActions[other].scope.overlaps(keyActions[id].scope) && slices.Contains(a.bound(other).combos, k) {
-			return other
+		if other != id && other != skip && keyActions[other].scope.overlaps(keyActions[id].scope) && slices.Contains(b[other].combos, k) {
+			out = append(out, other)
 		}
 	}
-	return actNone
+	return out
 }
 
-// bindKey binds action id to k alone. The action k triggered where id's keys
-// work takes id's old keys in its place, those it can take: 交换.
-func (a *app) bindKey(id keyActionID, k keyCombo) {
-	var b keyBindings
+func (a *app) snapshotBindings() (b keyBindings) {
 	for i := range actCount {
 		b[i] = *a.bound(i)
 	}
-	if other := a.keyOwner(id, actNone, k); other != actNone {
+	return b
+}
+
+// bindKey binds action id to k alone. Every overlapping action k triggered
+// yields k and takes id's old keys that do not clash in its scope: 交换.
+func (a *app) bindKey(id keyActionID, k keyCombo) {
+	b := a.snapshotBindings()
+	oldKeys := b[id].combos
+	b[id] = bind([]keyCombo{k})
+	for _, other := range keyOwners(&b, id, actNone, k) {
 		rest := slices.DeleteFunc(slices.Clone(b[other].combos), func(c keyCombo) bool { return c == k })
-		for _, old := range b[id].combos {
-			if a.keyOwner(other, id, old) == actNone && !slices.Contains(rest, old) {
+		for _, old := range oldKeys {
+			if len(keyOwners(&b, other, id, old)) == 0 && !slices.Contains(rest, old) {
 				rest = append(rest, old)
 			}
 		}
 		b[other] = bind(rest)
 	}
-	b[id] = bind([]keyCombo{k})
 	a.setKeyBindings(b)
 	a.toast = "「" + keyActions[id].what + "」改用 " + k.label()
 }
@@ -376,7 +382,7 @@ type keyRecording struct {
 	id    keyActionID
 	focus bool // the recorder takes the keyboard focus as it shows
 	combo keyCombo
-	other keyActionID // the action combo triggers, actNone before one came
+	other keyActionID // first conflicting action, actNone before one came
 	note  string
 }
 
@@ -396,9 +402,14 @@ func (a *app) recordKey(ev ui.InputEvent) {
 		r.note = k.label() + " 留给了「" + what + "」，换一个键"
 		return
 	}
-	if other := a.keyOwner(r.id, actNone, k); other != actNone {
-		r.combo, r.other = k, other
-		r.note = k.label() + " 已用于「" + keyActions[other].what + "」，交换后它改用 " + a.bound(r.id).name
+	b := a.snapshotBindings()
+	if owners := keyOwners(&b, r.id, actNone, k); len(owners) > 0 {
+		r.combo, r.other = k, owners[0]
+		if len(owners) == 1 {
+			r.note = k.label() + " 已用于「" + keyActions[owners[0]].what + "」，交换后它改用 " + a.bound(r.id).name
+		} else {
+			r.note = fmt.Sprintf("%s 已用于「%s」等 %d 项，交换后它们改用 %s", k.label(), keyActions[owners[0]].what, len(owners), a.bound(r.id).name)
+		}
 		return
 	}
 	a.bindKey(r.id, k)
