@@ -114,7 +114,7 @@ func (a *app) view(c *ui.Context) {
 	rrInputFocused := a.mode == modeRenren && a.rr != nil &&
 		(c.Focused(a.rr.searchBox) || c.Focused(a.rr.mobileBox) || c.Focused(a.rr.smsCodeBox))
 	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open
 	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
@@ -125,7 +125,7 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key6, func() { a.switchMode(modeRenren) })
 		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
 	}
-	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
+	if a.isShortVideo() && !giftOpen && !a.relations.open && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
 		letters := !modalOpen && !textFocused
 		onArrow(c, ui.KeyDown, letters, func() { a.step(1) })
 		onArrow(c, ui.KeyUp, letters, func() { a.step(-1) })
@@ -158,7 +158,7 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1) })
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1) })
 	root := ui.Box(c).Fill()
-	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
+	if a.isShortVideo() && !giftOpen && !a.relations.open && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
 		// Space pauses wherever the focus is, as in MySpotify: on the box
 		// around everything it comes before a button the pointer focused,
 		// which would take it as a click; on the window, as nothing has
