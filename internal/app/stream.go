@@ -73,19 +73,12 @@ func newNativePlayer(live *media.Live, loop bool) (*streamPlayer, error) {
 	return &streamPlayer{live: live, native: true, loop: loop, width: w, height: h}, nil
 }
 
+// Play and Pause leave live to the caller, which sets its sound first.
 func (p *streamPlayer) Play() {
 	p.paused = false
 	p.lastUpdate = time.Time{}
-	if p.engine != nil {
-		p.live.Play()
-	}
 }
-func (p *streamPlayer) Pause() {
-	p.paused = true
-	if p.engine != nil {
-		p.live.Pause()
-	}
-}
+func (p *streamPlayer) Pause()        { p.paused = true }
 func (p *streamPlayer) Playing() bool { return !p.paused && !p.closed && p.Err() == nil }
 func (p *streamPlayer) Err() error {
 	if p.err != nil {
