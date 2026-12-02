@@ -1284,9 +1284,9 @@ func (a *app) playbackStatus(c *ui.Context, s *slot) {
 	}
 	ui.Column(c.Key("playback-status")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(12).PassThrough().Children(func() {
 		ui.Text(c, msg).FontSize(14).TextColor(white).PassThrough()
-		if a.isTikTok() && err != nil {
-			ui.Text(c, err.Error()).FontSize(11.5).TextColor(vid.muted).PassThrough()
-		}
+		// The cause in small print, Douyin's as TikTok's: a screenshot of it
+		// says what failed (#32).
+		ui.Text(c, err.Error()).FontSize(11.5).TextColor(vid.muted).MaxLines(3).TextAlign(ui.Center).MaxWidth(420).PassThrough()
 		if ui.Button(c.Key("retry-video"), "重新加载").Clicked() {
 			s.liveFreshAt, s.liveFrom = time.Time{}, 0
 			a.release(s)
