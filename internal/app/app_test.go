@@ -913,7 +913,7 @@ func TestRelatedTab(t *testing.T) {
 	if err := tt.Click("相关推荐"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	tt.Advance(400 * time.Millisecond) // the comments fade out, then the tab in
 	if !tt.HasText("相关一") || !tt.HasText("相关二") {
 		t.Fatalf("tab shows %q", tt.Texts())
 	}

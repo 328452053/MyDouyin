@@ -1202,7 +1202,11 @@ type sheet struct {
 	liking  map[string]bool    // the comments, by ID, whose like is on its way
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
+	// tab is the tab asked for, which the tabs mark at once. While fading,
+	// from is still on screen until it has faded out (commentPanel).
 	tab              sheetTab
+	from             sheetTab
+	fading           bool
 	v                dy.Video
 	mix, author, rel *sheetFeed // the other tabs' videos, loaded once each shows (feed)
 
@@ -1253,6 +1257,11 @@ type sheetFeed struct {
 	msg         string
 	startCursor int64 // the episodes skipped: a series opened at a late one starts near it
 	page        *page
+
+	// TA的作品's: its author, asked for once and filled in when Douyin
+	// answers (loadAuthorProfile), and where the grid is scrolled to.
+	profile *dy.User
+	scroll  ui.ScrollState
 }
 
 // feed is the videos of tab t, made empty the first time.
@@ -1356,10 +1365,48 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 	if !a.tabShows(t, sh.v) {
 		t = sheetTabComments
 	}
-	sh.tab, sh.draft.emojiOpen = t, false
+	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
 	if f := sh.feed(t); f != nil && len(f.items) == 0 && f.page == nil {
 		a.moreFeed(sh, t)
 	}
+}
+
+// pickSheetTab shows tab t of sh as its tab was pressed: the tab on screen
+// fades out before t fades in. A press before it has faded goes to its own
+// tab from the one still on screen.
+func (a *app) pickSheetTab(sh *sheet, t sheetTab) {
+	shown := sh.shown()
+	a.showSheetTab(sh, t)
+	sh.from, sh.fading = shown, shown != sh.tab
+}
+
+// shown is the tab on screen: the one fading out, else the one asked for.
+func (sh *sheet) shown() sheetTab { return onOff(sh.fading, sh.from, sh.tab) }
+
+// loadAuthorProfile asks once for the profile atop sh's TA的作品. The
+// author's feed holds it, and the videos stepped through by the same
+// author share that feed (followSheet), so they don't ask again.
+func (a *app) loadAuthorProfile(sh *sheet) {
+	f := sh.feed(sheetTabAuthor)
+	if f.profile != nil || sh.v.AuthorID == "" {
+		return
+	}
+	var get func(string) (dy.User, error)
+	switch {
+	case a.isTikTok() && a.tt != nil:
+		get = a.tt.Profile
+	case !a.isTikTok() && a.c != nil:
+		get = a.c.Profile
+	default:
+		return
+	}
+	u, id := &dy.User{}, sh.v.AuthorID
+	f.profile = u
+	go func() {
+		if got, err := get(id); err == nil {
+			a.post(func() { *u = got })
+		}
+	}()
 }
 
 // loadCommentSearchPrompt asks Douyin for the 大家都在搜 word of sh's video,

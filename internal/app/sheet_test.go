@@ -314,10 +314,221 @@ func TestSheetTabsFitNarrowPanel(t *testing.T) {
 			t.Errorf("%q at %+v after %+v: not on one line", labels[i], r, narrow[i-1])
 		}
 	}
+	if r := narrow[len(narrow)-1]; r.W < 28 {
+		t.Errorf("close button squeezed to %+v", r)
+	}
 	a.mode = modeTikTok
 	tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh) }, 1100, 760)
 	if tt.HasText("合集") || tt.HasText("相关推荐") || !tt.HasText("TA的作品") {
 		t.Fatalf("TikTok tabs: %q", tt.Texts())
+	}
+}
+
+// idle runs tt's frames until it asks for none, as an idle panel must.
+func idle(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	for i := 0; tt.FramePending(); i++ {
+		if i > 200 {
+			t.Fatal("frames still asked for")
+		}
+		tt.Advance(16 * time.Millisecond)
+	}
+}
+
+// A tab pressed dissolves in under the bar. A second press before the first
+// has faded lands on its own tab, the one still on screen included, with
+// the bar under it and no frame asked for after. Only the comments have the
+// composer.
+func TestSheetTabsDissolve(t *testing.T) {
+	const composer = "登录后发表评论、表情和图片" // the composer, signed out
+	labels := map[sheetTab]string{sheetTabComments: "评论", sheetTabMix: "合集", sheetTabAuthor: "TA的作品", sheetTabRelated: "相关推荐"}
+	for _, tc := range []struct {
+		name   string
+		clicks []string
+		want   sheetTab
+		text   string
+	}{
+		{"one", []string{"TA的作品"}, sheetTabAuthor, "还没有作品"},
+		{"another", []string{"合集", "相关推荐"}, sheetTabRelated, "没有相关推荐"},
+		{"back", []string{"合集", "评论"}, sheetTabComments, composer},
+		{"mix", []string{"相关推荐", "合集"}, sheetTabMix, "合集里还没有视频"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+			sh := &sheet{done: true, v: dy.Video{ID: "v", AuthorID: "au", Mix: dy.Mix{ID: "m", Name: "某剧"}}}
+			tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh) }, 1100, 760)
+			idle(t, tt)
+			for i, l := range tc.clicks {
+				if i > 0 {
+					tt.Advance(20 * time.Millisecond)
+				}
+				if err := tt.Click(l); err != nil {
+					t.Fatal(err)
+				}
+			}
+			idle(t, tt)
+			if sh.tab != tc.want || sh.fading || !tt.HasText(tc.text) {
+				t.Fatalf("tab %d fading %v, want %d; texts %q", sh.tab, sh.fading, tc.want, tt.Texts())
+			}
+			if tt.HasText(composer) != (tc.want == sheetTabComments) {
+				t.Fatalf("composer on tab %d: %v", tc.want, tt.HasText(composer))
+			}
+			img := tt.Image()
+			sx := float32(img.Bounds().Dx()) / 1100
+			for tab, l := range labels {
+				r, _ := tt.Find(l)
+				bar := false
+				for y := int((r.Y + r.H) * sx); y < int((r.Y+r.H+8)*sx); y++ {
+					for x := int(r.X * sx); x < int((r.X+r.W)*sx); x++ {
+						bar = bar || near(img.RGBAAt(x, y), color.RGBA{0xfe, 0x2c, 0x55, 255})
+					}
+				}
+				if bar != (tab == tc.want) {
+					t.Errorf("bar under %q: %v", l, bar)
+				}
+			}
+		})
+	}
+}
+
+// TA的作品 heads its grid with the author: their counts, asked for once for
+// all their videos, and the follow press, which one's own works lack. A
+// cover pressed plays it, the panel staying on the grid, three to a row.
+func TestWorksTab(t *testing.T) {
+	const profilePath = "/aweme/v1/web/user/profile/other/"
+	c, asked := fakeDouyin(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == profilePath {
+			fmt.Fprint(w, `{"status_code":0,"user":{"sec_uid":"au","nickname":"作者","follower_count":12345,"total_favorited":67890}}`)
+			return
+		}
+		var list []string
+		for i := 1; i <= 4; i++ {
+			list = append(list, fmt.Sprintf(`{"aweme_id":"w%d","desc":"作品%d","author":{"sec_uid":"au","nickname":"作者"},"video":{"play_addr":{"url_list":["https://x/aweme/v1/play/?id=w%d"]}}}`, i, i, i))
+		}
+		fmt.Fprint(w, `{"status_code":0,"has_more":0,"aweme_list":[`+strings.Join(list, ",")+`]}`)
+	})
+	p := stub("推荐", 1)
+	p.list[0].v = dy.Video{ID: "v", Author: "作者", AuthorID: "au"}
+	a := withRoots(&app{c: c, me: dy.User{ID: "me"}, pages: []*page{p}, posted: make(chan func(), 64)})
+	// One request at a time: Douyin's signer shares one random source
+	// between goroutines, which the race detector flags (internal/sign).
+	a.sheet = &sheet{done: true, v: p.list[0].v}
+	a.showSheetTab(a.sheet, sheetTabAuthor)
+	f := a.sheet.author
+	drain(t, a, func() bool { return len(f.items) == 4 })
+	tt := ui.NewTester(func(c *ui.Context) {
+		if a.sheet != nil {
+			a.commentPanel(c, a.sheet)
+		}
+	}, 1100, 760)
+	drain(t, a, func() bool { return f.profile.Followers > 0 })
+	tt.Frame()
+	if !tt.HasText(count(12345)+" 粉丝 · "+count(67890)+" 获赞") || !tt.HasText("关注") {
+		t.Fatalf("head: %q", tt.Texts())
+	}
+	var cells []ui.Rect
+	for i := 1; i <= 4; i++ {
+		r, ok := tt.Find(fmt.Sprint("作品", i))
+		if !ok {
+			t.Fatalf("cell %d not shown: %q", i, tt.Texts())
+		}
+		cells = append(cells, r)
+	}
+	if cells[0].Y != cells[2].Y || cells[3].Y <= cells[0].Y || cells[2].X+cells[2].W > 340 || cells[0].W < 90 {
+		t.Fatalf("grid %+v", cells)
+	}
+
+	if err := tt.Click("作品2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if q := a.cur(); q.title != "@作者" || q.idx != 1 || a.sheet == nil || a.sheet.v.ID != "w2" || a.sheet.tab != sheetTabAuthor || a.sheet.author != f || !tt.HasText("播放中") {
+		t.Fatalf("after a press: page %q idx %d, sheet %+v", q.title, q.idx, a.sheet)
+	}
+	sh := a.sheet
+	drain(t, a, func() bool { return !sh.fetching })
+	a.lastNav = time.Time{}
+	a.step(1)
+	tt.Frame()
+	sh = a.sheet
+	drain(t, a, func() bool { return sh == nil || !sh.fetching })
+	if a.sheet == nil || a.sheet.v.ID != "w3" || a.sheet.tab != sheetTabAuthor || a.sheet.author != f {
+		t.Fatalf("after a step: %+v", a.sheet)
+	}
+	n := 0
+	for _, u := range asked() {
+		if u.Path == profilePath {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("profile asked for %d times", n)
+	}
+
+	a.me.ID = "au"
+	tt.Frame()
+	if tt.HasText("关注") || tt.HasText("已关注") {
+		t.Fatalf("follow press on one's own works: %q", tt.Texts())
+	}
+}
+
+// The panel's heads read in either theme: each text stands out from the
+// panel it is drawn on.
+func TestSheetHeadsReadInBothThemes(t *testing.T) {
+	old := pal
+	t.Cleanup(func() { pal = old })
+	lum := func(c color.RGBA) int { return (299*int(c.R) + 587*int(c.G) + 114*int(c.B)) / 1000 }
+	for _, dark := range []bool{false, true} {
+		pal = paletteFor(dark, modeDouyin)
+		a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+		sh := &sheet{done: true, v: dy.Video{ID: "v", Author: "作者", AuthorID: "au", Mix: dy.Mix{ID: "m", Name: "某剧", Episode: 30, Updated: 40}}}
+		sh.feed(sheetTabAuthor).profile = &dy.User{Followers: 12345, Liked: 67890}
+		for _, tc := range []struct {
+			tab   sheetTab
+			texts []string
+		}{
+			{sheetTabAuthor, []string{"@作者", count(12345) + " 粉丝 · " + count(67890) + " 获赞", "TA的作品"}},
+			{sheetTabMix, []string{"合集 · 某剧", "更新至第 40 集", "查看更早剧集（从第 1 集）"}},
+		} {
+			sh.tab = tc.tab
+			f := sh.feed(tc.tab)
+			f.done = true
+			tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh) }, 1100, 760)
+			idle(t, tt)
+			img := tt.Image()
+			sx := float32(img.Bounds().Dx()) / 1100
+			for _, s := range tc.texts {
+				r, ok := tt.Find(s)
+				if !ok {
+					t.Fatalf("dark %v: %q not shown: %q", dark, s, tt.Texts())
+				}
+				ground := lum(img.RGBAAt(int((r.X+r.W)*sx)+2, int((r.Y+r.H/2)*sx)))
+				far := 0
+				for y := int(r.Y * sx); y < int((r.Y+r.H)*sx); y++ {
+					for x := int(r.X * sx); x < int((r.X+r.W)*sx); x++ {
+						far = max(far, max(lum(img.RGBAAt(x, y))-ground, ground-lum(img.RGBAAt(x, y))))
+					}
+				}
+				if far < 70 {
+					t.Errorf("dark %v: %q stands out by %d from its ground %d", dark, s, far, ground)
+				}
+			}
+		}
+	}
+}
+
+// In the narrowest panel a long name under a related video ends in an
+// ellipsis, its likes beside it on the same line, whole.
+func TestSubLineKeepsLikes(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	long := "@" + strings.Repeat("很长的作者名字", 8)
+	sh := &sheet{done: true, tab: sheetTabRelated, v: dy.Video{ID: "v"}}
+	sh.rel = &sheetFeed{done: true, items: []dy.Video{{ID: "r", Desc: "相关", Author: long[1:], Likes: 123456}}}
+	tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh) }, 1100, 760)
+	name, ok1 := tt.Find(long)
+	likes, ok2 := tt.Find("♥ " + count(123456))
+	if !ok1 || !ok2 || likes.X+likes.W > 340 || likes.X < name.X+name.W || likes.Y > name.Y+name.H/2 || name.H > likes.H*1.5 {
+		t.Fatalf("name %+v, likes %+v; texts %q", name, likes, tt.Texts())
 	}
 }
 
