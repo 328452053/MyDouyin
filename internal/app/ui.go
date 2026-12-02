@@ -369,6 +369,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	a.indicatorElsewhere(c)
+	a.settleSpeed(c)
 	if a.toast != "" {
 		c.Toast(a.toast)
 		a.toast = ""
@@ -2191,11 +2192,24 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		avatarSize := icon + 16
 		canFollow := s.v.AuthorID != "" && s.v.AuthorID != a.me.ID
 		ui.Box(c.Key("author-wrap")).Size(avatarSize, avatarSize+onOff(canFollow, float32(10), float32(0))).Margin(0, 0, 2, 0).Children(func() {
-			ab := ui.ButtonBase(c.Key("avatar")).Absolute().Top(0).Left(0).FocusRing(false).Label("作者主页").
+			// The avatar opens TA的作品 beside the video (#29); the name
+			// under it and F open the author's page.
+			works := s.v.Live == nil && a.tabShows(sheetTabAuthor, s.v)
+			ab := ui.ButtonBase(c.Key("avatar")).Absolute().Top(0).Left(0).FocusRing(false).Label(onOff(works, "TA的作品", "作者主页")).
 				Radius(999).Border(2, white)
 			ab.Children(func() { a.avatar(c, vid, s.v.Avatar, s.v.Author, avatarSize) })
 			if ab.Clicked() {
-				a.openAuthor(p, s.v.Author, s.v.AuthorID)
+				switch {
+				case !works:
+					a.openAuthor(p, s.v.Author, s.v.AuthorID)
+				case a.sheet == nil:
+					a.comments(s)
+					a.showSheetTab(a.sheet, sheetTabAuthor)
+				case a.sheet.tab == sheetTabAuthor:
+					a.sheet = nil
+				default:
+					a.pickSheetTab(a.sheet, sheetTabAuthor)
+				}
 			}
 			if canFollow {
 				status := a.followStatus(s.v.AuthorID, s.v.AuthorFollow)
@@ -2247,15 +2261,14 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 			} else if b.Clicked() {
 				a.like(s)
 			}
-			color := white
-			if a.sheet != nil {
-				color = vid.accent
-			}
-			if action("comments", iconComment, "评论", count(s.v.Comments), color).Clicked() {
-				if a.sheet != nil {
-					a.sheet = nil
-				} else {
+			if action("comments", iconComment, "评论", count(s.v.Comments), white).Clicked() {
+				switch {
+				case a.sheet == nil:
 					a.comments(s)
+				case a.sheet.tab == sheetTabComments:
+					a.sheet = nil
+				default:
+					a.pickSheetTab(a.sheet, sheetTabComments)
 				}
 			}
 			if b := action("collects", iconStar, onOff(s.v.Saved, "取消收藏", "收藏"), count(s.v.Collects), onOff(s.v.Saved, starColor, white)); s.saving {

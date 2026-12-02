@@ -383,7 +383,11 @@ func (l *Live) SetSpeed(speed float64) {
 		return
 	}
 	l.speed = speed
-	l.vp.SetRate(speed)
+	// A paused player takes the speed when it plays: the preloaded ones
+	// would each make Media Foundation change rate on the UI thread (#26).
+	if !l.paused {
+		l.vp.SetRate(speed)
+	}
 }
 
 func (l *Live) SetMuted(muted bool) {

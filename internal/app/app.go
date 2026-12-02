@@ -179,6 +179,7 @@ type page struct {
 	grid         bool
 	playing      bool // a grid page playing its idx
 	liveOnly     bool // dedicated 直播 page: never filtered by skipLive
+	sheetAway    *sheet // the panel the live room at idx put away: the next video opens it again (#29)
 	gridList     ui.ListState
 	idx          int
 	fetching     bool
@@ -314,6 +315,7 @@ type app struct {
 	keyOverrides   map[string]string
 	keyRec         *keyRecording // 快捷键 waiting for a key, nil otherwise
 	speedBits      atomic.Uint64 // speed for the decoders
+	speedDue       time.Time     // when the speed the keys set reaches the players; zero once it has
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
@@ -1109,10 +1111,40 @@ const minSpeed, maxSpeed = 0.25, 4.0
 // setSpeed plays every video at s, kept within the bounds to the hundredth,
 // and the ones to come. What is not a speed plays at 1x.
 func (a *app) setSpeed(s float64) {
+	a.speed = clampSpeed(s)
+	a.speedDue = time.Time{}
+	a.applyRate()
+}
+
+func clampSpeed(s float64) float64 {
 	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
-		s = 1
+		return 1
 	}
-	a.speed = math.Round(min(max(s, minSpeed), maxSpeed)*100) / 100
+	return math.Round(min(max(s, minSpeed), maxSpeed)*100) / 100
+}
+
+// speedSettle is how long the speed keys wait for another press before the
+// players take the speed, so a run of presses changes each rate once (#26).
+const speedSettle = 120 * time.Millisecond
+
+// keySpeed records the speed a key chose; settleSpeed plays it once the
+// presses stop.
+func (a *app) keySpeed(s float64) {
+	a.speed = clampSpeed(s)
+	a.speedDue = time.Now().Add(speedSettle)
+}
+
+// settleSpeed plays the speed the keys chose once speedSettle has passed
+// since the last press. Run every frame.
+func (a *app) settleSpeed(c *ui.Context) {
+	if a.speedDue.IsZero() {
+		return
+	}
+	if wait := time.Until(a.speedDue); wait > 0 {
+		c.After(wait)
+		return
+	}
+	a.speedDue = time.Time{}
 	a.applyRate()
 }
 
@@ -2877,6 +2909,10 @@ func (a *app) step(d int) {
 	}
 	a.lastNav = now
 	prev := a.sheet
+	if prev == nil {
+		prev = p.sheetAway
+	}
+	p.sheetAway = nil
 	if p.idx < len(p.list) { // past the end, 载入中… shows: nothing slides away
 		a.slides++
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
@@ -2887,6 +2923,9 @@ func (a *app) step(d int) {
 	}
 	if prev != nil {
 		a.followSheet(p.list[i], prev)
+		if a.sheet == nil { // a live room, which has no panel
+			p.sheetAway = prev
+		}
 	}
 	a.fill()
 }
