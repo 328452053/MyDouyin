@@ -175,8 +175,46 @@ func TestPlaybackSpeedSettings(t *testing.T) {
 	}
 }
 
+// 调速步进 is chosen in 设置 → 播放 and kept for the next launch; a speed the
+// keys set between the presets shows in 全局倍速 as it is.
+func TestSpeedStepSetting(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	a.loadSettings(file)
+	if a.playSpeedStep() != 0.25 {
+		t.Fatalf("default step %g", a.playSpeedStep())
+	}
+	a.setSpeed(1.1)
+	a.openSettings(settingsPlay)
+	tt := newTester(a)
+	tt.Frame()
+	if !tt.HasText("1.1x") {
+		t.Fatalf("全局倍速 at 1.1x: %q", tt.Texts())
+	}
+	if err := tt.Click("调速步进选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("0.5x"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	next := &app{}
+	next.loadSettings(file)
+	if next.playSpeedStep() != 0.5 || next.speed != 1.1 {
+		t.Fatalf("read back: step %g speed %g", next.playSpeedStep(), next.speed)
+	}
+	if err := os.WriteFile(file, []byte(`{"speedStep":0.3}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next.loadSettings(file)
+	if next.playSpeedStep() != 0.25 {
+		t.Fatalf("unknown step read as %g", next.playSpeedStep())
+	}
+}
+
 // Existing settings without a speed stay at 1x; invalid values cannot reach
-// the audio/video players, while a saved 2x setting is restored at startup.
+// the audio/video players, and any other speed is kept within 0.25x to 4x.
 func TestLoadPlaybackSpeed(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -186,7 +224,11 @@ func TestLoadPlaybackSpeed(t *testing.T) {
 		{"legacy", `{}`, 1},
 		{"zero", `{"playbackSpeed":0}`, 1},
 		{"negative", `{"playbackSpeed":-2}`, 1},
-		{"unsupported", `{"playbackSpeed":3}`, 1},
+		{"between presets", `{"playbackSpeed":3}`, 3},
+		{"half", `{"playbackSpeed":0.5}`, 0.5},
+		{"too fast", `{"playbackSpeed":9}`, maxSpeed},
+		{"too slow", `{"playbackSpeed":0.1}`, minSpeed},
+		{"hundredths", `{"playbackSpeed":1.234}`, 1.23},
 		{"double", `{"playbackSpeed":2}`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

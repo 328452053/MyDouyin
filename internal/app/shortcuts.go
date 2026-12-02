@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -73,6 +74,9 @@ var windowKeys = []playerKey{
 	{0, ui.KeyY, "Y", "网页全屏", func(a *app, _ *slot) { a.toggleTheater() }},
 	{ui.Shift, ui.KeyEqual, "Shift + +", "增大音量", func(a *app, _ *slot) { a.nudgeVolume(0.1) }},
 	{ui.Shift, ui.KeyMinus, "Shift + -", "减小音量", func(a *app, _ *slot) { a.nudgeVolume(-0.1) }},
+	{0, ui.KeyBracketRight, "]", "加速", func(a *app, _ *slot) { a.nudgeSpeed(1) }},
+	{0, ui.KeyBracketLeft, "[", "减速", func(a *app, _ *slot) { a.nudgeSpeed(-1) }},
+	{0, ui.KeyBackslash, "\\", "恢复 1 倍速", func(a *app, _ *slot) { a.resetSpeed() }},
 }
 
 // seekKeys are the keys the view and playerKeys take themselves, listed.
@@ -89,7 +93,7 @@ var (
 	pinKeyName        = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
 	seeThroughKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧[ / ⌘⇧]", "Ctrl + Shift + [ / ]")
 	appKeys           = []playerKey{
-		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6"), what: "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频"},
+		{name: onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6 / ⌘7", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6 / 7"), what: "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频 / MyTV"},
 		{name: pinKeyName, what: "窗口置顶"},
 		{name: seeThroughKeyName, what: "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 	}
@@ -255,6 +259,46 @@ func (a *app) boostBadge(c *ui.Context) {
 			ui.Text(c, fmt.Sprintf("%g 倍速播放中 ▸▸", float64(boostRate))).FontSize(13).FontWeight(600).TextColor(white)
 		})
 	})
+}
+
+// speedSteps are the choices of 调速步进; the first launch's is 0.25.
+var speedSteps = []float64{0.1, 0.25, 0.5}
+
+// playSpeedStep is how much the speed keys change the speed.
+func (a *app) playSpeedStep() float64 {
+	if slices.Contains(speedSteps, a.speedStep) {
+		return a.speedStep
+	}
+	return 0.25
+}
+
+// liveShowing reports whether the player showing plays a live stream, which
+// keeps to 1x whatever the speed.
+func (a *app) liveShowing() bool {
+	if s := a.shownVideo(); s != nil && s.v.Live != nil {
+		return true
+	}
+	return a.biliLivePlaying() || a.tvLivePlaying()
+}
+
+// nudgeSpeed plays a 调速步进 faster (sign 1) or slower (-1).
+func (a *app) nudgeSpeed(sign int) {
+	if a.liveShowing() {
+		a.toast = "直播不能调倍速"
+		return
+	}
+	a.setSpeed(max(minSpeed, a.playSpeed()+float64(sign)*a.playSpeedStep()))
+	a.toast = fmt.Sprintf("倍速 %gx", a.playSpeed())
+}
+
+// resetSpeed plays at 1x again.
+func (a *app) resetSpeed() {
+	if a.liveShowing() {
+		a.toast = "直播不能调倍速"
+		return
+	}
+	a.setSpeed(1)
+	a.toast = "倍速 1x（已重置）"
 }
 
 // nudgeVolume turns the sound up or down by d, unmuted.

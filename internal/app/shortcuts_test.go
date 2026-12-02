@@ -10,6 +10,7 @@ import (
 
 	"douyin/internal/dy"
 	"douyin/internal/media"
+	"douyin/internal/tvbox"
 )
 
 // The player's keys are Douyin's web player's: → or D tapped goes on 5 s;
@@ -63,6 +64,83 @@ func TestPlayerKeys(t *testing.T) {
 	tt.Frame()
 	if !s.v.Liked {
 		t.Fatal("Z did not like the video")
+	}
+}
+
+// ] and [ change the speed by 调速步进 within 0.25x to 4x and \ goes back to
+// 1x, each saying so; a live room keeps to 1x; ⌘⇧[ stays 透明度's.
+func TestSpeedKeys(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 2)}, speed: 1})
+	a.speedStep = 0.1
+	tt := newTester(a)
+	tt.Frame()
+
+	for range 3 {
+		tt.Key(0, ui.KeyBracketRight)
+		tt.Frame()
+	}
+	if a.speed != 1.3 || math.Float64frombits(a.speedBits.Load()) != 1.3 || !tt.HasText("倍速 1.3x") {
+		t.Fatalf("] ×3 by 0.1: %gx, texts %q", a.speed, tt.Texts())
+	}
+	tt.Key(0, ui.KeyBackslash)
+	tt.Frame()
+	if a.speed != 1 || !tt.HasText("倍速 1x（已重置）") {
+		t.Fatalf("\\: %gx, texts %q", a.speed, tt.Texts())
+	}
+	a.speedStep = 0.5
+	for range 10 {
+		tt.Key(0, ui.KeyBracketLeft)
+		tt.Frame()
+	}
+	if a.speed != minSpeed {
+		t.Fatalf("[ ×10 by 0.5: %gx, want %g", a.speed, minSpeed)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketRight)
+	tt.Frame()
+	if a.speed != minSpeed || a.seeThrough == 0 {
+		t.Fatalf("⌘⇧]: speed %g, 透明度 %g", a.speed, a.seeThrough)
+	}
+
+	a.cur().list[0].v.Live = &dy.Live{}
+	tt.Key(0, ui.KeyBracketRight)
+	tt.Frame()
+	if a.speed != minSpeed || !tt.HasText("直播不能调倍速") {
+		t.Fatalf("] on a live room: %gx, texts %q", a.speed, tt.Texts())
+	}
+}
+
+// MyTV's player takes the speed keys too, down to 0.5x, which its menu
+// offers; its live channels keep to 1x.
+func TestSpeedKeysMyTV(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Subs = nil
+	a, tt, opened := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "playing", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	_, _, _, fp := opened.last()
+	for range 2 {
+		tt.Key(0, ui.KeyBracketLeft)
+		tt.Frame()
+	}
+	fp.mu.Lock()
+	got := fp.speed
+	fp.mu.Unlock()
+	if a.speed != 0.5 || got != 0.5 {
+		t.Fatalf("[ ×2 in MyTV: speed %g, player at %g; want 0.5", a.speed, got)
+	}
+
+	a.tvPop()
+	a.tvSelectRoot(tvRootLive)
+	waitTV(t, a, tt, "live groups", func() bool { return a.tv.liveLoaded })
+	a.tvOpenLive(tvbox.LiveChannel{Name: "浙江卫视", URLs: []string{"http://good/zj.m3u8"}})
+	waitTV(t, a, tt, "live", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	tt.Key(0, ui.KeyBackslash)
+	tt.Frame()
+	if a.speed != 0.5 || !tt.HasText("直播不能调倍速") {
+		t.Fatalf("\\ on live: speed %g, texts %q", a.speed, tt.Texts())
 	}
 }
 

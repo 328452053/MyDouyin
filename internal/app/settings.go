@@ -36,6 +36,7 @@ type settings struct {
 	LiveQuality    string   `json:"liveQuality,omitempty"`  // "" or 智能 for live default
 	Volume         float64  `json:"volume"`
 	PlaybackSpeed  float64  `json:"playbackSpeed"`
+	SpeedStep      float64  `json:"speedStep,omitempty"` // 调速步进 of the speed keys
 	Muted          bool     `json:"muted"`
 	AutoUpdate     bool     `json:"autoUpdate"`
 	Theme          string   `json:"theme,omitempty"` // "", "light", or "dark"
@@ -84,6 +85,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
 		s.PlaybackSpeed == other.PlaybackSpeed &&
+		s.SpeedStep == other.SpeedStep &&
 		s.Muted == other.Muted &&
 		s.AutoUpdate == other.AutoUpdate &&
 		s.Theme == other.Theme &&
@@ -147,6 +149,7 @@ func (a *app) loadSettings(file string) {
 	loudnessNormNow.Store(a.loudnessNorm)
 	a.setVolume(s.Volume, s.Muted)
 	a.setSpeed(s.PlaybackSpeed)
+	a.speedStep = s.SpeedStep
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
@@ -197,6 +200,7 @@ func (a *app) current() settings {
 		LiveQuality:    a.liveQuality,
 		Volume:         a.volume,
 		PlaybackSpeed:  a.playSpeed(),
+		SpeedStep:      a.playSpeedStep(),
 		Muted:          a.muted,
 		AutoUpdate:     a.upd.auto,
 		Theme:          a.orbit.theme,
@@ -398,18 +402,31 @@ func (a *app) settingsBody(c *ui.Context) {
 				}
 			})
 			row("全局倍速", "切换及重启后保留，直播除外", func() {
-				labels := make([]string, len(speeds))
-				for i, speed := range speeds {
+				choices := speeds
+				if sp := a.playSpeed(); !slices.Contains(speeds, sp) { // set by the speed keys
+					i := slices.IndexFunc(speeds, func(p float64) bool { return p < sp })
+					if i < 0 {
+						i = len(speeds)
+					}
+					choices = slices.Insert(slices.Clone(speeds), i, sp)
+				}
+				labels := make([]string, len(choices))
+				for i, speed := range choices {
 					labels[i] = fmt.Sprintf("%gx", speed)
 				}
 				label := fmt.Sprintf("%gx", a.playSpeed())
 				if ui.Select(c.Key("playbackSpeed"), &label, labels).Width(120).Label("全局倍速选择").Changed() {
-					for i, choice := range labels {
-						if label == choice {
-							a.setSpeed(speeds[i])
-							break
-						}
-					}
+					a.setSpeed(choices[slices.Index(labels, label)])
+				}
+			})
+			row("调速步进", "加速、减速快捷键每按一次变化多少", func() {
+				labels := make([]string, len(speedSteps))
+				for i, step := range speedSteps {
+					labels[i] = fmt.Sprintf("%gx", step)
+				}
+				label := fmt.Sprintf("%gx", a.playSpeedStep())
+				if ui.Select(c.Key("speedStep"), &label, labels).Width(120).Label("调速步进选择").Changed() {
+					a.speedStep = speedSteps[slices.Index(labels, label)]
 				}
 			})
 			row("清晰度", "智能：按网速自动选择", func() {
