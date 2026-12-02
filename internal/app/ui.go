@@ -368,13 +368,10 @@ func (a *app) view(c *ui.Context) {
 		a.tvSubDialog(c)
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
+	a.indicatorElsewhere(c)
 	if a.toast != "" {
-		if a.toastKind != "" {
-			c.AddToast(ui.Toast{ID: a.toastKind, Title: a.toast})
-		} else {
-			c.Toast(a.toast)
-		}
-		a.toast, a.toastKind = "", ""
+		c.Toast(a.toast)
+		a.toast = ""
 	}
 	if a.isShortVideo() && a.pip != nil { // 小窗 follows what this window plays
 		a.pip.Invalidate()
@@ -1196,6 +1193,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		a.controls(c, s, at, bounds.W, alpha, wantControls)
 		a.boostBadge(c)
+		a.stageIndicator(c)
 	})
 }
 

@@ -168,17 +168,19 @@ func TestSpeedKeys(t *testing.T) {
 	a.speedStep = 0.1
 	tt := newTester(a)
 	tt.Frame()
+	// The stage's indicator: its label alone, the speed button's being "倍速：…".
+	says := func(value string) bool { return tt.HasText("倍速") && tt.HasText(value) }
 
 	for range 3 {
 		tt.Key(0, ui.KeyBracketRight)
 		tt.Frame()
 	}
-	if a.speed != 1.3 || math.Float64frombits(a.speedBits.Load()) != 1.3 || !tt.HasText("倍速 1.3x") {
+	if a.speed != 1.3 || math.Float64frombits(a.speedBits.Load()) != 1.3 || !says("1.3x") {
 		t.Fatalf("] ×3 by 0.1: %gx, texts %q", a.speed, tt.Texts())
 	}
 	tt.Key(0, ui.KeyBackslash)
 	tt.Frame()
-	if a.speed != 1 || !tt.HasText("倍速 1x（已重置）") {
+	if a.speed != 1 || !says("1x") {
 		t.Fatalf("\\: %gx, texts %q", a.speed, tt.Texts())
 	}
 	a.speedStep = 0.5

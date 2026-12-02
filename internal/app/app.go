@@ -271,7 +271,7 @@ type app struct {
 
 	searchBox ui.Handle
 	toast     string    // a message to show once
-	toastKind string    // names toast's kind, as "speed": a new one replaces the one of its kind showing, not stack above it (#26)
+	indicator indicator // the speed or volume a key set, in the stage's middle (#26)
 	me        dy.User   // the account logged in, once known
 	follows   []dy.User // the accounts it follows, atop 关注
 	followMsg string    // why they did not load
