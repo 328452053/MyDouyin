@@ -3,6 +3,7 @@
 package dy
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -238,8 +240,11 @@ type LiveStream struct {
 	SDKKey    string // e.g. "origin", "uhd", "hd", "sd", "ld", "md"
 	URL       string // primary https HLS URL
 	BackupURL string // backup https HLS URL, if advertised
-	H264      bool
-	Level     int
+	// FLV and BackupFLV are the same variant as HTTP-FLV, which comes a few
+	// seconds nearer the live edge than the HLS (#41).
+	FLV, BackupFLV string
+	H264           bool
+	Level          int
 }
 
 // Live is a room broadcasting now: its stream as HLS, which AVFoundation
@@ -258,6 +263,7 @@ type Live struct {
 type rawStreamURL struct {
 	HLS            string            `json:"hls_pull_url"`
 	HLSMap         map[string]string `json:"hls_pull_url_map"`
+	FLVMap         map[string]string `json:"flv_pull_url"`
 	ResolutionName map[string]string `json:"resolution_name"`
 	SDK            struct {
 		Pull struct {
@@ -282,6 +288,17 @@ func httpsURL(u string) string {
 		return "https://" + u[len("http://"):]
 	}
 	return u
+}
+
+// liveStreamName is a live URL's file name less its extension: the stream
+// and its variant, which its HLS and FLV share.
+func liveStreamName(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	base := path.Base(p.Path)
+	return strings.TrimSuffix(base, path.Ext(base))
 }
 
 func liveKeyRank(key string) int {
@@ -350,6 +367,7 @@ func sdkParamsH264(paramsJSON string) bool {
 func parseLiveStreams(stream rawStreamURL) (streams []LiveStream, qualities []Quality, defaultQuality, hls, h264 string) {
 	type rawVariant struct {
 		HLS    string `json:"hls"`
+		FLV    string `json:"flv"`
 		Params string `json:"sdk_params"`
 	}
 	var sdk struct {
@@ -360,6 +378,17 @@ func parseLiveStreams(stream rawStreamURL) (streams []LiveStream, qualities []Qu
 	}
 	if stream.SDK.Pull.Data != "" {
 		_ = json.Unmarshal([]byte(stream.SDK.Pull.Data), &sdk)
+	}
+	// flvOf is the FLV of the variant whose HLS is hls, as flv_pull_url lists
+	// it: the same stream name, .flv for .m3u8.
+	flvOf := func(hls string) string {
+		name := liveStreamName(hls)
+		for _, u := range stream.FLVMap {
+			if name != "" && liveStreamName(u) == name {
+				return httpsURL(u)
+			}
+		}
+		return ""
 	}
 	makeStream := func(name, key string, level int, main, backup rawVariant) (LiveStream, bool) {
 		primary, secondary := httpsURL(main.HLS), httpsURL(backup.HLS)
@@ -375,11 +404,17 @@ func parseLiveStreams(stream rawStreamURL) (streams []LiveStream, qualities []Qu
 		} else if secondary == primary {
 			secondary = ""
 		}
+		flv, backupFLV := cmp.Or(httpsURL(main.FLV), flvOf(primary)), cmp.Or(httpsURL(backup.FLV), flvOf(secondary))
+		if flv == "" || flv == backupFLV {
+			flv, backupFLV = backupFLV, ""
+		}
 		return LiveStream{
 			Name:      name,
 			SDKKey:    key,
 			URL:       primary,
 			BackupURL: secondary,
+			FLV:       flv,
+			BackupFLV: backupFLV,
 			H264:      isH264,
 			Level:     level,
 		}, true
@@ -433,6 +468,7 @@ func parseLiveStreams(stream rawStreamURL) (streams []LiveStream, qualities []Qu
 				Name:   name,
 				SDKKey: key,
 				URL:    httpsURL(u),
+				FLV:    flvOf(httpsURL(u)),
 				Level:  liveKeyRank(key),
 			})
 		}
