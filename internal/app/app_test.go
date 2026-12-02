@@ -1286,7 +1286,10 @@ func TestLikeSave(t *testing.T) {
 	answer := make(chan error)
 	var sent []string
 	a.setLiked = func(id string, on bool) error { sent = append(sent, fmt.Sprint("like ", id, " ", on)); return <-answer }
-	a.setSaved = func(id string, on bool) error { sent = append(sent, fmt.Sprint("save ", id, " ", on)); return <-answer }
+	a.setSaved = func(id string, _ int, on bool) error {
+		sent = append(sent, fmt.Sprint("save ", id, " ", on))
+		return <-answer
+	}
 	tt := newTester(a)
 	if err := tt.Click("点赞"); err != nil {
 		t.Fatal(err)
@@ -1344,7 +1347,7 @@ func TestSharePanel(t *testing.T) {
 		follows: []dy.User{{ID: "a", Name: "甲"}, {ID: "b", Name: "乙 丙"}}})
 	answer := make(chan error)
 	var sent []string
-	a.sendShare = func(id, name string) error { sent = append(sent, id+" "+name); return <-answer }
+	a.sendShare = func(v dy.Video, name string) error { sent = append(sent, v.ID+" "+name); return <-answer }
 	tt := newTester(a)
 	if err := tt.Click("分享"); err != nil {
 		t.Fatal(err)
@@ -1943,7 +1946,7 @@ func TestRefresh(t *testing.T) {
 func TestWatchedBatches(t *testing.T) {
 	var told []string
 	a := &app{signedIn: true, posted: make(chan func(), 64)}
-	a.sendWatched = func(id, uid string) error { told = append(told, id+"/"+uid); return nil }
+	a.sendWatched = func(id, uid string, _ int) error { told = append(told, id+"/"+uid); return nil }
 	for i := range watchBatch {
 		s := &slot{v: dy.Video{ID: fmt.Sprint(i), AuthorUID: "u"}}
 		a.watch(s, time.Second)
@@ -1983,7 +1986,7 @@ func TestHistoryLoadsAnew(t *testing.T) {
 		}
 	}
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, me: dy.User{ID: "me"}, signedIn: true, posted: make(chan func(), 64)})
-	a.sendWatched = func(id, uid string) error { did = append(did, "told "+id); return nil }
+	a.sendWatched = func(id, uid string, _ int) error { did = append(did, "told "+id); return nil }
 	a.mine = map[string]*page{}
 	for _, n := range mineTabs {
 		a.mine[n] = stub(n, 1)
@@ -2023,7 +2026,7 @@ func TestWatchedKeptOverQuit(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	launch := func(account string) *app {
 		a := &app{signedIn: true, me: dy.User{ID: account}, settingsFile: file, posted: make(chan func(), 64)}
-		a.sendWatched = func(id, uid string) error { return nil }
+		a.sendWatched = func(id, uid string, _ int) error { return nil }
 		return a
 	}
 	a := launch("me")
@@ -2057,7 +2060,7 @@ func TestWatchedKeptOverQuit(t *testing.T) {
 	d := launch("me")
 	hold := make(chan struct{})
 	defer close(hold)
-	d.sendWatched = func(id, uid string) error { <-hold; return errors.New("窗口已关闭") }
+	d.sendWatched = func(id, uid string, _ int) error { <-hold; return errors.New("窗口已关闭") }
 	d.markWatched(dy.Video{ID: "v3", AuthorUID: "u3"})
 	d.sendWatchedNow()
 	d.markWatched(dy.Video{ID: "v4", AuthorUID: "u4"})
@@ -2209,7 +2212,7 @@ func TestDanmakuArrivalDoesNotDropRailClick(t *testing.T) {
 		pages:    []*page{p},
 		posted:   make(chan func(), 16),
 		setLiked: func(string, bool) error { return nil },
-		setSaved: func(string, bool) error { return nil },
+		setSaved: func(string, int, bool) error { return nil },
 	})
 	tt := newTester(a)
 	tt.Frame()

@@ -1056,8 +1056,8 @@ func (a *app) liveWriteCheck(id string) {
 	}{
 		{"like", func() error { return c.SetLiked(id, true) }, true, false},
 		{"unlike", func() error { return c.SetLiked(id, false) }, false, false},
-		{"save", func() error { return c.SetSaved(id, true) }, false, true},
-		{"unsave", func() error { return c.SetSaved(id, false) }, false, false},
+		{"save", func() error { return c.SetSaved(id, 0, true) }, false, true},
+		{"unsave", func() error { return c.SetSaved(id, 0, false) }, false, false},
 	} {
 		start := time.Now()
 		if err := s.do(); err != nil {

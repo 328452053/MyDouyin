@@ -295,7 +295,7 @@ func urlExt(rawURL, fallback string) string {
 	}
 	ext := strings.ToLower(path.Ext(u.Path))
 	switch ext {
-	case ".mp4", ".m4v", ".mov", ".m3u8", ".mpd", ".ts", ".m4s", ".aac", ".mp3", ".webm", ".mkv", ".key":
+	case ".mp4", ".m4v", ".m4a", ".mov", ".m3u8", ".mpd", ".ts", ".m4s", ".aac", ".mp3", ".webm", ".mkv", ".key":
 		return ext
 	default:
 		return fallback
@@ -666,6 +666,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			route.cachedType = "application/vnd.apple.mpegurl"
 			route.cachedAt = time.Now()
 		} else if vod && !wantManifest {
+			if urlExt(source, "") == "" && strings.Contains(strings.ToLower(ct), "audio/mpeg") {
+				ext = ".mp3"
+			}
 			if resp.StatusCode == http.StatusPartialContent {
 				total, hasTotal := parseContentRangeTotal(resp.Header.Get("Content-Range"))
 				head, rerr := io.ReadAll(io.LimitReader(resp.Body, vodHeadCacheSize))

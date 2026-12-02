@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,7 +81,8 @@ func (c *Client) onPage() bool { return c.now().UnixNano() < c.replyPageUntil.Lo
 // ResetReplyPage lets the next Replies call try the direct Go client again.
 func (c *Client) ResetReplyPage() { c.replyPageUntil.Store(0) }
 
-// Video is one entry of the recommend feed that has a playable video.
+// Video is one entry of a feed: a playable video, a live room (Live), or a
+// 图文 post (Album), which has pictures and maybe music in place of PlayURL.
 type Video struct {
 	ID, Desc, Author string
 	AuthorID         string // sec_uid, which Posts takes
@@ -102,6 +104,9 @@ type Video struct {
 
 	Liked, Saved bool // whether the user logged in has liked it and saved it (收藏)
 
+	AwemeType int         // Douyin's aweme_type: 0 a video, 68 (legacy 2) a 图文 post; the writes about it pass it on
+	Album     *PhotoAlbum // a 图文 post's pictures and music; nil for a video or a live room
+
 	Qualities []Quality       // the definitions to choose from, finest first; PlayURL is Douyin's 智能 pick
 	Subtitles []SubtitleTrack // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
 
@@ -109,6 +114,42 @@ type Video struct {
 
 	Loudness media.LoudnessMeta // the integrated loudness and peak the service measured, if it gave them
 }
+
+// IsAlbum reports whether v is a 图文 post, its pictures in place of a video.
+func (v Video) IsAlbum() bool { return v.Album != nil && len(v.Album.Photos) > 0 }
+
+// PageURL is v's page on www.douyin.com: /note/ for a 图文 post, /video/ else.
+func (v Video) PageURL() string {
+	if v.IsAlbum() {
+		return "https://www.douyin.com/note/" + v.ID
+	}
+	return "https://www.douyin.com/video/" + v.ID
+}
+
+// PhotoAlbum is a 图文 post: its pictures, shown one after another, and the
+// music under them, if it has any.
+type PhotoAlbum struct {
+	Photos     []Photo
+	MusicURL   string        // "" for a silent post
+	MusicTitle string        // as Douyin names the music
+	MusicStart time.Duration // the part of the music the post plays, from image_album_music_info;
+	MusicEnd   time.Duration // MusicEnd 0 for all of it
+}
+
+// Photo is one picture of a 图文 post, its addresses on Douyin's CDN.
+type Photo struct {
+	URL         string // WebP, the first of url_list
+	FallbackURL string // the JPEG of url_list, for a WebP that does not decode
+	DownloadURL string // watermark-free download: watermark_free_download_url_list, else the JPEG of url_list
+	W, H        int
+	// LiveVideoURL is a 实况 (live photo) picture's short clip, if it has one.
+	LiveVideoURL string
+	LiveDuration time.Duration
+}
+
+// silentMusic is the placeholder Douyin puts in video.play_addr of a 图文
+// post without music (2026-12-02): it is no music.
+const silentMusic = "images_no_sound_volume_audio_file"
 
 // SearchPrompt is a word Douyin suggests searching, with the label it shows before it.
 type SearchPrompt struct {
@@ -808,6 +849,23 @@ type aweme struct {
 	Room *struct {
 		Raw string `json:"rawdata"`
 	} `json:"cell_room"` // a live room, in place of a video
+	Type   int `json:"aweme_type"`
+	Images []struct {
+		addr                    // url_list: WebP, WebP, JPEG (2026-12-02, 470 of 470)
+		CleanDownload []string  `json:"watermark_free_download_url_list"`
+		Video         *struct { // a 实况 picture's clip
+			PlayAddr addr `json:"play_addr"`
+			Duration int  `json:"duration"`
+		} `json:"video"`
+	} `json:"images"` // a 图文 post's pictures
+	Music *struct {
+		Title   string
+		PlayURL addr `json:"play_url"`
+	} `json:"music"`
+	AlbumMusic *struct {
+		Begin int `json:"begin_time"` // ms
+		End   int `json:"end_time"`
+	} `json:"image_album_music_info"`
 	Desc    string
 	Created int64 `json:"create_time"`
 	Digged  int   `json:"user_digged"`
@@ -890,7 +948,8 @@ func (a addr) first() string {
 	return a.URLs[0]
 }
 
-// videos keeps the entries with a play address: ads and photo posts have none.
+// videos keeps the entries that play: videos with a play address, 图文
+// posts and live rooms; ads have none.
 func videos(list []aweme) []Video {
 	var out []Video
 	for _, a := range list {
@@ -900,23 +959,76 @@ func videos(list []aweme) []Video {
 			}
 			continue
 		}
-		play, pa, qs := playURL(a.Video.PlayAddr, a.Video.Gears)
-		if play == "" {
-			continue
-		}
 		var mix Mix
 		if a.Mix != nil {
 			mix = Mix{a.Mix.ID, a.Mix.Name, a.Mix.Statis.Episode, a.Mix.Statis.Updated}
 		}
-		out = append(out, Video{Mix: mix, ID: a.ID, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus, PlayURL: play,
-			W: pa.W, H: pa.H, Size: pa.Size, Duration: time.Duration(a.Video.Duration) * time.Millisecond,
+		v := Video{Mix: mix, ID: a.ID, AwemeType: a.Type, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus,
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, Qualities: qs, CommentSearch: a.commentSearchPrompt(),
-			Loudness: parseVideoMetaLoudness(a.Video.Meta)})
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt()}
+		if album := a.album(); album != nil {
+			first := album.Photos[0]
+			v.Album, v.W, v.H = album, first.W, first.H
+			v.Cover, v.Poster = firstNonEmpty(v.Cover, first.URL), firstNonEmpty(v.Poster, first.URL)
+			out = append(out, v)
+			continue
+		}
+		play, pa, qs := playURL(a.Video.PlayAddr, a.Video.Gears)
+		if play == "" {
+			continue
+		}
+		v.PlayURL, v.W, v.H, v.Size, v.Qualities = play, pa.W, pa.H, pa.Size, qs
+		v.Duration = time.Duration(a.Video.Duration) * time.Millisecond
+		v.Loudness = parseVideoMetaLoudness(a.Video.Meta)
+		out = append(out, v)
 	}
 	return out
+}
+
+// album is a's pictures and music if it is a 图文 post (images non-empty),
+// else nil. A post without music (music null) has Douyin's silent
+// placeholder in video.play_addr, which is no music either.
+func (a aweme) album() *PhotoAlbum {
+	var photos []Photo
+	for _, im := range a.Images {
+		if len(im.URLs) == 0 {
+			continue
+		}
+		p := Photo{URL: im.URLs[0], W: im.W, H: im.H, FallbackURL: im.URLs[len(im.URLs)-1]}
+		for _, u := range im.URLs {
+			if strings.Contains(u, ".jpeg") || strings.Contains(u, ".jpg") {
+				p.FallbackURL = u
+				break
+			}
+		}
+		// download_url_list carries Douyin's watermark (~tplv-dy-water-v10);
+		// url_list's JPEG is watermark-free at full resolution.
+		p.DownloadURL = firstNonEmpty(append(slices.Clone(im.CleanDownload), p.FallbackURL, p.URL)...)
+		if im.Video != nil {
+			p.LiveVideoURL = im.Video.PlayAddr.first()
+			p.LiveDuration = time.Duration(im.Video.Duration) * time.Millisecond
+		}
+		photos = append(photos, p)
+	}
+	if len(photos) == 0 {
+		return nil
+	}
+	al := &PhotoAlbum{Photos: photos}
+	if a.Music != nil {
+		al.MusicTitle = a.Music.Title
+		for _, u := range slices.Concat(a.Music.PlayURL.URLs, a.Video.PlayAddr.URLs) {
+			if u != "" && !strings.Contains(u, silentMusic) {
+				al.MusicURL = u
+				break
+			}
+		}
+	}
+	if m := a.AlbumMusic; m != nil && al.MusicURL != "" && m.End > m.Begin && m.Begin >= 0 {
+		al.MusicStart, al.MusicEnd = time.Duration(m.Begin)*time.Millisecond, time.Duration(m.End)*time.Millisecond
+	}
+	return al
 }
 
 // metaFloat is a number Douyin sends bare or in a string ("-11.7"); ok tells

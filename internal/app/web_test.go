@@ -76,7 +76,7 @@ func TestWatchedPiggybacksOnWarmWeb(t *testing.T) {
 	var told []string
 	a := &app{signedIn: true, posted: make(chan func(), 16)}
 	a.web.a = a
-	a.sendWatched = func(id, uid string) error { told = append(told, id+"/"+uid); return nil }
+	a.sendWatched = func(id, uid string, _ int) error { told = append(told, id+"/"+uid); return nil }
 
 	a.markWatched(dy.Video{ID: "v1", AuthorUID: "u1"})
 	if a.telling != nil || len(a.watched) != 1 || a.watchTimer == nil {

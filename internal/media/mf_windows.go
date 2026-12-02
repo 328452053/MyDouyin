@@ -830,16 +830,22 @@ func Open(path string) (*File, error) {
 		mfRelease(&amt)
 	}
 
+	f.Duration = presentationDuration(reader)
+	return f, nil
+}
+
+// presentationDuration is how long the reader's source says it lasts, 0 if
+// it does not say.
+func presentationDuration(reader uintptr) time.Duration {
+	var d time.Duration
 	var pv propVariant
 	if hr := mfCall(reader, vtSRGetPresentationAttribute, mfMediaSource, uintptr(unsafe.Pointer(&mfPDDuration)), uintptr(unsafe.Pointer(&pv))); !mfFailed(hr) {
-		if pv.vt == vtUI8 || pv.vt == vtI8 {
-			if pv.val > 0 {
-				f.Duration = time.Duration(pv.val) * 100 // 100ns units
-			}
+		if (pv.vt == vtUI8 || pv.vt == vtI8) && pv.val > 0 {
+			d = time.Duration(pv.val) * 100 // 100ns units
 		}
 		procPropVariantClear.Call(uintptr(unsafe.Pointer(&pv)))
 	}
-	return f, nil
+	return d
 }
 
 func (f *File) Close() {}
@@ -1083,12 +1089,26 @@ func (a *AudioDecoder) openLocked() error {
 	if err != nil {
 		return err
 	}
+	if err := configureAudioReader(reader); err != nil {
+		mfRelease(&reader)
+		return err
+	}
+
+	a.reader = reader
+	if a.at > 0 {
+		_ = a.seekLocked(a.at)
+	}
+	return nil
+}
+
+// configureAudioReader selects the first audio stream on reader and configures
+// float32 stereo PCM output at sampleRate.
+func configureAudioReader(reader uintptr) error {
 	mfCall(reader, vtSRSetStreamSelection, mfAllStreams, 0)
 	mfCall(reader, vtSRSetStreamSelection, mfFirstAudioStream, 1)
 
 	var mt uintptr
 	if hr, _, _ := procMFCreateMediaType.Call(uintptr(unsafe.Pointer(&mt))); mfFailed(hr) {
-		mfRelease(&reader)
 		return fmt.Errorf("media: MFCreateMediaType failed (%#x)", uint32(hr))
 	}
 	mfCall(mt, vtAttrSetGUID, uintptr(unsafe.Pointer(&mfMTMajorType)), uintptr(unsafe.Pointer(&mfMediaTypeAudio)))
@@ -1099,13 +1119,7 @@ func (a *AudioDecoder) openLocked() error {
 	hr := mfCall(reader, vtSRSetCurrentMediaType, mfFirstAudioStream, 0, mt)
 	mfRelease(&mt)
 	if mfFailed(hr) {
-		mfRelease(&reader)
 		return fmt.Errorf("media: set float32 audio output failed (%#x)", uint32(hr))
-	}
-
-	a.reader = reader
-	if a.at > 0 {
-		_ = a.seekLocked(a.at)
 	}
 	return nil
 }
