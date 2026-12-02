@@ -328,6 +328,8 @@ type app struct {
 	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
 	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
 	topRightX   float32 // the top-right buttons' left edge, as laid out last
+	accountRect ui.Rect // the account card's box as laid out last, which the pointer may cross into from the picture (orbit.go)
+	accountMute bool    // a press put the account card away until the pointer leaves the picture
 	autoTheater bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
 	wasSmall    bool    // the window was smaller than the regular layout needs, as last laid out
 	regularSize [2]int  // the window's size as the regular layout last had it

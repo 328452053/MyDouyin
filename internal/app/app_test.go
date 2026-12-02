@@ -2429,3 +2429,54 @@ func TestSmallWindowFillsWithVideo(t *testing.T) {
 		t.Fatal("taken out of 网页全屏 by hand, the small window went straight back in")
 	}
 }
+
+func TestAccountCard(t *testing.T) {
+	p := stub("推荐", 1)
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}})
+	a.me = dy.User{ID: "me", Name: "我", Signature: "签名", Followers: 12, Following: 3, Liked: 45}
+	a.signedIn = true
+	a.mine = map[string]*page{}
+	for _, n := range mineTabs {
+		a.mine[n] = stub(n, 1)
+		a.mine[n].grid = true
+	}
+	tt := newTester(a)
+	tt.Frame()
+	r, ok := tt.Find("我")
+	if !ok {
+		t.Fatalf("no account in the top bar: %q", tt.Texts())
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	for range 10 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasText("退出登录") || !tt.HasText("我的喜欢") {
+		t.Fatalf("the card did not open: %q", tt.Texts())
+	}
+	// leaving it fades it out
+	tt.Move(300, 500)
+	for range 12 {
+		tt.Advance(60 * time.Millisecond)
+		tt.Frame()
+	}
+	if tt.HasText("退出登录") {
+		t.Fatalf("the card did not close: %q", tt.Texts())
+	}
+	// a press on 收藏 opens that list, the card going with it
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	for range 10 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if err := tt.Click("我的收藏"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if a.cur() != a.mine["收藏"] {
+		t.Fatalf("press on 我的收藏 opened %q", a.cur().title)
+	}
+}

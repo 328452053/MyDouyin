@@ -927,6 +927,26 @@ func TestCommentSearchPrompt(t *testing.T) {
 	}
 }
 
+// Self reads the signed-in account the way Profile reads another's, so the
+// top bar's card has its 作品 and 收藏 counts, 抖音号 and IP属地.
+func TestSelf(t *testing.T) {
+	body := `{"status_code":0,"user":{"sec_uid":"MS4wLjAB","nickname":"我","signature":"签名","uid":"42","unique_id":"me_1","following_count":3,"follower_count":12,"total_favorited":45,"aweme_count":7,"favoriting_count":19,"ip_location":"IP属地：上海"}}`
+	c, reqs := fakeDouyin(func(*http.Request) string { return body })
+	u, err := c.Self()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := User{ID: "MS4wLjAB", Name: "我", Signature: "签名", UID: "42", Handle: "me_1", Place: "上海",
+		Following: 3, Followers: 12, Liked: 45, Works: 7, Saves: 19}
+	if u != want || (*reqs)[0].URL.Path != "/aweme/v1/web/user/profile/self/" {
+		t.Fatalf("Self = %+v from %s", u, (*reqs)[0].URL)
+	}
+	body = `{"status_code":0,"user":{}}`
+	if _, err := c.Self(); !errors.Is(err, ErrNeedLogin) {
+		t.Fatalf("no account: %v", err)
+	}
+}
+
 func TestMixVideosFrom(t *testing.T) {
 	c, reqs := fakeDouyin(func(r *http.Request) string {
 		cur := r.URL.Query().Get("cursor")
