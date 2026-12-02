@@ -1,5 +1,13 @@
 # PROGRESS
 
+## 抖音直播比网页版晚几秒：Plan A 的测量结论（2026-12-03，#41）
+
+- **只调起播位置和缓冲参数（Plan A）在 macOS 上没有效果，所以没改播放代码**：AVPlayer（macOS 27.2.1）从离播放列表末尾至少 3 个 TARGETDURATION 的分段开播，之后一直保持这个距离，`recommendedTimeOffsetFromLive` 读出来正好是 6.00 / 12.00 秒。抖音的 HLS 窗口只有 3 个整 GOP 分段，所以总从最旧那段开播。按 App 的打开方式（`OpenNativeWithOptions` 经代理）在本地模拟直播间里量：2 秒 GOP 落后 6.44 / 7.02 / 7.83 秒，4 秒 GOP 落后 12.43 / 14.05 / 15.66 秒（分段发布后 0.1 / 0.5 / 0.9 段时打开），都等于 3×TARGETDURATION 加上最新一段已发布的时长，0 卡顿。复测：`DY_TEST_LIVE_EDGE=1 go test ./internal/media -run TestLiveEdgeLag -v`。
+- **逐项实测，都推不动**（HOLD-BACK 和 TARGETDURATION 两种房间都测了，其余只在 2 秒 GOP 上测）：`#EXT-X-START`（-0.5 段、-1.5 段）、`preferredForwardBufferDuration`=2、`automaticallyPreservesTimeOffsetFromLive`、`configuredTimeOffsetFromLive`（在条目就绪前设会被丢掉；就绪后设能读回 1.00，但跳到 +∞ 也不前移）；首个播放列表只给最新 1 段时，AVPlayer 会取最新段，但要等 4.3 秒才开播，落后时间不变。`EXT-X-SERVER-CONTROL:HOLD-BACK` 小于 3 个目标时长时，条目直接失败（CoreMediaErrorDomain -1002）。把 TARGETDURATION 报成一半：2 秒 GOP 少落后 2 秒，但 25 秒里卡了 4 次；4 秒 GOP 完全没变。
+- **`flvLiveWindow` 没从 8 改成 4**：FLV 转出的 HLS 第一次交给播放器时只有 2 段，AVPlayer 同样要退后 3 个目标时长，窗口大小不影响起播延迟（推断，FLV 这条路径没单独量）。改小只会让卡顿后更早掉段，还会缩短不支持 Range 的 FLV 点播能往回拖的范围。
+- **Windows 没实测**：Media Foundation 是否也守 3 个目标时长、认不认 `#EXT-X-START`，都还不知道。mygo 分支 `feat/mf-realtime-mode` 加了 `video.OpenLiveURL`（`MF_MEDIA_ENGINE_REAL_TIME_MODE`，作用于渲染管线的低延迟），还没推送，MyDouyin 也还没接上；接之前要在 Windows 上量一次前后对比。
+- **要追上网页版只能缩短分段（Plan B）**：AVPlayer 的下限是 3×TARGETDURATION，用整 GOP 分段做不到。可行方向是代理改拉抖音的 HTTP-FLV，切成 1 秒以内的分段或 LL-HLS 的 part，让 TARGETDURATION 变小，下限随之降低；不从关键帧开头的分段 AVPlayer 能否顺播还没验证。
+
 ## 抖音身份验证 [5014][502] 的已知局限（2026-12-02，#34）
 
 - **没有在真验证码上复现前后对比**：抖音的验证没法按需触发，拿主人的账号去刷又有被判异常、掉登录的风险。根因来自截图取色（遮罩外 100% 是 `rgb(124,124,124)`，即 signPage 的空白页）和 macOS 27.2.1 上量到的 0×0 隐藏页；修好后已在真 WebKit 里实测：验证面板里的 douyinHome 是 900×648、`visible`；从没摆出来过的完整页也是 0×0。
