@@ -2623,9 +2623,28 @@ func liveCandidates(v dy.Video, quality string, preferH264 bool) []string {
 		return true
 	}
 	addStream := func(st dy.LiveStream) bool {
+		if len(out) == 0 {
+			// The room's pick plays as FLV, nearest its edge (#41), each
+			// with its HLS after it: a FLV that fails falls back to HLS
+			// within the 4 streams build tries.
+			f := add(st.FLV)
+			a := add(st.URL)
+			bf := add(st.BackupFLV)
+			b := add(st.BackupURL)
+			return f || a || bf || b
+		}
 		a := add(st.URL)
 		b := add(st.BackupURL)
 		return a || b
+	}
+	// addURL adds an HLS as the stream it is of, where it is one.
+	addURL := func(u string) bool {
+		for _, st := range v.Live.Streams {
+			if u != "" && st.URL == u {
+				return addStream(st)
+			}
+		}
+		return add(u)
 	}
 	if quality != "" && quality != "智能" {
 		for _, st := range v.Live.Streams {
@@ -2654,7 +2673,7 @@ func liveCandidates(v dy.Video, quality string, preferH264 bool) []string {
 				}
 			}
 		}
-		if add(v.Live.H264HLS) || v.Live.H264HLS != "" {
+		if addURL(v.Live.H264HLS) || v.Live.H264HLS != "" {
 			hasH264 = true
 		}
 	} else {
@@ -2670,7 +2689,7 @@ func liveCandidates(v dy.Video, quality string, preferH264 bool) []string {
 			addStream(st)
 		}
 	}
-	add(v.Live.HLS)
+	addURL(v.Live.HLS)
 	if !preferH264 || !hasH264 {
 		for _, st := range v.Live.Streams {
 			addStream(st)

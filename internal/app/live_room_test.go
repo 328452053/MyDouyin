@@ -180,6 +180,46 @@ func TestLiveCandidatesOrderAndDedup(t *testing.T) {
 	}
 }
 
+// A Douyin room plays its pick as FLV first, nearest the live edge, and
+// falls back to the same pick's HLS within the 4 streams build tries.
+func TestLiveCandidatesPreferFLV(t *testing.T) {
+	v := dy.Video{Live: &dy.Live{
+		HLS:            "https://cdn.test/sd.m3u8",
+		H264HLS:        "https://cdn.test/origin.m3u8",
+		DefaultQuality: "高清",
+		Streams: []dy.LiveStream{
+			{Name: "原画", URL: "https://cdn.test/origin.m3u8", BackupURL: "https://bak.test/origin.m3u8",
+				FLV: "https://cdn.test/origin.flv", BackupFLV: "https://bak.test/origin.flv", H264: true},
+			{Name: "高清", URL: "https://cdn.test/sd.m3u8", BackupURL: "https://bak.test/sd.m3u8",
+				FLV: "https://cdn.test/sd.flv", BackupFLV: "https://bak.test/sd.flv", H264: false},
+		},
+	}}
+	for _, tc := range []struct {
+		name       string
+		quality    string
+		preferH264 bool
+		want       []string
+	}{
+		{"H.264 pick", "智能", true, []string{"https://cdn.test/origin.flv", "https://cdn.test/origin.m3u8", "https://bak.test/origin.flv", "https://bak.test/origin.m3u8", "https://cdn.test/sd.m3u8", "https://bak.test/sd.m3u8"}},
+		{"chosen quality", "高清", true, []string{"https://cdn.test/sd.flv", "https://cdn.test/sd.m3u8", "https://bak.test/sd.flv", "https://bak.test/sd.m3u8", "https://cdn.test/origin.m3u8", "https://bak.test/origin.m3u8"}},
+		{"default pick", "智能", false, []string{"https://cdn.test/sd.flv", "https://cdn.test/sd.m3u8", "https://bak.test/sd.flv", "https://bak.test/sd.m3u8", "https://cdn.test/origin.m3u8", "https://bak.test/origin.m3u8"}},
+	} {
+		if got := liveCandidates(v, tc.quality, tc.preferH264); !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\ngot  %v\nwant %v", tc.name, got, tc.want)
+		}
+	}
+
+	// Most rooms are HEVC only: their default HLS plays as its FLV too.
+	hevc := dy.Video{Live: &dy.Live{HLS: "https://cdn.test/hd.m3u8", Streams: []dy.LiveStream{
+		{Name: "超清", URL: "https://cdn.test/hd.m3u8", FLV: "https://cdn.test/hd.flv"},
+		{Name: "标清", URL: "https://cdn.test/ld.m3u8", FLV: "https://cdn.test/ld.flv"},
+	}}}
+	want := []string{"https://cdn.test/hd.flv", "https://cdn.test/hd.m3u8", "https://cdn.test/ld.m3u8"}
+	if got := liveCandidates(hevc, "智能", true); !slices.Equal(got, want) {
+		t.Errorf("HEVC room:\ngot  %v\nwant %v", got, want)
+	}
+}
+
 func TestLiveQualityMenuAndSwitch(t *testing.T) {
 	p := stub("直播", 1)
 	s := p.list[0]
@@ -303,7 +343,7 @@ func TestLiveRoomRefreshFailoverEndedAndRetry(t *testing.T) {
 		}
 	}
 
-	// 1. Refresh populates fresh H.264 streams in place (preserving *dy.Live pointer) and fails over to backup URL.
+	// 1. Refresh populates fresh H.264 streams in place (preserving *dy.Live pointer), their FLVs too, and fails over to the backup CDN.
 	fetchResult = dy.Video{
 		Qualities: []dy.Quality{{Name: "原画", URL: "https://primary-bad.test/origin.m3u8"}},
 		Live: &dy.Live{
@@ -314,7 +354,8 @@ func TestLiveRoomRefreshFailoverEndedAndRetry(t *testing.T) {
 			HLS:            "https://primary-bad.test/origin.m3u8",
 			H264HLS:        "https://primary-bad.test/origin.m3u8",
 			Streams: []dy.LiveStream{
-				{Name: "原画", SDKKey: "origin", URL: "https://primary-bad.test/origin.m3u8", BackupURL: "https://backup-good.test/origin.m3u8", H264: true, Level: 5},
+				{Name: "原画", SDKKey: "origin", URL: "https://primary-bad.test/origin.m3u8", BackupURL: "https://backup-good.test/origin.m3u8",
+					FLV: "https://primary-bad.test/origin.flv", BackupFLV: "https://backup-good.test/origin.flv", H264: true, Level: 5},
 			},
 		},
 	}
@@ -329,7 +370,7 @@ func TestLiveRoomRefreshFailoverEndedAndRetry(t *testing.T) {
 	if s.err != nil || s.vp == nil || s.liveFreshAt.IsZero() || len(s.v.Qualities) != 1 || s.v.Live.Viewers != "25" {
 		t.Fatalf("after refresh: err=%v vp=%v fresh=%v qualities=%v viewers=%q", s.err, s.vp, s.liveFreshAt, s.v.Qualities, s.v.Live.Viewers)
 	}
-	wantOpened := []string{"https://primary-bad.test/origin.m3u8", "https://backup-good.test/origin.m3u8"}
+	wantOpened := []string{"https://primary-bad.test/origin.flv", "https://primary-bad.test/origin.m3u8", "https://backup-good.test/origin.flv"}
 	if !slices.Equal(opened, wantOpened) {
 		t.Fatalf("failover attempts = %v, want %v", opened, wantOpened)
 	}
