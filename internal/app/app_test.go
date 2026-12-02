@@ -134,6 +134,14 @@ func TestControls(t *testing.T) {
 	if len(a.pages) != 1 {
 		t.Fatal("Escape closed the feed")
 	}
+
+	a.pages = append(a.pages, stub("@作者", 2)) // a mouse's back button goes back as Esc does
+	tt.Frame()
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if len(a.pages) != 1 || !tt.HasText("推荐") {
+		t.Fatalf("after the mouse's back button: %d pages", len(a.pages))
+	}
 }
 
 // Enter in the search box opens the search. Live: the search runs in the background.
