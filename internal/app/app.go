@@ -309,6 +309,10 @@ type app struct {
 	photos    *images
 	now       func() time.Time
 	openMusic func(ctx context.Context, url string, opts media.StreamOptions, start, end time.Duration) (musicPlayer, error)
+	// clip is the 实况 clip of the picture shown, at most one open, and
+	// openLivePhoto how it opens (nil without a window, a test's own).
+	clip          *liveClip
+	openLivePhoto func(ctx context.Context, url string, opts media.StreamOptions) (players, error)
 
 	// The dock's other roots, each a grid; nil where there is no client.
 	follow, friends, live, drama *page
@@ -970,6 +974,15 @@ func (a *app) setVolume(v float64, muted bool) {
 				s.music.SetLoudnessNorm(loudnessNormNow.Load())
 				s.music.SetVolume(g)
 			}
+		}
+	}
+	if a.clip != nil {
+		if a.clip.pl.ap != nil {
+			a.clip.pl.ap.SetVolume(g)
+		}
+		if a.clip.pl.live != nil {
+			a.clip.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
+			a.clip.pl.live.SetVolume(g)
 		}
 	}
 	a.hgApplyVolume(g, muted)
@@ -2753,18 +2766,31 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 	url, opts := videoQuality(v, quality).URL, a.vodOptions(v)
 	// A native player shows AVPlayerLayer, TikTok's too: a stream opened
 	// with pixels for it would keep a BGRA pool it never reads.
+	var stream *media.Live
 	if preload != nil {
-		pl.live, _ = preload.OpenContext(ctx, native)
+		stream, _ = preload.OpenContext(ctx, native)
 	}
-	if pl.live == nil && native {
-		pl.live, err = media.OpenNativeWithOptions(ctx, url, opts, true)
-	} else if pl.live == nil {
-		pl.live, err = media.OpenVideoWithOptions(ctx, url, opts)
+	if stream == nil {
+		if stream, err = openVOD(ctx, url, opts, native); err != nil {
+			return players{}, err
+		}
 	}
-	if err != nil {
-		return players{}, err
+	return vodPlayers(ctx, stream, native, resume)
+}
+
+// openVOD opens an on-demand video's stream: for AVPlayerLayer where native,
+// else for its pictures.
+func openVOD(ctx context.Context, url string, opts media.StreamOptions, native bool) (*media.Live, error) {
+	if native {
+		return media.OpenNativeWithOptions(ctx, url, opts, true)
 	}
-	stream := pl.live
+	return media.OpenVideoWithOptions(ctx, url, opts)
+}
+
+// vodPlayers is what plays stream, an on-demand video, looping: paused at
+// resume, or nothing once ctx is done, the stream closed.
+func vodPlayers(ctx context.Context, stream *media.Live, native bool, resume time.Duration) (players, error) {
+	pl := players{live: stream}
 	stop := context.AfterFunc(ctx, func() { stream.Close() })
 	if resume > 0 {
 		stream.Seek(resume)
@@ -2828,6 +2854,9 @@ func (a *app) release(s *slot) {
 	s.players.close()
 	s.players = players{}
 	s.clock.stop(a.clockNow())
+	if a.clip != nil && a.clip.s == s {
+		a.closeClip()
+	}
 	s.err = nil
 	s.clearDanmaku()
 	if s.comments != nil && a.sheet != s.comments {
@@ -2859,6 +2888,7 @@ func (a *app) sync() {
 			s.clock.stop(now)
 		}
 	}
+	a.syncClip()
 }
 
 // syncAwake keeps the computer from sleeping while the video shown plays,
@@ -3333,6 +3363,7 @@ func Run() error {
 	a.photos = newImages(a.fetchImage, a.post)
 	a.photos.keep, a.photos.budget, a.photos.releasePixels = photoKeep, photoBudget, true
 	a.openMusic = openMusic
+	a.openLivePhoto = a.openLiveClip
 	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, c.SetSaved, c.SetCommentLiked
 	a.setFollowed = c.SetFollowed
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage

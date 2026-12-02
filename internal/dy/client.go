@@ -118,6 +118,11 @@ type Video struct {
 // IsAlbum reports whether v is a 图文 post, its pictures in place of a video.
 func (v Video) IsAlbum() bool { return v.Album != nil && len(v.Album.Photos) > 0 }
 
+// HasLivePhoto reports whether v is a 图文 post with a 实况 picture.
+func (v Video) HasLivePhoto() bool {
+	return v.IsAlbum() && slices.ContainsFunc(v.Album.Photos, Photo.IsLive)
+}
+
 // PageURL is v's page on www.douyin.com: /note/ for a 图文 post, /video/ else.
 func (v Video) PageURL() string {
 	if v.IsAlbum() {
@@ -134,6 +139,19 @@ type PhotoAlbum struct {
 	MusicTitle string        // as Douyin names the music
 	MusicStart time.Duration // the part of the music the post plays, from image_album_music_info;
 	MusicEnd   time.Duration // MusicEnd 0 for all of it
+	// MusicVolume is image_album_music_info.volume, 1 to 100; 0 where
+	// Douyin gave none (a video's -1). Every 图文 post read on 2026-12-03
+	// had 100.
+	MusicVolume int
+}
+
+// MusicGain is the share of the player's volume the music plays at: all of
+// it unless Douyin turned the music down.
+func (al PhotoAlbum) MusicGain() float64 {
+	if al.MusicVolume > 0 && al.MusicVolume < 100 {
+		return float64(al.MusicVolume) / 100
+	}
+	return 1
 }
 
 // Photo is one picture of a 图文 post, its addresses on Douyin's CDN.
@@ -142,10 +160,15 @@ type Photo struct {
 	FallbackURL string // the JPEG of url_list, for a WebP that does not decode
 	DownloadURL string // watermark-free download: watermark_free_download_url_list, else the JPEG of url_list
 	W, H        int
-	// LiveVideoURL is a 实况 (live photo) picture's short clip, if it has one.
+	// LiveVideoURL is a 实况 (live photo) picture's short clip, if it has
+	// one: an H.264 MP4 of 1.4–3 s whose sound track is silent (26 clips
+	// measured on 2026-12-03), the post's music its sound.
 	LiveVideoURL string
 	LiveDuration time.Duration
 }
+
+// IsLive reports whether p is a 实况 picture, a clip to play over it.
+func (p Photo) IsLive() bool { return p.LiveVideoURL != "" }
 
 // silentMusic is the placeholder Douyin puts in video.play_addr of a 图文
 // post without music (2026-12-02): it is no music.
@@ -856,6 +879,11 @@ type aweme struct {
 		Video         *struct { // a 实况 picture's clip
 			PlayAddr addr `json:"play_addr"`
 			Duration int  `json:"duration"`
+			Gears    []struct {
+				H265    int  `json:"is_h265"`
+				ByteVC1 int  `json:"is_bytevc1"`
+				Addr    addr `json:"play_addr"`
+			} `json:"bit_rate"`
 		} `json:"video"`
 	} `json:"images"` // a 图文 post's pictures
 	Music *struct {
@@ -863,8 +891,9 @@ type aweme struct {
 		PlayURL addr `json:"play_url"`
 	} `json:"music"`
 	AlbumMusic *struct {
-		Begin int `json:"begin_time"` // ms
-		End   int `json:"end_time"`
+		Begin  int `json:"begin_time"` // ms
+		End    int `json:"end_time"`
+		Volume int `json:"volume"` // 100 on 图文 posts, -1 on videos
 	} `json:"image_album_music_info"`
 	Desc    string
 	Created int64 `json:"create_time"`
@@ -1006,8 +1035,16 @@ func (a aweme) album() *PhotoAlbum {
 		// download_url_list carries Douyin's watermark (~tplv-dy-water-v10);
 		// url_list's JPEG is watermark-free at full resolution.
 		p.DownloadURL = firstNonEmpty(append(slices.Clone(im.CleanDownload), p.FallbackURL, p.URL)...)
+		// A 实况 picture is one with a clip: live_photo_type, 1 on most, is
+		// missing on some (clip_type 3), which tells nothing more.
 		if im.Video != nil {
 			p.LiveVideoURL = im.Video.PlayAddr.first()
+			for _, g := range im.Video.Gears { // H.264 first, as videos play it: HEVC needs hardware Windows may lack
+				if g.H265 == 0 && g.ByteVC1 == 0 && g.Addr.first() != "" {
+					p.LiveVideoURL = g.Addr.first()
+					break
+				}
+			}
 			p.LiveDuration = time.Duration(im.Video.Duration) * time.Millisecond
 		}
 		photos = append(photos, p)
@@ -1025,8 +1062,13 @@ func (a aweme) album() *PhotoAlbum {
 			}
 		}
 	}
-	if m := a.AlbumMusic; m != nil && al.MusicURL != "" && m.End > m.Begin && m.Begin >= 0 {
-		al.MusicStart, al.MusicEnd = time.Duration(m.Begin)*time.Millisecond, time.Duration(m.End)*time.Millisecond
+	if m := a.AlbumMusic; m != nil && al.MusicURL != "" {
+		if m.End > m.Begin && m.Begin >= 0 {
+			al.MusicStart, al.MusicEnd = time.Duration(m.Begin)*time.Millisecond, time.Duration(m.End)*time.Millisecond
+		}
+		if m.Volume > 0 && m.Volume <= 100 {
+			al.MusicVolume = m.Volume
+		}
 	}
 	return al
 }
@@ -2246,7 +2288,11 @@ func (c *Client) Download(u, dst string) error {
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Referer", "https://www.douyin.com/")
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	var tr http.RoundTripper
+	if c.http != nil {
+		tr = c.http.Transport
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Minute, Transport: tr}).Do(req)
 	if err != nil {
 		return err
 	}

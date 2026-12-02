@@ -6,6 +6,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -547,7 +548,8 @@ func TestSave(t *testing.T) {
 func TestSaveButton(t *testing.T) {
 	p := stub("推荐", 1)
 	s := p.list[0]
-	a := withRoots(&app{pages: []*page{p}, dir: t.TempDir()})
+	c, _ := fakeDouyin(t, func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "gone", http.StatusNotFound) })
+	a := withRoots(&app{pages: []*page{p}, dir: t.TempDir(), c: c})
 	tt := newTester(a)
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)

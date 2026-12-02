@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -94,6 +95,13 @@ func albumServer(t *testing.T, detail func(id string) string) (*dy.Client, func(
 // would: its music, if any, a fakeMusic.
 func newAlbumApp(t *testing.T, vs ...dy.Video) (*app, *ui.Tester, *fakeMusic) {
 	t.Helper()
+	return newAlbumAppWith(t, nil, vs...)
+}
+
+// newAlbumAppWith is newAlbumApp with setup run on the app before it opens
+// the first post.
+func newAlbumAppWith(t *testing.T, setup func(*app), vs ...dy.Video) (*app, *ui.Tester, *fakeMusic) {
+	t.Helper()
 	c, _ := albumServer(t, nil)
 	p := &page{title: "推荐", done: true}
 	for _, v := range vs {
@@ -111,6 +119,9 @@ func newAlbumApp(t *testing.T, vs ...dy.Video) (*app, *ui.Tester, *fakeMusic) {
 	}
 	tt := newTester(a)
 	a.now = tt.Now
+	if setup != nil {
+		setup(a)
+	}
 	a.fill()
 	s := p.list[0]
 	waitFor(t, a, tt, func() bool { return s.albumOpen() && a.photo(s.photos()[0]) != nil })
@@ -563,5 +574,413 @@ func TestAlbumKeysSayWhy(t *testing.T) {
 		if a.indicator.label != want || a.dmOff != dmOff || a.speed != speed {
 			t.Fatalf("%v: indicator %q, danmaku off %v, speed %g", key, a.indicator.label, a.dmOff, a.speed)
 		}
+	}
+}
+
+// redFrames is what a 实况 clip shows in these tests: red. Its player
+// closes it, a moment after the player is closed.
+type redFrames struct{ closed atomic.Bool }
+
+func (*redFrames) Next() (ui.VideoFrame, error) {
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+3] = 255, 255
+	}
+	return ui.VideoFrame{Image: img}, nil
+}
+func (*redFrames) Rewind() error  { return nil }
+func (f *redFrames) Close() error { f.closed.Store(true); return nil }
+
+// fakeClip is a 实况 clip opened: its player, which shows red, and whether
+// it was let go.
+type fakeClip struct {
+	vp  *ui.VideoPlayer
+	dec *redFrames
+	url string
+}
+
+func (f *fakeClip) Playing() bool { return f.vp.Playing() }
+func (f *fakeClip) shut() bool    { return f.dec.closed.Load() }
+
+// clipOpener opens fakeClips: those of fail's addresses fail, and with gate
+// each open waits for it, for its context too unless deaf.
+type clipOpener struct {
+	mu     sync.Mutex
+	opened []*fakeClip
+	tries  []string
+	fail   map[string]bool
+	gate   chan struct{}
+	deaf   bool
+}
+
+func (o *clipOpener) open(ctx context.Context, url string, _ media.StreamOptions) (players, error) {
+	o.mu.Lock()
+	o.tries = append(o.tries, url)
+	o.mu.Unlock()
+	if o.gate != nil {
+		if o.deaf {
+			<-o.gate
+		} else {
+			select {
+			case <-o.gate:
+			case <-ctx.Done():
+				return players{}, ctx.Err()
+			}
+		}
+	}
+	if o.fail[url] {
+		return players{}, fmt.Errorf("media: %s: 403", url)
+	}
+	dec := &redFrames{}
+	vp, err := ui.NewVideoPlayer(dec)
+	if err != nil {
+		return players{}, err
+	}
+	f := &fakeClip{vp: vp, dec: dec, url: url}
+	o.mu.Lock()
+	o.opened = append(o.opened, f)
+	o.mu.Unlock()
+	return players{vp: vp}, nil
+}
+
+// clips is the clips opened, open is those not let go.
+func (o *clipOpener) clips() (all, open []*fakeClip) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, f := range o.opened {
+		if !f.shut() {
+			open = append(open, f)
+		}
+	}
+	return slices.Clone(o.opened), open
+}
+
+// byURL is the clip opened of url, nil for none.
+func (o *clipOpener) byURL(url string) *fakeClip {
+	all, _ := o.clips()
+	for _, f := range all {
+		if f.url == url {
+			return f
+		}
+	}
+	return nil
+}
+
+// liveAlbum is albumVideo with picture i of each in lives a 实况 one, its
+// clip as long as lives says.
+func liveAlbum(id string, n int, music string, lives map[int]time.Duration) dy.Video {
+	v := albumVideo(id, n, music)
+	for i, d := range lives {
+		v.Album.Photos[i].LiveVideoURL = fmt.Sprintf("https://x.test/live/%s/%d.mp4", id, i)
+		v.Album.Photos[i].LiveDuration = d
+	}
+	return v
+}
+
+// showsClip reports whether tt shows a clip (red) at x, y.
+func showsClip(tt *ui.Tester, x, y int) bool {
+	c := tt.Image().RGBAAt(x, y)
+	return c.R > 200 && c.G < 60 && c.B < 60
+}
+
+// A 实况 picture plays its clip, silent, the music going on under it, and
+// shows the 实况 badge; it shows the clip through, up to maxLiveDwell,
+// before the next. A still picture opens no clip, and leaving the 实况 one
+// lets its clip go.
+func TestLivePhotoPlaysClip(t *testing.T) {
+	o := &clipOpener{}
+	v := liveAlbum("p", 4, "https://x.test/m.mp3", map[int]time.Duration{1: 5 * time.Second, 2: 30 * time.Second})
+	a, tt, fm := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, v)
+	s := a.cur().list[0]
+	run(a, tt, 200*time.Millisecond)
+	if all, _ := o.clips(); len(all) != 0 || tt.HasText("实况") || showsClip(tt, 400, 300) {
+		t.Fatalf("a still picture: %d clips, badge %v", len(all), tt.HasText("实况"))
+	}
+	run(a, tt, albumDwell)
+	waitFor(t, a, tt, func() bool { return showsClip(tt, 400, 300) })
+	all, open := o.clips()
+	if s.clock.idx != 1 || len(all) != 1 || all[0].url != v.Album.Photos[1].LiveVideoURL || !all[0].Playing() {
+		t.Fatalf("on picture %d: %d clips", s.clock.idx, len(all))
+	}
+	if !tt.HasText("实况") || !showsClip(tt, 400, 300) || !fm.Playing() || fm.muted || len(open) != 1 {
+		t.Fatalf("实况 picture: badge %v, clip shown %v, music playing %v muted %v", tt.HasText("实况"), showsClip(tt, 400, 300), fm.Playing(), fm.muted)
+	}
+	run(a, tt, albumDwell) // past a still's dwell, within the clip's 5 s
+	if s.clock.idx != 1 {
+		t.Fatalf("cut off at %v: picture %d", albumDwell, s.clock.idx)
+	}
+	run(a, tt, 5*time.Second-albumDwell)
+	waitFor(t, a, tt, func() bool { _, open := o.clips(); return len(open) == 1 })
+	all, open = o.clips()
+	if s.clock.idx != 2 || len(all) != 2 || !all[0].shut() || open[0] != all[1] {
+		t.Fatalf("after 5 s: picture %d, %d clips, first let go %v", s.clock.idx, len(all), all[0].shut())
+	}
+	shown := s.clock.elapsed(tt.Now())
+	run(a, tt, maxLiveDwell-shown-200*time.Millisecond) // a 30 s clip shows 10 s
+	if s.clock.idx != 2 {
+		t.Fatalf("a 30 s clip left after %v", s.clock.elapsed(tt.Now()))
+	}
+	run(a, tt, 400*time.Millisecond)
+	waitFor(t, a, tt, func() bool { _, open := o.clips(); return len(open) == 0 })
+	if s.clock.idx != 3 || a.clip != nil || tt.HasText("实况") || showsClip(tt, 400, 300) {
+		t.Fatalf("a still after: picture %d, badge %v", s.clock.idx, tt.HasText("实况"))
+	}
+}
+
+// A pause, by Space, a press on the picture or 查看原图, holds the clip, the
+// slideshow and the music together; playing again plays them together. 清屏
+// hides the badge.
+func TestLivePhotoPausesWithSlideshow(t *testing.T) {
+	o := &clipOpener{}
+	a, tt, fm := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, liveAlbum("p", 2, "https://x.test/m.mp3", map[int]time.Duration{0: 3 * time.Second}))
+	s := a.cur().list[0]
+	waitFor(t, a, tt, func() bool { _, open := o.clips(); return len(open) == 1 && open[0].Playing() })
+	clip := func() *fakeClip { _, open := o.clips(); return open[0] }
+	together := func(how string, playing bool) {
+		t.Helper()
+		if clip().Playing() != playing || fm.Playing() != playing || s.clock.running() != playing {
+			t.Fatalf("%s: clip %v, music %v, slideshow %v; want all %v", how, clip().Playing(), fm.Playing(), s.clock.running(), playing)
+		}
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	together("Space", false)
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	together("Space again", true)
+	tt.ClickAt(400, 300)
+	tt.Frame()
+	together("a press on the picture", false)
+	tt.ClickAt(400, 300)
+	tt.Frame()
+	together("another press", true)
+	tt.Move(500, 300)
+	tt.Frame()
+	if err := tt.Click("查看原图"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	together("查看原图", false)
+	a.picViewer.open = false
+	a.toggle()
+	tt.Frame()
+	together("played again", true)
+	a.clear = true
+	tt.Frame()
+	if tt.HasText("实况") {
+		t.Fatal("清屏 shows the 实况 badge")
+	}
+	if all, _ := o.clips(); len(all) != 1 {
+		t.Fatalf("pausing opened %d clips, want the one", len(all))
+	}
+}
+
+// 听抖音, the next item, a page over the post and another root each let the
+// clip go, none left open; coming back opens it again.
+func TestLivePhotoClipLetGo(t *testing.T) {
+	o := &clipOpener{}
+	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open },
+		liveAlbum("p", 2, "", map[int]time.Duration{0: 2 * time.Second}), albumVideo("q", 2, ""))
+	opened := func() int { _, open := o.clips(); return len(open) }
+	waitFor(t, a, tt, func() bool { return opened() == 1 })
+	gone := func(how string) {
+		t.Helper()
+		run(a, tt, 100*time.Millisecond)
+		if a.clip != nil {
+			t.Fatalf("%s: a clip open", how)
+		}
+		waitFor(t, a, tt, func() bool { return opened() == 0 })
+	}
+	back := func(how string) {
+		t.Helper()
+		waitFor(t, a, tt, func() bool { return opened() == 1 })
+	}
+	if err := tt.Click("听抖音"); err != nil {
+		t.Fatal(err)
+	}
+	gone("听抖音")
+	if err := tt.Click("听抖音"); err != nil {
+		t.Fatal(err)
+	}
+	back("听抖音 off")
+	a.lastNav = time.Time{}
+	a.step(1)
+	gone("the next item")
+	a.lastNav = time.Time{}
+	a.step(-1)
+	back("back to it")
+	a.open(stub("搜索", 1))
+	gone("a page over it")
+	a.back()
+	back("back from the page")
+	a.root(a.picks)
+	gone("another root")
+	if all, open := o.clips(); len(all) != 4 || len(open) != 0 {
+		t.Fatalf("%d clips opened, %d left open", len(all), len(open))
+	}
+}
+
+// Leaving a 实况 picture while its clip opens stops the open; one that opens
+// anyway after is let go at once.
+func TestLivePhotoOpenCancelled(t *testing.T) {
+	o := &clipOpener{gate: make(chan struct{})}
+	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, liveAlbum("p", 3, "", map[int]time.Duration{0: 2 * time.Second, 2: 2 * time.Second}))
+	waitFor(t, a, tt, func() bool { o.mu.Lock(); defer o.mu.Unlock(); return len(o.tries) == 1 })
+	tt.Key(0, ui.KeyRight) // to a still while the clip opens: its context is done
+	run(a, tt, 200*time.Millisecond)
+	if all, _ := o.clips(); len(all) != 0 || a.clip != nil {
+		t.Fatalf("%d clips opened, clip %v", len(all), a.clip)
+	}
+	o.deaf = true // the next open does not hear its cancel
+	tt.Key(0, ui.KeyRight)
+	waitFor(t, a, tt, func() bool { o.mu.Lock(); defer o.mu.Unlock(); return len(o.tries) == 2 })
+	tt.Key(0, ui.KeyRight) // round to picture 0, which opens anew
+	close(o.gate)
+	waitFor(t, a, tt, func() bool {
+		late, now := o.byURL("https://x.test/live/p/2.mp4"), o.byURL("https://x.test/live/p/0.mp4")
+		return late != nil && late.shut() && now != nil && now.Playing()
+	})
+	if _, open := o.clips(); len(open) != 1 {
+		t.Fatalf("%d clips open, want picture 0's", len(open))
+	}
+}
+
+// A clip that does not open leaves its picture still, with no error over
+// it; the post is read again, and the fresh address opens.
+func TestLivePhotoClipFailsQuietly(t *testing.T) {
+	detail := func(id string) string {
+		still := fmt.Sprintf(`{"width":900,"height":1200,"url_list":["https://x.test/%s/1.webp","https://x.test/%s/1.jpeg"]}`, id, id)
+		live := strings.TrimSuffix(strings.ReplaceAll(still, "/1.", "/0."), "}") + `,"video":{"duration":2000,"play_addr":{"url_list":["https://x.test/fresh/0.mp4"]}}}`
+		return `{"status_code":0,"aweme_detail":{"aweme_id":"` + id + `","aweme_type":68,"images":[` + live + `,` + still + `]}}`
+	}
+	c, _ := albumServer(t, detail)
+	v := liveAlbum("p", 2, "", map[int]time.Duration{0: 2 * time.Second})
+	o := &clipOpener{fail: map[string]bool{v.Album.Photos[0].LiveVideoURL: true}}
+	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.c, a.openLivePhoto = c, o.open }, v)
+	s := a.cur().list[0]
+	waitFor(t, a, tt, func() bool { _, open := o.clips(); return len(open) == 1 })
+	o.mu.Lock()
+	tries := slices.Clone(o.tries)
+	o.mu.Unlock()
+	if !slices.Equal(tries, []string{"https://x.test/live/p/0.mp4", "https://x.test/fresh/0.mp4"}) {
+		t.Fatalf("tried %q", tries)
+	}
+	if s.err != nil || tt.HasText("图片没载入") || !s.albumOpen() {
+		t.Fatalf("a failed clip: err %v, texts %q", s.err, tt.Texts())
+	}
+	o.fail["https://x.test/fresh/0.mp4"] = true // fails again: read once, then the picture stays
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyLeft)
+	run(a, tt, time.Second)
+	if o.mu.Lock(); len(o.tries) != 3 {
+		t.Fatalf("tried %q, want one more", o.tries)
+	}
+	o.mu.Unlock()
+	if s.err != nil || showsClip(tt, 400, 300) || a.photo(s.photos()[0]) == nil {
+		t.Fatalf("the picture did not stay: err %v", s.err)
+	}
+}
+
+// Douyin's music volume turns the music down under the player's volume.
+func TestLivePhotoMusicVolume(t *testing.T) {
+	v := liveAlbum("p", 2, "https://x.test/m.mp3", map[int]time.Duration{0: 2 * time.Second})
+	v.Album.MusicVolume = 50
+	o := &clipOpener{}
+	a, _, fm := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, v)
+	a.setVolume(0.8, false)
+	if fm.vol != 0.4 {
+		t.Fatalf("music at %g, want 0.4", fm.vol)
+	}
+	a.setVolume(0.8, true)
+	if fm.vol != 0 {
+		t.Fatalf("muted music at %g", fm.vol)
+	}
+}
+
+// 小窗 shows a 实况 picture's clip once it opens, the picture till then.
+func TestPipShowsLivePhoto(t *testing.T) {
+	o := &clipOpener{gate: make(chan struct{})}
+	a, _, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, liveAlbum("p", 2, "", map[int]time.Duration{0: 2 * time.Second}))
+	a.pipOn = true
+	pip := ui.NewTester(a.pipView, 320, 180)
+	pip.Frame()
+	if showsClip(pip, 160, 90) || pip.HasText("在主窗口里选一个视频播放") {
+		t.Fatal("小窗 shows a clip still opening")
+	}
+	close(o.gate)
+	waitFor(t, a, pip, func() bool {
+		_, open := o.clips()
+		return len(open) == 1 && open[0].Playing() && showsClip(pip, 160, 90)
+	})
+}
+
+// Cards of a post with a 实况 picture say 实况.
+func TestLivePhotoCards(t *testing.T) {
+	for _, tc := range []struct {
+		v    dy.Video
+		want string
+	}{
+		{liveAlbum("p", 3, "", map[int]time.Duration{1: time.Second}), "实况 · 3"},
+		{liveAlbum("q", 1, "", map[int]time.Duration{0: time.Second}), "实况"},
+		{albumVideo("r", 3, ""), "图文 · 3"},
+	} {
+		if got := lengthLabel(tc.v); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.v.ID, got, tc.want)
+		}
+	}
+}
+
+// 更多's 保存实况视频, on a 实况 picture alone, puts its clip beside the
+// picture in Downloads/抖音-<author>-<id>/.
+func TestSaveLiveClip(t *testing.T) {
+	o := &clipOpener{}
+	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, liveAlbum("p", 3, "", map[int]time.Duration{1: 2 * time.Second}))
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	s := a.cur().list[0]
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("保存实况视频") {
+		t.Fatal("保存实况视频 on a still picture")
+	}
+	a.moreOpen = false
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("保存实况视频"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, a, tt, func() bool { return strings.HasPrefix(s.saved, "已存到") })
+	got, err := os.ReadFile(filepath.Join(home, "Downloads", "抖音-作者-p", "02.mp4"))
+	if err != nil || len(got) == 0 || s.saved != "已存到 下载/抖音-作者-p/02.mp4" {
+		t.Fatalf("saved %q: %d bytes, %v", s.saved, len(got), err)
+	}
+}
+
+// Auto-advancing onto or off a 实况 slide updates the badge and clip in the
+// same frame as the bottom counter instead of lagging by one timer tick.
+func TestLivePhotoSameFrameTransition(t *testing.T) {
+	o := &clipOpener{gate: make(chan struct{})}
+	defer close(o.gate)
+	v := liveAlbum("p", 3, "https://x.test/m.mp3", map[int]time.Duration{1: 4 * time.Second})
+	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, v)
+	s := a.cur().list[0]
+	// Jump virtual time directly past slide 0's dwell without stepping extra frames.
+	s.clock.since = tt.Now().Add(-albumDwell)
+	tt.Frame()
+	if s.clock.idx != 1 || !tt.HasText("实况") || a.clip == nil || a.clip.idx != 1 {
+		t.Fatalf("after advancing to live slide: idx=%d badge=%v clip=%+v", s.clock.idx, tt.HasText("实况"), a.clip)
+	}
+	// Advance directly from the live slide to still slide 2 in one frame.
+	s.clock.since = tt.Now().Add(-4 * time.Second)
+	tt.Frame()
+	if s.clock.idx != 2 || tt.HasText("实况") || a.clip != nil {
+		t.Fatalf("after advancing to still slide: idx=%d badge=%v clip=%+v", s.clock.idx, tt.HasText("实况"), a.clip)
 	}
 }

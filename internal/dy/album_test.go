@@ -3,6 +3,7 @@ package dy
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -176,4 +177,77 @@ func scriptQuery(js string) (url.Values, error) {
 		}
 	}
 	return nil, errors.New("no aweme_type in the script")
+}
+
+// A 实况 picture plays its clip in H.264 where bit_rate has it, else
+// play_addr; one with a clip is 实况 whatever live_photo_type says (a real
+// post, 7491016645326949683, has clip_type 3 and no live_photo_type). The
+// shapes are aweme/detail's of 2026-12-03.
+func TestVideosLivePhotoClips(t *testing.T) {
+	clip := func(gears string) string {
+		return `"video":{"duration":1434,"ratio":"720p","is_h265":0,"play_addr":{"uri":"v0d00fg1","url_list":["https://v11-weba.douyinvod.com/top.mp4"]},"bit_rate":[` + gears + `]}`
+	}
+	gear := func(h265, bytevc1 int, u string) string {
+		return fmt.Sprintf(`{"gear_name":"normal_720_0","is_h265":%d,"is_bytevc1":%d,"play_addr":{"url_list":[%q]}}`, h265, bytevc1, u)
+	}
+	item := `{"aweme_id":"7697265979428200050","aweme_type":68,"images":[` +
+		albumImage("real", 1440, 1920, `"live_photo_type":1,"clip_type":5,`+clip(gear(0, 0, "https://v11-weba.douyinvod.com/h264.mp4"))) + `,` +
+		albumImage("hevc-first", 1440, 1920, `"live_photo_type":1,"clip_type":5,`+clip(gear(1, 1, "https://v11-weba.douyinvod.com/h265.mp4")+","+gear(0, 0, "https://v11-weba.douyinvod.com/h264b.mp4"))) + `,` +
+		albumImage("hevc-only", 1440, 1920, `"live_photo_type":1,"clip_type":5,`+clip(gear(0, 1, "https://v11-weba.douyinvod.com/bvc1.mp4"))) + `,` +
+		albumImage("clip3", 1280, 2498, `"clip_type":3,`+clip("")) + `,` +
+		albumImage("still", 1440, 1920, `"clip_type":2`) + `],
+		"music":{"title":"@大C小u创作的原声","play_url":{"url_list":["https://lf26-music-east.douyinstatic.com/obj/ies-music-hj/a.mp3"]}},
+		"image_album_music_info":{"begin_time":0,"end_time":21000,"volume":100}}`
+	var list []aweme
+	if err := json.Unmarshal([]byte("["+item+"]"), &list); err != nil {
+		t.Fatal(err)
+	}
+	v := videos(list)[0]
+	want := []string{
+		"https://v11-weba.douyinvod.com/h264.mp4",
+		"https://v11-weba.douyinvod.com/h264b.mp4",
+		"https://v11-weba.douyinvod.com/top.mp4", // no H.264 gear: play_addr
+		"https://v11-weba.douyinvod.com/top.mp4",
+		"",
+	}
+	for i, ph := range v.Album.Photos {
+		if ph.LiveVideoURL != want[i] || ph.IsLive() != (want[i] != "") {
+			t.Errorf("picture %d: clip %q, live %v; want %q", i, ph.LiveVideoURL, ph.IsLive(), want[i])
+		}
+	}
+	if d := v.Album.Photos[0].LiveDuration; d != 1434*time.Millisecond {
+		t.Errorf("duration %v", d)
+	}
+	if !v.HasLivePhoto() || v.Album.MusicVolume != 100 || v.Album.MusicGain() != 1 {
+		t.Errorf("has live %v, music volume %d gain %g", v.HasLivePhoto(), v.Album.MusicVolume, v.Album.MusicGain())
+	}
+	still := Video{Album: &PhotoAlbum{Photos: []Photo{{URL: "x"}}}}
+	if still.HasLivePhoto() || (Video{}).HasLivePhoto() {
+		t.Error("a still post or a video has a 实况 picture")
+	}
+}
+
+// image_album_music_info.volume turns the music down where it is under 100;
+// a video's -1, or none, leaves it whole.
+func TestVideosAlbumMusicVolume(t *testing.T) {
+	for _, tc := range []struct {
+		info   string
+		volume int
+		gain   float64
+	}{
+		{`,"image_album_music_info":{"begin_time":0,"end_time":9000,"volume":50}`, 50, 0.5},
+		{`,"image_album_music_info":{"begin_time":-1,"end_time":-1,"volume":-1}`, 0, 1},
+		{``, 0, 1},
+	} {
+		item := `{"aweme_id":"9","aweme_type":68,"images":[` + albumImage("v", 800, 600, "") + `],
+			"music":{"title":"m","play_url":{"url_list":["https://x/m.mp3"]}}` + tc.info + `}`
+		var list []aweme
+		if err := json.Unmarshal([]byte("["+item+"]"), &list); err != nil {
+			t.Fatal(err)
+		}
+		al := videos(list)[0].Album
+		if al.MusicVolume != tc.volume || al.MusicGain() != tc.gain {
+			t.Errorf("%s: volume %d, gain %g", tc.info, al.MusicVolume, al.MusicGain())
+		}
+	}
 }

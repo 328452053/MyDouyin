@@ -94,6 +94,7 @@ func (a *app) view(c *ui.Context) {
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
+	a.syncClip() // as the slideshow moved on, or the mode changed
 	a.syncAwake()
 	t.Accent, t.AccentText = pal.accent, white
 	t.Inverse, t.InverseText = onOff(pal.dark, white, ui.Hex("#11141e")), onOff(pal.dark, ui.Hex("#11141e"), white) // toasts': by default the text is the Background, clear here
@@ -1020,8 +1021,15 @@ const controlsHideAfter = 2500 * time.Millisecond
 // clicks, which pause. Not the stage: a handler there would take the press
 // from the buttons over the picture.
 func (a *app) stage(c *ui.Context, p *page) {
+	var albumWait time.Duration
+	if p.idx < len(p.list) {
+		if s := p.list[p.idx]; s.albumOpen() {
+			albumWait = a.tickAlbum(s, a.clockNow())
+			a.syncClip()
+		}
+	}
 	box := ui.Box(c.Key("stage")).Grow(1).Radius(12).Clip().Background(ui.RGB(0, 0, 0))
-	if p.idx < len(p.list) && !a.listen && !a.pipOn && nativePlayer(p.list[p.idx].vp) {
+	if p.idx < len(p.list) && !a.listen && !a.pipOn && (nativePlayer(p.list[p.idx].vp) || nativePlayer(a.clipPlayer(p.list[p.idx]))) {
 		box.Background(ui.Color{})
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool {
@@ -1128,7 +1136,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 					}
 				})
 			} else if s.v.IsAlbum() {
-				a.albumPicture(c, s)
+				a.albumPicture(c, s, &a.mainVideo, 12)
 			} else {
 				if s.vp != nil {
 					a.mainVideo.video(c, s.vp, false, ui.Element{}, 12).Fill().Fit(ui.Contain)
@@ -1150,12 +1158,13 @@ func (a *app) stage(c *ui.Context, p *page) {
 		albumNavHovered := false
 		if s.v.IsAlbum() && !a.listen && !a.pipOn {
 			albumNavHovered = a.albumNav(c, s, bounds.H, alpha, wantControls)
+			if !a.clear {
+				a.livePhotoBadge(c, s)
+			}
 		}
 		at := time.Duration(0)
-		var albumWait time.Duration
 		switch {
 		case s.albumOpen(): // how long it played on screen, which counts it watched as a video's time does
-			albumWait = a.tickAlbum(s, a.clockNow())
 			at = s.clock.played(a.clockNow())
 			a.watch(s, at)
 		case s.vp != nil: // the sound's clock, or the picture's for a video without
@@ -1675,13 +1684,8 @@ func (a *app) pipView(c *ui.Context) {
 			if wait := a.tickAlbum(s, a.clockNow()); wait > 0 {
 				c.After(wait)
 			}
-			a.prefetchPhotos(s)
-			ph, i := s.photoAt()
-			if bmp := a.photo(ph); bmp != nil {
-				ui.Image(c, bmp).Fill().Fit(ui.Contain)
-			} else if bmp := a.img.get(s.v.Poster); bmp != nil && i == 0 {
-				ui.Image(c, bmp).Fill().Fit(ui.Contain)
-			}
+			a.syncClip()
+			a.albumPicture(c, s, &a.pipVideo, 0)
 		} else {
 			a.pipVideo.video(c, s.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
 		}
@@ -2570,6 +2574,14 @@ func (a *app) moreMenu(c *ui.Context, anchor ui.Element, s *slot) {
 				a.savePhotos(s, false)
 			}
 		}
+		if ph, _ := s.photoAt(); ph.IsLive() {
+			if b := menuItem(c, iconLivePhoto, "保存实况视频"); !canSave(s) {
+				b.Disabled(true).Opacity(0.4)
+			} else if b.Clicked() {
+				a.moreOpen = false
+				a.saveLiveClip(s)
+			}
+		}
 		if menuItem(c, iconLink, "复制链接").Clicked() {
 			a.moreOpen = false
 			a.copyLink(s.v)
@@ -2607,15 +2619,16 @@ func videoURL(v dy.Video) string {
 }
 
 // lengthLabel is what a card says of v's length: 图文 · 9 for a post of
-// pictures, which has none.
+// pictures, which has none, 实况 · 9 where one of them is 实况.
 func lengthLabel(v dy.Video) string {
 	if !v.IsAlbum() {
 		return clock(v.Duration)
 	}
+	kind := onOff(v.HasLivePhoto(), "实况", "图文")
 	if n := len(v.Album.Photos); n > 1 {
-		return fmt.Sprintf("图文 · %d", n)
+		return fmt.Sprintf("%s · %d", kind, n)
 	}
-	return "图文"
+	return kind
 }
 
 // albumBadge marks a 图文 post's cover at its top left, as liveBadge a live room's.
@@ -3660,6 +3673,7 @@ var (
 	iconClose       = strokeIcon(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
 	iconNext        = strokeIcon(`<path d="m9 18 6-6-6-6"/>`)
 	iconZoomIn      = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6"/><path d="M8 11h6"/>`)
+	iconLivePhoto   = strokeIcon(`<circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="9.25" stroke-dasharray="1.6 2.4"/>`)
 	iconZoomOut     = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M8 11h6"/>`)
 	iconCopy        = strokeIcon(`<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`)
 	iconSmile       = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.5 2.2 2.2 3.5 2.2s2.5-.7 3.5-2.2"/><circle cx="9" cy="9.5" r=".8" fill="currentColor"/><circle cx="15" cy="9.5" r=".8" fill="currentColor"/>`)
