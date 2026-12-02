@@ -275,6 +275,9 @@ type app struct {
 	follows   []dy.User // the accounts it follows, atop 关注
 	followMsg string    // why they did not load
 
+	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
+	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
+
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
 	orbitPicks   *page                    // 引力场's own deduplicated, infinitely refreshable 精选 stream
@@ -669,6 +672,11 @@ func (a *app) toggleFollow(secUID, uid, name string, fallback int) {
 				}
 			} else {
 				a.toast = "已取消关注"
+			}
+			// 关注's list has changed: fetched now, or as 关注 is next entered.
+			if a.isTikTok() == isTT {
+				a.accountSync().follows.at = time.Time{}
+				a.refreshFollows()
 			}
 		})
 	}()
@@ -1807,6 +1815,10 @@ func (a *app) escape() {
 		a.group.open = false
 		return
 	}
+	if a.relations.open {
+		a.relations.open = false
+		return
+	}
 	if a.sheet != nil && a.sheet.draft.emojiOpen {
 		a.sheet.draft.emojiOpen = false
 		return
@@ -2155,6 +2167,10 @@ func picksPage(c *dy.Client, title string, id int) *page {
 // shown; pressed with pages over it, r alone; r shown already, it is
 // refreshed, as Douyin's sidebar does pressed again; the dock does the same.
 func (a *app) root(r *page) {
+	if r == a.follow || r == a.ttFollow { // who is followed may have changed elsewhere
+		a.refreshMe()
+		a.refreshFollows()
+	}
 	if len(a.pages) == 1 && a.cur() == r {
 		if r.grid && r.playing {
 			a.back() // to the covers first
@@ -2227,19 +2243,10 @@ func (a *app) loadAccount() {
 		later, _ := a.c.WatchLater()() // the first page, enough to mark most
 		unread, _ := a.c.Unread()
 		if err == nil {
-			next := a.c.Following(me.ID)
-			for {
-				page, perr := next()
-				if perr != nil {
-					err = perr
-				}
-				if perr != nil || len(page) == 0 {
-					break
-				}
-				us = append(us, page...)
-			}
+			us, err = allUsers(a.c.Following(me.ID))
 		}
 		a.post(func() {
+			a.setFollows(false, us, err)
 			if a.isTikTok() {
 				if a.dySnap == nil {
 					a.dySnap = &platformSnapshot{}
@@ -2262,7 +2269,7 @@ func (a *app) loadAccount() {
 				}
 				return
 			}
-			a.me, a.follows, a.unread = me, us, unread
+			a.me, a.unread = me, unread
 			if me.ID != "" {
 				a.resumeWatched(me.ID)
 			}
@@ -2286,9 +2293,6 @@ func (a *app) loadAccount() {
 					"稍后再看": list("稍后再看", a.c.WatchLater),
 				}
 				a.mineTab = "作品"
-			}
-			if err != nil {
-				a.followMsg = "关注列表没载入：" + err.Error()
 			}
 		})
 	}()
