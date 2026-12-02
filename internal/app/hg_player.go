@@ -1800,7 +1800,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("hg-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
-				a.setFullScreen(!full)
+				a.toggleFullScreen()
 			}
 			if show[hgBarComments] && chip(c.Key("hg-comments-toggle"), "评论", hp.drawerOpen && hp.drawerTab == hgDrawerTabComments).Label("评论").Clicked() {
 				a.hgToggleComments(hp)

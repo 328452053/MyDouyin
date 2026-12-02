@@ -1505,7 +1505,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
-				a.setFullScreen(!full)
+				a.toggleFullScreen()
 			}
 		})
 	})
@@ -1898,6 +1898,20 @@ func (a *app) fitWindow(z float32, fit *fitAction) {
 
 // fullScreen tells whether the window fills the screen.
 func (a *app) fullScreen() bool { return a.win != nil && a.win.IsFullScreen() }
+
+// toggleFullScreen enters full screen, or leaves it for the layout it came
+// from: 网页全屏, its window fitted to the video, stays so (#24). Escape and
+// the back buttons leave both, through setFullScreen.
+func (a *app) toggleFullScreen() {
+	on := !a.fullScreen()
+	if on {
+		a.theaterPrev = a.theater
+	}
+	if a.win != nil {
+		a.win.SetFullScreen(on)
+	}
+	a.theater = on || a.theaterPrev
+}
 
 // setFullScreen has the video fill the screen, or not: the window full
 // screen, and the video filling it.

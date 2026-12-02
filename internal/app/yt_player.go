@@ -1541,7 +1541,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				a.toggleTheater()
 			}
 			if iconButton(c.Key("yt-fs-btn"), onOff(a.fullScreen(), iconShrink, iconExpand), 16, white, "全屏").Clicked() {
-				a.setFullScreen(!a.fullScreen())
+				a.toggleFullScreen()
 			}
 		})
 	})

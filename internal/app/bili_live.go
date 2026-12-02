@@ -994,7 +994,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				}
 				full := a.fullScreen()
 				if iconButton(c.Key("blive-full"), onOff(full, iconShrink, iconExpand), 16, white, "全屏").Clicked() {
-					a.setFullScreen(!full)
+					a.toggleFullScreen()
 				}
 				if show[biliLiveBarDrawer] && chip(c.Key("blive-drawer-toggle"), onOff(lp.drawerOpen, "收起栏", "展开栏"), lp.drawerOpen).Label("切换侧栏").Clicked() {
 					lp.drawerOpen = !lp.drawerOpen

@@ -2074,7 +2074,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("rr-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
-				a.setFullScreen(!full)
+				a.toggleFullScreen()
 			}
 			if show[rrPlayerBarDrawer] && chip(c.Key("rr-drawer-toggle"), onOff(rp.drawerOpen, "收起栏", "展开栏"), rp.drawerOpen).Label("切换侧栏").Clicked() {
 				rp.drawerOpen = !rp.drawerOpen
