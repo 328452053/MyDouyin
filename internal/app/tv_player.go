@@ -1671,6 +1671,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 
 		a.tvSubtitleOverlay(c, tp, at, onOff(wantControls, float32(76), 28))
 		a.tvStageStatus(c, tp)
+		a.stageIndicator(c)
 
 		if a.theater && !a.fullScreen() {
 			ui.Box(c.Key("tv-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()

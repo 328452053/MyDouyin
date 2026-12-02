@@ -643,27 +643,87 @@ func (a *app) liveShowing() bool {
 // nudgeSpeed plays a 调速步进 faster (sign 1) or slower (-1).
 func (a *app) nudgeSpeed(sign int) {
 	if a.liveShowing() {
-		a.toast, a.toastKind = "直播不能调倍速", "speed"
+		a.indicate("直播不能调倍速", "")
 		return
 	}
 	a.setSpeed(max(minSpeed, a.playSpeed()+float64(sign)*a.playSpeedStep()))
-	a.toast, a.toastKind = fmt.Sprintf("倍速 %gx", a.playSpeed()), "speed"
+	a.indicate("倍速", fmt.Sprintf("%gx", a.playSpeed()))
 }
 
 // resetSpeed plays at 1x again.
 func (a *app) resetSpeed() {
 	if a.liveShowing() {
-		a.toast, a.toastKind = "直播不能调倍速", "speed"
+		a.indicate("直播不能调倍速", "")
 		return
 	}
 	a.setSpeed(1)
-	a.toast, a.toastKind = "倍速 1x（已重置）", "speed"
+	a.indicate("倍速", "1x")
 }
 
 // nudgeVolume turns the sound up or down by d, unmuted.
 func (a *app) nudgeVolume(d float64) {
 	a.setVolume(a.loudness()+d, false)
-	a.toast, a.toastKind = fmt.Sprintf("音量 %d%%", int(math.Round(a.loudness()*100))), "volume"
+	a.indicate("音量", fmt.Sprintf("%d%%", int(math.Round(a.loudness()*100))))
+}
+
+// indicatorFade is how long the stage's indicator takes to fade out.
+const indicatorFade = time.Second
+
+// indicator is a value a key just set, shown in the middle of the stage as
+// Global Speed shows a page's video speed: large, and fading out as it
+// grows a little (#26). Pressing again shows the new value from the start.
+type indicator struct {
+	label, value string    // as "倍速" "1.25x"; a message has no value
+	at           time.Time // when a stage first drew it; zero before
+	fresh        bool      // set since the last frame
+	drawn        bool      // a stage drew it this frame
+}
+
+func (a *app) indicate(label, value string) {
+	a.indicator = indicator{label: label, value: value, fresh: true}
+}
+
+// stageIndicator draws the indicator in the middle of the stage it is
+// called in, clear of the stage's top bar, controls and subtitles.
+func (a *app) stageIndicator(c *ui.Context) {
+	in := &a.indicator
+	if in.label == "" {
+		return
+	}
+	in.drawn = true
+	if in.at.IsZero() {
+		in.at = c.Now()
+	}
+	p := float32(c.Now().Sub(in.at)) / float32(indicatorFade)
+	if p >= 1 {
+		*in = indicator{}
+		return
+	}
+	c.AnimationFrame()
+	p *= p // ease in: slow to start fading, as Global Speed's
+	ui.Column(c.Key("stage-indicator")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().ZIndex(20).Children(func() {
+		ui.Row(c).AlignItems(ui.Baseline).Gap(8).PaddingY(12).PaddingX(24).Radius(100).
+			Background(ui.RGBA(0, 0, 0, 0.65)).Border(2, white.Alpha(0.3)). // over a white picture, 4.8:1 for the label
+			Opacity(1-p).Scale(0.95+0.1*p, 0.95+0.1*p).TransformOrigin(0.5, 0.5).Children(func() {
+			if in.value == "" {
+				ui.Text(c, in.label).FontSize(18).FontWeight(600).TextColor(white)
+				return
+			}
+			ui.Text(c, in.label).FontSize(15).TextColor(white.Alpha(0.75))
+			ui.Text(c, in.value).FontSize(28).FontWeight(600).FontFeatures("tnum").TextColor(white)
+		})
+	})
+}
+
+// indicatorElsewhere says a value a key set this frame in a toast where no
+// stage shows it, as over the covers of a grid. Run after the stages.
+func (a *app) indicatorElsewhere(c *ui.Context) {
+	in := &a.indicator
+	if in.fresh && !in.drawn {
+		c.AddToast(ui.Toast{ID: "indicator", Title: strings.TrimSpace(in.label + " " + in.value)})
+		*in = indicator{}
+	}
+	in.fresh, in.drawn = false, false
 }
 
 // toggleTheater fills the window with the video (网页全屏), or not; out of

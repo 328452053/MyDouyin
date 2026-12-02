@@ -1666,24 +1666,53 @@ func TestToastReadable(t *testing.T) {
 	}
 }
 
-// Pressing the speed key again changes the speed's one toast, rather than
-// stack another above it (#26).
-func TestSpeedToastUpdatesInPlace(t *testing.T) {
+// The speed keys show the speed in the middle of the video, one indicator
+// that each press sets anew and that fades out; over a grid, where no video
+// shows, in one toast (#26).
+func TestSpeedIndicator(t *testing.T) {
+	count := func(tt *ui.Tester, s string) (n int) {
+		for _, text := range tt.Texts() {
+			if text == s {
+				n++
+			}
+		}
+		return n
+	}
+
 	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
 	tt := newTester(a)
 	for range 3 {
 		a.nudgeSpeed(1)
 		tt.Frame()
 	}
-	want := fmt.Sprintf("倍速 %gx", a.playSpeed())
-	var speeds []string
+	// The indicator's label stands alone; the speed button's is "倍速：…".
+	want := fmt.Sprintf("%gx", a.playSpeed())
+	if count(tt, "倍速") != 1 || count(tt, want) != 2 || count(tt, "倍速 "+want) != 0 {
+		t.Fatalf("on the stage, want one indicator of %q and no toast; texts %q", want, tt.Texts())
+	}
+	tt.Advance(indicatorFade)
+	tt.Frame()
+	if count(tt, "倍速") != 0 {
+		t.Fatalf("the indicator still shows %v after it was set", indicatorFade)
+	}
+
+	g := stub("精选", 3)
+	g.grid = true
+	a = &app{pages: []*page{g}, feed: stub("推荐", 3), picks: g}
+	tt = newTester(a)
+	for range 3 {
+		a.nudgeSpeed(1)
+		tt.Frame()
+	}
+	want = fmt.Sprintf("倍速 %gx", a.playSpeed())
+	var toasts []string
 	for _, s := range tt.Texts() {
 		if strings.HasPrefix(s, "倍速 ") { // the toasts, not the speed button's "倍速：…"
-			speeds = append(speeds, s)
+			toasts = append(toasts, s)
 		}
 	}
-	if len(speeds) != 1 || speeds[0] != want {
-		t.Fatalf("speed toasts %q, want just %q", speeds, want)
+	if len(toasts) != 1 || toasts[0] != want {
+		t.Fatalf("over the grid: toasts %q, want just %q", toasts, want)
 	}
 }
 
