@@ -445,3 +445,25 @@ func TestOrbitScrollIgnoredWhenHiddenOrOverSidePanel(t *testing.T) {
 		t.Fatalf("scrolling on orbit canvas with side panel open did not cycle: offset=%d has8=%v", a.orbit.offset, tt.HasText("环视频 8 号"))
 	}
 }
+
+// #25: MyTikTok has the account card too, with the account's @handle and
+// only the lists TikTok keeps.
+func TestTikTokAccountCard(t *testing.T) {
+	feed := &page{title: "For You", done: true}
+	a := withRoots(&app{pages: []*page{feed}, signedIn: true, me: dy.User{ID: "MS4w_me", Name: "Me", Handle: "ikun", Following: 5}})
+	a.mode, a.ttFeed = modeTikTok, feed
+	a.mine = map[string]*page{"作品": {title: "作品"}, "喜欢": {title: "喜欢"}, "收藏": {title: "收藏"}}
+	tt := newTester(a)
+	pic, ok := tt.Find("Me")
+	if !ok {
+		t.Fatal("no account picture in the top bar")
+	}
+	tt.Move(pic.X+pic.W/2, pic.Y+pic.H/2)
+	tt.Frame()
+	if !tt.HasText("@ikun") || tt.HasText("抖音号 ikun") {
+		t.Fatalf("the card should name the account by its @handle: %q", tt.Texts())
+	}
+	if !tt.HasText("我的收藏") || !tt.HasText("我的作品") || tt.HasText("观看历史") || tt.HasText("稍后再看") {
+		t.Fatalf("the card should list only TikTok's lists: %q", tt.Texts())
+	}
+}

@@ -532,6 +532,9 @@ func (a *app) accountCard(c *ui.Context, anchor ui.Element) {
 		a.accountMute = false // left it: over the picture again opens it
 	}
 	hover = hover && !a.accountMute
+	if hover {
+		a.refreshMe() // its counts as they are now, at most once in accountCooldown
+	}
 
 	// Leaving it is not closing it at once: a pointer on its way somewhere
 	// else crosses the gap first, which the fade's own delay covers, and is
@@ -595,7 +598,7 @@ func (a *app) accountCardBody(c *ui.Context) {
 	}
 	var ids []string
 	if h := a.me.Handle; h != "" {
-		ids = append(ids, "抖音号 "+h)
+		ids = append(ids, onOff(a.isTikTok(), "@"+h, "抖音号 "+h))
 	}
 	if a.me.Place != "" {
 		ids = append(ids, "IP属地 "+a.me.Place)
@@ -668,8 +671,15 @@ func (a *app) accountLikeBlock(c *ui.Context, p *page) {
 }
 
 // accountRow is one of the card's lists: its mark, its name and its count,
-// a press away from the list itself.
+// a press away from the list itself. A list the platform does not keep has
+// no row.
 func (a *app) accountRow(c *ui.Context, tab, label string, icon *ui.SVG, value string) {
+	if a.mine[tab] == nil {
+		return
+	}
+	if a.isTikTok() { // its account says nothing of its saves or works
+		value = ""
+	}
 	b := ui.ButtonBase(c.Key("acc:" + tab)).Row().Height(32).PaddingX(8).Gap(9).Radius(8).
 		AlignItems(ui.Center).FocusRing(false).Label(label).Cursor(ui.CursorPointer)
 	if b.Hovered() {
@@ -751,9 +761,8 @@ func (a *app) topRight(c *ui.Context) {
 					a.closeAccountCard()
 					a.showMine(a.mineTab)
 				}
-				// Douyin's own: TikTok's account has no such card, and
-				// until 我的 is known the card would have nothing to open.
-				if !a.isTikTok() && a.mine != nil {
+				// Until 我的 is known the card would have nothing to open.
+				if a.mine != nil {
 					a.accountCard(c, b)
 				}
 			case a.c != nil || a.isTikTok():
