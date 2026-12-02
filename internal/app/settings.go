@@ -323,6 +323,9 @@ func (a *app) settingsDialog(c *ui.Context) {
 						})
 						if b.Clicked() {
 							a.settingsPage = p
+							if p != settingsKeys {
+								a.keyRec = nil
+							}
 						}
 					}
 				})
@@ -342,6 +345,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 		})
 	})
 	if a.settingsWasOpen && !a.settingsOpen {
+		a.keyRec = nil
 		a.hgSignerURLFocused, a.hgSignerTokenFocused = false, false
 		if a.hg != nil && a.hgConfig() != a.hg.cfg {
 			a.reconfigureHG()
