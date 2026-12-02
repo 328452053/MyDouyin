@@ -397,15 +397,29 @@ func classifyNonJSONReply(text, finalURL string, hasSDK bool) error {
 	return fmt.Errorf("TikTok 返回网页而非数据（%s），请确认海外代理可用或在设置中登录 TikTok", strings.TrimSpace(extra))
 }
 
+// csrfToken is the tt-csrf-token header TikTok's web app puts on every write:
+// the tt_csrf_token cookie echoed back, which the server checks against the
+// cookie. The cookie is HttpOnly, so page scripts cannot read it; Go holds it.
+func (c *Client) csrfToken(method string) string {
+	if method != http.MethodPost {
+		return ""
+	}
+	return c.cookies().csrfToken
+}
+
 func (c *Client) callViaWeb(w dy.Web, method, relURL, body string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	if method == http.MethodPost {
+		// The page sends its own cookie store's token, which may be newer than ours.
+		c.SyncCookies()
+	}
 	loggedIn := "false"
 	if c.cookies().sessionID != "" {
 		loggedIn = "true"
 	}
-	args, _ := json.Marshal([]string{method, relURL, body, loggedIn})
-	js := "const [method, rawUrl, body, goLoggedIn] = " + string(args) + `;
+	args, _ := json.Marshal([]string{method, relURL, body, loggedIn, c.csrfToken(method)})
+	js := "const [method, rawUrl, body, goLoggedIn, csrfToken] = " + string(args) + `;
 let rel = rawUrl.startsWith("http") ? new URL(rawUrl).pathname + new URL(rawUrl).search : rawUrl;
 const getCookie = (name) => {
   const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)"));
@@ -472,6 +486,7 @@ const doFetch = async (targetUrl) => {
     const opts = { method, credentials: "include", headers };
     if (method === "POST") {
       headers["content-type"] = "application/x-www-form-urlencoded; charset=UTF-8";
+      if (csrfToken) headers["tt-csrf-token"] = csrfToken;
       opts.body = body;
     }
     const r = await fetch(targetUrl, opts);
@@ -508,6 +523,7 @@ const doXHR = (targetUrl) => new Promise((resolve) => {
   xhr.setRequestHeader("Accept", "application/json, text/plain, */*");
   if (method === "POST") {
     xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+    if (csrfToken) xhr.setRequestHeader("tt-csrf-token", csrfToken);
   }
   xhr.onload = () => {
     const fu = xhr.responseURL || targetUrl;
@@ -645,6 +661,9 @@ func (c *Client) callDirect(method, fullURL, body string) ([]byte, error) {
 	}
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	}
+	if tok := c.csrfToken(method); tok != "" {
+		req.Header.Set("tt-csrf-token", tok)
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Referer", BaseURL+"/")
