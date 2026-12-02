@@ -52,6 +52,7 @@ type settings struct {
 	SubtitleSize   float32  `json:"subtitleSize,omitempty"` // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough     float64  `json:"seeThrough,omitempty"`   // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	CloseToTray    bool     `json:"closeToTray,omitempty"`  // 关闭窗口时缩到托盘 rather than quit
+	UIScale        float32  `json:"uiScale,omitempty"`      // 界面大小, one of uiScales; 0 for 100%
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -107,6 +108,7 @@ func (s settings) equal(other settings) bool {
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
+		s.UIScale == other.UIScale &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -166,6 +168,9 @@ func (a *app) loadSettings(file string) {
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
+	if slices.Contains(uiScales, s.UIScale) {
+		a.uiScale = s.UIScale
+	}
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -228,6 +233,7 @@ func (a *app) current() settings {
 		SubtitleSize:   a.subSize,
 		SeeThrough:     a.seeThrough,
 		CloseToTray:    a.closeToTray,
+		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
 		KeyBindings:    a.keyOverrides,
 	}
 }
@@ -469,6 +475,19 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 		})
 		group("窗口", func() {
+			row("界面大小", "文字和按钮一起放大缩小，也可按 "+zoomKeyName, func() {
+				labels := make([]string, len(uiScales))
+				label := ""
+				for i, s := range uiScales {
+					labels[i] = fmt.Sprintf("%d%%", int(math.Round(float64(s)*100)))
+					if s == a.zoomScale() {
+						label = labels[i]
+					}
+				}
+				if ui.Select(c.Key("uiScale"), &label, labels).Width(120).Label("界面大小选择").Changed() {
+					a.uiScale = uiScales[slices.Index(labels, label)]
+				}
+			})
 			row("透明度", "窗口置顶和小窗时生效，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
 				tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {

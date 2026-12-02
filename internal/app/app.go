@@ -356,8 +356,9 @@ type app struct {
 	// quitting is set once a quit is under way, which closes it all the same.
 	closeToTray bool
 	quitting    bool
+	uiScale     float32 // 界面大小, one of uiScales; 0 for 100% (#37)
 	tray        *mygo.Tray
-	dmText      string  // the bullet comment being written
+	dmText      string // the bullet comment being written
 	dmBox       ui.Handle
 	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
 	laterBusy   map[string]bool // those with a change on its way
@@ -3299,6 +3300,7 @@ func Run() error {
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
 	}
+	a.installZoomMenu()
 	// A click on a notification of a reserved series coming out opens it; one
 	// that launched the app comes before the window, which opens it then.
 	var launchNotice string
