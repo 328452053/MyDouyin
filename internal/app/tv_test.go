@@ -597,6 +597,30 @@ func TestTVPosterLongPressSearchesTitle(t *testing.T) {
 	}
 }
 
+// Right-clicking a poster in the search results searches again from inside
+// the results list, which must not tear down the list mid-frame.
+func TestTVRightClickInSearchResultsSearchesAgain(t *testing.T) {
+	svc := newFakeTVService()
+	svc.hits = []tvbox.SearchHit{{SiteKey: "cms", SiteName: "量子CMS", Items: []tvbox.Vod{{ID: "c1", Title: "复仇者联盟"}, {ID: "c2", Title: "复仇者联盟2"}}}}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	for _, merged := range []bool{true, false} {
+		a.tvSearch("复仇者")
+		s := a.tv.top().search
+		s.mergedMode = merged
+		waitTV(t, a, tt, "results", func() bool { _, ok := tt.Find("复仇者联盟2"); return ok && !s.running })
+		if err := tt.RightClick("复仇者联盟2"); err != nil {
+			t.Fatal(err)
+		}
+		tvFrames(a, tt, 2)
+		if top := a.tv.top(); top.kind != tvPageSearch || top.search.query != "复仇者联盟2" {
+			t.Fatalf("merged=%v: query=%q", merged, top.search.query)
+		}
+	}
+}
+
 // Opening a VOD resolves the first route's episode with its headers, loads
 // the Chinese subtitle, saves progress, and moves to the next episode at the end.
 func TestTVPlayEpisodeSubtitleCheckpointAutoNext(t *testing.T) {
