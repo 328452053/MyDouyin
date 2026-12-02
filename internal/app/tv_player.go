@@ -1715,12 +1715,16 @@ func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool
 	}
 	hovered := false
 	padL, padR := a.windowButtonsInset(c, 16)
-	col := ui.Column(c.Key("tv-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(12, padR, 12, padL).Gap(8).ZIndex(12)
+	// The column takes no pointer, which goes to tv-theater-drag under it
+	// past its rows; the title row moves the window itself (#31).
+	col := ui.Column(c.Key("tv-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(12, padR, 12, padL).Gap(8).ZIndex(12).PassThrough()
 	col.Children(func() {
 		if showTitle {
 			row := ui.Row(c.Key("tv-stage-title")).Gap(10).AlignItems(ui.Center).Opacity(alpha)
 			if !active {
 				row.PassThrough()
+			} else if a.theater && !a.fullScreen() {
+				row.DragWindow()
 			}
 			row.Children(func() {
 				if a.theater {

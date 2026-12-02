@@ -1407,12 +1407,23 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			})
 		}
 
+		// 网页全屏 draws no top bar: the stage's top edge moves the window,
+		// as the title row over it does when it shows (#31).
+		drags := a.theater && !a.fullScreen()
+		if drags {
+			ui.Box(c.Key("yt-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
+		}
+
 		// Bottom playback HUD + Popovers.
 		if alpha > 0.01 && !a.clear {
 			if a.theater {
 				padL, padR := a.windowButtonsInset(c, 12)
-				ui.Row(c.Key("yt-theater-top")).Absolute().Top(12).Left(padL).Right(padR).Gap(8).AlignItems(ui.Center).
-					Opacity(alpha).ZIndex(16).Children(func() {
+				top := ui.Row(c.Key("yt-theater-top")).Absolute().Top(12).Left(padL).Right(padR).Gap(8).AlignItems(ui.Center).
+					Opacity(alpha).ZIndex(16)
+				if drags {
+					top.DragWindow()
+				}
+				top.Children(func() {
 					if iconButton(c.Key("yt-theater-back"), iconBack, 18, white, "退出剧场模式").Clicked() {
 						a.toggleTheater()
 					}
