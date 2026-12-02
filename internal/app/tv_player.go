@@ -1396,6 +1396,38 @@ func tvSubtitleLabel(s tvbox.SubtitleTrack, idx int) string {
 	return tvFirst(s.Name, s.Lang, fmt.Sprintf("字幕 %d", idx+1))
 }
 
+var tvBreakDots = strings.NewReplacer(".", ".\u200b", "_", "_\u200b")
+
+// tvSubChoice is subtitle i in the menu, named name, the nth of that name:
+// its language and source, and under them the release it was made for,
+// which tells one language's tracks apart. tvbox names an online track
+// "语言 · release · source".
+func tvSubChoice(c *ui.Context, i int, name string, nth int, on bool) ui.Element {
+	parts := strings.Split(name, " · ")
+	title, release := name, ""
+	switch {
+	case len(parts) >= 3:
+		title, release = parts[0]+" · "+parts[len(parts)-1], strings.Join(parts[1:len(parts)-1], " · ")
+	case len(parts) == 2:
+		title, release = parts[0], parts[1]
+	}
+	if nth > 1 {
+		title = fmt.Sprintf("%s (%d)", title, nth)
+		name = fmt.Sprintf("%s (%d)", name, nth)
+	}
+	b := ui.ButtonBase(c.Key(fmt.Sprint("tv-sub:", i))).Role(ui.RoleMenuItemRadio).Checked(on).Label(name).
+		Column().Gap(2).Padding(6, 10).Radius(7).FocusRing(false)
+	if b.Hovered() || b.FocusVisible() {
+		b.Background(vid.press)
+	}
+	return b.Children(func() {
+		ui.Text(c, title).FontSize(13).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, vid.accent, vid.text)).SingleLine()
+		if release != "" { // a release name breaks at its dots, having no spaces
+			ui.Text(c, tvBreakDots.Replace(release)).FontSize(11.5).TextColor(vid.text.Alpha(0.55)).TextAlign(ui.Center).MaxLines(2)
+		}
+	})
+}
+
 // --- External player handoff ---
 
 func (a *app) tvHandoffLabel() string {
@@ -2389,7 +2421,7 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 		a.tvCloseMenus(tp)
 		tp.subMenuOpen = open
 	}
-	barMenu(c, "tv-sub-menu", btn, &tp.subMenuOpen, 180, func() {
+	barMenu(c, "tv-sub-menu", btn, &tp.subMenuOpen, 300, func() {
 		if choice(c, "关闭字幕", tp.subIdx < 0).Clicked() {
 			tp.subMenuOpen = false
 			a.tvLoadSubtitle(tp, -1)
@@ -2398,19 +2430,20 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 		if tp.res != nil {
 			subs = tp.res.Subs
 		}
-		labels := make(map[string]int, len(subs)) // choice keys by label
-		for i, s := range subs {
-			label := tvSubtitleLabel(s, i)
-			if labels[label]++; labels[label] > 1 {
-				label = fmt.Sprintf("%s (%d)", label, labels[label])
-			}
-			if choice(c, label, i == tp.subIdx).Clicked() {
-				tp.subMenuOpen = false
-				if i != tp.subIdx {
-					a.tvLoadSubtitle(tp, i)
+		ui.Scroll(c.Key("tv-sub-list")).MaxHeight(360).Shrink(0).Gap(1).Children(func() {
+			labels := make(map[string]int, len(subs))
+			for i, s := range subs {
+				label := tvSubtitleLabel(s, i)
+				n := labels[label] + 1
+				labels[label] = n
+				if tvSubChoice(c, i, label, n, i == tp.subIdx).Clicked() {
+					tp.subMenuOpen = false
+					if i != tp.subIdx {
+						a.tvLoadSubtitle(tp, i)
+					}
 				}
 			}
-		}
+		})
 		if !tp.live && a.tv != nil && a.tv.extra() != nil {
 			if choice(c, onOff(tp.onlineSubLoading, "搜索中…", "在线搜索字幕"), false).Clicked() {
 				a.tvSearchOnlineSubs(tp)

@@ -2700,3 +2700,57 @@ func TestTVOffersHEVCInstall(t *testing.T) {
 		return installed && again != fp && a.tv.player.pl.vp != nil
 	})
 }
+
+// A subtitle shows in the menu as its language and source over the release
+// it was made for, both inside its own item, however long the release: a
+// wrapped label used to spill over the items under it.
+func TestTVSubtitleMenuItemsKeepApart(t *testing.T) {
+	svc := newFakeTVService()
+	zhRelease := "Marvel.Studios'.Avengers.Age.of.Ultron.2015.WEB-DSNP"
+	enRelease := "Avengers.Age.of.Ultron.2015.UHD.BluRay.2160p.DTS-HD.MA.7.1.HEVC.REMUX-FraMeSToR"
+	svc.play.Subs = []tvbox.SubtitleTrack{
+		{URL: "http://s/1.srt", Name: "简体中文 · " + zhRelease + " · subf2m"},
+		{URL: "http://s/2.srt", Name: "英文 · " + enRelease + " · subf2m"},
+	}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "playing", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	if err := tt.Click("字幕：字幕"); err != nil { // the first track picked
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tvFrames(a, tt, 2)
+	items := map[string]ui.Rect{}
+	var order []ui.Rect
+	for _, in := range tt.AccessAll() {
+		if in.Role == ui.RoleMenuItemRadio {
+			items[in.Name] = in.Bounds
+			order = append(order, in.Bounds)
+		}
+	}
+	for i := 1; i < len(order); i++ {
+		if order[i].Y < order[i-1].Y+order[i-1].H {
+			t.Fatalf("item %d %v over item %d %v", i, order[i], i-1, order[i-1])
+		}
+	}
+	inside := func(r, in ui.Rect) bool {
+		return r.X >= in.X && r.Y >= in.Y && r.X+r.W <= in.X+in.W+0.5 && r.Y+r.H <= in.Y+in.H+0.5
+	}
+	for _, s := range svc.play.Subs {
+		item, ok := items[s.Name]
+		if !ok {
+			t.Fatalf("no item for %q", s.Name)
+		}
+		lang, _, _ := strings.Cut(s.Name, " · ")
+		release := strings.TrimSuffix(strings.TrimPrefix(s.Name, lang+" · "), " · subf2m")
+		for _, text := range []string{lang + " · subf2m", tvBreakDots.Replace(release)} {
+			r, ok := tt.Find(text)
+			if !ok || !inside(r, item) {
+				t.Fatalf("%q at %v (shown %v), outside its item %v", text, r, ok, item)
+			}
+		}
+	}
+}

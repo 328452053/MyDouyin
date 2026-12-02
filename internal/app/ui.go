@@ -2047,7 +2047,10 @@ func choice(c *ui.Context, label string, on bool) ui.Element {
 		b.Background(vid.press)
 	}
 	return b.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, vid.accent, vid.text))
+		// One line, cut short where the menu is too narrow: a wrapped label
+		// would spill over the items under it.
+		ui.Text(c, label).FontSize(13).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, vid.accent, vid.text)).
+			SingleLine().Shrink(1).MinWidth(0)
 	})
 }
 
