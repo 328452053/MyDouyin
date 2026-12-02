@@ -860,13 +860,13 @@ func (c *Client) FollowFeed() dy.Pager[dy.Video] {
 	})
 }
 
-// Following pages through the accounts the signed-in user follows, as
-// TikTok's web app lists them (scene 21): maxCursor stays 0 and minCursor
-// carries on from each page.
-func (c *Client) Following() dy.Pager[dy.User] {
-	minCursor := int64(0)
+// userList pages through one of the signed-in user's lists of accounts on
+// /api/user/list/, by its scene, sending back the cursors each page answers,
+// as TikTok's web app does. It ends where the cursors stop moving.
+func (c *Client) userList(scene int) dy.Pager[dy.User] {
+	var maxCursor, minCursor int64
 	return pager(func() ([]dy.User, bool, error) {
-		q := fmt.Sprintf("scene=21&count=30&maxCursor=0&minCursor=%d", minCursor)
+		q := fmt.Sprintf("scene=%d&count=30&maxCursor=%d&minCursor=%d", scene, maxCursor, minCursor)
 		b, err := c.call(http.MethodGet, "/api/user/list/", q, "")
 		if err != nil {
 			return nil, false, err
@@ -876,6 +876,7 @@ func (c *Client) Following() dy.Pager[dy.User] {
 		}
 		var r struct {
 			UserList  []ttUserDetail `json:"userList"`
+			MaxCursor flexInt        `json:"maxCursor"`
 			MinCursor flexInt        `json:"minCursor"`
 			HasMore   bool           `json:"hasMore"`
 		}
@@ -886,12 +887,19 @@ func (c *Client) Following() dy.Pager[dy.User] {
 		for i, u := range r.UserList {
 			out[i] = u.toUser()
 		}
-		next := int64(r.MinCursor)
-		more := r.HasMore && next != minCursor
-		minCursor = next
-		return out, more, nil
+		moved := int64(r.MaxCursor) != maxCursor || int64(r.MinCursor) != minCursor
+		maxCursor, minCursor = int64(r.MaxCursor), int64(r.MinCursor)
+		return out, r.HasMore && moved, nil
 	})
 }
+
+// Following pages through the accounts the signed-in user follows (scene
+// 21, WEBSCENE_FOLLOWINGLIST_ALL in TikTok's web app).
+func (c *Client) Following() dy.Pager[dy.User] { return c.userList(21) }
+
+// Followers pages through the accounts following the signed-in user (scene
+// 67, WEBAPP_USER_LIST_FOLLOWER in TikTok's web app).
+func (c *Client) Followers() dy.Pager[dy.User] { return c.userList(67) }
 
 // Search pages through TikTok videos matching keyword.
 func (c *Client) Search(keyword string) dy.Pager[dy.Video] {

@@ -814,3 +814,42 @@ func TestWritesDirectSendCSRFHeader(t *testing.T) {
 		}
 	}
 }
+
+// Followers asks for scene 67, sends back both cursors each page answers, as
+// TikTok's web app does, and stops where they stop moving.
+func TestFollowersSendBackCursors(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var queries []string
+	replies := []string{
+		`{"statusCode":0,"hasMore":true,"maxCursor":1700000000,"minCursor":1690000000,"userList":[{"user":{"id":"6","uniqueId":"bob","nickname":"Bob","secUid":"MS4w_bob","signature":"hi","relation":2}}]}`,
+		`{"statusCode":0,"hasMore":true,"maxCursor":1700000000,"minCursor":1690000000,"userList":[{"user":{"id":"7","uniqueId":"carol","secUid":"MS4w_carol"}}]}`,
+	}
+	c.SetWeb(&stubWeb{reply: func(js string) ([]byte, error) {
+		rel := js[strings.Index(js, "/api/user/list/"):]
+		queries = append(queries, strings.ReplaceAll(rel[:strings.IndexByte(rel, '"')], `\u0026`, "&"))
+		text := replies[0]
+		replies = replies[1:]
+		return json.Marshal(map[string]any{"status": 200, "text": text})
+	}})
+	next := c.Followers()
+	var got []dy.User
+	for {
+		us, err := next()
+		if err != nil {
+			t.Fatalf("Followers: %v", err)
+		}
+		if len(us) == 0 {
+			break
+		}
+		got = append(got, us...)
+	}
+	if len(got) != 2 || got[0].ID != "MS4w_bob" || got[0].Handle != "bob" || got[0].Signature != "hi" || got[0].FollowStatus != 2 || got[1].Name != "carol" {
+		t.Fatalf("Followers = %+v", got)
+	}
+	if len(queries) != 2 || !strings.Contains(queries[0], "scene=67&count=30&maxCursor=0&minCursor=0") || !strings.Contains(queries[1], "scene=67&count=30&maxCursor=1700000000&minCursor=1690000000") {
+		t.Fatalf("queries = %q", queries)
+	}
+}

@@ -275,7 +275,8 @@ type app struct {
 	follows   []dy.User // the accounts it follows, atop 关注
 	followMsg string    // why they did not load
 
-	dySync, ttSync accountSync // when each platform's account and follows were last fetched (platform.go)
+	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
+	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
@@ -1812,6 +1813,10 @@ func (a *app) escape() {
 	}
 	if a.group.open {
 		a.group.open = false
+		return
+	}
+	if a.relations.open {
+		a.relations.open = false
 		return
 	}
 	if a.sheet != nil && a.sheet.draft.emojiOpen {
