@@ -1666,6 +1666,27 @@ func TestToastReadable(t *testing.T) {
 	}
 }
 
+// Pressing the speed key again changes the speed's one toast, rather than
+// stack another above it (#26).
+func TestSpeedToastUpdatesInPlace(t *testing.T) {
+	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
+	tt := newTester(a)
+	for range 3 {
+		a.nudgeSpeed(1)
+		tt.Frame()
+	}
+	want := fmt.Sprintf("倍速 %gx", a.playSpeed())
+	var speeds []string
+	for _, s := range tt.Texts() {
+		if strings.HasPrefix(s, "倍速 ") { // the toasts, not the speed button's "倍速：…"
+			speeds = append(speeds, s)
+		}
+	}
+	if len(speeds) != 1 || speeds[0] != want {
+		t.Fatalf("speed toasts %q, want just %q", speeds, want)
+	}
+}
+
 // A root pressed again while shown loads anew, from the top where it has a
 // restart; a grid playing goes back to its covers first; the tab shown
 // pressed again refreshes it too.

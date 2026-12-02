@@ -369,8 +369,12 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	if a.toast != "" {
-		c.Toast(a.toast)
-		a.toast = ""
+		if a.toastKind != "" {
+			c.AddToast(ui.Toast{ID: a.toastKind, Title: a.toast})
+		} else {
+			c.Toast(a.toast)
+		}
+		a.toast, a.toastKind = "", ""
 	}
 	if a.isShortVideo() && a.pip != nil { // 小窗 follows what this window plays
 		a.pip.Invalidate()

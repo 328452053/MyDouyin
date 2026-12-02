@@ -643,27 +643,27 @@ func (a *app) liveShowing() bool {
 // nudgeSpeed plays a 调速步进 faster (sign 1) or slower (-1).
 func (a *app) nudgeSpeed(sign int) {
 	if a.liveShowing() {
-		a.toast = "直播不能调倍速"
+		a.toast, a.toastKind = "直播不能调倍速", "speed"
 		return
 	}
 	a.setSpeed(max(minSpeed, a.playSpeed()+float64(sign)*a.playSpeedStep()))
-	a.toast = fmt.Sprintf("倍速 %gx", a.playSpeed())
+	a.toast, a.toastKind = fmt.Sprintf("倍速 %gx", a.playSpeed()), "speed"
 }
 
 // resetSpeed plays at 1x again.
 func (a *app) resetSpeed() {
 	if a.liveShowing() {
-		a.toast = "直播不能调倍速"
+		a.toast, a.toastKind = "直播不能调倍速", "speed"
 		return
 	}
 	a.setSpeed(1)
-	a.toast = "倍速 1x（已重置）"
+	a.toast, a.toastKind = "倍速 1x（已重置）", "speed"
 }
 
 // nudgeVolume turns the sound up or down by d, unmuted.
 func (a *app) nudgeVolume(d float64) {
 	a.setVolume(a.loudness()+d, false)
-	a.toast = fmt.Sprintf("音量 %d%%", int(math.Round(a.loudness()*100)))
+	a.toast, a.toastKind = fmt.Sprintf("音量 %d%%", int(math.Round(a.loudness()*100))), "volume"
 }
 
 // toggleTheater fills the window with the video (网页全屏), or not; out of
