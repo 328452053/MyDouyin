@@ -347,6 +347,7 @@ type app struct {
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
 	loudnessNorm   bool          // 音量均衡: level every stream's loudness
+	comp           companionSvc  // 客厅伴侣服务 (companion.go)
 	dmOff          bool          // bullet comments hidden
 	dmStyle        danmakuStyle  // bullet-comment speed, font size, stroke, opacity
 	dmMergeOff     bool          // repeats each shown, rather than folded into one as 来了×12
@@ -3598,6 +3599,7 @@ func Run() error {
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
 	a.openHubLog()
+	a.setCompanion(a.comp.on)
 	os.RemoveAll(a.dir) // leftovers of a crashed run
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
@@ -3654,6 +3656,7 @@ func Run() error {
 			a.ytClose()
 			a.rrClose()
 			a.tvClose()
+			a.stopCompanion()
 			a.keepWatched()
 			if a.hub != nil {
 				_ = a.hub.Flush()
