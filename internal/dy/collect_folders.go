@@ -61,7 +61,7 @@ func (c *Client) CollectFolders() ([]CollectFolder, error) {
 func (c *Client) CreateCollectFolder(name string, public bool) (CollectFolder, error) {
 	q := url.Values{"action": {"1"}, "collects_name": {name}, "secret": {fmt.Sprint(b2i(!public))}}
 	// A lost response to creation must not create a second folder on retry.
-	b, err := c.sendResult("/aweme/v1/web/collects/maintain/", q.Encode(), "", form, 1, true, true)
+	b, err := c.sendResult(writeHost+"/aweme/v1/web/collects/maintain/", q.Encode(), "", form, 1, true, true)
 	if err != nil {
 		return CollectFolder{}, err
 	}

@@ -548,6 +548,15 @@ func (a *app) followsRow(c *ui.Context) {
 		ui.Text(c, msg).FontSize(12).TextColor(pal.faint).Margin(4, 24, 8, 24)
 		return
 	}
+	if !a.isTikTok() {
+		var visible []dy.User
+		for _, u := range us {
+			if st, changed := a.followState[u.ID]; !changed || st > 0 || a.followBusy[u.ID] {
+				visible = append(visible, u)
+			}
+		}
+		us = visible
+	}
 	a.usersRow(c.Key("follows"), us)
 }
 
@@ -3373,10 +3382,14 @@ func (a *app) worksHead(c *ui.Context, sh *sheet, u *dy.User) {
 		if a.isTikTok() || v.AuthorID == "" || v.AuthorID == a.me.ID {
 			return
 		}
-		followed := a.followStatus(v.AuthorID, v.AuthorFollow) > 0
-		if followPill(c, "works-follow", onOff(followed, "已关注", "关注"), followed, a.followBusy[v.AuthorID]) {
-			a.toggleFollow(v.AuthorID, v.AuthorUID, v.Author, v.AuthorFollow)
+		uid, status := v.AuthorUID, v.AuthorFollow
+		if u != nil && u.ID == v.AuthorID {
+			if uid == "" {
+				uid = u.UID
+			}
+			status = max(status, u.FollowStatus)
 		}
+		a.followPill(c, v.AuthorID, uid, v.Author, status)
 	})
 }
 
