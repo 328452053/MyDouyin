@@ -222,6 +222,81 @@ func TestLogPersists(t *testing.T) {
 	}
 }
 
+func TestLogWriteSerializesConcurrentFlush(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.json")
+	l, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var mu sync.Mutex
+	var calls int
+	var concurrent bool
+	var inFlight bool
+
+	l.writeFn = func(p string, data []byte) error {
+		mu.Lock()
+		calls++
+		call := calls
+		if inFlight {
+			concurrent = true
+		}
+		inFlight = true
+		mu.Unlock()
+
+		if call == 1 {
+			close(firstEntered)
+			<-releaseFirst
+		}
+		err := writeAtomic(p, data)
+
+		mu.Lock()
+		inFlight = false
+		mu.Unlock()
+		return err
+	}
+
+	l.Record(Item{Source: YouTube, ID: "v1", Title: "first"})
+	bgDone := make(chan error, 1)
+	go func() { bgDone <- l.write() }()
+	<-firstEntered
+
+	l.Record(Item{Source: YouTube, ID: "v2", Title: "second"})
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- l.Flush() }()
+
+	select {
+	case err := <-flushDone:
+		t.Fatalf("Flush finished before in-flight write completed (err=%v)", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(releaseFirst)
+	if err := <-bgDone; err != nil {
+		t.Fatalf("background write: %v", err)
+	}
+	if err := <-flushDone; err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	mu.Lock()
+	gotConcurrent := concurrent
+	mu.Unlock()
+	if gotConcurrent {
+		t.Fatal("writeFn was invoked concurrently")
+	}
+
+	again, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(again.Recent(0)); got != "v2 v1" && got != "v1 v2" {
+		t.Fatalf("reloaded ids = %q, want both v1 and v2", got)
+	}
+}
+
 type fakeProvider struct {
 	src     Source
 	recent  []Item

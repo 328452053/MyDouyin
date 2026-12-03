@@ -30,6 +30,7 @@ type Query struct {
 type Log struct {
 	path     string
 	mu       sync.Mutex
+	saveMu   sync.Mutex
 	watched  map[string]Item
 	searches []Query
 	// cleared is when each source's history was last cleared: what its
@@ -241,6 +242,9 @@ func (l *Log) scheduleLocked() {
 }
 
 func (l *Log) write() error {
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
+
 	l.mu.Lock()
 	if !l.dirty {
 		l.mu.Unlock()
