@@ -2940,13 +2940,34 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 			}
 		})
 	}
-	a.commentBody(c, sh, cm, size)
+	tr := sh.trans[cm.ID]
+	body := cm
+	if tr != nil && tr.show {
+		body.Text, body.Links = tr.text, nil
+	}
+	a.commentBody(c, sh, body, size)
 	meta := ago(cm.Time, time.Now())
 	if cm.Place != "" {
 		meta += " · " + cm.Place
 	}
 	ui.Row(c.Key("meta")).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, meta).FontSize(cmSmall).TextColor(pal.faint).Grow(1).SingleLine()
+		if a.isTikTok() && strings.TrimSpace(cm.Text) != "" && !tiktok.IsMostlyChinese(cm.Text) {
+			label := "翻译"
+			switch {
+			case tr != nil && tr.busy:
+				label = "翻译中…"
+			case tr != nil && tr.show:
+				label = "原文"
+			}
+			tb := ui.ButtonBase(c.Key("translate:" + cm.ID)).PaddingX(6).Height(26).Radius(6).Center().FocusRing(false).Label(label)
+			tb.Children(func() {
+				ui.Text(c, label).FontSize(cmSmall).TextColor(onOff(tb.Hovered(), pal.text, pal.faint))
+			})
+			if tb.Clicked() {
+				a.toggleCommentTranslation(sh, cm)
+			}
+		}
 		if rootID != "" {
 			rb := ui.ButtonBase(c.Key("reply:" + cm.ID)).PaddingX(6).Height(26).Radius(6).Center().FocusRing(false).Label("回复")
 			rb.Children(func() {

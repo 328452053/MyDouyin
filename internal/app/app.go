@@ -1302,9 +1302,10 @@ type sheet struct {
 	list     ui.ListState
 	rows     []commentRow
 
-	threads map[string]*thread // the replies of comments, by comment ID, once asked for
-	liking  map[string]bool    // the comments, by ID, whose like is on its way
-	draft   commentDraft       // the comment being composed at the bottom of the panel
+	threads map[string]*thread       // the replies of comments, by comment ID, once asked for
+	liking  map[string]bool          // the comments, by ID, whose like is on its way
+	trans   map[string]*commentTrans // TikTok comments' translations, by comment ID, once asked for (#51)
+	draft   commentDraft             // the comment being composed at the bottom of the panel
 
 	// tab is the tab asked for, which the tabs mark at once. While fading,
 	// from is still on screen until it has faded out (commentPanel).
