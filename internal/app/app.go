@@ -748,11 +748,25 @@ func (a *app) collect(s *slot) {
 	a.write(s, &s.saving, &s.v.Saved, &s.v.Collects, func(_ string, on bool) error { return save(v, on) }, "收藏")
 }
 
-// followStatus returns the latest known follow status (0, 1, or 2) for secUID.
+func (a *app) douyinFollowingUser(secUID string) dy.User {
+	if secUID != "" && !a.isTikTok() {
+		for _, u := range a.follows {
+			if u.ID == secUID {
+				return u
+			}
+		}
+	}
+	return dy.User{}
+}
+
+// followStatus also uses membership in 关注 when an entry carries no positive relation.
 func (a *app) followStatus(secUID string, fallback int) int {
-	if secUID != "" {
-		if st, ok := a.followState[secUID]; ok {
-			return st
+	if st, ok := a.followState[secUID]; ok {
+		return st
+	}
+	if fallback == 0 {
+		if u := a.douyinFollowingUser(secUID); u.ID != "" {
+			return max(1, u.FollowStatus)
 		}
 	}
 	return fallback
@@ -775,8 +789,11 @@ func (a *app) toggleFollow(secUID, uid, name string, fallback int) {
 	if send == nil {
 		return
 	}
-	prev := a.followStatus(secUID, fallback)
-	want := prev == 0
+	prev, hadOverride := a.followState[secUID]
+	want := a.followStatus(secUID, fallback) == 0
+	if uid == "" {
+		uid = a.douyinFollowingUser(secUID).UID
+	}
 	optimistic := 0
 	step := -1
 	if want {
@@ -812,7 +829,11 @@ func (a *app) toggleFollow(secUID, uid, name string, fallback int) {
 		a.post(func() {
 			delete(a.followBusy, secUID)
 			if err != nil {
-				a.followState[secUID] = prev
+				if hadOverride {
+					a.followState[secUID] = prev
+				} else {
+					delete(a.followState, secUID)
+				}
 				a.adjustProfileFollowers(secUID, -step)
 				a.toast = onOff(want, "关注", "取消关注") + "没成功：" + err.Error()
 				switch {
@@ -2683,7 +2704,8 @@ func (a *app) prepare(s *slot) {
 			cancel()
 			s.players, s.err = pl, err
 			if err == nil {
-				s.lastAt, s.resume = resume, 0
+				s.lastAt, s.resume = 0, 0
+				s.seekTarget, s.seeking = resume, resume > 0 && s.live != nil
 			}
 			if s.live != nil && s.v.Live == nil {
 				s.live.SetSpeed(a.rate())
@@ -3218,6 +3240,17 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 		}
 	}
 	a.fill()
+}
+
+// advanceAfterFrame lets a manual selection made after this frame take precedence.
+func (a *app) advanceAfterFrame(p *page, s *slot) {
+	a.post(func() {
+		if !a.autoNext || a.paused || !a.isShortVideo() || a.cur() != p || !p.plays() || p.idx >= len(p.list) || p.list[p.idx] != s {
+			return
+		}
+		a.lastNav = time.Time{}
+		a.step(1)
+	})
 }
 
 // watch follows where s plays, at, and reports whether it has looped back

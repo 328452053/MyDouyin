@@ -564,6 +564,9 @@ func room(raw []byte, onAir bool) (v Video, ok bool) {
 			SecUID   string `json:"sec_uid"`
 			WebRID   string `json:"web_rid"`
 			Avatar   addr   `json:"avatar_thumb"`
+			Follow   struct {
+				Status int `json:"follow_status"`
+			} `json:"follow_info"`
 		}
 		Stats struct {
 			Viewers string `json:"user_count_str"`
@@ -578,6 +581,7 @@ func room(raw []byte, onAir bool) (v Video, ok bool) {
 		return v, false
 	}
 	return Video{ID: "live:" + r.ID, Desc: r.Title, Author: r.Owner.Nickname, AuthorID: r.Owner.SecUID,
+		AuthorUID: r.Owner.ID, AuthorFollow: r.Owner.Follow.Status,
 		Cover: r.Cover.first(), Poster: r.Cover.first(), Avatar: r.Owner.Avatar.first(), Qualities: qualities,
 		Live: &Live{RoomID: r.ID, WebRID: r.Owner.WebRID, OwnerID: r.Owner.ID,
 			HLS: hls, H264HLS: h264, DefaultQuality: defaultQuality, Streams: streams, Viewers: r.Stats.Viewers}}, true
@@ -1544,13 +1548,8 @@ func (c *Client) Following(secUID string) Pager[User] {
 	return pager(func() ([]User, bool, error) {
 		var r struct {
 			status
-			List []struct {
-				SecUID    string `json:"sec_uid"`
-				Nickname  string
-				Signature string
-				Avatar    addr `json:"avatar_thumb"`
-			} `json:"followings"`
-			HasMore bool `json:"has_more"`
+			List    []profile `json:"followings"`
+			HasMore bool      `json:"has_more"`
 		}
 		q := fmt.Sprintf("user_id=&sec_user_id=%s&offset=%d&min_time=0&max_time=0&count=20&source_type=4&gps_access=0&address_book_access=0", url.QueryEscape(secUID), offset)
 		if err := c.getJSON("/aweme/v1/web/user/following/list/", q, &r); err != nil {
@@ -1558,7 +1557,7 @@ func (c *Client) Following(secUID string) Pager[User] {
 		}
 		out := make([]User, len(r.List))
 		for i, u := range r.List {
-			out[i] = User{ID: u.SecUID, Name: u.Nickname, Signature: u.Signature, Avatar: u.Avatar.first()}
+			out[i] = u.user()
 		}
 		offset += len(out)
 		return out, r.HasMore && len(out) > 0, nil

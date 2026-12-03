@@ -335,6 +335,33 @@ MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 m
 
 仅 Windows N / KN 精简版需要先安装系统可选功能 Media Feature Pack。
 
+### Windows 红果装好 HEVC 扩展后仍报 `0xc00d36b4`，怎样取诊断？
+
+完全退出 MyDouyin，在 `MyDouyin.exe` 所在目录打开 PowerShell，运行：
+
+```powershell
+$env:MYDOUYIN_VIDEO_DIAG = '1'
+.\MyDouyin.exe
+```
+
+播放一集直到报错，再运行下面的命令。按时间确认是刚才的失败，把这一行、应用版本和显卡型号发到 issue 即可。
+
+```powershell
+Select-String -Path "$env:TEMP\mydouyin-video-diag.log" -Pattern 'MF playback failure:' | Select-Object -Last 1 -ExpandProperty Line
+```
+
+`size` 是 MP4 视频条目里的宽高，`general_level_idc=186->153 rewrite=true` 表示代理把声明的 Level 从 6.2 降到了 5.1。`rewrite=false` 表示检查过但没有改写，`unobserved` 表示这条播放路径没有相应的观测值。
+
+如需区分解码器输入是 `MFVideoFormat_HEVC` 还是 `MFVideoFormat_HEVC_ES`，需要在出错的 Windows 上跟踪协商。应用将地址交给 `IMFMediaEngine`，它的错误通知只给出错误类别和 HRESULT。安装了 Windows SDK 的机器可在 MyDouyin 已打开、尚未点播时，在另一 PowerShell 窗口运行以下命令。复现一次后退出 MyDouyin。
+
+```powershell
+$mftrace = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mftrace.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+& $mftrace.FullName -a MyDouyin.exe -o "$env:TEMP\mydouyin-mftrace.txt"
+Select-String -Path "$env:TEMP\mydouyin-mftrace.txt" -Pattern 'SetInputType|c00d36b4' -Context 1,1
+```
+
+在视频解码器的 `SetInputType` 调用中查看 `MF_MT_SUBTYPE` 和返回码。HEVC 的 GUID 以 `43564548` 开头，HEVC_ES 以 `53564548` 开头。协商可能会尝试多个类型，也可能在设置输入前失败。反馈时只需摘录 subtype、返回码和调用顺序，完整跟踪可能含播放地址。[微软 MFTrace 使用说明](https://learn.microsoft.com/windows/win32/medfound/using-mftrace)
+
 ### Mac 长时间刷视频会把缓存写满硬盘吗？
 
 不会。MyDouyin 在 macOS 上对 AVFoundation 显式启用 `AVURLAssetUsesNoPersistentCacheKey`，只保留少量内存预读，不会把整段 MP4 写入 `$TMPDIR/MediaCache`；本地封面缓存也带自动数量上限与清理策略。

@@ -55,6 +55,9 @@ type StreamOptions struct {
 	// where splitAudioSupported, so that a change of speed does not stall
 	// the picture (#26).
 	SplitAudio bool
+	// SplitMP4Audio opts Windows Douyin VOD into separate audio playback
+	// for small, recognized progressive AAC MP4s (#33).
+	SplitMP4Audio bool
 
 	// Loudness is what the service says of the stream's loudness; with
 	// LoudnessNorm the player levels the stream toward LoudnessTargetLUFS.
@@ -65,6 +68,10 @@ type StreamOptions struct {
 	// proxy served (kind "ts" or "adts"), on a goroutine of its own, for the
 	// macOS player to measure loudness AVPlayer gives no access to.
 	onSegmentAudio func(data []byte, kind string)
+
+	// mfRawMP2 serves recovery-point MP2 audio as elementary streams for
+	// the local Windows Media Foundation player.
+	mfRawMP2 bool
 
 	// passthrough serves the source's bytes as they are, for a player that
 	// is not ours (an external player, a LAN renderer): no MKV or HEVC-TS
@@ -86,6 +93,7 @@ type proxyRoute struct {
 	client    *http.Client // fetches source upstream
 	filterAds bool
 	split     *hlsSplit // see StreamOptions.SplitAudio; nil for none
+	mp4       *mp4Split
 	// passthrough: see StreamOptions.passthrough.
 	passthrough bool
 	plan        *cencPlan
@@ -120,6 +128,17 @@ type proxyRoute struct {
 	// It waits as long as the route lives: a preloaded video's turn may come
 	// minutes later. Guarded by mu; whoever takes it closes it.
 	headRest io.ReadCloser
+}
+
+func (r *proxyRoute) logMFPlaybackFailure(message string) {
+	diag := " general_level_idc=unobserved rewrite=unobserved"
+	switch {
+	case r.plan != nil && r.plan.hevcDiag.Len() > 0:
+		diag = r.plan.hevcDiag.String()
+	case r.dash != nil && r.dash.video.hevcDiag != "":
+		diag = r.dash.video.hevcDiag
+	}
+	VideoDiagf("MF playback failure:%s decoder_input_subtype=unobserved (IMFMediaEngine) error=%s", diag, message)
 }
 
 func (r *proxyRoute) takeHeadRest() io.ReadCloser {
@@ -566,10 +585,12 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			req.Header.Set(k, v)
 		}
 		wantManifest := ext == ".m3u8" || ext == ".mpd"
+		// Native live playback sniffs this response and keeps reading it
+		// after detecting TS or FLV. A one-byte range prevents both.
 		if !wantManifest {
 			if vod {
 				req.Header.Set("Range", "bytes=0-")
-			} else {
+			} else if route.passthrough {
 				req.Header.Set("Range", "bytes=0-0")
 			}
 		}
@@ -604,7 +625,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				// FLV does (#30). Peek returns what there is of a shorter
 				// body, as a playlist's.
 				if sig, _ := br.Peek(3 * tsPacketSize); isTSStart(sig) {
-					plan, terr := newTSLivePlan(probeCtx, routeCtx, client, source, hdrs, resp, detach)
+					plan, terr := newTSLivePlan(probeCtx, routeCtx, client, source, hdrs, resp, detach, opts.mfRawMP2)
 					if terr != nil {
 						routeCancel()
 						return "", nil, terr
@@ -766,6 +787,10 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				route.dropHeadRest()
 				route.headData, route.headTotal = nil, 0
 			}
+			if opts.SplitMP4Audio && splitAudioSupported && ext == ".mp4" && !route.passthrough && route.mkvPlan == nil &&
+				resp.StatusCode == http.StatusPartialContent && wholeResponse(resp) && resp.Header.Get("Content-Encoding") == "" {
+				route.mp4 = newMP4Split(route)
+			}
 			VideoDiagf("proxy preflight HTTP %d head=%d total=%d headRest=%v", resp.StatusCode, len(route.headData), route.headTotal, route.headRest != nil)
 		} else {
 			resp.Body.Close()
@@ -792,6 +817,18 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		})
 	}
 	return fmt.Sprintf("http://%s/s/%s/stream%s", addr, token, ext), release, nil
+}
+
+// routeOf returns the route proxyURL names, if it is still registered.
+func (p *streamProxy) routeOf(proxyURL string) *proxyRoute {
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		return nil
+	}
+	token, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/s/"), "/")
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.routes[token]
 }
 
 func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -845,6 +882,9 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if route.mp4 != nil && route.mp4.serve(w, r, leaf) {
+		return
+	}
 	if leaf == "audio.ts" && route.split != nil {
 		reqCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
@@ -884,7 +924,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			route.plan.serve(reqCtx, w, r)
 			return
 		}
-		if len(route.headData) > 0 && route.headTotal > 0 {
+		if len(route.headData) > 0 && route.headTotal > 0 && (route.mp4 == nil || !route.mp4.failed.Load()) {
 			if p.serveCachedHead(w, r, route) {
 				return
 			}

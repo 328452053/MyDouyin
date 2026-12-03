@@ -133,7 +133,7 @@ func ClassifyError(err error) ErrorInfo {
 	case isMF && mf.codecMissing():
 		return ErrorInfo{
 			Kind:            ErrKindCodecUnsupported,
-			Message:         fmt.Sprintf("这集是 HEVC(H.265) 视频，Windows 还缺少它的解码器（%#x）。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动接着播", mf.hr),
+			Message:         fmt.Sprintf("Windows 无法解码这集 HEVC 视频（%#x）。如果还没装 HEVC 视频扩展，可以点「一键安装」。已装好仍报错，请按项目 README 的 Windows 红果诊断步骤收集日志", mf.hr),
 			Retryable:       true,
 			CanInstallCodec: true,
 			Code:            mf.hr,

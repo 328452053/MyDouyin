@@ -153,7 +153,10 @@ var (
 	ErrNeedLogin = errors.New("抖音说没登录，请重新扫码登录")
 )
 
-const form = "application/x-www-form-urlencoded; charset=UTF-8"
+const (
+	form      = "application/x-www-form-urlencoded; charset=UTF-8"
+	writeHost = "https://www-hj.douyin.com"
+)
 
 // write sends a form to a write endpoint.
 func (c *Client) write(path, body string) error {
@@ -172,11 +175,11 @@ func (c *Client) send(path, query, body, typ string, tries int) error {
 }
 
 func (c *Client) sendOpt(path, query, body, typ string, tries int, interactive, syncCookie bool) error {
-	_, err := c.sendResult(path, query, body, typ, tries, interactive, syncCookie)
+	_, err := c.sendResult(writeHost+path, query, body, typ, tries, interactive, syncCookie)
 	return err
 }
 
-func (c *Client) sendResult(path, query, body, typ string, tries int, interactive, syncCookie bool) ([]byte, error) {
+func (c *Client) sendResult(endpoint, query, body, typ string, tries int, interactive, syncCookie bool) ([]byte, error) {
 	writeGate.lock(interactive)
 	defer writeGate.unlock()
 	if c.web == nil {
@@ -190,7 +193,7 @@ func (c *Client) sendResult(path, query, body, typ string, tries int, interactiv
 	if !params.Has("device_platform") {
 		base = "device_platform=webapp&" + base
 	}
-	u := "https://www-hj.douyin.com" + path + "?" + base
+	u := endpoint + "?" + base
 	if query != "" {
 		u += "&" + query
 	}
@@ -398,69 +401,28 @@ func (c *Client) SetSaved(id string, awemeType int, on bool) error {
 
 // SetFollowed follows or unfollows a user (type 1 follows, 0 unfollows) through
 // the logged-in WebView page and returns the resulting follow_status (0, 1, or 2).
-func (c *Client) SetFollowed(uid, secUID string, on bool) (int, error) {
-	if uid == "" && secUID == "" {
-		return 0, errors.New("缺少作者信息")
+func (c *Client) SetFollowed(uid, _ string, on bool) (int, error) {
+	if uid == "" {
+		return 0, errors.New("缺少作者 UID")
 	}
-	writeGate.lock(true)
-	defer writeGate.unlock()
-	if c.web == nil {
-		return 0, errNoWeb
-	}
-	q := url.Values{
-		"type":       {fmt.Sprint(b2i(on))},
-		"channel_id": {"3"},
-		"from":       {"0"},
-		"from_pre":   {"0"},
-	}
-	if uid != "" {
-		q.Set("user_id", uid)
-	}
-	if secUID != "" {
-		q.Set("sec_user_id", secUID)
-	}
-	u := "https://www-hj.douyin.com/aweme/v1/web/commit/follow/user/?device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=170400&version_name=17.4.0"
-	args, _ := json.Marshal([]string{u, form, q.Encode()})
-	js := "const [u, type, body] = " + string(args) + `;
-const r = await fetch(u, { method: "POST", credentials: "include", headers: { "content-type": type }, body });
-const t = await r.text();
-let code = null, follow = null;
-try { const j = JSON.parse(t); code = j.status_code; if (typeof j.follow_status === "number") follow = j.follow_status; } catch {}
-return { http: r.status, code, follow, text: t.slice(0, 300) };`
-	var r struct {
-		HTTP   int
-		Code   *int
-		Follow *int
-		Text   string
-	}
-	var err error
-	for try := range 3 {
-		if try > 0 {
-			time.Sleep(time.Second)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		var b []byte
-		b, err = c.web.Eval(ctx, js)
-		cancel()
-		if err == nil {
-			err = json.Unmarshal(b, &r)
-		}
-		switch {
-		case err != nil:
-		case r.HTTP == 200 && r.Code != nil && *r.Code == 0:
-			c.syncCookies()
-			if r.Follow != nil {
-				return *r.Follow, nil
-			}
-			return b2i(on), nil
-		case r.Code != nil && *r.Code == 8:
-			return 0, ErrNeedLogin
-		}
-	}
+	body := url.Values{"user_id": {uid}, "type": {strconv.Itoa(b2i(on))}}
+	b, err := c.sendResult("https://www.douyin.com/aweme/v1/web/commit/follow/user/", "", body.Encode(), form, 3, true, true)
 	if err != nil {
 		return 0, err
 	}
-	return 0, fmt.Errorf("抖音没接受关注操作（HTTP %d）：%.200s", r.HTTP, r.Text)
+	var r struct {
+		Follow *int `json:"follow_status"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return 0, err
+	}
+	if r.Follow == nil || *r.Follow < 0 || *r.Follow > 2 {
+		return 0, errors.New("抖音未返回有效的关注状态")
+	}
+	if (*r.Follow != 0) != on {
+		return 0, errors.New("抖音未更新关注状态")
+	}
+	return *r.Follow, nil
 }
 
 // SetCommentLiked likes a comment (cid) of the video with the given ID, or
