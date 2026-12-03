@@ -499,6 +499,7 @@ type app struct {
 	hgDirect             bool
 	hgSignerURL          string
 	hgSignerToken        string
+	hgFeedScope          string // what 红果刷剧 plays, one of hgFeedScopes' values (#62)
 	hgSignerURLBox       ui.Handle
 	hgSignerTokenBox     ui.Handle
 	hgSignerURLFocused   bool

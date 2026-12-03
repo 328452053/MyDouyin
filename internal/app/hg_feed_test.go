@@ -65,3 +65,78 @@ func TestHGFeedSwipesDramas(t *testing.T) {
 		t.Fatalf("Back from 刷剧: root %v, page %+v", a.hg.root, a.hg.top())
 	}
 }
+
+// 刷剧 (#62) stays in 网页全屏 from one drama to the next; its 选集 panel does
+// not open by itself on each drama, but stays as the user left it; and set to
+// 漫剧 it plays only 漫剧, at once and after, kept for the next launch.
+func TestHGFeedKeepsScreenPanelAndScope(t *testing.T) {
+	svc := &stubHGService{
+		discoverFn: func(_ context.Context, channel, _ string) (hg.Page[hg.Series], error) {
+			switch channel {
+			case "推荐":
+				return hg.Page[hg.Series]{Items: []hg.Series{{ID: "s1", Title: "逆袭龙王"}, {ID: "s2", Title: "太奶奶驾到"}, {ID: "s3", Title: "闪婚总裁"}}}, nil
+			case "漫剧":
+				return hg.Page[hg.Series]{Items: []hg.Series{{ID: "m1", Title: "修仙漫"}, {ID: "m2", Title: "重生漫"}, {ID: "m3", Title: "系统漫"}}}, nil
+			}
+			return hg.Page[hg.Series]{}, nil
+		},
+		episodesFn: func(_ context.Context, id string) ([]hg.Episode, error) {
+			return []hg.Episode{{ID: id + "-1", Index: 1}, {ID: id + "-2", Index: 2}}, nil
+		},
+	}
+	a, tt := newHGTestApp(t, svc)
+	a.switchMode(modeHongguo)
+	a.hgSelectRoot(hgRootDiscover)
+	tt.Frame()
+	if err := tt.Click("刷剧"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	playing := func() string {
+		if hp := a.hg.player; hp != nil && hp.feed && a.hgPlaying() && len(hp.episodes) > 0 {
+			return hp.series.ID
+		}
+		return ""
+	}
+	next := func(what string) string {
+		t.Helper()
+		before := playing()
+		a.hg.feedNav = time.Time{} // past the wheel's debounce
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		waitUntil(t, a, tt, what, func() bool { return playing() != "" && playing() != before })
+		return playing()
+	}
+	waitUntil(t, a, tt, "a drama playing in 刷剧", func() bool { return playing() != "" })
+	if a.hg.player.drawerOpen {
+		t.Fatal("刷剧 opened 选集 by itself")
+	}
+
+	a.toggleTheater()
+	next("another drama in 网页全屏")
+	if !a.theater || a.hg.player.drawerOpen {
+		t.Fatalf("after ↓: 网页全屏 %v, 选集 open %v", a.theater, a.hg.player.drawerOpen)
+	}
+	a.hg.player.drawerOpen, a.hg.player.drawerTab = true, hgDrawerTabEpisodes // as its 选集 chip opens it
+	next("another drama with 选集 open")
+	if hp := a.hg.player; !a.theater || !hp.drawerOpen || hp.drawerTab != hgDrawerTabEpisodes {
+		t.Fatalf("after ↓ with 选集 open: 网页全屏 %v, open %v tab %d", a.theater, hp.drawerOpen, hp.drawerTab)
+	}
+
+	tt.Move(400, 200) // the top bar shows
+	tt.Frame()
+	if err := tt.Click("刷剧范围：漫剧"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	tt.Frame()
+	isComic := func() bool { return len(playing()) > 0 && playing()[0] == 'm' }
+	waitUntil(t, a, tt, "a 漫剧 at once", isComic)
+	for range 2 {
+		if next("the next 漫剧"); !isComic() {
+			t.Fatalf("刷剧 set to 漫剧 played %s", playing())
+		}
+	}
+	if a.current().HGFeedScope != "漫剧" {
+		t.Fatalf("saved scope %q", a.current().HGFeedScope)
+	}
+}
