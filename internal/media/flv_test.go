@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -264,9 +263,9 @@ func TestFLVHEVCAsFMP4(t *testing.T) {
 			if !bytes.Equal(init[4:8], []byte("ftyp")) || !bytes.Contains(init, []byte("hvcC")) {
 				t.Fatalf("init segment missing ftyp/hvcC: %x", init[:min(64, len(init))])
 			}
-			if runtime.GOOS == "windows" && tc.oti != 0x40 {
+			if tc.oti != 0x40 {
 				if !bytes.Contains(init, []byte(".mp3")) {
-					t.Fatalf("windows init segment missing .mp3 sample entry")
+					t.Fatalf("init segment missing .mp3 sample entry")
 				}
 			} else {
 				if !bytes.Contains(init, []byte("mp4a")) {
