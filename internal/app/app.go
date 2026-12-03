@@ -277,7 +277,8 @@ type app struct {
 	slide               *slide    // the step to the video shown, sliding in over the last, or nil
 	slides              int       // steps so far, each slide's own
 	swipeAt             time.Time // the last trackpad scroll of the swipe on the stage
-	sheet               *sheet    // the comments open beside the video, or nil
+	picturePress        picturePress
+	sheet               *sheet // the comments open beside the video, or nil
 	group               groupPreview
 	picViewer           picViewer
 	liveChat            *liveRoomView
@@ -3208,12 +3209,14 @@ func (a *app) step(d int) {
 	if now.Sub(a.lastNav) < 400*time.Millisecond {
 		return
 	}
-	p := a.cur()
+	a.stepVideo(a.cur(), d, now)
+}
+
+func (a *app) stepVideo(p *page, d int, now time.Time) {
 	i := p.idx + d
-	if !p.plays() || i < 0 || i >= len(p.list) {
-		return
+	if p.plays() && i >= 0 && i < len(p.list) {
+		a.moveVideo(p, i, d, now)
 	}
-	a.moveVideo(p, i, d, now)
 }
 
 func (a *app) moveVideo(p *page, i, d int, now time.Time) {

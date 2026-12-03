@@ -1059,11 +1059,50 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 // pointer activity or switching to a video before fading out during playback.
 const controlsHideAfter = 2500 * time.Millisecond
 
-// stage is p's current video, with its author and text over its foot, the
-// play controls along its bottom and its actions down its right side. All of
-// it takes the wheel, which steps through the list; the picture takes
-// clicks, which pause. Not the stage: a handler there would take the press
-// from the buttons over the picture.
+type picturePress struct {
+	page  *page
+	slot  *slot
+	nav   time.Time
+	x, y  float32
+	mouse bool
+	moved bool
+}
+
+func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
+	if ev.Button != 0 {
+		return false
+	}
+	if ev.Kind == ui.InputPointerDown {
+		a.picturePress = picturePress{page: p, slot: a.shownVideo(), nav: a.lastNav, x: ev.X, y: ev.Y, mouse: ev.Pointer == ui.PointerMouse}
+		return true
+	}
+	press := &a.picturePress
+	if press.page == nil {
+		return false
+	}
+	const clickSlop, swipeDistance = 8, 48
+	dx, dy := math.Abs(float64(ev.X-press.x)), math.Abs(float64(ev.Y-press.y))
+	switch ev.Kind {
+	case ui.InputPointerMove:
+		press.moved = press.moved || max(dx, dy) >= clickSlop
+		return true
+	case ui.InputPointerUp:
+		started := *press
+		*press = picturePress{}
+		if !ev.Canceled && started.page == p && a.cur() == p && started.slot == a.shownVideo() && started.nav == a.lastNav {
+			if started.mouse && started.slot != nil && dy >= swipeDistance && dy > dx {
+				a.stepVideo(p, onOff(ev.Y < started.y, 1, -1), time.Now())
+			} else if !started.mouse || !started.moved && max(dx, dy) < clickSlop {
+				a.toggle()
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// The stage takes the wheel. Only its picture takes a press so the controls
+// above it keep their own click and drag gestures.
 func (a *app) stage(c *ui.Context, p *page) {
 	var albumWait time.Duration
 	if p.idx < len(p.list) {
@@ -1107,14 +1146,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 	})
 	box.Children(func() {
 		picture := ui.Box(c.Key("picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			switch {
-			case ev.Kind == ui.InputPointerDown && ev.Button == 0:
-				return true // taking the press is what brings its release here
-			case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
-				a.toggle()
-				return true
-			}
-			return false
+			return a.pictureInput(p, ev)
 		})
 		if p.idx >= len(p.list) {
 			f, text := p, "载入中…"
