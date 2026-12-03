@@ -24,8 +24,14 @@ android {
         applicationId = "dev.margbug.mydouyin.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 272
-        versionName = "0.2.72-tv"
+        // The desktop app's version (mygo.json), so a release names both alike:
+        // 0.2.73 is versionCode 273 (major*10000 + minor*100 + patch).
+        val desktop = Regex("\"version\"\\s*:\\s*\"(\\d+)\\.(\\d+)\\.(\\d+)\"")
+            .find(rootProject.file("../../mygo.json").readText())
+            ?: error("no version in mygo.json")
+        val (major, minor, patch) = desktop.destructured
+        versionCode = major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
+        versionName = "$major.$minor.$patch-tv"
     }
 
     splits {

@@ -5,11 +5,14 @@
 # into tv/android/app/src/main/jniLibs/.
 #
 # Usage:
-#   ./scripts/build-android-tv.sh [--skip-core] [--test] [debug|release]
+#   ./scripts/build-android-tv.sh [--skip-core] [--test] [--release-dir DIR] [debug|release]
 #
-#   --skip-core  keep whatever .so is already in jniLibs (an APK without one
-#                starts, then shows "内核缺失" instead of the app)
-#   --test       run the JVM unit tests (testDebugUnitTest) before assembling
+#   --skip-core    keep whatever .so is already in jniLibs (an APK without one
+#                  starts, then shows "内核缺失" instead of the app)
+#   --test         run the JVM unit tests (testDebugUnitTest) before assembling
+#   --release-dir  copy the signed release APKs into DIR/android-tv as
+#                  mydouyin-tv-<version>-<abi>.apk, where publish-release.sh
+#                  uploads them with the desktop release built into DIR
 #
 # Environment: JAVA_HOME (default: Homebrew OpenJDK 21), ANDROID_HOME (default:
 # /opt/homebrew/share/android-commandlinetools). A release build is signed when
@@ -22,12 +25,14 @@ APP="$ROOT/tv/android"
 VARIANT=debug
 SKIP_CORE=0
 RUN_TESTS=0
+RELEASE_DIR=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--skip-core) SKIP_CORE=1; shift ;;
 	--test) RUN_TESTS=1; shift ;;
 	debug|release) VARIANT="$1"; shift ;;
-	-h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+	--release-dir) RELEASE_DIR="$2"; shift 2 ;;
+	-h|--help) sed -n '2,20p' "$0"; exit 0 ;;
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
@@ -69,4 +74,21 @@ done
 [[ $found -eq 1 ]] || { echo "no APK produced in $out" >&2; exit 1; }
 if [[ $VARIANT == release ]] && ls "$out"/*-unsigned.apk >/dev/null 2>&1; then
 	echo "note: release APKs are unsigned (no tv/android/keystore.properties)"
+fi
+
+if [[ -n $RELEASE_DIR ]]; then
+	[[ $VARIANT == release ]] || { echo "--release-dir takes a release build" >&2; exit 2; }
+	[[ -d $RELEASE_DIR ]] || { echo "no release directory $RELEASE_DIR" >&2; exit 1; }
+	if ls "$out"/*-unsigned.apk >/dev/null 2>&1; then
+		echo "refusing to publish unsigned APKs: a TV cannot install them" >&2
+		exit 1
+	fi
+	version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/mygo.json")
+	mkdir -p "$RELEASE_DIR/android-tv"
+	for abi in arm64-v8a armeabi-v7a universal; do
+		apk="$out/app-$abi-release.apk"
+		[[ -f $apk ]] || { echo "missing $apk" >&2; exit 1; }
+		cp "$apk" "$RELEASE_DIR/android-tv/mydouyin-tv-$version-$abi.apk"
+	done
+	echo "==> copied into ${RELEASE_DIR#"$ROOT"/}/android-tv"
 fi
