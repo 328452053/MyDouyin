@@ -106,6 +106,7 @@ type Video struct {
 	Pinned           bool // the author pinned it atop their posts
 
 	Liked, Saved bool // whether the user logged in has liked it and saved it (收藏)
+	Recommended  bool // whether the user logged in has recommended it to friends
 
 	AwemeType int         // Douyin's aweme_type: 0 a video, 68 (legacy 2) a 图文 post; the writes about it pass it on
 	Album     *PhotoAlbum // a 图文 post's pictures and music; nil for a video or a live room
@@ -932,12 +933,13 @@ type aweme struct {
 		End    int `json:"end_time"`
 		Volume int `json:"volume"` // 100 on 图文 posts, -1 on videos
 	} `json:"image_album_music_info"`
-	Desc    string
-	Created int64 `json:"create_time"`
-	Digged  int   `json:"user_digged"`
-	Saved   int   `json:"collect_stat"`
-	Top     int   `json:"is_top"`
-	Author  struct {
+	Desc        string
+	Created     int64 `json:"create_time"`
+	Digged      int   `json:"user_digged"`
+	Saved       int   `json:"collect_stat"`
+	Recommended int   `json:"user_recommend_status"`
+	Top         int   `json:"is_top"`
+	Author      struct {
 		Nickname     string
 		UID          string `json:"uid"`
 		SecUID       string `json:"sec_uid"`
@@ -1033,7 +1035,7 @@ func videos(list []aweme) []Video {
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt()}
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 1, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt()}
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
 			v.Album, v.W, v.H = album, first.W, first.H
