@@ -888,3 +888,88 @@ func TestSABROnBackoffNotifiesLongWait(t *testing.T) {
 		t.Fatalf("OnBackoff wait = %v, want 12s", gotWait)
 	}
 }
+
+func TestSABRSegCacheRespectsByteBudget(t *testing.T) {
+	const (
+		segCount = 48
+		segSize  = 5 << 20 // 5 MiB per segment (240 MiB uncapped)
+		minKeep  = 2
+	)
+	ts := newSABRTrackState(SABRTrack{Itag: 313, Width: 3840, Height: 2160})
+	for i := 1; i <= segCount; i++ {
+		ts.putSeg(i, make([]byte, segSize))
+	}
+
+	var sum int
+	for _, b := range ts.segCache {
+		sum += len(b)
+	}
+	t.Logf("retained %d segments, %d bytes (%.2f MiB) out of %d MiB inserted",
+		len(ts.segCache), ts.segBytes, float64(ts.segBytes)/(1<<20), (segCount*segSize)>>20)
+
+	if ts.segBytes != sum {
+		t.Fatalf("segBytes = %d, sum(segCache) = %d", ts.segBytes, sum)
+	}
+	if ts.segBytes > sabrSegCacheBytes {
+		t.Fatalf("segBytes = %d exceeds sabrSegCacheBytes = %d", ts.segBytes, sabrSegCacheBytes)
+	}
+	if len(ts.segCache) != len(ts.segOrder) {
+		t.Fatalf("len(segCache) = %d != len(segOrder) = %d", len(ts.segCache), len(ts.segOrder))
+	}
+	if len(ts.segCache) < minKeep {
+		t.Fatalf("len(segCache) = %d < minKeep %d", len(ts.segCache), minKeep)
+	}
+	for seg := segCount - minKeep + 1; seg <= segCount; seg++ {
+		if _, ok := ts.getSeg(seg); !ok {
+			t.Fatalf("expected recent segment %d to remain cached", seg)
+		}
+	}
+
+	// Overwrite the oldest cached segment (segOrder[0]) with a larger 10 MiB payload;
+	// remaining older segments must evict so segBytes stays within sabrSegCacheBytes.
+	oldest := ts.segOrder[0]
+	ts.putSeg(oldest, make([]byte, 10<<20))
+	if ts.segBytes > sabrSegCacheBytes {
+		t.Fatalf("after overwriting oldest segment with 10 MiB: segBytes = %d > %d", ts.segBytes, sabrSegCacheBytes)
+	}
+	if _, ok := ts.getSeg(oldest); !ok {
+		t.Fatalf("overwritten segment %d was unexpectedly evicted", oldest)
+	}
+
+	// Overwrite with a smaller payload and verify segBytes accounting.
+	ts.putSeg(segCount, make([]byte, 1<<20))
+	sum = 0
+	for _, b := range ts.segCache {
+		sum += len(b)
+	}
+	if ts.segBytes != sum {
+		t.Fatalf("after overwrite: segBytes = %d, sum(segCache) = %d", ts.segBytes, sum)
+	}
+	if len(ts.segCache) != len(ts.segOrder) {
+		t.Fatalf("after overwrite: len(segCache) = %d != len(segOrder) = %d", len(ts.segCache), len(ts.segOrder))
+	}
+
+	// Live streams: fetch published playlist, arrive next segment, then fetch
+	// the oldest segment of that published playlist — it must still be cached.
+	live := newSABRTrackState(SABRTrack{Itag: 313, Width: 3840, Height: 2160})
+	live.live = true
+	for i := 1; i <= sabrLiveWindow+2; i++ {
+		live.putSegAt(i, make([]byte, segSize), int64(i*5000), 5000)
+	}
+	run := live.liveRun(sabrLiveWindow)
+	if len(run) != sabrLiveWindow {
+		t.Fatalf("liveRun len = %d, want %d", len(run), sabrLiveWindow)
+	}
+	firstOfPublished := run[0]
+	live.putSegAt(sabrLiveWindow+3, make([]byte, segSize), int64((sabrLiveWindow+3)*5000), 5000)
+	if _, ok := live.getSeg(firstOfPublished); !ok {
+		t.Fatalf("oldest segment %d of published live playlist was evicted on next arrival", firstOfPublished)
+	}
+	sum = 0
+	for _, b := range live.segCache {
+		sum += len(b)
+	}
+	if live.segBytes != sum {
+		t.Fatalf("live segBytes = %d, sum(segCache) = %d", live.segBytes, sum)
+	}
+}

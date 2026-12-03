@@ -20,7 +20,8 @@ import (
 
 const (
 	sabrMaxResponseBytes = 32 << 20
-	sabrSegCacheLimit    = 48 // bounded ~10-15 MB per track in memory
+	sabrSegCacheLimit    = 48       // max cached segments per track
+	sabrSegCacheBytes    = 32 << 20 // max cached segment bytes per track (32 MiB)
 	sabrAudioSampleLimit = 12
 	sabrMaxRequestHops   = 10 // total control/retry hops per SABR request (matches googlevideo)
 	sabrMaxRedirectChain = 5  // max redirects before forcing fallback/reload
@@ -95,6 +96,7 @@ type SABRSource struct {
 
 type sabrTrackState struct {
 	track      SABRTrack
+	live       bool
 	initData   []byte
 	sidx       *SIDX
 	meta       *InitTrackMeta
@@ -106,6 +108,7 @@ type sabrTrackState struct {
 	mu       sync.Mutex
 	segOrder []int
 	segCache map[int][]byte   // 1-based SABR segment_num -> raw moof+mdat bytes
+	segBytes int              // total byte size of entries currently in segCache
 	segTime  map[int][2]int64 // segment_num -> {startMs, durMs} from its media header (live)
 
 	sampleOrder []int
@@ -138,23 +141,41 @@ func (ts *sabrTrackState) putSegAt(segNum int, data []byte, startMs, durMs int64
 	if segNum <= 0 || len(data) == 0 {
 		return
 	}
+	minKeep := 2
+	if ts.live {
+		// Keep extra grace segments beyond sabrLiveWindow so the oldest
+		// segment of a freshly served live playlist survives the next arrival.
+		minKeep = sabrLiveWindow + 4
+	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if startMs > 0 || durMs > 0 {
 		ts.segTime[segNum] = [2]int64{startMs, durMs}
 	}
-	if _, exists := ts.segCache[segNum]; exists {
+	if old, exists := ts.segCache[segNum]; exists {
+		ts.segBytes += len(data) - len(old)
 		ts.segCache[segNum] = data
-		return
+		if idx := slices.Index(ts.segOrder, segNum); idx >= 0 {
+			ts.segOrder = append(slices.Delete(ts.segOrder, idx, idx+1), segNum)
+		}
+	} else {
+		ts.segOrder = append(ts.segOrder, segNum)
+		ts.segCache[segNum] = data
+		ts.segBytes += len(data)
 	}
-	if len(ts.segOrder) >= sabrSegCacheLimit {
-		evict := ts.segOrder[0]
-		ts.segOrder = ts.segOrder[1:]
-		delete(ts.segCache, evict)
+	evicted := 0
+	for len(ts.segOrder)-evicted > sabrSegCacheLimit || (ts.segBytes > sabrSegCacheBytes && len(ts.segOrder)-evicted > minKeep) {
+		evict := ts.segOrder[evicted]
+		evicted++
+		if old, ok := ts.segCache[evict]; ok {
+			ts.segBytes -= len(old)
+			delete(ts.segCache, evict)
+		}
 		delete(ts.segTime, evict)
 	}
-	ts.segOrder = append(ts.segOrder, segNum)
-	ts.segCache[segNum] = data
+	if evicted > 0 {
+		ts.segOrder = slices.Delete(ts.segOrder, 0, evicted)
+	}
 }
 
 // liveRun returns the newest run of consecutive cached segments with known
@@ -439,9 +460,11 @@ func newSABRPlan(ctx, life context.Context, client *http.Client, src *SABRSource
 		return nil, ErrSABRLiveUnsupported
 	}
 	vState := newSABRTrackState(src.Video)
+	vState.live = src.Live
 	var aState *sabrTrackState
 	if src.Audio != nil && src.Audio.Itag > 0 {
 		aState = newSABRTrackState(*src.Audio)
+		aState.live = src.Live
 	}
 
 	p := &sabrPlan{
