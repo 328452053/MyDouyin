@@ -1,9 +1,11 @@
-//go:build !darwin && !windows
+//go:build android || (!darwin && !windows && !linux)
 
 package media
 
-// On Android (and Linux) no system player lives in this package: the TV
-// app's ExoPlayer plays what the loopback proxy serves.
+// On Android no system player lives in this package: the TV app's ExoPlayer
+// plays what the loopback proxy serves. Desktop Linux has its own, through
+// GStreamer (gst_linux.go, #70); GOOS=android counts as linux too, so those
+// files leave Android out.
 
 // A live FLV's first playlist (flv_fmp4.go) starts at the newest keyframe of
 // the CDN's GOP cache with 2.5 s after it: ExoPlayer buffers 2.5 s before it
