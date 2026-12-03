@@ -498,3 +498,36 @@ func TestTikTokAccountRefreshes(t *testing.T) {
 		t.Fatal("signing in again rebuilt 我的's tabs")
 	}
 }
+
+// A TikTok author's videos TikTok answers empty, as it does a device it has
+// flagged, say so rather than TikTok's raw reply, on the author's page and
+// in TA的作品 beside a video (#60, #51's screenshot).
+func TestTikTokAuthorVideosHeldBack(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // tiktok.New reads TikTok/cookies.json under it
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/post/item_list/") {
+			w.WriteHeader(http.StatusNotFound)
+		} // an empty reply: held back
+	}))
+	defer srv.Close()
+	c, err := tiktok.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetBaseURLForTest(srv.URL)
+	feed := &page{title: "For You", done: true}
+	a := withRoots(&app{pages: []*page{feed}, posted: make(chan func(), 16)})
+	a.tt, a.mode, a.ttFeed = c, modeTikTok, feed
+	a.openAuthor(feed, "Bob", "MS4w_bob")
+	p := a.cur()
+	drain(t, a, func() bool { return p.msg != "" })
+	if p.msg != ttPostsHeldBack {
+		t.Fatalf("author's page: %q", p.msg)
+	}
+	sh := &sheet{v: dy.Video{ID: "v", AuthorID: "MS4w_bob"}}
+	a.showSheetTab(sh, sheetTabAuthor)
+	drain(t, a, func() bool { return sh.author.msg != "" })
+	if sh.author.msg != ttPostsHeldBack {
+		t.Fatalf("TA的作品: %q", sh.author.msg)
+	}
+}

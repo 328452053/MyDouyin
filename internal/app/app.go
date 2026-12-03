@@ -1662,6 +1662,13 @@ func (a *app) feedPager(sh *sheet, t sheetTab, start int64) dy.Pager[dy.Video] {
 	return nil
 }
 
+// ttPostsHeldBack is what an author's videos say when TikTok answers them
+// empty, as it does a device it has flagged: its own web page shows the
+// profile with no videos and no captcha to pass, past five minutes and a
+// new ttwid, while For You and the comments still load (#60, 2026-12-03).
+// Nothing the app asks gets them, so it says so, not TikTok's raw reply.
+const ttPostsHeldBack = "TikTok 暂时不让这台设备看 TA 的作品（TikTok 网页上也一样），稍后再试"
+
 // moreFeed loads the next page of tab t's videos, through the page playing
 // them once there is one.
 func (a *app) moreFeed(sh *sheet, t sheetTab) {
@@ -1691,6 +1698,9 @@ func (a *app) moreFeed(sh *sheet, t sheetTab) {
 			}
 			if err != nil {
 				f.msg = err.Error()
+				if errors.Is(err, tiktok.ErrVerify) {
+					f.msg = ttPostsHeldBack
+				}
 				if p != nil {
 					p.msg = f.msg
 				}
@@ -2142,6 +2152,8 @@ func (a *app) more(p *page) {
 			if err != nil {
 				p.msg = err.Error()
 				switch {
+				case errors.Is(err, tiktok.ErrVerify) && p.authorID != "":
+					p.msg = ttPostsHeldBack
 				case !errors.Is(err, dy.ErrVerify) || p.verifyPath == "":
 				case p.verified: // passed, and held back still: asking again would only flash the verification
 					p.msg, p.verified = "验证过了，抖音仍没给结果，稍后再搜一次", false
