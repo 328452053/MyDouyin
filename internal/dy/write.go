@@ -182,7 +182,15 @@ func (c *Client) sendResult(path, query, body, typ string, tries int, interactiv
 	if c.web == nil {
 		return nil, errNoWeb
 	}
-	u := "https://www-hj.douyin.com" + path + "?device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=170400&version_name=17.4.0"
+	params, err := url.ParseQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	base := "aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=170400&version_name=17.4.0"
+	if !params.Has("device_platform") {
+		base = "device_platform=webapp&" + base
+	}
+	u := "https://www-hj.douyin.com" + path + "?" + base
 	if query != "" {
 		u += "&" + query
 	}
@@ -199,7 +207,6 @@ return { http: r.status, code, text: code === 0 ? t : t.slice(0, 300) };`
 		Code *int
 		Text string
 	}
-	var err error
 	for try := range tries {
 		if try > 0 {
 			time.Sleep(time.Second) // a page just loaded may sign only once its scripts settle
@@ -366,6 +373,21 @@ return { ticket: sd.ticket, ts_sign: sd.ts_sign, private_key: cd.ec_privateKey, 
 // SetLiked likes the video with the given ID, or takes the like back.
 func (c *Client) SetLiked(id string, on bool) error {
 	return c.write("/aweme/v1/web/commit/item/digg/", fmt.Sprintf("aweme_id=%s&item_type=0&type=%d", id, b2i(on)))
+}
+
+func (c *Client) MarkNotInterested(id string) error {
+	item := url.Values{"aweme_id": {id}}.Encode()
+	return c.sendOpt("/aweme/v1/web/commit/dislike/item/", item, item, form, 1, true, true)
+}
+
+func (c *Client) SetRecommended(id string, on bool) error {
+	path := "/aweme/v1/web/familiar/recommend/cancel"
+	body := url.Values{"item_id": {id}, "type": {"2"}, "source": {"0"}}
+	if on {
+		path = "/aweme/v1/web/familiar/recommend/submit"
+		body.Set("is_friend_recommend", "0")
+	}
+	return c.post(path, "app_name=douyin_web&device_platform=", body.Encode(), form)
 }
 
 // SetSaved saves the item with the given ID (收藏), or takes it out;

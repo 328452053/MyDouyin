@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -64,6 +65,47 @@ func TestWriteThroughWeb(t *testing.T) {
 	w.replies, w.scripts = []string{reply(`{"status_code":8,"status_msg":"用户未登录"}`)}, nil
 	if err := c.SetSaved("7", 0, true); !errors.Is(err, ErrNeedLogin) || len(w.scripts) != 1 {
 		t.Fatalf("logged out: %v after %d tries", err, len(w.scripts))
+	}
+}
+
+func TestVideoFeedbackWrites(t *testing.T) {
+	w := &fakeWeb{replies: []string{reply(`{"status_code":0}`)}}
+	c := &Client{}
+	c.SetWeb(w)
+	for _, tc := range []struct {
+		path, query, body string
+		send              func() error
+	}{
+		{"commit/dislike/item/", "aweme_id=42&device_platform=webapp", "aweme_id=42", func() error { return c.MarkNotInterested("42") }},
+		{"familiar/recommend/submit", "app_name=douyin_web&device_platform=", "is_friend_recommend=0&item_id=42&source=0&type=2", func() error { return c.SetRecommended("42", true) }},
+		{"familiar/recommend/cancel", "app_name=douyin_web&device_platform=", "item_id=42&source=0&type=2", func() error { return c.SetRecommended("42", false) }},
+	} {
+		w.scripts = nil
+		if err := tc.send(); err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		if len(w.scripts) != 1 {
+			t.Fatalf("%s sent %d requests", tc.path, len(w.scripts))
+		}
+		args, _ := strings.CutPrefix(w.scripts[0], "const [u, type, body] = ")
+		args, _, _ = strings.Cut(args, ";\n")
+		var fields [3]string
+		if err := json.Unmarshal([]byte(args), &fields); err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(fields[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.Path != "/aweme/v1/web/"+tc.path || fields[1] != form || fields[2] != tc.body {
+			t.Fatalf("%s sent %q", tc.path, fields)
+		}
+		want, _ := url.ParseQuery(tc.query)
+		for key, value := range want {
+			if !u.Query().Has(key) || u.Query().Get(key) != value[0] {
+				t.Fatalf("%s query %q missing %s=%q", tc.path, u.RawQuery, key, value[0])
+			}
+		}
 	}
 }
 
