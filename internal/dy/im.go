@@ -169,10 +169,12 @@ type Chat struct {
 }
 
 // Message is a direct message. Tip marks Douyin's own notes in a chat, as
-// "对方回复或关注你之前，只能发送一条文字消息".
+// "对方回复或关注你之前，只能发送一条文字消息". VideoID is the video a
+// message shares.
 type Message struct {
 	Mine, Tip bool
 	Text      string
+	VideoID   string
 	Time      time.Time
 }
 
@@ -188,7 +190,15 @@ func (c *Client) Chats() ([]Chat, error) {
 	byID := map[string]int{}
 	var cursor uint64
 	for range 10 { // pages, which one has held all so far
-		b, err := c.imCall("/v1/message/get_message_by_init", 2043, pb(nil).uint(2, cursor))
+		// The cursor is the body's field 1, the page size its field 3; field 2
+		// is ignored, and sending the cursor there fetched the first page
+		// again and again (issue #68). The first page has no field 1: a 0
+		// there gets no conversations.
+		body := pb(nil)
+		if cursor != 0 {
+			body = body.uint(1, cursor)
+		}
+		b, err := c.imCall("/v1/message/get_message_by_init", 2043, body)
 		if err != nil {
 			return nil, err
 		}
@@ -237,7 +247,7 @@ func last(ch Chat) time.Time {
 // chat decodes a conversation of the inbox: its info (1), whose
 // participants (6.1) hold uids (1) and sec_uids (5), and its messages (2):
 // the sender's uid (7), the content (8), the time in ms (10) and the type
-// (6): 1 Douyin's tips, 7 text, others shares and cards.
+// (6): 1 Douyin's tips, 7 text, 8 a shared video, others shares and cards.
 func chat(b []byte, mySecUID string) (Chat, error) {
 	var ch Chat
 	var myUID uint64
@@ -309,6 +319,9 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 		var body struct {
 			Text, Tips string
 			Template   []struct{ Key, Name string } // fills the tips' {{key}}s
+			ItemID     string                       `json:"itemId"` // a shared video's
+			Title      string                       `json:"content_title"`
+			Author     string                       `json:"content_name"`
 		}
 		json.Unmarshal(content, &body)
 		for _, t := range body.Template {
@@ -319,6 +332,13 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 			m.Tip, m.Text = true, body.Tips
 		case body.Text != "":
 			m.Text = body.Text
+		case body.ItemID != "":
+			m.VideoID, m.Text = body.ItemID, "[视频]"
+			if t := strings.TrimSpace(body.Title); t != "" {
+				m.Text += " " + t
+			} else if body.Author != "" {
+				m.Text += " @" + body.Author
+			}
 		default:
 			m.Text = "[分享或卡片，请在抖音里查看]"
 		}

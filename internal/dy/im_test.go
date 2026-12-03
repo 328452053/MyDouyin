@@ -18,7 +18,9 @@ func TestChatDecode(t *testing.T) {
 		bytes(2, msg(1, 1, `{"tips":"请遵守{{0}}","template":[{"key":"0","name":"《公约》"}]}`, 1000)).
 		bytes(2, msg(7, 2, `{"text":"你好"}`, 2000)).
 		bytes(2, msg(7, 1, `{"text":"在的"}`, 3000)).
-		bytes(2, msg(70, 2, `{"actions":{}}`, 4000))
+		bytes(2, msg(70, 2, `{"actions":{}}`, 4000)).
+		bytes(2, msg(8, 2, `{"aweType":800,"itemId":"7097473243912621351","content_title":"猫","content_name":"作者"}`, 5000)).
+		bytes(2, msg(8, 1, `{"aweType":800,"itemId":"7097473243912621352","content_title":"","content_name":"作者"}`, 6000))
 	ch, err := chat(conv, "me")
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +30,8 @@ func TestChatDecode(t *testing.T) {
 		{Text: "你好", Time: time.UnixMilli(2000)},
 		{Mine: true, Text: "在的", Time: time.UnixMilli(3000)},
 		{Text: "[分享或卡片，请在抖音里查看]", Time: time.UnixMilli(4000)},
+		{Text: "[视频] 猫", VideoID: "7097473243912621351", Time: time.UnixMilli(5000)},
+		{Mine: true, Text: "[视频] @作者", VideoID: "7097473243912621352", Time: time.UnixMilli(6000)},
 	}
 	if ch.ID != "0:1:1:2" || ch.Peer.ID != "them" || len(ch.Msgs) != len(want) {
 		t.Fatalf("got %+v", ch)

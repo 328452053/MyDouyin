@@ -3502,7 +3502,22 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 						if it.Text != "" {
 							ui.Text(c, it.Text).FontSize(13).TextColor(pal.text).MaxLines(2)
 						}
-						ui.Text(c, ago(it.Time, time.Now())).FontSize(11).TextColor(pal.faint)
+						ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, ago(it.Time, time.Now())).FontSize(11).TextColor(pal.faint)
+							if it.VideoID == "" {
+								return
+							}
+							v := ui.ButtonBase(c.Key("video")).FocusRing(false).Label("查看视频")
+							v.Children(func() {
+								t := ui.Text(c, "查看视频").FontSize(11).TextColor(pal.muted)
+								if v.Hovered() {
+									t.Underline()
+								}
+							})
+							if v.Clicked() {
+								a.openVideoByID(it.VideoID, a.c.Video)
+							}
+						})
 					})
 				})
 			}
@@ -3608,10 +3623,24 @@ func (a *app) chatView(c *ui.Context, ch *dy.Chat) {
 				bg, ink, when = pal.accent, white, ui.RGBA(255, 255, 255, 0.55)
 			}
 			row.Children(func() {
-				ui.Column(c).MaxWidth(250).Padding(8, 12).Radius(12).Background(bg).Gap(3).Children(func() {
-					ui.Text(c, m.Text).FontSize(13.5).TextColor(ink).Selectable()
-					ui.Text(c, ago(m.Time, time.Now())).FontSize(10).TextColor(when)
+				if m.VideoID == "" {
+					ui.Column(c).MaxWidth(250).Padding(8, 12).Radius(12).Background(bg).Gap(3).Children(func() {
+						ui.Text(c, m.Text).FontSize(13.5).TextColor(ink).Selectable()
+						ui.Text(c, ago(m.Time, time.Now())).FontSize(10).TextColor(when)
+					})
+					return
+				}
+				b := ui.ButtonBase(c.Key("video")).Column().AlignItems(ui.Start).MaxWidth(250).Padding(8, 12).Radius(12).Background(bg).Gap(3).FocusRing(false).Label(m.Text)
+				b.Children(func() {
+					t := ui.Text(c, m.Text).FontSize(13.5).TextColor(ink).MaxLines(3)
+					if b.Hovered() {
+						t.Underline()
+					}
+					ui.Text(c, ago(m.Time, time.Now())+" · 点击播放").FontSize(10).TextColor(when)
 				})
+				if b.Clicked() {
+					a.openVideoByID(m.VideoID, a.c.Video)
+				}
 			})
 		}
 	})
