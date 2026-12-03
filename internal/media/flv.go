@@ -480,7 +480,8 @@ type flvSeg struct {
 	dur        int64 // ms
 	disc       bool  // a reconnect before it
 	data       []byte
-	audio      []byte // separate TS audio for AVC recovery-point streams
+	audio      []byte // separate audio rendition for AVC recovery-point streams
+	audioExt   string // recoveryAudioTS or recoveryAudioMP2
 	start, end int64
 
 	// A fragment's (flv_fmp4.go): whether a keyframe starts it, and which
@@ -506,9 +507,8 @@ type flvPlan struct {
 	hevcFMP4 bool
 	// frag: the live segments are short fMP4 fragments (flv_fmp4.go).
 	frag bool
-	// AVC recovery points need fMP4 sync flags. Keep the original audio
-	// in a TS rendition, which can also carry MPEG Layer II or III audio.
-	avcRecovery, recoveryAudio bool
+	// AVC recovery points need fMP4 sync flags. Serve their audio separately.
+	avcRecovery, recoveryAudio, mfRawMP2 bool
 
 	// reader reads the source again, once a live stream broke.
 	reader func(io.Reader) (frameReader, error)
@@ -822,6 +822,11 @@ func (p *flvPlan) follow(cut liveCutter, d frameReader, pending []flvFrame, body
 	}
 }
 
+const (
+	recoveryAudioTS  = ".audio.ts"
+	recoveryAudioMP2 = ".audio.mp2"
+)
+
 func (p *flvPlan) addLiveSeg(ch *flvChunk, disc bool) error {
 	seg := flvSeg{dur: ch.dur, disc: disc}
 	var init []byte
@@ -831,11 +836,18 @@ func (p *flvPlan) addLiveSeg(ch *flvChunk, disc bool) error {
 			return err
 		}
 		if p.recoveryAudio && len(ch.a) > 0 {
-			ts, err := ch.mux()
-			if err != nil {
-				return err
+			if p.mfRawMP2 {
+				seg.audio = ch.recoveryMP2()
 			}
-			seg.audio = stripTS(ts, isSplitSoundType)
+			if len(seg.audio) != 0 {
+				seg.audioExt = recoveryAudioMP2
+			} else {
+				ts, err := ch.mux()
+				if err != nil {
+					return err
+				}
+				seg.audio, seg.audioExt = stripTS(ts, isSplitSoundType), recoveryAudioTS
+			}
 		}
 	} else if seg.data, err = ch.mux(); err != nil {
 		return nil
@@ -843,7 +855,18 @@ func (p *flvPlan) addLiveSeg(ch *flvChunk, disc bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if n := len(p.segs); n > 0 {
-		seg.seq = p.segs[n-1].seq + 1
+		prev := p.segs[n-1]
+		seg.seq = prev.seq + 1
+		if prev.audioExt != "" && seg.audioExt != "" {
+			switch {
+			case prev.audioExt != seg.audioExt:
+				seg.disc = true
+			case seg.audioExt == recoveryAudioMP2:
+				// The cutter continues the timeline across reconnects. MF
+				// stalls on a discontinuity with unchanged raw MP2 audio.
+				seg.disc = !sameMP2Format(prev.audio, seg.audio)
+			}
+		}
 	}
 	if p.avcRecovery {
 		last := len(p.inits) - 1
@@ -960,10 +983,6 @@ func (p *flvPlan) playlist(audio bool) string {
 	if p.hevcFMP4 {
 		b.WriteString("#EXT-X-MAP:URI=\"flv/init.mp4\"\n")
 	}
-	ext := p.segExt()
-	if audio {
-		ext = ".audio.ts"
-	}
 	for i, s := range p.segs {
 		if s.disc {
 			b.WriteString("#EXT-X-DISCONTINUITY\n")
@@ -971,8 +990,12 @@ func (p *flvPlan) playlist(audio bool) string {
 		if !audio && (p.frag || p.avcRecovery) && (i == 0 || s.init != p.segs[i-1].init) {
 			fmt.Fprintf(&b, "#EXT-X-MAP:URI=\"flv/init%d.mp4\"\n", s.init)
 		}
-		if audio && len(s.audio) == 0 {
-			b.WriteString("#EXT-X-GAP\n")
+		ext := p.segExt()
+		if audio {
+			ext = cmp.Or(s.audioExt, recoveryAudioTS)
+			if len(s.audio) == 0 {
+				b.WriteString("#EXT-X-GAP\n")
+			}
 		}
 		fmt.Fprintf(&b, "#EXTINF:%.3f,\nflv/%d%s\n", float64(s.dur)/1000, s.seq, ext)
 	}
@@ -1039,9 +1062,13 @@ func (p *flvPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	name, ok := strings.CutPrefix(leaf, "flv/")
 	ext := p.segExt()
-	audio = p.recoveryAudio && strings.HasSuffix(name, ".audio.ts")
-	if audio {
-		ext = ".audio.ts"
+	if p.recoveryAudio {
+		for _, suffix := range []string{recoveryAudioTS, recoveryAudioMP2} {
+			if strings.HasSuffix(name, suffix) {
+				ext, audio = suffix, true
+				break
+			}
+		}
 	}
 	name, ok2 := strings.CutSuffix(name, ext)
 	seq, err := strconv.Atoi(name)
@@ -1050,12 +1077,16 @@ func (p *flvPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if audio {
-		data := p.liveSegment(ctx, seq).audio
-		if len(data) == 0 {
+		seg := p.liveSegment(ctx, seq)
+		if len(seg.audio) == 0 || seg.audioExt != ext {
 			http.NotFound(w, r)
 			return
 		}
-		serveBytesWithRange(w, r, "video/mp2t", data)
+		ct := "video/mp2t"
+		if ext == recoveryAudioMP2 {
+			ct = "audio/mpeg"
+		}
+		serveBytesWithRange(w, r, ct, seg.audio)
 		return
 	}
 	data, err := p.segment(ctx, seq)

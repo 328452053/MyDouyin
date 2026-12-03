@@ -67,13 +67,28 @@ func TestTSLivePlaysAsHLS(t *testing.T) {
 }
 
 func TestTSLiveRecoveryRenditions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mfRawMP2 bool
+	}{
+		{"MPEG-TS", false},
+		{"Media Foundation", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testTSLiveRecoveryRenditions(t, tc.mfRawMP2) })
+	}
+}
+
+func testTSLiveRecoveryRenditions(t *testing.T, mfRawMP2 bool) {
+	t.Helper()
 	file := readTSFixture(t, "avc_recovery_mp2.ts")
+	var conns atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conns.Add(1)
 		w.Header().Set("Content-Type", "video/mp2t")
 		w.Write(file)
 	}))
 	defer srv.Close()
-	stream, release, err := localProxy.register(t.Context(), srv.URL+"/live", nil, false)
+	stream, release, err := localProxy.registerOptions(t.Context(), srv.URL+"/live", StreamOptions{mfRawMP2: mfRawMP2}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,28 +100,37 @@ func TestTSLiveRecoveryRenditions(t *testing.T) {
 	}
 	video := string(get(t, base+"video.m3u8"))
 	audio := string(get(t, base+"audio.m3u8"))
-	if !strings.Contains(video, "#EXT-X-MAP:") || !strings.Contains(video, "#EXT-X-DISCONTINUITY\n") ||
-		!strings.Contains(audio, "#EXT-X-DISCONTINUITY\n") {
-		t.Fatalf("reconnect did not update both playlists:\nvideo:\n%s\naudio:\n%s", video, audio)
+	// This fixture yields one segment per connection, and the live playlists
+	// wait for two segments. Both should contain the reconnected segment.
+	const videoLeaf = "flv/1.m4s"
+	wantDiscontinuity := !mfRawMP2
+	if conns.Load() < 2 || !strings.Contains(video, videoLeaf+"\n") ||
+		!strings.Contains(video, "#EXT-X-MAP:") ||
+		strings.Contains(video, "#EXT-X-DISCONTINUITY\n") != wantDiscontinuity ||
+		strings.Contains(audio, "#EXT-X-DISCONTINUITY\n") != wantDiscontinuity {
+		t.Fatalf("unexpected reconnect in playlists:\nvideo:\n%s\naudio:\n%s", video, audio)
 	}
-	for line := range strings.SplitSeq(video, "\n") {
-		if !strings.HasSuffix(line, ".m4s") {
-			continue
-		}
-		fragment := get(t, base+line)
-		if !bytes.Contains(fragment, []byte("moof")) {
-			t.Fatalf("video segment %q has no MP4 fragment", line)
-		}
-		stem := strings.TrimSuffix(line, ".m4s")
-		audioLeaf := stem + ".audio.ts"
-		if !strings.Contains(audio, audioLeaf+"\n") {
-			t.Fatalf("missing matching audio segment %q", audioLeaf)
-		}
-		_, a, types := tsCounts(t, get(t, base+audioLeaf))
-		if a == 0 || !bytes.Equal(types, []byte{tsStreamMP3}) {
-			t.Fatalf("audio segment %q has %d audio packets, types %x", audioLeaf, a, types)
+	if fragment := get(t, base+videoLeaf); !bytes.Contains(fragment, []byte("moof")) {
+		t.Fatalf("video segment %q has no MP4 fragment", videoLeaf)
+	}
+	audioLeaf := "flv/1.audio.ts"
+	if mfRawMP2 {
+		audioLeaf = "flv/1.audio.mp2"
+	}
+	if !strings.Contains(audio, audioLeaf+"\n") {
+		t.Fatalf("missing matching audio segment %q", audioLeaf)
+	}
+	data := get(t, base+audioLeaf)
+	if mfRawMP2 {
+		// The fixture's MPEG-1 Layer II frames are 192 bytes at 64 kb/s, 48 kHz.
+		if len(data) < 2*192 || len(data)%192 != 0 ||
+			data[0] != 0xff || data[1] != 0xfd || data[192] != 0xff || data[193] != 0xfd {
+			t.Fatalf("audio segment %q does not contain complete MP2 frames (%d bytes)", audioLeaf, len(data))
 		}
 		return
 	}
-	t.Fatalf("no video segment in playlist:\n%s", video)
+	_, a, types := tsCounts(t, data)
+	if a == 0 || !bytes.Equal(types, []byte{tsStreamMP3}) {
+		t.Fatalf("audio segment %q has %d audio packets, types %x", audioLeaf, a, types)
+	}
 }

@@ -69,6 +69,10 @@ type StreamOptions struct {
 	// macOS player to measure loudness AVPlayer gives no access to.
 	onSegmentAudio func(data []byte, kind string)
 
+	// mfRawMP2 serves recovery-point MP2 audio as elementary streams for
+	// the local Windows Media Foundation player.
+	mfRawMP2 bool
+
 	// passthrough serves the source's bytes as they are, for a player that
 	// is not ours (an external player, a LAN renderer): no MKV or HEVC-TS
 	// remux and no hev1 rename, which only the built-in players need and
@@ -621,7 +625,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				// FLV does (#30). Peek returns what there is of a shorter
 				// body, as a playlist's.
 				if sig, _ := br.Peek(3 * tsPacketSize); isTSStart(sig) {
-					plan, terr := newTSLivePlan(probeCtx, routeCtx, client, source, hdrs, resp, detach)
+					plan, terr := newTSLivePlan(probeCtx, routeCtx, client, source, hdrs, resp, detach, opts.mfRawMP2)
 					if terr != nil {
 						routeCancel()
 						return "", nil, terr

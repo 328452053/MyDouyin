@@ -275,6 +275,7 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 		}
 		return newLive(vp, nil, vod, opts), nil
 	}
+	opts.mfRawMP2 = !vod
 	proxyURL, rel, err := localProxy.registerOptions(ctx, norm, opts, vod)
 	if err != nil {
 		return nil, err

@@ -36,7 +36,7 @@ func isTSStart(b []byte) bool {
 // newTSLivePlan reads the live MPEG-TS in resp's body, as long as ctx lets
 // it, up to its first keyframe, then follows the rest as newFLVPlan does a
 // live FLV. keep tells the body to outlast the preflight.
-func newTSLivePlan(ctx, routeCtx context.Context, client *http.Client, source string, hdrs map[string]string, resp *http.Response, keep func() bool) (*flvPlan, error) {
+func newTSLivePlan(ctx, routeCtx context.Context, client *http.Client, source string, hdrs map[string]string, resp *http.Response, keep func() bool, mfRawMP2 bool) (*flvPlan, error) {
 	body := resp.Body
 	d := &tsReader{r: body}
 	pending, err := firstKeyframe(ctx, d, body, "MPEG-TS")
@@ -52,12 +52,13 @@ func newTSLivePlan(ctx, routeCtx context.Context, client *http.Client, source st
 	p.hevcFMP4 = enableHEVCToFMP4 && d.video.Codec == "hevc"
 	p.avcRecovery = d.recovery
 	p.recoveryAudio = p.avcRecovery && d.aPID != 0
+	p.mfRawMP2 = p.recoveryAudio && mfRawMP2
 	go p.follow(newTSCutter(p), d, pending, body, true)
 	return p, nil
 }
 
 // avcRecoveryFragment carries the sync flags a decoder needs to start on a
-// non-IDR recovery point. The audio rendition uses the same 90 kHz clock.
+// non-IDR recovery point.
 func avcRecoveryFragment(ch *flvChunk, seq int) []byte {
 	start := ch.v[0].DTS
 	for i := range ch.v {
@@ -71,6 +72,29 @@ func avcRecoveryFragment(ch *flvChunk, seq int) []byte {
 		sample.PTS *= 90
 	}
 	return muxFMP4Fragment(uint32(seq+1), ch.v, nil)
+}
+
+// recoveryMP2 returns the audio as MPEG Layer II frames. Media Foundation
+// stalls on this track in a TS rendition or with an ID3 prefix, but plays
+// the raw frames as an alternate HLS audio rendition.
+func (ch *flvChunk) recoveryMP2() []byte {
+	header := ch.a[0].Data
+	// Eleven sync bits followed by version, then layer bits 10 (Layer II).
+	if ch.audio.Codec != "mp3" || len(header) < 4 || header[0] != 0xff || header[1]&0xe6 != 0xe4 {
+		return nil
+	}
+	var data []byte
+	for _, sample := range ch.a {
+		data = append(data, sample.Data...)
+	}
+	return data
+}
+
+// sameMP2Format compares the MPEG version, sampling frequency, and whether
+// the stream is mono. The bitrate and stereo mode can vary by frame.
+func sameMP2Format(a, b []byte) bool {
+	return a[1]&0x18 == b[1]&0x18 && a[2]&0x0c == b[2]&0x0c &&
+		(a[3]&0xc0 == 0xc0) == (b[3]&0xc0 == 0xc0)
 }
 
 // tsReader reads an MPEG-TS's frames in order, as flvReader an FLV's: H.264
