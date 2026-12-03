@@ -121,6 +121,13 @@ func TestReboundPlayerKeys(t *testing.T) {
 	}
 }
 
+func TestRecommendDefaultPreservesCustomP(t *testing.T) {
+	b := resolveKeys(map[string]string{"playPause": "P"})
+	if b[actPlayPause].name != "P" || len(b[actRecommend].combos) != 0 {
+		t.Fatalf("custom P = %q, recommend = %q", b[actPlayPause].name, b[actRecommend].name)
+	}
+}
+
 // MyTV's player takes rebound keys: 播放/暂停, 网页全屏 and 加速.
 func TestReboundKeysMyTV(t *testing.T) {
 	svc := newFakeTVService()

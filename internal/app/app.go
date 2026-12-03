@@ -435,6 +435,7 @@ type app struct {
 	markNotInterested func(id string) error
 	setRecommended    func(id string, on bool) error
 	videoFeedback     map[string]*videoFeedbackState
+	feedbackNotice    *videoFeedbackNotice
 
 	// setLiked, setSaved, and setFollowed write to Douyin; a test puts its own.
 	// setSaved takes the whole item: Douyin wants its AwemeType (68 for a 图文
@@ -2638,8 +2639,8 @@ func (a *app) prepare(s *slot) {
 	go func() {
 		var fresh *dy.Video
 		var freshAt time.Time
-		var refreshedVideo *dy.Video
 		var liveRefreshErr error
+		var refreshedVideo *dy.Video
 		if cached && v.Live == nil && v.ID != "" && v.PlayURL == "" && a.c != nil {
 			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
@@ -2666,10 +2667,10 @@ func (a *app) prepare(s *slot) {
 				})
 				return
 			}
-			if ferr == nil && fv.Live != nil {
 			if ferr != nil && len(liveCandidates(v, quality, media.PreferH264)) == 0 {
 				liveRefreshErr = ferr
 			}
+			if ferr == nil && fv.Live != nil {
 				fresh = &fv
 				freshAt = time.Now()
 				lv := *fv.Live
@@ -2697,13 +2698,13 @@ func (a *app) prepare(s *slot) {
 			}
 			if fresh != nil && s.v.Live != nil && fresh.Live != nil {
 				// Update Live fields in place so a.liveChat.room == s.v.Live stays intact.
-				if fresh.Live.RoomID != "" {
 				if s.v.Desc == "" {
 					s.v.Desc = fresh.Desc
 				}
 				if s.v.Poster == "" {
 					s.v.Poster = fresh.Poster
 				}
+				if fresh.Live.RoomID != "" {
 					s.v.Live.RoomID = fresh.Live.RoomID
 				}
 				if fresh.Live.OwnerID != "" {

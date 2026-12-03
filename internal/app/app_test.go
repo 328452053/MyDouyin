@@ -1441,6 +1441,7 @@ func TestVideoFeedbackMenuAndSkip(t *testing.T) {
 	ready(t, p.list[0])
 	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8), signedIn: true})
 	tt := newTester(a)
+	a.now = tt.Now
 	sent, reply := make(chan string, 8), make(chan error, 8)
 	a.setRecommended = func(id string, on bool) error {
 		sent <- fmt.Sprintf("recommend %s %t", id, on)
@@ -1477,7 +1478,13 @@ func TestVideoFeedbackMenuAndSkip(t *testing.T) {
 	reply <- nil
 	waitFor(t, a, tt, func() bool { return tt.HasText("已推荐给朋友") })
 	click("更多")
-	click("取消推荐")
+	if !tt.HasText("取消推荐") {
+		t.Fatal("confirmed recommendation did not update the menu")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Key(0, ui.KeyP)
+	tt.Frame()
 	checkSent("recommend 1 false")
 	reply <- nil
 	waitFor(t, a, tt, func() bool { return tt.HasText("已取消推荐") })
@@ -1493,8 +1500,15 @@ func TestVideoFeedbackMenuAndSkip(t *testing.T) {
 	tt.Key(0, ui.KeyR)
 	tt.Frame()
 	checkSent("skip 1")
+	if !tt.HasText("正在标记不感兴趣…") || p.idx != 0 {
+		t.Fatalf("R should acknowledge the press without advancing: %v", tt.Texts())
+	}
 	reply <- nil
-	waitFor(t, a, tt, func() bool { return p.idx == 1 })
+	waitFor(t, a, tt, func() bool { return p.idx == 1 && tt.HasText("已标记不感兴趣") })
+	tt.Advance(videoFeedbackNoticeTime)
+	if tt.HasText("已标记不感兴趣") {
+		t.Fatal("the centered notice did not close")
+	}
 
 	a.lastNav = time.Time{}
 	tt.Key(0, ui.KeyR)
@@ -1518,7 +1532,7 @@ func TestVideoFeedbackMenuAndSkip(t *testing.T) {
 	tt.Frame()
 	checkSent("skip 3")
 	reply <- nil
-	waitFor(t, a, tt, func() bool { return p.idx == len(p.list) && p.fetching })
+	waitFor(t, a, tt, func() bool { return p.idx == len(p.list) && p.fetching && tt.HasText("已标记不感兴趣") })
 	next <- []dy.Video{{ID: "4"}}
 	waitFor(t, a, tt, func() bool { return a.shownVideo() != nil && a.shownVideo().v.ID == "4" })
 }

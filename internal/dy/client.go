@@ -948,7 +948,7 @@ type aweme struct {
 	Created     int64 `json:"create_time"`
 	Digged      int   `json:"user_digged"`
 	Saved       int   `json:"collect_stat"`
-	Recommended int   `json:"user_recommend_status"`
+	Recommended int   `json:"user_recommend_status"` // 2: recommended by the signed-in user
 	Top         int   `json:"is_top"`
 	Author      struct {
 		Nickname     string
@@ -1046,7 +1046,7 @@ func videos(list []aweme) []Video {
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 1, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt()}
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt()}
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
 			v.Album, v.W, v.H = album, first.W, first.H

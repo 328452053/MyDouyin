@@ -1214,6 +1214,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		return true
 	})
 	box.Children(func() {
+		a.drawVideoFeedback(c, p)
 		picture := ui.Box(c.Key("picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
 			return a.pictureInput(p, ev)
 		})
@@ -2718,7 +2719,7 @@ func (a *app) moreMenu(c *ui.Context, anchor ui.Element, s *slot) {
 		if a.mode == modeDouyin && s.v.ID != "" && s.v.Live == nil {
 			state := a.videoFeedback[s.v.ID]
 			pending := state != nil && state.pending
-			if a.setRecommended != nil {
+			if a.canRecommend(s) {
 				recommended := a.videoRecommended(s)
 				b := menuItem(c, onOff(recommended, iconCheck, iconSpark), onOff(recommended, "取消推荐", "推荐给朋友"))
 				if pending {
