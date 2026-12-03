@@ -400,14 +400,20 @@ type app struct {
 
 	posted chan func() // what post runs, in a test without a window
 
-	// The rail's share panel: open, its search, and how sending a video to an
+	// The rail's share panel: open, its search, whom Douyin's panel offers
+	// (loaded as it opens, or why not), and how sending a video to an
 	// account went, by video and account ID: "sending", "done".
-	shareOpen  bool
-	shareQuery string
-	shareBox   ui.Handle
-	shared     map[string]string
-	// sendShare sends a video to an account by name; a test puts its own.
-	sendShare func(v dy.Video, name string) error
+	shareOpen    bool
+	shareQuery   string
+	shareBox     ui.Handle
+	shareFriends []dy.User
+	shareLoading bool
+	shareMsg     string
+	shared       map[string]string
+	// friendsToShare and sendShare are dy's ShareFriends and ShareTo; a test
+	// puts its own.
+	friendsToShare func() ([]dy.User, error)
+	sendShare      func(v dy.Video, u dy.User) error
 
 	// setLiked, setSaved, and setFollowed write to Douyin; a test puts its own.
 	// setSaved takes the item's dy.Video.AwemeType, 68 for a 图文 post.
@@ -855,6 +861,26 @@ func (a *app) applyLoginRecheck(what string, st loginCheck) {
 	a.openLogin()
 }
 
+// loadShareFriends asks again whom Douyin's share panel offers, as the
+// panel opens: they change as the user messages people (#53).
+func (a *app) loadShareFriends() {
+	if a.friendsToShare == nil || a.shareLoading {
+		return
+	}
+	a.shareLoading = true
+	go func() {
+		us, err := a.friendsToShare()
+		a.post(func() {
+			a.shareLoading = false
+			if err != nil {
+				a.shareMsg = "朋友列表没载入：" + err.Error()
+				return
+			}
+			a.shareFriends, a.shareMsg = us, ""
+		})
+	}()
+}
+
 // shareTo sends v to u in a direct message, the panel's button showing how
 // it goes; one that fails can be tried again, and says why.
 func (a *app) shareTo(v dy.Video, u dy.User) {
@@ -867,7 +893,7 @@ func (a *app) shareTo(v dy.Video, u dy.User) {
 	key := v.ID + "|" + u.ID
 	a.shared[key] = "sending"
 	go func() {
-		err := a.sendShare(v, u.Name)
+		err := a.sendShare(v, u)
 		a.post(func() {
 			if err != nil {
 				delete(a.shared, key)
@@ -3395,7 +3421,8 @@ func Run() error {
 	a.setFollowed = c.SetFollowed
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage
 	a.replies = c.Replies
-	a.sendShare = func(v dy.Video, name string) error { return c.ShareTo(v, name, false) }
+	a.friendsToShare = c.ShareFriends
+	a.sendShare = func(v dy.Video, u dy.User) error { return c.ShareTo(v, u, false) }
 	a.setLater = c.SetWatchLater
 	a.sendWatched = c.Watched
 	a.sendDanmaku = func(id string, at time.Duration, text string) error {
