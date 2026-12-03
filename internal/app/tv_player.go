@@ -1809,12 +1809,15 @@ func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool
 
 func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 	errMsg := tp.errMsg
-	needsCodec := false
+	var codecInfo hg.ErrorInfo
 	if errMsg == "" && tp.pl.vp != nil && tp.pl.vp.Err() != nil && !errors.Is(tp.pl.vp.Err(), io.EOF) {
 		errMsg = "播放失败：" + tp.pl.vp.Err().Error()
-		if needsCodec = codecMissing(tp.pl.vp.Err()); needsCodec {
-			errMsg = a.hevcFixMessage("Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放",
-				hg.ClassifyError(tp.pl.vp.Err()).Code)
+		if codecInfo = hg.ClassifyError(tp.pl.vp.Err()); codecInfo.CanInstallCodec {
+			msg := "Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放"
+			if codecInfo.CodecUnlicensed {
+				msg = codecInfo.Message
+			}
+			errMsg = a.hevcFixMessage(msg, codecInfo.Code)
 		}
 	}
 	if errMsg == "" && tp.detailErr != "" {
@@ -1864,8 +1867,8 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 						}
 					}
 				}
-				if needsCodec {
-					a.hevcFixButtons(c, "tv", func() { a.tvRetry(tp) })
+				if codecInfo.CanInstallCodec {
+					a.hevcFixButtons(c, "tv", codecInfo, func() { a.tvRetry(tp) })
 				}
 				if tp.streamURL() != "" && tvPrimaryButton(c, "tv-err-ext", a.tvHandoffLabel(), 32) {
 					a.tvHandoff(tp, false)

@@ -2714,7 +2714,7 @@ func TestTVOffersHEVCInstall(t *testing.T) {
 		t.Fatalf("no install offer: %q", tt.Texts())
 	}
 	installed := false
-	a.installHEVCExt = func(context.Context, func(int)) (bool, error) {
+	a.installHEVCExt = func(context.Context, bool, func(int)) (bool, error) {
 		installed = true
 		return false, nil
 	}
