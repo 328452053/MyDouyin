@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -377,7 +378,7 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 	}))
 	defer cdn.Close()
 
-	makeSrc := func(forceTS bool) *DASHSource {
+	makeSrc := func(forceTS, forceMuxed bool) *DASHSource {
 		return &DASHSource{
 			Video: DASHTrack{
 				URLs:       []string{cdn.URL + "/bad/video.m4s", cdn.URL + "/ok/video.m4s"},
@@ -396,8 +397,9 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 				Bandwidth:  128_000,
 				Codecs:     "mp4a.40.2",
 			},
-			Duration:    2 * time.Second,
-			ForceMPEGTS: forceTS,
+			Duration:       2 * time.Second,
+			ForceMPEGTS:    forceTS,
+			ForceMuxedFMP4: forceMuxed,
 		}
 	}
 
@@ -405,11 +407,14 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 
 	// 1. Test HLS v7 fMP4 mode (macOS path) + automatic CDN failover from /bad to /ok.
 	t.Run("HLSv7_fMP4", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("split fMP4 HLS is only default on non-Windows platforms")
+		}
 		proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
 		masterURL, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{
 			Headers: hdrs,
 			Client:  cdn.Client(),
-			DASH:    makeSrc(false),
+			DASH:    makeSrc(false, false),
 		}, true)
 		if err != nil {
 			t.Fatalf("registerOptions(HLSv7): %v", err)
@@ -471,13 +476,163 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 		}
 	})
 
-	// 2. Test MPEG-TS HLS mode (Windows path) + half-open audio boundary split across seg_0.ts & seg_1.ts.
+	// 2. Test muxed single-stream HLS v7 fMP4 mode (Windows default path):
+	// init.mp4 + seg_0.m4s/seg_1.m4s with strict half-open audio split and elst timing.
+	t.Run("MuxedFMP4_HLS", func(t *testing.T) {
+		beforeFail := failCalls.Load()
+		proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
+		m3u8URL, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{
+			Headers: hdrs,
+			Client:  cdn.Client(),
+			DASH:    makeSrc(false, true),
+		}, true)
+		if err != nil {
+			t.Fatalf("registerOptions(MuxedFMP4): %v", err)
+		}
+		defer release()
+		if failCalls.Load() <= beforeFail {
+			t.Fatalf("expected primary /bad URL to be attempted before failover")
+		}
+
+		resp, err := http.Get(m3u8URL)
+		if err != nil {
+			t.Fatalf("GET stream.m3u8: %v", err)
+		}
+		m3u8Bytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		m3u8 := string(m3u8Bytes)
+		for _, want := range []string{
+			"#EXT-X-VERSION:7",
+			"#EXT-X-INDEPENDENT-SEGMENTS",
+			`#EXT-X-MAP:URI="init.mp4"`,
+			"seg_0.m4s",
+			"seg_1.m4s",
+		} {
+			if !strings.Contains(m3u8, want) {
+				t.Fatalf("muxed fMP4 playlist missing %q:\n%s", want, m3u8)
+			}
+		}
+
+		base := strings.TrimSuffix(m3u8URL, "stream.m3u8")
+		getBytes := func(name, wantCT string) []byte {
+			r, err := http.Get(base + name)
+			if err != nil {
+				t.Fatalf("GET %s: %v", name, err)
+			}
+			defer r.Body.Close()
+			if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != wantCT {
+				t.Fatalf("GET %s: status=%d ct=%q (want %q)", name, r.StatusCode, r.Header.Get("Content-Type"), wantCT)
+			}
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatalf("read %s: %v", name, err)
+			}
+			return b
+		}
+
+		initMP4 := getBytes("init.mp4", "video/mp4")
+		meta, err := ParseInitTrack(initMP4)
+		if err != nil {
+			t.Fatalf("ParseInitTrack(init.mp4): %v", err)
+		}
+		if meta.Codec != "avc" || meta.Timescale != 16000 || meta.TrackID != 1 {
+			t.Fatalf("unexpected video track in init.mp4: %+v", meta)
+		}
+		tracks := parseMuxedInitTracks(t, initMP4)
+		if len(tracks) != 2 || tracks[0].trackID != 1 || tracks[0].fourCC != "avc1" || tracks[0].timescale != 16000 ||
+			tracks[1].trackID != 2 || tracks[1].fourCC != "mp4a" || tracks[1].timescale != 48000 {
+			t.Fatalf("unexpected init.mp4 tracks: %+v", tracks)
+		}
+
+		seg0 := parseMuxedFragment(t, getBytes("seg_0.m4s", "video/iso.segment"), 16000, 48000)
+		seg1 := parseMuxedFragment(t, getBytes("seg_1.m4s", "video/iso.segment"), 16000, 48000)
+		if seg0.seqNum != 1 || seg1.seqNum != 2 {
+			t.Fatalf("unexpected sequence numbers: seg0=%d seg1=%d", seg0.seqNum, seg1.seqNum)
+		}
+		if len(seg0.video) != 2 || seg0.video[0].DTS != 0 || seg0.video[0].PTS != 0 ||
+			seg0.video[1].DTS != 8000 || seg0.video[1].PTS != 4000 {
+			t.Fatalf("unexpected seg_0 video timing: %+v", seg0.video)
+		}
+		if len(seg1.video) != 2 || seg1.video[0].DTS != 16000 || seg1.video[0].PTS != 16000 {
+			t.Fatalf("unexpected seg_1 video timing: %+v", seg1.video)
+		}
+		if len(seg0.audio) != 2 ||
+			!bytes.Equal(seg0.audio[0].Data, []byte{0xDE, 0x01, 0xAA, 0xBB}) ||
+			!bytes.Equal(seg0.audio[1].Data, []byte{0xDE, 0x02, 0xAA, 0xBB}) {
+			t.Fatalf("seg_0.m4s audio mismatch: got %d samples", len(seg0.audio))
+		}
+		if len(seg1.audio) != 2 ||
+			!bytes.Equal(seg1.audio[0].Data, []byte{0xDE, 0x03, 0xAA, 0xBB}) ||
+			!bytes.Equal(seg1.audio[1].Data, []byte{0xDE, 0x04, 0xAA, 0xBB}) {
+			t.Fatalf("seg_1.m4s audio mismatch: got %d samples", len(seg1.audio))
+		}
+
+		// Verify elst MediaTimeOffset adjustment: non-negative tfdt + exact signed trun v1 CTO
+		// for B-frame video, plus leading AAC priming skip & non-negative shift.
+		vMetaElst := &InitTrackMeta{Timescale: 15360, MediaTimeOffset: 1024, DefaultSampleDuration: 512, Codec: "hevc"}
+		aMetaElst := &InitTrackMeta{Timescale: 48000, MediaTimeOffset: 2112, DefaultSampleDuration: 1024, Codec: "aac"}
+		elstFragBytes, err := muxDASHSegmentToFMP4(1, vMetaElst, []fMP4Sample{
+			{DTS: 0, PTS: 1024, Dur: 512, IsSync: true, Data: []byte{0, 0, 0, 1, 0x26}},
+			{DTS: 512, PTS: 2048, Dur: 512, IsSync: false, Data: []byte{0, 0, 0, 1, 0x02}},
+			{DTS: 1024, PTS: 1536, Dur: 512, IsSync: false, Data: []byte{0, 0, 0, 1, 0x02}},
+		}, aMetaElst, []fMP4Sample{
+			{DTS: 0, PTS: 0, Dur: 1024, IsSync: true, Data: []byte{0xAA, 0x00}},    // adj=-2112, end=-1088 -> skipped
+			{DTS: 1024, PTS: 1024, Dur: 1024, IsSync: true, Data: []byte{0xAA, 1}}, // adj=-1088, end=-64 -> skipped
+			{DTS: 2048, PTS: 2048, Dur: 1024, IsSync: true, Data: []byte{0xAA, 2}}, // adj=-64, end=960 -> shifted to 0
+			{DTS: 3072, PTS: 3072, Dur: 1024, IsSync: true, Data: []byte{0xAA, 3}}, // adj=960 -> shifted to 1024
+		})
+		if err != nil {
+			t.Fatalf("muxDASHSegmentToFMP4(elst): %v", err)
+		}
+		ef := parseMuxedFragment(t, elstFragBytes, 15360, 48000)
+		if ef.vTFDT != 0 || len(ef.video) != 3 {
+			t.Fatalf("elst video tfdt=%d n=%d, want 0 and 3", ef.vTFDT, len(ef.video))
+		}
+		wantVPTS := []int64{0, 1024, 512}
+		wantVCTO := []int64{0, 512, -512}
+		for i, s := range ef.video {
+			if s.PTS != wantVPTS[i] || s.PTS-s.DTS != wantVCTO[i] {
+				t.Fatalf("elst video[%d]: DTS=%d PTS=%d CTO=%d, want PTS=%d CTO=%d", i, s.DTS, s.PTS, s.PTS-s.DTS, wantVPTS[i], wantVCTO[i])
+			}
+		}
+		if ef.aTFDT != 0 || len(ef.audio) != 2 ||
+			!bytes.Equal(ef.audio[0].Data, []byte{0xAA, 2}) || ef.audio[0].PTS != 0 ||
+			!bytes.Equal(ef.audio[1].Data, []byte{0xAA, 3}) || ef.audio[1].PTS != 1024 {
+			t.Fatalf("elst audio mismatch: tfdt=%d samples=%+v", ef.aTFDT, ef.audio)
+		}
+
+		elstSeg1Bytes, err := muxDASHSegmentToFMP4(2, vMetaElst, []fMP4Sample{
+			{DTS: 1536, PTS: 2560, Dur: 512, IsSync: true, Data: []byte{0, 0, 0, 1, 0x26}},
+			{DTS: 2048, PTS: 3584, Dur: 512, IsSync: false, Data: []byte{0, 0, 0, 1, 0x02}},
+			{DTS: 2560, PTS: 3072, Dur: 512, IsSync: false, Data: []byte{0, 0, 0, 1, 0x02}},
+		}, aMetaElst, []fMP4Sample{
+			{DTS: 4096, PTS: 4096, Dur: 1024, IsSync: true, Data: []byte{0xAA, 4}},
+		})
+		if err != nil {
+			t.Fatalf("muxDASHSegmentToFMP4(elst seg1): %v", err)
+		}
+		ef1 := parseMuxedFragment(t, elstSeg1Bytes, 15360, 48000)
+		if ef1.vTFDT != 1536 || len(ef1.video) != 3 {
+			t.Fatalf("elst seg1 video tfdt=%d n=%d, want 1536 and 3", ef1.vTFDT, len(ef1.video))
+		}
+		wantSeg1PTS := []int64{1536, 2560, 2048}
+		for i, s := range ef1.video {
+			if s.PTS != wantSeg1PTS[i] || s.PTS-s.DTS != wantVCTO[i] {
+				t.Fatalf("elst seg1 video[%d]: DTS=%d PTS=%d CTO=%d, want PTS=%d CTO=%d", i, s.DTS, s.PTS, s.PTS-s.DTS, wantSeg1PTS[i], wantVCTO[i])
+			}
+		}
+		if ef1.aTFDT != 1984 || len(ef1.audio) != 1 || ef1.audio[0].PTS != 1984 {
+			t.Fatalf("elst seg1 audio mismatch: tfdt=%d samples=%+v", ef1.aTFDT, ef1.audio)
+		}
+	})
+
+	// 3. Test MPEG-TS HLS mode + half-open audio boundary split across seg_0.ts & seg_1.ts.
 	t.Run("MPEGTS_HLS", func(t *testing.T) {
 		proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
 		m3u8URL, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{
 			Headers: hdrs,
 			Client:  cdn.Client(),
-			DASH:    makeSrc(true),
+			DASH:    makeSrc(true, false),
 		}, true)
 		if err != nil {
 			t.Fatalf("registerOptions(TS): %v", err)
@@ -771,6 +926,23 @@ func TestDASHFindsRangesInShortFile(t *testing.T) {
 		Audio: &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}},
 	})
 
+	if runtime.GOOS == "windows" {
+		_, m3u8 := httpGetRange(t, base+"stream.m3u8", "")
+		if !strings.Contains(string(m3u8), `#EXT-X-MAP:URI="init.mp4"`) ||
+			!strings.Contains(string(m3u8), "seg_0.m4s") || !strings.Contains(string(m3u8), "seg_1.m4s") {
+			t.Fatalf("windows muxed playlist:\n%s", m3u8)
+		}
+		code, initMP4 := httpGetRange(t, base+"init.mp4", "")
+		if code != http.StatusOK {
+			t.Fatalf("GET init.mp4: status %d", code)
+		}
+		tracks := parseMuxedInitTracks(t, initMP4)
+		if len(tracks) != 2 || tracks[0].fourCC != "avc1" || tracks[1].fourCC != "mp4a" {
+			t.Fatalf("unexpected windows init.mp4 tracks: %+v", tracks)
+		}
+		return
+	}
+
 	_, m3u8 := httpGetRange(t, base+"video.m3u8", "")
 	initR, segs := hlsByteRanges(t, string(m3u8))
 	_, wantInitEnd, _ := ParseByteRange(vInitR)
@@ -807,16 +979,20 @@ func TestDASHDecryptsCENCTracks(t *testing.T) {
 	key := []byte("0123456789abcdef")
 	video, audio := buildHongguoLikeDASH(t, key)
 	cdn := newDASHTestCDN(t, map[string][]byte{"/v.m4s": video.enc, "/a.m4s": audio.enc})
-	src := func(forceTS bool) *DASHSource {
+	src := func(forceTS, forceMuxed bool) *DASHSource {
 		return &DASHSource{
-			Video:       DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, Codecs: "bytevc1", DecryptKey: key, Width: 1920, Height: 1080},
-			Audio:       &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}, DecryptKey: key},
-			ForceMPEGTS: forceTS,
+			Video:          DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, Codecs: "bytevc1", DecryptKey: key, Width: 1920, Height: 1080},
+			Audio:          &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}, DecryptKey: key},
+			ForceMPEGTS:    forceTS,
+			ForceMuxedFMP4: forceMuxed,
 		}
 	}
 
 	t.Run("HLSv7_fMP4", func(t *testing.T) {
-		base := registerTestDASH(t, cdn, src(false))
+		if runtime.GOOS == "windows" {
+			t.Skip("split fMP4 HLS is only default on non-Windows platforms")
+		}
+		base := registerTestDASH(t, cdn, src(false, false))
 		_, master := httpGetRange(t, base+"stream.m3u8", "")
 		if !strings.Contains(string(master), `CODECS="hvc1.1.6.L120.90,mp4a.40.2"`) {
 			t.Fatalf("master playlist CODECS:\n%s", master)
@@ -855,8 +1031,58 @@ func TestDASHDecryptsCENCTracks(t *testing.T) {
 		}
 	})
 
+	t.Run("MuxedFMP4_HLS", func(t *testing.T) {
+		base := registerTestDASH(t, cdn, src(false, true))
+		_, m3u8 := httpGetRange(t, base+"stream.m3u8", "")
+		if !strings.Contains(string(m3u8), `#EXT-X-MAP:URI="init.mp4"`) ||
+			!strings.Contains(string(m3u8), "seg_0.m4s") || !strings.Contains(string(m3u8), "seg_1.m4s") {
+			t.Fatalf("muxed CENC playlist:\n%s", m3u8)
+		}
+		code, initMP4 := httpGetRange(t, base+"init.mp4", "")
+		if code != http.StatusOK {
+			t.Fatalf("GET init.mp4: status %d", code)
+		}
+		if bytes.Contains(initMP4, []byte("sinf")) || bytes.Contains(initMP4, []byte("encv")) || bytes.Contains(initMP4, []byte("enca")) {
+			t.Fatalf("muxed init.mp4 still carries encryption boxes")
+		}
+		tracks := parseMuxedInitTracks(t, initMP4)
+		if len(tracks) != 2 || tracks[0].fourCC != "hvc1" || tracks[1].fourCC != "mp4a" {
+			t.Fatalf("expected clear hvc1+mp4a init.mp4, got %+v", tracks)
+		}
+		var gotV, gotA [][]byte
+		for _, seg := range []string{"seg_0.m4s", "seg_1.m4s"} {
+			code, raw := httpGetRange(t, base+seg, "")
+			if code != http.StatusOK {
+				t.Fatalf("GET %s: status %d", seg, code)
+			}
+			frag := parseMuxedFragment(t, raw, 16000, 48000)
+			for _, s := range frag.video {
+				gotV = append(gotV, s.Data)
+			}
+			for _, s := range frag.audio {
+				gotA = append(gotA, s.Data)
+			}
+		}
+		if len(gotV) != len(video.samples) {
+			t.Fatalf("decrypted video sample count = %d, want %d", len(gotV), len(video.samples))
+		}
+		for i, want := range video.samples {
+			if !bytes.Equal(gotV[i], want) {
+				t.Fatalf("decrypted video sample %d differs from clear sample", i)
+			}
+		}
+		if len(gotA) != len(audio.samples) {
+			t.Fatalf("decrypted audio sample count = %d, want %d", len(gotA), len(audio.samples))
+		}
+		for i, want := range audio.samples {
+			if !bytes.Equal(gotA[i], want) {
+				t.Fatalf("decrypted audio sample %d differs from clear sample", i)
+			}
+		}
+	})
+
 	t.Run("MPEGTS_HLS", func(t *testing.T) {
-		base := registerTestDASH(t, cdn, src(true))
+		base := registerTestDASH(t, cdn, src(true, false))
 		_, m3u8 := httpGetRange(t, base+"stream.m3u8", "")
 		if !strings.Contains(string(m3u8), "seg_1.ts") {
 			t.Fatalf("TS playlist:\n%s", m3u8)
@@ -1009,5 +1235,184 @@ func TestDASHTSBridgeRefusesUncarriedAudio(t *testing.T) {
 		if !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%s audio: error %q does not name it", c.want, err)
 		}
+	}
+}
+
+type parsedMuxedInitTrack struct {
+	trackID   uint32
+	timescale uint32
+	fourCC    string
+}
+
+func parseMuxedInitTracks(t *testing.T, initMP4 []byte) []parsedMuxedInitTrack {
+	t.Helper()
+	top, err := parseBoxes(initMP4, 0)
+	if err != nil {
+		t.Fatalf("parseBoxes(init.mp4): %v", err)
+	}
+	var moov *mp4Box
+	for i := range top {
+		if top[i].typ == fourCC("moov") {
+			cp := top[i]
+			moov = &cp
+			break
+		}
+	}
+	if moov == nil {
+		t.Fatalf("init.mp4 missing moov")
+	}
+	kids, err := parseBoxes(moov.payload(initMP4, 0), moov.payloadOffset())
+	if err != nil {
+		t.Fatalf("parse moov children: %v", err)
+	}
+	var out []parsedMuxedInitTrack
+	for _, b := range kids {
+		if b.typ != fourCC("trak") {
+			continue
+		}
+		tkids, err := parseBoxes(b.payload(initMP4, 0), b.payloadOffset())
+		if err != nil {
+			t.Fatalf("parse trak children: %v", err)
+		}
+		var tr parsedMuxedInitTrack
+		for _, tb := range tkids {
+			switch tb.typ {
+			case fourCC("tkhd"):
+				p := tb.payload(initMP4, 0)
+				if len(p) >= 16 && p[0] == 0 {
+					tr.trackID = binary.BigEndian.Uint32(p[12:16])
+				}
+			case fourCC("mdia"):
+				mkids, err := parseBoxes(tb.payload(initMP4, 0), tb.payloadOffset())
+				if err != nil {
+					t.Fatalf("parse mdia children: %v", err)
+				}
+				for _, mb := range mkids {
+					switch mb.typ {
+					case fourCC("mdhd"):
+						p := mb.payload(initMP4, 0)
+						if len(p) >= 16 && p[0] == 0 {
+							tr.timescale = binary.BigEndian.Uint32(p[12:16])
+						}
+					case fourCC("minf"):
+						ents, _ := findInitStsdEntries(initMP4[b.offset:b.end()])
+						if len(ents) > 0 {
+							tr.fourCC = string(ents[0].typ[:])
+						}
+					}
+				}
+			}
+		}
+		out = append(out, tr)
+	}
+	return out
+}
+
+type parsedMuxedFrag struct {
+	seqNum uint32
+	vTFDT  uint64
+	aTFDT  uint64
+	video  []fMP4Sample
+	audio  []fMP4Sample
+}
+
+func parseMuxedFragment(t *testing.T, frag []byte, vScale, aScale uint32) parsedMuxedFrag {
+	t.Helper()
+	boxes, err := parseBoxes(frag, 0)
+	if err != nil {
+		t.Fatalf("parseBoxes(fragment): %v", err)
+	}
+	if len(boxes) != 2 || boxes[0].typ != fourCC("moof") || boxes[1].typ != fourCC("mdat") {
+		t.Fatalf("expected moof+mdat fragment, got %d boxes", len(boxes))
+	}
+	moof, mdat := boxes[0], boxes[1]
+	kids, err := parseBoxes(moof.payload(frag, 0), moof.payloadOffset())
+	if err != nil {
+		t.Fatalf("parse moof children: %v", err)
+	}
+	var out parsedMuxedFrag
+	for _, kb := range kids {
+		switch kb.typ {
+		case fourCC("mfhd"):
+			p := kb.payload(frag, 0)
+			if len(p) >= 8 {
+				out.seqNum = binary.BigEndian.Uint32(p[4:8])
+			}
+		case fourCC("traf"):
+			tkids, err := parseBoxes(kb.payload(frag, 0), kb.payloadOffset())
+			if err != nil {
+				t.Fatalf("parse traf children: %v", err)
+			}
+			var trackID uint32
+			var tfdtVal uint64
+			for _, tb := range tkids {
+				switch tb.typ {
+				case fourCC("tfhd"):
+					p := tb.payload(frag, 0)
+					if len(p) >= 8 {
+						trackID = binary.BigEndian.Uint32(p[4:8])
+					}
+				case fourCC("tfdt"):
+					p := tb.payload(frag, 0)
+					if len(p) >= 12 && p[0] == 1 {
+						tfdtVal = binary.BigEndian.Uint64(p[4:12])
+					} else if len(p) >= 8 && p[0] == 0 {
+						tfdtVal = uint64(binary.BigEndian.Uint32(p[4:8]))
+					}
+				}
+			}
+			switch trackID {
+			case 1:
+				out.vTFDT = tfdtVal
+				out.video, err = parseDashTraf(frag, moof, kb, &mdat, &InitTrackMeta{Timescale: vScale})
+				if err != nil {
+					t.Fatalf("parseDashTraf(video): %v", err)
+				}
+			case 2:
+				out.aTFDT = tfdtVal
+				out.audio, err = parseDashTraf(frag, moof, kb, &mdat, &InitTrackMeta{Timescale: aScale})
+				if err != nil {
+					t.Fatalf("parseDashTraf(audio): %v", err)
+				}
+			default:
+				t.Fatalf("unexpected trackID %d in muxed fragment", trackID)
+			}
+		}
+	}
+	return out
+}
+
+func TestBuildDASHMuxedInitRenamesHEV1ToHVC1WithoutMutatingInput(t *testing.T) {
+	vInit := makeSynthInit(1, 512, 16000, 0, synthHVC1Entry("hev1", nil))
+	vInitCopy := bytes.Clone(vInit)
+	aInit := makeSynthAudioInit(48000, 0)
+	aInitCopy := bytes.Clone(aInit)
+
+	vMeta, err := ParseInitTrack(vInit)
+	if err != nil {
+		t.Fatalf("ParseInitTrack(hev1): %v", err)
+	}
+	aMeta, err := ParseInitTrack(aInit)
+	if err != nil {
+		t.Fatalf("ParseInitTrack(audio): %v", err)
+	}
+
+	initMP4, err := buildDASHMuxedInit(vInit, vMeta, aInit, aMeta, 0, 0)
+	if err != nil {
+		t.Fatalf("buildDASHMuxedInit: %v", err)
+	}
+	if !bytes.Equal(vInit, vInitCopy) {
+		t.Fatalf("buildDASHMuxedInit mutated video init input bytes")
+	}
+	if !bytes.Equal(aInit, aInitCopy) {
+		t.Fatalf("buildDASHMuxedInit mutated audio init input bytes")
+	}
+
+	tracks := parseMuxedInitTracks(t, initMP4)
+	if len(tracks) != 2 || tracks[0].fourCC != "hvc1" || tracks[1].fourCC != "mp4a" {
+		t.Fatalf("expected renamed hvc1 + mp4a tracks, got %+v", tracks)
+	}
+	if bytes.Contains(initMP4, []byte("hev1")) {
+		t.Fatalf("init.mp4 still contains hev1 box type")
 	}
 }
