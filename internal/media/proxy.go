@@ -36,6 +36,9 @@ const (
 
 var m3u8URIAttr = regexp.MustCompile(`URI="([^"]+)"`)
 
+// ErrNoCompatibleDisplayVideo means the native player rejected all video variants for the current display.
+var ErrNoCompatibleDisplayVideo = errors.New("media: no compatible video for the current display")
+
 // StreamOptions configures custom HTTP headers and optional ISO-BMFF CENC
 // (AES-128-CTR) streaming decryption for a media stream. Client, when set,
 // fetches the stream instead of the loopback proxy's own (which follows the

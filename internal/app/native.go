@@ -86,15 +86,20 @@ func (s *nativeSurface) video(c *ui.Context, p videoPlayer, cover bool, viewport
 	s.player, s.cover, s.viewport, s.radius = stream, cover, viewport, radius
 	box := ui.Box(c)
 	s.element = box
+	window, layer := s.window, stream.layer
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
+		// Playback can end or switch after this element is built, before it paints.
+		if s.player != stream || s.window != window || stream.layer != layer {
+			return
+		}
 		clip := videoIntersection(r, painter.Visible())
 		if clip.W <= 0 || clip.H <= 0 {
 			return
 		}
-		if err := stream.layer.PlaceIn(s.window.NativeHandle(), r, clip, cover, radius); err != nil {
+		if err := layer.PlaceIn(window.NativeHandle(), r, clip, cover, radius); err != nil {
 			stream.fallback(err)
 			s.player = nil
-			s.window.Invalidate()
+			window.Invalidate()
 			return
 		}
 		s.frame, s.clip = r, clip

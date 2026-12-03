@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -281,6 +282,7 @@ type ytPlayer struct {
 	detail  yt.VideoDetail
 
 	wantHeight int // 0 = auto
+	streamItag int // eligible for an SDR retry if nonzero
 	curHeight  int
 	curFPS     int
 	heights    []int
@@ -400,6 +402,7 @@ func (yp *ytPlayer) releasePlayer() {
 	}
 	yp.pl.close()
 	yp.pl = players{}
+	yp.streamItag = 0
 	yp.loading = false
 	yp.seeking = false
 }
@@ -596,15 +599,33 @@ func (a *app) ytOpenVideoAt(v yt.Video, resume time.Duration) {
 }
 
 func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
+	a.ytLoadPlayback(yp, resume, 0)
+}
+
+func (a *app) ytRetrySDR(yp *ytPlayer, rejectedItag int, resume time.Duration, err error) bool {
+	if rejectedItag == 0 || yp.session == nil || !errors.Is(err, media.ErrNoCompatibleDisplayVideo) {
+		return false
+	}
+	a.ytLoadPlayback(yp, resume, rejectedItag)
+	return true
+}
+
+func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag int) {
 	y := a.yt
 	if y == nil || y.svc == nil || yp == nil || yp.video.ID == "" {
 		return
 	}
+	keepPaused := rejectedItag != 0 && yp.pl.vp != nil && yp.paused
 	yp.releasePlayer()
 	ctx, cancel := context.WithCancel(context.Background())
 	yp.cancel = cancel
 	yp.loading = true
 	yp.status = "正在获取视频信息…"
+	var retrySession *yt.WatchSession
+	if rejectedItag != 0 {
+		retrySession = yp.session
+		yp.status = "当前显示输出不支持此视频轨，正在切换到 SDR…"
+	}
 	yp.loadGen++
 	yp.errMsg = ""
 	yp.signIn = false
@@ -637,14 +658,16 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 	go func() {
 		start := time.Now()
 		var watched, signed time.Duration
-		var ws *yt.WatchSession
+		ws := retrySession
 		var err error
-		if cached, ok := y.prefetch.take(ctx, videoID); ok {
-			ws = cached
-		} else {
-			wctx, wcancel := context.WithTimeout(ctx, ytRequestTimeout)
-			ws, err = svc.Watch(wctx, videoID)
-			wcancel()
+		if ws == nil {
+			if cached, ok := y.prefetch.take(ctx, videoID); ok {
+				ws = cached
+			} else {
+				wctx, wcancel := context.WithTimeout(ctx, ytRequestTimeout)
+				ws, err = svc.Watch(wctx, videoID)
+				wcancel()
+			}
 		}
 		watched = time.Since(start)
 		if err != nil {
@@ -660,7 +683,7 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 
 		// Publish detail, chapters, related videos, and subtitle list immediately while stream prepares.
 		a.post(func() {
-			if a.yt != y || y.player != yp || yp.loadGen != gen {
+			if retrySession != nil || a.yt != y || y.player != yp || yp.loadGen != gen {
 				return
 			}
 			yp.session = ws
@@ -695,7 +718,7 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 			}
 		})
 
-		if ws.DetailPending || ws.AccountPending {
+		if retrySession == nil && (ws.DetailPending || ws.AccountPending) {
 			needPage := ws.DetailPending
 			needAccount := ws.AccountPending
 			chID := ws.Detail.ChannelID
@@ -732,9 +755,10 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 		}
 
 		var (
-			pl     players
-			selH   int
-			selFPS int
+			pl      players
+			selH    int
+			selFPS  int
+			selItag int
 		)
 		if ws.IsLive && ws.HLSManifestURL != "" {
 			opts := media.StreamOptions{
@@ -747,11 +771,24 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 			if ws.ServerABRURL == "" || len(ws.UstreamerConfig) == 0 {
 				err = fmt.Errorf("未获取到 SABR 播放流（可能是受 DRM 保护或受限视频，可点击「浏览器打开」）")
 			} else {
-				vFmt, aFmt := yt.PickFormats(ws.Formats, wantH, preferH264, ytPickAV1(allowAV1, wantH))
+				formats := ws.Formats
+				if rejectedItag != 0 {
+					formats = slices.DeleteFunc(slices.Clone(formats), func(f yt.Format) bool {
+						return f.IsVideo && (f.IsHDR || f.Itag == rejectedItag)
+					})
+				}
+				vFmt, aFmt := yt.PickFormats(formats, wantH, preferH264, ytPickAV1(allowAV1, wantH))
 				if vFmt == nil {
-					err = fmt.Errorf("未找到可硬件解码的视频轨")
+					if rejectedItag != 0 {
+						err = errors.New("当前显示输出没有兼容的 SDR 视频轨")
+					} else {
+						err = errors.New("未找到可硬件解码的视频轨")
+					}
 				} else {
 					selH, selFPS = vFmt.Res(), vFmt.FPS
+					if rejectedItag == 0 {
+						selItag = vFmt.Itag
+					}
 					if a.prepareYTSABR == nil && !a.ytWeb.isWarm(ws.PlayerJSURL) {
 						go ytPreconnectMedia(ctx, svc, ws.ServerABRURL)
 					}
@@ -798,10 +835,13 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 			cancel()
 			if err != nil {
 				pl.close()
-				yp.errMsg = err.Error()
+				if !a.ytRetrySDR(yp, selItag, resume, err) {
+					yp.errMsg = err.Error()
+				}
 				return
 			}
 			yp.pl = pl
+			yp.streamItag = selItag
 			yp.curHeight = selH
 			yp.curFPS = selFPS
 			yp.errMsg = ""
@@ -815,8 +855,13 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 				yp.seekMedia(resume)
 			}
 			volumeNow.Store(a.loudness())
-			yp.paused = false
-			yp.playMedia(a.loudness(), a.muted)
+			yp.paused = keepPaused
+			if keepPaused {
+				yp.applyVolume(a.loudness(), a.muted)
+				yp.pauseMedia()
+			} else {
+				yp.playMedia(a.loudness(), a.muted)
+			}
 		})
 	}()
 }
@@ -1351,8 +1396,10 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		dur := yp.duration()
 		if yp.pl.vp != nil && yp.errMsg == "" {
 			if err := yp.pl.vp.Err(); err != nil && !errors.Is(err, io.EOF) {
-				yp.errMsg = err.Error()
-				yp.releasePlayer()
+				if !a.ytRetrySDR(yp, yp.streamItag, at, err) {
+					yp.errMsg = err.Error()
+					yp.releasePlayer()
+				}
 			}
 		}
 		if yp.pl.vp != nil && !yp.paused {
