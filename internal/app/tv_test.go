@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1525,8 +1526,8 @@ func TestTVRealCineFlowEndToEnd(t *testing.T) {
 		if !strings.HasPrefix(line, "http://") {
 			continue
 		}
-		if _, rawU, ok := strings.Cut(line, "u="); ok {
-			if dec, err := base64.RawURLEncoding.DecodeString(rawU); err == nil {
+		if seg, err := url.Parse(line); err == nil {
+			if dec, err := base64.RawURLEncoding.DecodeString(seg.Query().Get("u")); err == nil {
 				keptSegs = append(keptSegs, filepath.Base(string(dec)))
 			}
 		}
