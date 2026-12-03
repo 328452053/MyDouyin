@@ -307,7 +307,7 @@ func (a *app) view(c *ui.Context) {
 						case p.user != nil:
 							a.profileHeader(c, *p.user, false)
 						case len(p.users) > 0:
-							a.usersRow(c.Key("users"), p.users)
+							a.usersRow(c.Key("users"), p.users, nil)
 						}
 					}
 					ui.Row(c).Grow(1).Padding(0, 16, 16, 0).Gap(16).AlignItems(ui.Stretch).Children(func() {
@@ -539,37 +539,58 @@ func (a *app) searchList(c *ui.Context) {
 	})
 }
 
-// followsRow runs along the top of 关注: the accounts followed, each a
-// picture over its name, which opens its videos.
+// followsRow shows live accounts first, then the other accounts followed.
 func (a *app) followsRow(c *ui.Context) {
 	msg, us := a.followMsg, a.follows
+	var rooms []dy.Video
 	if a.isTikTok() {
 		msg, us = a.ttFollowMsg, a.ttFollows
-	}
-	if msg != "" {
-		ui.Text(c, msg).FontSize(12).TextColor(pal.faint).Margin(4, 24, 8, 24)
-		return
-	}
-	if !a.isTikTok() {
-		var visible []dy.User
-		for _, u := range us {
-			if st, changed := a.followState[u.ID]; !changed || st > 0 || a.followBusy[u.ID] {
-				visible = append(visible, u)
+	} else {
+		if a.signedIn && a.c != nil {
+			a.refreshFollowLive()
+			if !a.followLiveSync.busy {
+				c.After(max(time.Second, time.Until(a.followLiveSync.at.Add(accountCooldown))))
 			}
 		}
-		us = visible
+		visible := func(id string) bool {
+			st, changed := a.followState[id]
+			return !changed || st > 0 || a.followBusy[id]
+		}
+		var followed []dy.User
+		for _, u := range us {
+			if visible(u.ID) {
+				followed = append(followed, u)
+			}
+		}
+		us = followed
+		for _, v := range a.followLive {
+			if visible(v.AuthorID) {
+				rooms = append(rooms, v)
+			}
+		}
 	}
-	a.usersRow(c.Key("follows"), us)
+	a.usersRow(c.Key("follows"), us, rooms)
+	if msg != "" {
+		ui.Text(c, msg).FontSize(12).TextColor(pal.faint).Margin(4, 24, 8, 24)
+	}
 }
 
-// usersRow is accounts in a row, each a picture over its name, which opens
-// its videos: the ones followed atop 关注, the ones found atop a search.
-func (a *app) usersRow(c *ui.Context, us []dy.User) {
-	if len(us) == 0 {
+// usersRow shows followed or searched accounts. A live account's avatar
+// opens its broadcast, and its name still opens the profile.
+func (a *app) usersRow(c *ui.Context, us []dy.User, rooms []dy.Video) {
+	if len(us) == 0 && len(rooms) == 0 {
 		return
 	}
 	ui.ScrollHorizontal(c).Height(84+barGutter).Padding(0, 18, barGutter, 18).Gap(4).AlignItems(ui.Center).Children(func() {
+		live := make(map[string]bool, len(rooms))
+		for _, v := range rooms {
+			live[v.AuthorID] = true
+			a.followLiveAvatar(c.Key(v.Live.WebRID), v)
+		}
 		for _, u := range us {
+			if u.ID != "" && live[u.ID] {
+				continue
+			}
 			b := ui.ButtonBase(c.Key("u:"+u.ID)).Column().Width(68).Padding(6, 2).Gap(6).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(u.Name)
 			if b.Hovered() {
 				b.Background(pal.hover)
@@ -581,6 +602,40 @@ func (a *app) usersRow(c *ui.Context, us []dy.User) {
 			if b.Clicked() {
 				a.openAuthorHandle(a.cur(), u.Name, u.ID, u.Handle)
 			}
+		}
+	})
+}
+
+func (a *app) followLiveAvatar(c *ui.Context, v dy.Video) {
+	ui.Column(c).Width(68).Gap(2).AlignItems(ui.Center).Children(func() {
+		b := ui.ButtonBase(c.Key("watch")).Size(62, 54).Radius(10).Center().FocusRing(false).
+			Cursor(ui.CursorPointer).Label("观看" + v.Author + "的直播")
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			ui.Box(c).Size(46, 46).Radius(23).Border(2, pal.accent).Center().Margin(0, 0, 5, 0).Children(func() {
+				a.avatar(c, pal, v.Avatar, v.Author, 38)
+			})
+			ui.Box(c).Absolute().Left(10).Right(10).Bottom(0).Height(15).Radius(5).Center().Background(pal.accent).Children(func() {
+				ui.Text(c, "直播中").FontSize(10).FontWeight(700).TextColor(white).SingleLine()
+			})
+		})
+		if b.Clicked() {
+			a.openAccountLive(v)
+		}
+		if v.AuthorID == "" {
+			ui.Text(c, v.Author).FontSize(11.5).TextColor(pal.muted).SingleLine().MaxWidth(64)
+			return
+		}
+		name := ui.ButtonBase(c.Key("profile")).Width(64).Height(22).Radius(6).Center().FocusRing(false).
+			Cursor(ui.CursorPointer).Label(v.Author)
+		if name.Hovered() {
+			name.Background(pal.hover)
+		}
+		name.Children(func() { ui.Text(c, v.Author).FontSize(11.5).TextColor(pal.muted).SingleLine().MaxWidth(64) })
+		if name.Clicked() {
+			a.openAuthor(a.cur(), v.Author, v.AuthorID)
 		}
 	})
 }
@@ -645,6 +700,18 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 		ui.Column(c).Gap(8).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, u.Name).FontSize(20).FontWeight(700).TextColor(pal.strong).SingleLine().Shrink(1).MinWidth(0)
+				if !a.isTikTok() && u.Live != nil {
+					watch := ui.ButtonBase(c.Key("profile-live")).Height(28).PaddingX(9).Gap(5).Radius(8).
+						AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).Label("观看直播")
+					watch.Background(pal.accent.Alpha(onOff[float32](watch.Hovered(), 0.23, 0.14)))
+					watch.Children(func() {
+						ui.Icon(c, iconLive).Size(14, 14).TextColor(pal.accent)
+						ui.Text(c, "直播中").FontSize(12).FontWeight(700).TextColor(pal.accent).SingleLine()
+					})
+					if watch.Clicked() {
+						a.openAccountLive(*u.Live)
+					}
+				}
 				if !isSelf && u.ID != "" && u.ID != a.me.ID {
 					a.followPill(c, u.ID, u.UID, u.Name, u.FollowStatus)
 				}

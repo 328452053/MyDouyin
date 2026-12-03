@@ -286,12 +286,14 @@ type app struct {
 	picViewer           picViewer
 	liveChat            *liveRoomView
 
-	searchBox ui.Handle
-	toast     string    // a message to show once
-	indicator indicator // the speed or volume a key set, in the stage's middle (#26)
-	me        dy.User   // the account logged in, once known
-	follows   []dy.User // the accounts it follows, atop 关注
-	followMsg string    // why they did not load
+	searchBox      ui.Handle
+	toast          string     // a message to show once
+	indicator      indicator  // the speed or volume a key set, in the stage's middle (#26)
+	me             dy.User    // the account logged in, once known
+	follows        []dy.User  // the accounts it follows, atop 关注
+	followMsg      string     // why they did not load
+	followLive     []dy.Video // the followed accounts currently broadcasting
+	followLiveSync syncGate
 
 	// saveToasts are a download's progress and outcome, each changing the
 	// toast of its ID in place, for the view to add (#57).
@@ -2637,6 +2639,7 @@ func (a *app) prepare(s *slot) {
 		var fresh *dy.Video
 		var freshAt time.Time
 		var refreshedVideo *dy.Video
+		var liveRefreshErr error
 		if cached && v.Live == nil && v.ID != "" && v.PlayURL == "" && a.c != nil {
 			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
@@ -2664,6 +2667,9 @@ func (a *app) prepare(s *slot) {
 				return
 			}
 			if ferr == nil && fv.Live != nil {
+			if ferr != nil && len(liveCandidates(v, quality, media.PreferH264)) == 0 {
+				liveRefreshErr = ferr
+			}
 				fresh = &fv
 				freshAt = time.Now()
 				lv := *fv.Live
@@ -2671,7 +2677,11 @@ func (a *app) prepare(s *slot) {
 				v.Qualities = fv.Qualities
 			}
 		}
-		pl, err := a.build(ctx, v, quality, resume, from, preload)
+		var pl players
+		err := liveRefreshErr
+		if err == nil {
+			pl, err = a.build(ctx, v, quality, resume, from, preload)
+		}
 		if err != nil && cached && refreshedVideo == nil && v.Live == nil && v.ID != "" && a.c != nil && ctx.Err() == nil {
 			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
@@ -2688,6 +2698,12 @@ func (a *app) prepare(s *slot) {
 			if fresh != nil && s.v.Live != nil && fresh.Live != nil {
 				// Update Live fields in place so a.liveChat.room == s.v.Live stays intact.
 				if fresh.Live.RoomID != "" {
+				if s.v.Desc == "" {
+					s.v.Desc = fresh.Desc
+				}
+				if s.v.Poster == "" {
+					s.v.Poster = fresh.Poster
+				}
 					s.v.Live.RoomID = fresh.Live.RoomID
 				}
 				if fresh.Live.OwnerID != "" {
