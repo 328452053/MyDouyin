@@ -10,6 +10,9 @@ import (
 	"image"
 	"io"
 	"math"
+	"os"
+	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,16 +27,74 @@ const NativeAvailable = false
 // ErrNoSystemPlayer reports a Linux host missing the GStreamer runtime.
 var ErrNoSystemPlayer = video.ErrUnsupported
 
-// PreferH264 is false on Linux when GStreamer/gst-libav plugins are installed.
-const PreferH264 = false
+// PreferH264 prefers H.264 streams on Linux machines without HEVC hardware
+// decoding (e.g. older Intel Haswell GPUs) or when MYDOUYIN_PREFER_H264=1.
+var PreferH264 = !SupportsHEVCHardware()
 
-// SupportsHEVCHardware reports whether Linux GStreamer can decode HEVC streams.
-func SupportsHEVCHardware() bool { return true }
+var (
+	hwCodecOnce sync.Once
+	hwHEVC      bool
+	hwAV1       bool
+)
 
-// SupportsAV1Hardware reports whether Linux GStreamer can decode AV1 streams.
-func SupportsAV1Hardware() bool { return true }
+func probeLinuxHWCodecs() {
+	hwCodecOnce.Do(func() {
+		if envTruthy(os.Getenv("MYDOUYIN_PREFER_H264")) {
+			hwHEVC, hwAV1 = false, false
+			return
+		}
+		hevc, av1 := probeGStreamerHWDecoders()
+		hwHEVC, hwAV1 = hevc, av1
+	})
+}
 
-// SABRSupportsAV1 reports whether a YouTube SABR stream in AV1 plays on Linux.
+func envTruthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func probeGStreamerHWDecoders() (hevc, av1 bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, plugin := range []string{"va", "nvcodec"} {
+		out, err := exec.CommandContext(ctx, "gst-inspect-1.0", plugin).Output()
+		if err != nil {
+			continue
+		}
+		s := string(out)
+		if strings.Contains(s, "vah265dec:") || strings.Contains(s, "nvh265dec:") {
+			hevc = true
+		}
+		if strings.Contains(s, "vaav1dec:") || strings.Contains(s, "nvav1dec:") {
+			av1 = true
+		}
+		if hevc && av1 {
+			return hevc, av1
+		}
+	}
+	return hevc, av1
+}
+
+// SupportsHEVCHardware reports whether the local GPU exposes a GStreamer VA-API
+// or NVDEC HEVC hardware decoder.
+func SupportsHEVCHardware() bool {
+	probeLinuxHWCodecs()
+	return hwHEVC
+}
+
+// SupportsAV1Hardware reports whether the local GPU exposes a GStreamer VA-API
+// or NVDEC AV1 hardware decoder.
+func SupportsAV1Hardware() bool {
+	probeLinuxHWCodecs()
+	return hwAV1
+}
+
+// SABRSupportsAV1 reports whether a YouTube SABR stream in AV1 plays with
+// hardware decoding on Linux.
 func SABRSupportsAV1() bool { return SupportsAV1Hardware() }
 
 const (
