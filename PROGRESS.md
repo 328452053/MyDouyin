@@ -56,6 +56,21 @@
 - **下载进度只在测试里看过**：`TestSaveVideoShowsProgress` 在 macOS 上和 MSI 上（交叉编译的测试程序）都通过了，没有在运行中的 App 里真的下一个视频看提示。
 - **「下载」挪过位置的情况没实测**：MSI 上 `KnownFolderPath(FOLDERID_Downloads)` 读到的和注册表 `User Shell Folders` 里的设置一致，但 MSI 的「下载」没挪过，没在真正挪到别的盘的机器上试。也没加自选下载路径的设置项：报告者要的就是跟着挪过的「下载」走。
 
+## Win11 抖音长按右箭头的切速停顿（2026-12-03，#33 #26）
+
+- 长按 `→` 时，`playerKeys` 在首次键盘重复时切到 2×，松开时恢复原倍速，两次都直接调用 `applyRate`。短按仍前进 5 秒。#26 的 120 毫秒合并只用于加速、减速和重置快捷键，合并连续按键后仍须调用一次 `SetRate`。
+- MSI 的 Win11 22621.3880 桌面会话里，用 `OpenVideoWithOptions` 经回环代理播放 540×960、30 fps 的 H.264 MP4。测试在 1× → 2× → 1× 时使用 App 的 `Live.SetSpeed`，并采样 Media Foundation 交给 D3D11 的新帧。各组交替跑五次，确认了实际速率和播放进度。素材为合成视频，带 AAC 和去掉 AAC 的版本使用同一份视频码流。测量覆盖播放层，未驱动 App 键盘或报告者的原始视频。
+
+| 条件 | 进入 2× 的最长帧间隔（毫秒，中位数〔范围〕） | 恢复 1× 的最长帧间隔（毫秒，中位数〔范围〕） |
+| --- | ---: | ---: |
+| AAC，有声 | 170〔146–185〕 | 121〔109–157〕 |
+| AAC，静音 | 135〔129–153〕 | 109〔104–136〕 |
+| AAC，只调 `SetPlaybackRate` | 173〔148–183〕 | 139〔106–157〕 |
+| 移除音轨 | 31〔27–31〕 | 36〔36–37〕 |
+
+- 各组切速前的最长帧间隔约 36 毫秒。只调 `SetPlaybackRate` 时，调用在 0.1 毫秒内返回，仍要等后续帧。`IsPaused` 在两次调用返回时都为假。现有证据把停顿定位到 MF 播放含音轨 MP4 时的切速过程。微软的 API 文档只承诺设置播放速率，未保证无缝切换。[IMFMediaEngine::SetPlaybackRate](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengine-setplaybackrate)
+- `playURL` 为抖音普通视频选的是带音轨的 MP4。#26 的拆轨仅接入 MyTV 的非加密 MPEG-TS 分片 HLS。沿用该方案需要为 MP4 增加拆轨或停用 MF 内的音轨，并接上独立音频播放及同步。现有快捷键防抖、引擎静音和单次速率调用无法消除本次测得的停顿。
+
 ## Windows MyTV 调速不卡的已知局限（2026-12-03，#26）
 
 - **只拆了 HLS 的 TS 片源**：MyTV 点播的 HLS 若是普通 MPEG-TS 分片、音轨是 AAC 或 MPEG 音频，画面交给 MF（代理把音轨剥掉），声音走 `audio.ts` 由 mygo/audio 保调变速播放。直链 MP4、网盘文件、MKV、fMP4 分片、AES 加密、声音在单独 rendition 里的 HLS 都没拆，交给 MF 带声音播，调速仍会停 170–410ms。抖音、红果、B 站、YouTube 和所有直播都没动。
