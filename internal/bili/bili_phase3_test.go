@@ -516,7 +516,7 @@ func TestPlayURLAutoCapsSDRAndBuildsFallbacks(t *testing.T) {
 }
 
 // Dolby (E-AC-3 / Atmos) and Hi-Res FLAC are parsed and chosen where the
-// player carries them; Windows' MPEG-TS bridge keeps to AAC.
+// player carries them; Windows' muxed fMP4 bridge keeps to AAC.
 func TestPlayURLPicksDolbyAudioWhereCarried(t *testing.T) {
 	for _, c := range []struct {
 		name, dolby, flac string

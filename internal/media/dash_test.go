@@ -378,7 +378,7 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 	}))
 	defer cdn.Close()
 
-	makeSrc := func(forceTS, forceMuxed bool) *DASHSource {
+	makeSrc := func(forceMuxed bool) *DASHSource {
 		return &DASHSource{
 			Video: DASHTrack{
 				URLs:       []string{cdn.URL + "/bad/video.m4s", cdn.URL + "/ok/video.m4s"},
@@ -398,7 +398,6 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 				Codecs:     "mp4a.40.2",
 			},
 			Duration:       2 * time.Second,
-			ForceMPEGTS:    forceTS,
 			ForceMuxedFMP4: forceMuxed,
 		}
 	}
@@ -414,7 +413,7 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 		masterURL, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{
 			Headers: hdrs,
 			Client:  cdn.Client(),
-			DASH:    makeSrc(false, false),
+			DASH:    makeSrc(false),
 		}, true)
 		if err != nil {
 			t.Fatalf("registerOptions(HLSv7): %v", err)
@@ -484,7 +483,7 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 		m3u8URL, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{
 			Headers: hdrs,
 			Client:  cdn.Client(),
-			DASH:    makeSrc(false, true),
+			DASH:    makeSrc(true),
 		}, true)
 		if err != nil {
 			t.Fatalf("registerOptions(MuxedFMP4): %v", err)
@@ -626,63 +625,6 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 		}
 	})
 
-	// 3. Test MPEG-TS HLS mode + half-open audio boundary split across seg_0.ts & seg_1.ts.
-	t.Run("MPEGTS_HLS", func(t *testing.T) {
-		proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
-		m3u8URL, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{
-			Headers: hdrs,
-			Client:  cdn.Client(),
-			DASH:    makeSrc(true, false),
-		}, true)
-		if err != nil {
-			t.Fatalf("registerOptions(TS): %v", err)
-		}
-		defer release()
-
-		resp, err := http.Get(m3u8URL)
-		if err != nil {
-			t.Fatalf("GET stream.m3u8: %v", err)
-		}
-		m3u8Bytes, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		m3u8 := string(m3u8Bytes)
-		if !strings.Contains(m3u8, "seg_0.ts") || !strings.Contains(m3u8, "seg_1.ts") {
-			t.Fatalf("unexpected TS playlist:\n%s", m3u8)
-		}
-
-		base := strings.TrimSuffix(m3u8URL, "stream.m3u8")
-		getSeg := func(name string) []byte {
-			r, err := http.Get(base + name)
-			if err != nil {
-				t.Fatalf("GET %s: %v", name, err)
-			}
-			defer r.Body.Close()
-			if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "video/mp2t" {
-				t.Fatalf("GET %s: status=%d ct=%q", name, r.StatusCode, r.Header.Get("Content-Type"))
-			}
-			b, _ := io.ReadAll(r.Body)
-			if len(b) == 0 || len(b)%tsPacketSize != 0 {
-				t.Fatalf("%s invalid TS size %d", name, len(b))
-			}
-			return b
-		}
-		seg0 := getSeg("seg_0.ts")
-		seg1 := getSeg("seg_1.ts")
-
-		// Audio frames 0xDE01 & 0xDE02 belong strictly in seg_0.ts; 0xDE03 & 0xDE04 strictly in seg_1.ts!
-		if !bytes.Contains(seg0, []byte{0xDE, 0x01, 0xAA, 0xBB}) || !bytes.Contains(seg0, []byte{0xDE, 0x02, 0xAA, 0xBB}) {
-			t.Fatalf("seg_0.ts missing expected audio frames 1 & 2")
-		}
-		if bytes.Contains(seg0, []byte{0xDE, 0x03, 0xAA, 0xBB}) {
-			t.Fatalf("seg_0.ts leaked audio frame 3 across boundary")
-		}
-		if !bytes.Contains(seg1, []byte{0xDE, 0x03, 0xAA, 0xBB}) || !bytes.Contains(seg1, []byte{0xDE, 0x04, 0xAA, 0xBB}) {
-			t.Fatalf("seg_1.ts missing expected audio frames 3 & 4")
-		}
-		if bytes.Contains(seg1, []byte{0xDE, 0x02, 0xAA, 0xBB}) {
-			t.Fatalf("seg_1.ts duplicated audio frame 2 across boundary")
-		}
-	})
 }
 
 func TestStreamProxyMPDBridge(t *testing.T) {
@@ -979,11 +921,10 @@ func TestDASHDecryptsCENCTracks(t *testing.T) {
 	key := []byte("0123456789abcdef")
 	video, audio := buildHongguoLikeDASH(t, key)
 	cdn := newDASHTestCDN(t, map[string][]byte{"/v.m4s": video.enc, "/a.m4s": audio.enc})
-	src := func(forceTS, forceMuxed bool) *DASHSource {
+	src := func(forceMuxed bool) *DASHSource {
 		return &DASHSource{
 			Video:          DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, Codecs: "bytevc1", DecryptKey: key, Width: 1920, Height: 1080},
 			Audio:          &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}, DecryptKey: key},
-			ForceMPEGTS:    forceTS,
 			ForceMuxedFMP4: forceMuxed,
 		}
 	}
@@ -992,7 +933,7 @@ func TestDASHDecryptsCENCTracks(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("split fMP4 HLS is only default on non-Windows platforms")
 		}
-		base := registerTestDASH(t, cdn, src(false, false))
+		base := registerTestDASH(t, cdn, src(false))
 		_, master := httpGetRange(t, base+"stream.m3u8", "")
 		if !strings.Contains(string(master), `CODECS="hvc1.1.6.L120.90,mp4a.40.2"`) {
 			t.Fatalf("master playlist CODECS:\n%s", master)
@@ -1032,7 +973,7 @@ func TestDASHDecryptsCENCTracks(t *testing.T) {
 	})
 
 	t.Run("MuxedFMP4_HLS", func(t *testing.T) {
-		base := registerTestDASH(t, cdn, src(false, true))
+		base := registerTestDASH(t, cdn, src(true))
 		_, m3u8 := httpGetRange(t, base+"stream.m3u8", "")
 		if !strings.Contains(string(m3u8), `#EXT-X-MAP:URI="init.mp4"`) ||
 			!strings.Contains(string(m3u8), "seg_0.m4s") || !strings.Contains(string(m3u8), "seg_1.m4s") {
@@ -1081,55 +1022,6 @@ func TestDASHDecryptsCENCTracks(t *testing.T) {
 		}
 	})
 
-	t.Run("MPEGTS_HLS", func(t *testing.T) {
-		base := registerTestDASH(t, cdn, src(true, false))
-		_, m3u8 := httpGetRange(t, base+"stream.m3u8", "")
-		if !strings.Contains(string(m3u8), "seg_1.ts") {
-			t.Fatalf("TS playlist:\n%s", m3u8)
-		}
-		var vES, aES []byte
-		for _, seg := range []string{"seg_0.ts", "seg_1.ts"} {
-			code, ts := httpGetRange(t, base+seg, "")
-			if code != http.StatusOK || len(ts) == 0 || len(ts)%tsPacketSize != 0 {
-				t.Fatalf("%s: status %d, %d bytes", seg, code, len(ts))
-			}
-			vES = append(vES, tsPIDPayload(t, ts, tsPIDVideo)...)
-			aES = append(aES, tsPIDPayload(t, ts, tsPIDAudio)...)
-		}
-		for i, s := range video.samples {
-			if !bytes.Contains(vES, s[4:]) { // TS carries the NAL without its length prefix
-				t.Fatalf("video sample %d not found decrypted in the TS video stream", i)
-			}
-		}
-		for i, s := range audio.samples {
-			if !bytes.Contains(aES, s) {
-				t.Fatalf("audio sample %d not found decrypted in the TS audio stream", i)
-			}
-		}
-	})
-}
-
-// tsPIDPayload concatenates the payloads of every TS packet on pid.
-func tsPIDPayload(t *testing.T, ts []byte, pid uint16) []byte {
-	t.Helper()
-	var out []byte
-	for off := 0; off+tsPacketSize <= len(ts); off += tsPacketSize {
-		pkt := ts[off : off+tsPacketSize]
-		if pkt[0] != 0x47 {
-			t.Fatalf("missing TS sync byte at %d", off)
-		}
-		if uint16(pkt[1]&0x1F)<<8|uint16(pkt[2]) != pid || pkt[3]&0x10 == 0 {
-			continue
-		}
-		start := 4
-		if pkt[3]&0x20 != 0 {
-			start += 1 + int(pkt[4])
-		}
-		if start < tsPacketSize {
-			out = append(out, pkt[start:]...)
-		}
-	}
-	return out
 }
 
 // The HLS CODECS of a track declared by a bare name comes from its init
@@ -1196,9 +1088,9 @@ func TestDASHCodecStringsFromInit(t *testing.T) {
 	}
 }
 
-// The MPEG-TS bridge refuses, when the stream opens and by name, an audio
-// track it cannot frame, rather than playing the video silent.
-func TestDASHTSBridgeRefusesUncarriedAudio(t *testing.T) {
+// The Windows muxed fMP4 bridge refuses, when the stream opens, an audio track
+// other than AAC, rather than playing the video silent.
+func TestDASHMuxedBridgeRefusesNonAACAudio(t *testing.T) {
 	vFile, _, vInitR, vIdxR, _, _ := buildSynthDASHFiles()
 	audioFile := func(entry []byte) []byte {
 		init := makeSynthInit(2, 1024, 48000, 0, entry)
@@ -1211,30 +1103,19 @@ func TestDASHTSBridgeRefusesUncarriedAudio(t *testing.T) {
 	binary.BigEndian.PutUint16(eac3[16:18], 2)
 	binary.BigEndian.PutUint32(eac3[24:28], 48000<<16)
 	eac3Entry := dashBox("ec-3", append(eac3, dashBox("dec3", []byte{0, 0, 0, 0, 0})...))
-	// AAC-LD (object type 23), 48 kHz stereo: ADTS has no profile for it.
-	ld := synthMP4AEntry("mp4a", 48000, nil)
-	ld[bytes.Index(ld, []byte{0x05, 0x02, 0x11, 0x90})+2] = 0xB9
-	for _, c := range []struct {
-		entry []byte
-		want  string
-	}{
-		{eac3Entry, "E-AC-3"},
-		{ld, "object type 23"},
-	} {
-		cdn := newDASHTestCDN(t, map[string][]byte{"/v.m4s": vFile, "/a.m4s": audioFile(c.entry)})
-		proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
-		_, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{Client: cdn.Client(), DASH: &DASHSource{
-			Video:       DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, InitRange: vInitR, IndexRange: vIdxR, Codecs: "avc1.64001f"},
-			Audio:       &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}},
-			ForceMPEGTS: true,
-		}}, true)
-		if err == nil {
-			release()
-			t.Fatalf("%s audio: the TS bridge opened", c.want)
-		}
-		if !strings.Contains(err.Error(), c.want) {
-			t.Fatalf("%s audio: error %q does not name it", c.want, err)
-		}
+	cdn := newDASHTestCDN(t, map[string][]byte{"/v.m4s": vFile, "/a.m4s": audioFile(eac3Entry)})
+	proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
+	_, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{Client: cdn.Client(), DASH: &DASHSource{
+		Video:          DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, InitRange: vInitR, IndexRange: vIdxR, Codecs: "avc1.64001f"},
+		Audio:          &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}, Codecs: "ec-3"},
+		ForceMuxedFMP4: true,
+	}}, true)
+	if err == nil {
+		release()
+		t.Fatal("E-AC-3 audio: the muxed bridge opened")
+	}
+	if !strings.Contains(err.Error(), "E-AC-3") {
+		t.Fatalf("E-AC-3 audio: error %q does not name it", err)
 	}
 }
 

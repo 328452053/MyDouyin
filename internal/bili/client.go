@@ -1030,7 +1030,7 @@ func (c *Client) parsePlayURLPayload(data json.RawMessage, bvid string, cid int6
 		}
 		vTracks := usable(payload.Dash.Video)
 		aTracks := usable(payload.Dash.Audio)
-		// Windows' MPEG-TS bridge frames only AAC; AVPlayer plays Dolby and
+		// Windows' muxed fMP4 bridge carries only AAC; AVPlayer plays Dolby and
 		// FLAC in the fMP4 HLS the proxy serves.
 		if runtime.GOOS != "windows" {
 			if d := payload.Dash.Dolby; d != nil {

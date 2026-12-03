@@ -47,12 +47,10 @@ func TestLiveBiliDASHPlayback(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
-		forceTS    bool
 		forceMuxed bool
 	}{
 		{name: "macOS_HLSv7_fMP4"},
 		{name: "Windows_MuxedFMP4_HLS", forceMuxed: true},
-		{name: "Windows_MPEGTS_HLS", forceTS: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &media.DASHSource{
@@ -67,7 +65,6 @@ func TestLiveBiliDASHPlayback(t *testing.T) {
 					FrameRate:  pb.DASH.Video.FrameRate,
 				},
 				Duration:       pb.Duration,
-				ForceMPEGTS:    tc.forceTS,
 				ForceMuxedFMP4: tc.forceMuxed,
 			}
 			if pb.DASH.Audio != nil {
