@@ -1444,6 +1444,7 @@ func TestHGInvalidMediaTypeTriesNextRendition(t *testing.T) {
 			first := a.hg.player.pl.vp.(*fakeHGVideoPlayer)
 			failure := errors.New("video: Media Foundation could not play the video (error 4, 0xc00d36b4)")
 			first.setErr(failure)
+			tt.Frame()
 			waitUntil(t, a, tt, "lower rendition after decoder rejected first", func() bool { return a.hg.player.pl.vp != nil && a.hg.player.pl.vp != first })
 			mu.Lock()
 			if len(*opened) != 2 || (*opened)[1].url != "https://cdn.example/540" {
