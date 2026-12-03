@@ -603,6 +603,7 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 			a.applyRate()
 		case seek != nil:
 			seek(5 * time.Second)
+			a.indicate("快进", "+5秒")
 		}
 		a.fwd.held = false
 	}
@@ -652,6 +653,7 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 		if now := time.Now(); !c.ShortcutRepeated() || now.Sub(a.fwd.backAt) >= backEvery {
 			a.fwd.backAt = now
 			seek(-5 * time.Second)
+			a.indicate("快退", "-5秒")
 		}
 	}
 	for _, k := range a.bound(actSeekBack).combos {
