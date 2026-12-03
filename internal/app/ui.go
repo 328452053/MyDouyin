@@ -1312,6 +1312,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 			if a.rail(c, p, s, bounds.H, alpha, wantControls) {
 				overlayHovered = true
 			}
+			if s.v.Live != nil && a.liveChat != nil {
+				a.liveLotteryBadge(c, a.liveChat.lottery)
+			}
 		}
 		a.stageHUD.overlayHovered = overlayHovered
 		if overOverlay && !overlayHovered {
@@ -3665,7 +3668,7 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 									ui.Text(c, ch.Peer.Name).FontSize(13.5).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).Grow(1)
 									ui.Text(c, ago(m.Time, time.Now())).FontSize(11).TextColor(pal.faint)
 								})
-								ui.Text(c, m.Text).FontSize(12.5).TextColor(pal.muted).SingleLine()
+								a.chatText(c, m.Text, 12.5, pal.muted).SingleLine()
 							})
 						})
 						if b.Clicked() {
@@ -3709,9 +3712,11 @@ func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
 			row.Children(func() {
 				s := m.Share
 				switch {
+				case m.Sticker != nil:
+					a.chatSticker(c, m.Sticker, m.Text, pal.muted)
 				case s.ID == "":
 					ui.Column(c).MaxWidth(250).Padding(8, 12).Radius(12).Background(bg).Gap(3).Children(func() {
-						ui.Text(c, m.Text).FontSize(13.5).TextColor(ink).Selectable()
+						a.chatText(c, m.Text, 13.5, ink).Selectable()
 						ui.Text(c, ago(m.Time, time.Now())).FontSize(10).TextColor(when)
 					})
 				case s.Comment != "":
@@ -3721,14 +3726,14 @@ func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
 						if s.Commenter != "" {
 							ui.Text(c, "分享 @"+s.Commenter+" 的评论").FontSize(11.5).TextColor(when).SingleLine()
 						}
-						ui.Text(c, s.Comment).FontSize(13.5).TextColor(ink).MaxLines(4)
+						a.chatText(c, s.Comment, 13.5, ink).MaxLines(4)
 						ui.Box(c).Height(1).Background(when).Margin(2, 0)
 						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 							a.shareCover(c, b, onOff(s.Cover != "", s.Cover, w.Cover), 56, 56, 18)
 							ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 								ui.Text(c, onOff(s.Album || w.IsAlbum(), "来自图文", "来自视频")).FontSize(11).TextColor(when)
 								if t := strings.TrimSpace(w.Desc); t != "" {
-									ui.Text(c, t).FontSize(12.5).TextColor(ink).MaxLines(2)
+									a.chatText(c, t, 12.5, ink).MaxLines(2)
 								}
 							})
 						})
@@ -3759,6 +3764,44 @@ func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
 			})
 		}
 	})
+}
+
+func (a *app) chatText(c *ui.Context, text string, size float32, color ui.Color) ui.Element {
+	if strings.Contains(text, "[") {
+		spans, pics := a.emojiSpans(text, size, 0)
+		if len(pics) > 0 {
+			return ui.RichText(c, spans...).FontSize(size).TextColor(color).Label(text).DrawObjects(pics.draw)
+		}
+	}
+	return ui.Text(c, text).FontSize(size).TextColor(color)
+}
+
+func (a *app) chatSticker(c *ui.Context, sticker *dy.Sticker, label string, color ui.Color) {
+	const edge = 120
+	for _, url := range sticker.URLs {
+		bmp := a.img.getSized(url, commentPicEdge)
+		if a.img.failedAt(url) {
+			continue
+		}
+		w, h := sticker.Width, sticker.Height
+		if bmp != nil {
+			w, h = bmp.Size()
+		}
+		width, height := float32(edge), float32(edge)
+		if w > 0 && h > 0 {
+			scale := float32(edge) / float32(max(w, h))
+			width, height = float32(w)*scale, float32(h)*scale
+		}
+		if bmp != nil {
+			ui.Image(c, bmp).Size(width, height).Fit(ui.Contain).Label(label)
+		} else {
+			ui.Box(c).Size(width, height).Center().Children(func() {
+				ui.Text(c, label).FontSize(12).TextColor(color).MaxLines(2)
+			})
+		}
+		return
+	}
+	ui.Text(c, label).FontSize(13.5).TextColor(color).Padding(8, 12)
 }
 
 // shareCover is a shared work's cover, w by h, with a play mark in the
