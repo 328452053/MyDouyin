@@ -3471,6 +3471,10 @@ func Run() error {
 			BackgroundColor:      onOff(a.orbit.theme == "dark" || a.orbit.theme == "" && mygo.Theme.IsDark(), darkPal.bgHex, lightPal.bgHex),
 			Content:              ui.View(a.view),
 		})
+		// loadSettings ran before the window, when applyThemeSource could not
+		// reach the native parts: without this, Windows' caption buttons are
+		// drawn for the system's appearance, black on a dark page (#57, #59).
+		a.applyThemeSource()
 		stopReleases := a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 		a.applyBossKey()
