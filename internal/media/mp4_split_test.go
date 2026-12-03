@@ -13,7 +13,7 @@ import (
 )
 
 func TestMP4SplitSharesRanges(t *testing.T) {
-	data, soundType := mp4SplitFixture("mp4a", false)
+	data, soundType := mp4SplitFixture("mp4a", false, 2*(mp4SplitBlock+vodHeadCacheSize))
 	var chunks atomic.Int32
 	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Range") != "bytes=0-" {
@@ -53,7 +53,7 @@ func TestMP4SplitSharesRanges(t *testing.T) {
 }
 
 func TestMP4SplitRevertsToOriginalCDNResponse(t *testing.T) {
-	data, _ := mp4SplitFixture("mp4a", false)
+	data, _ := mp4SplitFixture("mp4a", false, 2*(mp4SplitBlock+vodHeadCacheSize))
 	changed := bytes.Clone(data)
 	changed[8] = 'X'
 	var updated atomic.Bool
@@ -96,11 +96,57 @@ func TestMP4SplitRequiresProgressiveAAC(t *testing.T) {
 		{"fragmented", "mp4a", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			data, _ := mp4SplitFixture(test.codec, test.fragmented)
+			data, _ := mp4SplitFixture(test.codec, test.fragmented, 2*(mp4SplitBlock+vodHeadCacheSize))
 			if patch, ok := mp4AudioTrackPatch(data[:vodHeadCacheSize], uint64(len(data))); ok {
 				t.Fatalf("unsupported MP4 offered a patch at %d", patch.offset)
 			}
 		})
+	}
+}
+
+// A Douyin video over 16 MiB splits too, so it keeps its pitch at 2x (#78):
+// the two readers going through it together fetch it about once, and hold
+// no more than mp4SplitKeep blocks.
+func TestMP4SplitLargeFileHoldsAWindow(t *testing.T) {
+	data, _ := mp4SplitFixture("mp4a", false, 40<<20)
+	var fetched atomic.Int64
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "bytes=0-" {
+			var from, to int64
+			fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &from, &to)
+			fetched.Add(to - from + 1)
+		}
+		http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+	}))
+	t.Cleanup(cdn.Close)
+	proxyURL, route := openMP4SplitTestRoute(t, cdn)
+	route.dropHeadRest()
+	route.mp4.active.Store(true)
+	base := strings.TrimSuffix(proxyURL, "stream.mp4")
+
+	const step = 1 << 20
+	for at := 0; at < len(data); at += step {
+		end := min(at+step, len(data)) - 1
+		for _, leaf := range []string{mp4SplitAudio, mp4SplitVideo} {
+			got := readMP4ProxyRange(t, base+leaf, at, end)
+			if at > vodHeadCacheSize && !bytes.Equal(got, data[at:end+1]) {
+				t.Fatalf("%s: wrong bytes at %d", leaf, at)
+			}
+		}
+	}
+	if n := fetched.Load(); n > int64(len(data)) {
+		t.Errorf("reading %d bytes twice fetched %d upstream, want each block once", len(data), n)
+	}
+	route.mp4.mu.Lock()
+	held := len(route.mp4.blocks)
+	route.mp4.mu.Unlock()
+	if held > mp4SplitKeep {
+		t.Errorf("holding %d blocks, want at most %d", held, mp4SplitKeep)
+	}
+	// Back at the start, a block let go is fetched again.
+	from := vodHeadCacheSize + 100
+	if got := readMP4ProxyRange(t, base+mp4SplitAudio, from, from+99); !bytes.Equal(got, data[from:from+100]) {
+		t.Fatal("wrong bytes after seeking back to a dropped block")
 	}
 }
 
@@ -144,7 +190,7 @@ func readMP4ProxyRange(t *testing.T, target string, from, to int) []byte {
 	return data
 }
 
-func mp4SplitFixture(audioCodec string, fragmented bool) (data []byte, audioType int) {
+func mp4SplitFixture(audioCodec string, fragmented bool, mdatSize int) (data []byte, audioType int) {
 	track := func(handler, codec string, entry []byte) []byte {
 		hdlr := buildMP4FullBox("hdlr", 0, 0, append(make([]byte, 4), handler...))
 		stsd := buildMP4FullBox("stsd", 0, 0, append([]byte{0, 0, 0, 1}, buildMP4Box(codec, entry)...))
@@ -159,6 +205,6 @@ func mp4SplitFixture(audioCodec string, fragmented bool) (data []byte, audioType
 		moovBody = append(moovBody, buildMP4Box("mvex", nil)...)
 	}
 	data = append(ftyp, buildMP4Box("moov", moovBody)...)
-	data = append(data, buildMP4Box("mdat", bytes.Repeat([]byte("sample"), (mp4SplitBlock+vodHeadCacheSize)/3))...)
+	data = append(data, buildMP4Box("mdat", bytes.Repeat([]byte("sample"), mdatSize/6))...)
 	return data, len(ftyp) + 8 + len(videoTrack) + 4
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,13 +18,14 @@ import (
 const (
 	mp4SplitVideo = "video-only.mp4"
 	mp4SplitAudio = "audio-source.mp4"
-	mp4SplitLimit = 16 << 20
 	mp4SplitBlock = 2 << 20
+	mp4SplitKeep  = 8 // blocks held, 16 MiB, so a file of any size splits (#78)
 )
 
 // mp4Split holds one copy of the compressed bytes for both Media Foundation
 // readers. Either reader can ask for the whole tail or seek to any block.
-// Only touched blocks are fetched, and the route's size bounds retention.
+// Only touched blocks are fetched; the least recently read go past
+// mp4SplitKeep, and a reader that comes back to one fetches it again.
 type mp4Split struct {
 	route     *proxyRoute
 	videoHead []byte
@@ -32,7 +34,8 @@ type mp4Split struct {
 	active    atomic.Bool
 	failed    atomic.Bool
 	mu        sync.Mutex
-	blocks    [mp4SplitLimit / mp4SplitBlock]*mp4Block
+	blocks    map[int64]*mp4Block
+	recent    []int64 // the indexes in blocks, least recently read first
 }
 
 type mp4Block struct {
@@ -41,7 +44,7 @@ type mp4Block struct {
 }
 
 func newMP4Split(r *proxyRoute) *mp4Split {
-	if r.headTotal > mp4SplitLimit || r.headTotal < int64(len(r.headData)) || !r.headRanges {
+	if r.headTotal < int64(len(r.headData)) || !r.headRanges {
 		return nil
 	}
 	patch, ok := mp4AudioTrackPatch(r.headData, uint64(r.headTotal))
@@ -51,7 +54,7 @@ func newMP4Split(r *proxyRoute) *mp4Split {
 	videoHead := bytes.Clone(r.headData)
 	copy(videoHead[patch.offset:], patch.data)
 	ctx, cancel := context.WithCancel(r.ctx)
-	return &mp4Split{route: r, videoHead: videoHead, playCtx: ctx, stopSplit: cancel}
+	return &mp4Split{route: r, videoHead: videoHead, playCtx: ctx, stopSplit: cancel, blocks: map[int64]*mp4Block{}}
 }
 
 // Only fast-start, non-fragmented files with one video and one AAC track
@@ -262,6 +265,13 @@ func (s *mp4Split) block(ctx context.Context, index, from, end int64) []byte {
 		block = &mp4Block{ready: make(chan struct{})}
 		s.blocks[index] = block
 		go s.fetchBlock(block, from, end)
+	}
+	if block != nil {
+		s.recent = append(slices.DeleteFunc(s.recent, func(i int64) bool { return i == index }), index)
+		if len(s.recent) > mp4SplitKeep {
+			delete(s.blocks, s.recent[0])
+			s.recent = s.recent[1:]
+		}
 	}
 	s.mu.Unlock()
 	if block == nil {
