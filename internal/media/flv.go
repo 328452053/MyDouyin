@@ -263,7 +263,14 @@ func (d *flvReader) audioTag(data []byte, ts int64) (flvFrame, bool, error) {
 		return flvFrame{dts: ts, pts: ts, data: data[2:]}, true, nil
 	case 2, 14:
 		if d.audio == nil {
-			d.audio = &InitTrackMeta{Timescale: 1000, Codec: "mp3"}
+			meta := &InitTrackMeta{Timescale: 1000, Codec: "mp3"}
+			if cfg, _, ok := parseMP3FrameHeader(data[1:]); ok {
+				meta.AudioObjectType = cfg.objectTypeIndication
+				meta.ChannelConfig = uint8(cfg.channels)
+				meta.SampleRate = cfg.sampleRate
+				meta.SamplesPerFrame = cfg.samplesPerFrame
+			}
+			d.audio = meta
 		}
 		return flvFrame{dts: ts, pts: ts, data: data[1:]}, true, nil
 	default:
@@ -573,7 +580,7 @@ func newFLVPlan(ctx, routeCtx context.Context, client *http.Client, source strin
 		return nil, context.DeadlineExceeded
 	}
 	p.live = true
-	if !vod && (d.audio == nil || d.audio.Codec == "aac") {
+	if !vod && (d.audio == nil || d.audio.Codec == "aac" || d.audio.Codec == "mp3") {
 		p.frag, p.hevcFMP4, p.keySeq, p.startSeq = true, false, -1, -1
 		go p.follow(newFragCutter(p), d, pending, body, true)
 		return p, nil

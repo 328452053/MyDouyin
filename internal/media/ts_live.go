@@ -365,7 +365,14 @@ func (d *tsReader) flushAudio() {
 	}
 	if d.aType != tsStreamAAC {
 		if d.audio == nil {
-			d.audio = &InitTrackMeta{Timescale: 1000, Codec: "mp3"}
+			meta := &InitTrackMeta{Timescale: 1000, Codec: "mp3"}
+			if cfg, _, ok := parseMP3FrameHeader(payload); ok {
+				meta.AudioObjectType = cfg.objectTypeIndication
+				meta.ChannelConfig = uint8(cfg.channels)
+				meta.SampleRate = cfg.sampleRate
+				meta.SamplesPerFrame = cfg.samplesPerFrame
+			}
+			d.audio = meta
 		}
 		t := d.ms(pts)
 		d.ready = append(d.ready, flvFrame{dts: t, pts: t, data: append([]byte(nil), payload...)})
