@@ -168,14 +168,7 @@ func (w *WarmVideo) OpenContext(ctx context.Context, _ bool) (*Live, error) {
 	w.release = nil
 	w.mu.Unlock()
 
-	vp, err := openVideoURL(pu)
-	if err != nil {
-		if rel != nil {
-			rel()
-		}
-		return nil, err
-	}
-	return newLive(vp, rel, true, w.loudness), nil
+	return openProxyVideo(pu, rel, true, w.loudness)
 }
 
 // Live wraps a mygo/ui/video player (Media Foundation + D3D11 GPU textures)
@@ -194,6 +187,7 @@ type Live struct {
 	seeking     bool
 	seekTarget  time.Duration
 	seekSince   time.Time
+	diagRoute   *proxyRoute // cleared after logging an asynchronous Media Engine failure
 
 	// split plays the sound of a stream the proxy split (SplitAudio); nil
 	// while Media Foundation plays it with the picture.
@@ -268,10 +262,6 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 			return nil, err
 		}
 	}
-	var (
-		vp      *ui.VideoPlayer
-		release func()
-	)
 	if isLocal {
 		if len(opts.DecryptKey) != 0 {
 			return nil, errors.New("media: encrypted local files are not supported")
@@ -279,28 +269,38 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 		if _, err := validateHTTPHeaders(opts.Headers); err != nil {
 			return nil, err
 		}
-		vp, err = openVideoFile(norm)
+		vp, err := openVideoFile(norm)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		proxyURL, rel, err := localProxy.registerOptions(ctx, norm, opts, vod)
-		if err != nil {
-			return nil, err
-		}
-		vp, err = openVideoURL(proxyURL)
-		if err != nil {
-			rel()
-			return nil, err
-		}
-		release = rel
-		if s := localProxy.splitOf(proxyURL); s != nil {
-			l := newLive(vp, release, vod, opts)
-			l.split = &splitAudio{split: s, base: proxyURL[:strings.LastIndexByte(proxyURL, '/')+1] + "audio.ts"}
-			return l, nil
-		}
+		return newLive(vp, nil, vod, opts), nil
 	}
-	return newLive(vp, release, vod, opts), nil
+	proxyURL, release, err := localProxy.registerOptions(ctx, norm, opts, vod)
+	if err != nil {
+		return nil, err
+	}
+	return openProxyVideo(proxyURL, release, vod, opts)
+}
+
+func openProxyVideo(proxyURL string, release func(), vod bool, opts StreamOptions) (*Live, error) {
+	route := localProxy.routeOf(proxyURL)
+	vp, err := openVideoURL(proxyURL)
+	if err != nil {
+		if VideoDiag() && route != nil {
+			// SetSource's error embeds the private loopback URL.
+			route.logMFPlaybackFailure(strings.ReplaceAll(err.Error(), proxyURL, "<proxy>"))
+		}
+		release()
+		return nil, err
+	}
+	l := newLive(vp, release, vod, opts)
+	if VideoDiag() {
+		l.diagRoute = route
+	}
+	if route != nil && route.split != nil {
+		l.split = &splitAudio{split: route.split, base: proxyURL[:strings.LastIndexByte(proxyURL, '/')+1] + "audio.ts"}
+	}
+	return l, nil
 }
 
 // Player returns the underlying mygo/ui/video player so ui.Video presents the
@@ -318,6 +318,12 @@ func (l *Live) Sync() {
 	defer l.mu.Unlock()
 	if l.closed || l.vp == nil {
 		return
+	}
+	if l.diagRoute != nil {
+		if err := l.vp.Err(); err != nil {
+			l.diagRoute.logMFPlaybackFailure(err.Error())
+			l.diagRoute = nil
+		}
 	}
 	if l.normEnabled {
 		l.levelLocked()
@@ -628,6 +634,7 @@ func (l *Live) Close() error {
 	l.vp = nil
 	rel := l.release
 	l.release = nil
+	l.diagRoute = nil
 	split := l.split
 	l.split = nil
 	l.mu.Unlock()

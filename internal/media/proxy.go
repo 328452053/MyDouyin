@@ -122,6 +122,28 @@ type proxyRoute struct {
 	headRest io.ReadCloser
 }
 
+func (p *streamProxy) routeOf(proxyURL string) *proxyRoute {
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		return nil
+	}
+	token, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/s/"), "/")
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.routes[token]
+}
+
+func (r *proxyRoute) logMFPlaybackFailure(message string) {
+	diag := " general_level_idc=unobserved rewrite=unobserved"
+	switch {
+	case r.plan != nil && r.plan.hevcDiag.Len() > 0:
+		diag = r.plan.hevcDiag.String()
+	case r.dash != nil && r.dash.video.hevcDiag != "":
+		diag = r.dash.video.hevcDiag
+	}
+	VideoDiagf("MF playback failure:%s decoder_input_subtype=unobserved (IMFMediaEngine) error=%s", diag, message)
+}
+
 func (r *proxyRoute) takeHeadRest() io.ReadCloser {
 	r.mu.Lock()
 	defer r.mu.Unlock()
