@@ -191,13 +191,70 @@ func (a *app) hgFeedStep(delta int) {
 }
 
 // hgSwipe is what the wheel and ↑/↓ do over the episode player: another
-// episode, or in 刷剧 another drama.
+// episode, or in 刷剧 another drama; 刷剧 set to 换一集 (#62) goes on to
+// another episode, and past the drama's first or last to another drama.
 func (a *app) hgSwipe(delta int) {
 	if hp := a.hg.player; hp != nil && hp.feed {
+		if next := hp.epIdx + delta; a.hgFeedEpisodes && next >= 0 && next < len(hp.episodes) {
+			a.hgStepEpisode(delta)
+			return
+		}
 		a.hgFeedStep(delta)
 		return
 	}
 	a.hgStepEpisode(delta)
+}
+
+// hgSegmented is a switch of labels over the video, sel the one on, as 刷剧's
+// bar has them; it gives the one clicked, -1 for none, and whether the
+// pointer is over it, which keeps the bar shown.
+func hgSegmented(c *ui.Context, key, name string, labels []string, sel int) (clicked int, hovered bool) {
+	clicked = -1
+	ui.Row(c.Key(key)).Height(28).Padding(0, 2, 0, 2).Radius(14).Shrink(0).AlignItems(ui.Center).
+		Background(ui.RGBA(255, 255, 255, 0.12)).Children(func() {
+		for i, label := range labels {
+			on := i == sel
+			b := ui.ButtonBase(c.Key(key + ":" + label)).Height(24).PaddingX(10).Radius(12).Center().
+				FocusRing(false).Label(name + "：" + label)
+			switch {
+			case on:
+				b.Background(ui.RGBA(255, 255, 255, 0.92))
+			case b.Hovered():
+				b.Background(ui.RGBA(255, 255, 255, 0.14))
+			}
+			b.Children(func() {
+				ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(onOff(on, ui.RGB(20, 20, 20), ui.RGBA(255, 255, 255, 0.78))).SingleLine()
+			})
+			hovered = hovered || b.Hovered()
+			if b.Clicked() {
+				clicked = i
+			}
+		}
+	})
+	return clicked, hovered
+}
+
+// hgFeedBar is 刷剧's part of the bar over the video (#62): what the wheel
+// and ↑/↓ move to, and what it plays. It tells whether the pointer is over it.
+func (a *app) hgFeedBar(c *ui.Context) bool {
+	ui.Text(c, "滚动或 ↑↓").FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.7)).SingleLine().Shrink(1).MinWidth(0)
+	step, overStep := hgSegmented(c, "hg-feed-swipe", "刷剧下滑", []string{"换一部", "换一集"}, onOff(a.hgFeedEpisodes, 1, 0))
+	if step >= 0 {
+		a.hgFeedEpisodes = step == 1
+	}
+	labels := make([]string, len(hgFeedScopes))
+	sel := 0
+	for i, sc := range hgFeedScopes {
+		labels[i] = sc.label
+		if sc.value == a.hgFeedScope {
+			sel = i
+		}
+	}
+	scope, overScope := hgSegmented(c, "hg-feed-scope", "刷剧范围", labels, sel)
+	if scope >= 0 {
+		a.hgSetFeedScope(hgFeedScopes[scope].value)
+	}
+	return overStep || overScope
 }
 
 // hgFeedView is 刷剧 before a drama plays: 发现 loading, or failing.

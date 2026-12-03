@@ -1657,32 +1657,8 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 				ui.Text(c, fmt.Sprintf("第 %d 集", epNum)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 			})
 		}
-		if hp.feed {
-			ui.Text(c, "滚动或 ↑↓ 换一部").FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.7)).SingleLine().Shrink(1).MinWidth(0)
-			// What 刷剧 plays (#62), as one switch of three.
-			ui.Row(c.Key("hg-feed-scope")).Height(28).Padding(0, 2, 0, 2).Radius(14).Shrink(0).AlignItems(ui.Center).
-				Background(ui.RGBA(255, 255, 255, 0.12)).Children(func() {
-				for _, sc := range hgFeedScopes {
-					on := a.hgFeedScope == sc.value
-					b := ui.ButtonBase(c.Key("hg-feed-scope:" + sc.label)).Height(24).PaddingX(10).Radius(12).Center().
-						FocusRing(false).Label("刷剧范围：" + sc.label)
-					switch {
-					case on:
-						b.Background(ui.RGBA(255, 255, 255, 0.92))
-					case b.Hovered():
-						b.Background(ui.RGBA(255, 255, 255, 0.14))
-					}
-					b.Children(func() {
-						ui.Text(c, sc.label).FontSize(12).FontWeight(600).TextColor(onOff(on, ui.RGB(20, 20, 20), ui.RGBA(255, 255, 255, 0.78))).SingleLine()
-					})
-					if b.Hovered() {
-						hovered = true
-					}
-					if b.Clicked() {
-						a.hgSetFeedScope(sc.value)
-					}
-				}
-			})
+		if hp.feed && a.hgFeedBar(c) {
+			hovered = true
 		}
 		if hp.series.ID != "" {
 			favLabel := onOff(fav, "已追剧", "追剧")

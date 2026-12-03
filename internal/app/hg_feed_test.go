@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func TestHGFeedSwipesDramas(t *testing.T) {
 	}
 	waitUntil(t, a, tt, "a drama playing in 刷剧", func() bool { return playing() != "" })
 	first := playing()
-	if !tt.HasText("滚动或 ↑↓ 换一部") {
+	if !tt.HasText("滚动或 ↑↓") || !tt.HasText("换一部") {
 		t.Fatalf("刷剧 does not say how to move on: %q", tt.Texts())
 	}
 
@@ -138,5 +139,58 @@ func TestHGFeedKeepsScreenPanelAndScope(t *testing.T) {
 	}
 	if a.current().HGFeedScope != "漫剧" {
 		t.Fatalf("saved scope %q", a.current().HGFeedScope)
+	}
+}
+
+// 刷剧 set to 换一集 (#62): the wheel and ↑/↓ go through a drama's episodes,
+// past its last to the next drama and before its first back to the one
+// before; the choice is kept for the next launch.
+func TestHGFeedSwipesEpisodes(t *testing.T) {
+	svc := &stubHGService{
+		discoverFn: func(_ context.Context, channel, _ string) (hg.Page[hg.Series], error) {
+			if channel != "推荐" {
+				return hg.Page[hg.Series]{}, nil
+			}
+			return hg.Page[hg.Series]{Items: []hg.Series{{ID: "s1", Title: "逆袭龙王"}, {ID: "s2", Title: "太奶奶驾到"}, {ID: "s3", Title: "闪婚总裁"}}}, nil
+		},
+		episodesFn: func(_ context.Context, id string) ([]hg.Episode, error) {
+			return []hg.Episode{{ID: id + "-1", Index: 1}, {ID: id + "-2", Index: 2}}, nil
+		},
+	}
+	a, tt := newHGTestApp(t, svc)
+	a.switchMode(modeHongguo)
+	a.hgSelectRoot(hgRootFeed)
+	tt.Frame()
+	at := func() string {
+		if hp := a.hg.player; hp != nil && hp.feed && a.hgPlaying() && len(hp.episodes) > 0 {
+			return fmt.Sprintf("%s#%d", hp.series.ID, hp.epIdx)
+		}
+		return ""
+	}
+	waitUntil(t, a, tt, "a drama playing in 刷剧", func() bool { return at() != "" })
+	tt.Move(400, 200) // the top bar shows
+	tt.Frame()
+	if err := tt.Click("刷剧下滑：换一集"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	swipe := func(key ui.Key, what string, want func(before, now string) bool) string {
+		t.Helper()
+		before := at()
+		a.hg.feedNav, a.hg.player.lastNav = time.Time{}, time.Time{} // past the debounces
+		tt.Key(0, key)
+		tt.Frame()
+		waitUntil(t, a, tt, what, func() bool { return at() != "" && at() != before })
+		if !want(before, at()) {
+			t.Fatalf("%s: %s, then %s", what, before, at())
+		}
+		return at()
+	}
+	drama := func(s string) string { return s[:2] }
+	first := at()
+	swipe(ui.KeyDown, "the next episode", func(b, n string) bool { return drama(n) == drama(b) && n[3:] == "1" })
+	swipe(ui.KeyDown, "past the last episode, the next drama", func(b, n string) bool { return drama(n) != drama(b) && n[3:] == "0" })
+	swipe(ui.KeyUp, "before the first episode, the drama before", func(b, n string) bool { return drama(n) == drama(first) })
+	if !a.current().HGFeedEpisodes {
+		t.Fatal("换一集 not kept")
 	}
 }
