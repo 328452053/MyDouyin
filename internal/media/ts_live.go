@@ -15,6 +15,13 @@ import (
 // Foundation nor AVPlayer. Its frames go the way a live FLV's do (flv.go):
 // cut at keyframes into the segments of a live HLS.
 
+const avcRecoveryMaster = `#EXTM3U
+#EXT-X-VERSION:6
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=20000000,AUDIO="audio"
+video.m3u8
+`
+
 const (
 	tsStreamMP3a = 0x03 // MPEG-1 audio
 	tsStreamMP3b = 0x04 // MPEG-2 audio
@@ -43,8 +50,27 @@ func newTSLivePlan(ctx, routeCtx context.Context, client *http.Client, source st
 	p := &flvPlan{ctx: routeCtx, client: client, source: source, hdrs: hdrs, grew: make(chan struct{}), live: true,
 		reader: func(r io.Reader) (frameReader, error) { return &tsReader{r: r}, nil }}
 	p.hevcFMP4 = enableHEVCToFMP4 && d.video.Codec == "hevc"
+	p.avcRecovery = d.recovery
+	p.recoveryAudio = p.avcRecovery && d.aPID != 0
 	go p.follow(newTSCutter(p), d, pending, body, true)
 	return p, nil
+}
+
+// avcRecoveryFragment carries the sync flags a decoder needs to start on a
+// non-IDR recovery point. The audio rendition uses the same 90 kHz clock.
+func avcRecoveryFragment(ch *flvChunk, seq int) []byte {
+	start := ch.v[0].DTS
+	for i := range ch.v {
+		sample := &ch.v[i]
+		end := start + ch.dur
+		if i+1 < len(ch.v) {
+			end = ch.v[i+1].DTS
+		}
+		sample.Dur = uint32(max(1, end-sample.DTS) * 90)
+		sample.DTS *= 90
+		sample.PTS *= 90
+	}
+	return muxFMP4Fragment(uint32(seq+1), ch.v, nil)
 }
 
 // tsReader reads an MPEG-TS's frames in order, as flvReader an FLV's: H.264
@@ -62,6 +88,7 @@ type tsReader struct {
 	ready         []flvFrame
 	ref           int64 // the latest time read, in 90 kHz ticks past its wraps
 	haveRef       bool
+	recovery      bool // the latest video access unit starts at an AVC recovery point
 }
 
 func (d *tsReader) tracks() (video, audio *InitTrackMeta) { return d.video, d.audio }
@@ -214,6 +241,7 @@ func (d *tsReader) flushVideo() {
 	hevc := d.vType == tsStreamHEVC
 	var sample []byte
 	key, changed := false, false
+	avcSlice, avcRecovery := false, false
 	param := func(cur *[]byte, nal []byte) {
 		if !bytes.Equal(*cur, nal) {
 			*cur, changed = append([]byte(nil), nal...), true
@@ -251,6 +279,10 @@ func (d *tsReader) flushVideo() {
 				continue
 			case 5:
 				key = true
+			case 1, 2:
+				avcSlice = true
+			case 6:
+				avcRecovery = avcRecovery || hasImmediateAVCRecovery(nal[1:])
 			}
 		}
 		sample = binary.BigEndian.AppendUint32(sample, uint32(len(nal)))
@@ -267,7 +299,37 @@ func (d *tsReader) flushVideo() {
 	if d.video == nil || len(sample) == 0 {
 		return
 	}
-	d.ready = append(d.ready, flvFrame{video: true, key: key, dts: d.ms(dts), pts: d.ms(pts), data: sample})
+	d.recovery = !key && avcSlice && avcRecovery
+	d.ready = append(d.ready, flvFrame{video: true, key: key || d.recovery, dts: d.ms(dts), pts: d.ms(pts), data: sample})
+}
+
+// hasImmediateAVCRecovery recognizes an SEI recovery point whose
+// recovery_frame_cnt is zero. Some IPTV encoders send these instead of IDRs.
+func hasImmediateAVCRecovery(sei []byte) bool {
+	data := removeEmulationPrevention(sei)
+	readValue := func() int {
+		value := 0
+		for len(data) > 0 {
+			b := data[0]
+			data = data[1:]
+			value += int(b)
+			if b != 0xff {
+				return value
+			}
+		}
+		return -1
+	}
+	for len(data) > 1 { // the last byte holds the RBSP stop bit
+		kind, size := readValue(), readValue()
+		if size < 0 || size >= len(data) {
+			return false
+		}
+		if kind == 6 && size > 0 && data[0]&0x80 != 0 { // Exp-Golomb code for zero
+			return true
+		}
+		data = data[size:]
+	}
+	return false
 }
 
 func (d *tsReader) flushAudio() {

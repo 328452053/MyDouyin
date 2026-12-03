@@ -588,10 +588,12 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			req.Header.Set(k, v)
 		}
 		wantManifest := ext == ".m3u8" || ext == ".mpd"
+		// Native live playback sniffs this response and keeps reading it
+		// after detecting TS or FLV. A one-byte range prevents both.
 		if !wantManifest {
 			if vod {
 				req.Header.Set("Range", "bytes=0-")
-			} else {
+			} else if route.passthrough {
 				req.Header.Set("Range", "bytes=0-0")
 			}
 		}
