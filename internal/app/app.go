@@ -406,6 +406,8 @@ type app struct {
 
 	posted chan func() // what post runs, in a test without a window
 
+	collectFolders *collectFolderMenu
+
 	// The rail's share panel: open, its search, whom Douyin's panel offers
 	// (loaded as it opens, or why not), and how sending a video to an
 	// account went, by video and account ID: "sending", "done".

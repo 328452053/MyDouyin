@@ -172,10 +172,15 @@ func (c *Client) send(path, query, body, typ string, tries int) error {
 }
 
 func (c *Client) sendOpt(path, query, body, typ string, tries int, interactive, syncCookie bool) error {
+	_, err := c.sendResult(path, query, body, typ, tries, interactive, syncCookie)
+	return err
+}
+
+func (c *Client) sendResult(path, query, body, typ string, tries int, interactive, syncCookie bool) ([]byte, error) {
 	writeGate.lock(interactive)
 	defer writeGate.unlock()
 	if c.web == nil {
-		return errNoWeb
+		return nil, errNoWeb
 	}
 	u := "https://www-hj.douyin.com" + path + "?device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=170400&version_name=17.4.0"
 	if query != "" {
@@ -187,7 +192,7 @@ const r = await fetch(u, { method: "POST", credentials: "include", headers: { "c
 const t = await r.text();
 let code = null;
 try { code = JSON.parse(t).status_code; } catch {}
-return { http: r.status, code, text: t.slice(0, 300) };`
+return { http: r.status, code, text: code === 0 ? t : t.slice(0, 300) };`
 	// Only the reply's own status_code counts: it may nest others, as user_collect_count's.
 	var r struct {
 		HTTP int
@@ -212,15 +217,15 @@ return { http: r.status, code, text: t.slice(0, 300) };`
 			if syncCookie {
 				c.syncCookies()
 			}
-			return nil
+			return []byte(r.Text), nil
 		case r.Code != nil && *r.Code == 8:
-			return ErrNeedLogin
+			return nil, ErrNeedLogin
 		}
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return fmt.Errorf("抖音没接受（HTTP %d）：%.200s", r.HTTP, r.Text)
+	return nil, fmt.Errorf("抖音没接受（HTTP %d）：%.200s", r.HTTP, r.Text)
 }
 
 // pageGet reads path with query from the page, whose scripts sign it as
