@@ -516,7 +516,7 @@ func parseBoxHeader(buf []byte, offset, parentEnd uint64) (mp4Box, error) {
 		copy(uuid[:], buf[hdrSize:hdrSize+16])
 		hdrSize += 16
 	}
-	if size < hdrSize || offset+size > parentEnd {
+	if size < hdrSize || offset > parentEnd || size > parentEnd-offset {
 		return mp4Box{}, fmt.Errorf("box %q bounds invalid (offset=%d size=%d parentEnd=%d)", string(typ[:]), offset, size, parentEnd)
 	}
 	return mp4Box{
