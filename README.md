@@ -266,6 +266,36 @@ go test ./...
 - **一键双发到 Cloudflare R2 更新源与 GitHub Releases**：运行 `./scripts/publish-release.sh`（复用本机 `wrangler` 与 `gh`，自动先传大文件再传 `no-cache` 清单；如需只发 R2 可加 `--r2-only`）。
 - **Windows 本地构建（PowerShell 7）**：运行 `./scripts/build-windows.ps1`，默认同样自动清理旧产物并仅保留最新 1 份。
 
+### Linux（社区实验性适配）从源码编译与运行
+
+> [!NOTE]
+> 当前 `linux` 分支提供原生 Linux 实验性适配：界面由 MyGo（OpenGL）绘制，视频播放走系统 **GStreamer**（自动启用 VA-API / NVDEC 硬件解码），抖音 / TikTok 等内嵌登录与签名页走系统 **WebKitGTK**（无需 Wine / Proton，也不需要 CGo 编译依赖）。
+
+1. **安装构建与运行时依赖**（需要 **Go 1.27.3+**）：
+
+```sh
+# Arch Linux / CachyOS
+sudo pacman -S --needed go gtk3 webkit2gtk-4.1 gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav
+
+# Debian / Ubuntu（需自行确保 Go >= 1.27.3）
+sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+```
+
+2. **编译并运行**：
+
+```sh
+go build -o ./mydouyin-linux .
+./mydouyin-linux
+```
+
+3. **硬件解码与老旧机型说明**：
+   - 启动时会自动探测本机 GStreamer 注册的 VA-API / NVDEC 硬件解码器（`vah265dec` / `vaav1dec` / `nvh265dec` / `nvav1dec`）。
+   - 在不支持 HEVC / AV1 硬解的老机型（如仅支持 H.264 硬解的老 Intel 核显）上会自动优先请求 H.264 流；也可以通过环境变量手动强制：
+
+```sh
+MYDOUYIN_PREFER_H264=1 ./mydouyin-linux
+```
+
 ## 常见问题（FAQ）
 
 ### 红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？
