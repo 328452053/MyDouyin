@@ -170,7 +170,7 @@ func hgHubItem(e hg.WatchEntry) hub.Item {
 		Title:     e.Title,
 		Author:    "",
 		Cover:     e.CoverURL,
-		Duration:  0,
+		Duration:  e.Duration,
 		Progress:  e.Position,
 		WatchedAt: e.UpdatedAt,
 	}
