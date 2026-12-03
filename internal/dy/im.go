@@ -247,7 +247,8 @@ func last(ch Chat) time.Time {
 // chat decodes a conversation of the inbox: its info (1), whose
 // participants (6.1) hold uids (1) and sec_uids (5), and its messages (2):
 // the sender's uid (7), the content (8), the time in ms (10) and the type
-// (6): 1 Douyin's tips, 7 text, 8 a shared video, others shares and cards.
+// (6): 1 Douyin's tips, 7 text, 8 a shared video, 77 a shared 图文 post,
+// 105 a shared comment with its video, others shares and cards.
 func chat(b []byte, mySecUID string) (Chat, error) {
 	var ch Chat
 	var myUID uint64
@@ -293,6 +294,9 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 			}
 		}
 	}
+	if ch.Peer.ID == "" && myUID != 0 { // a chat with oneself, as sharing a video to oneself makes
+		ch.Peer.ID = mySecUID
+	}
 	for _, p := range parts {
 		if p.n != 2 {
 			continue
@@ -322,6 +326,8 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 			ItemID     string                       `json:"itemId"` // a shared video's
 			Title      string                       `json:"content_title"`
 			Author     string                       `json:"content_name"`
+			Comment    string                       // a shared comment's, on the video
+			Commenter  string                       `json:"comment_user_name"`
 		}
 		json.Unmarshal(content, &body)
 		for _, t := range body.Template {
@@ -332,8 +338,16 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 			m.Tip, m.Text = true, body.Tips
 		case body.Text != "":
 			m.Text = body.Text
+		case body.ItemID != "" && body.Comment != "":
+			m.VideoID, m.Text = body.ItemID, "[评论] "+body.Comment
+			if body.Commenter != "" {
+				m.Text = "[评论] " + body.Commenter + "：" + body.Comment
+			}
 		case body.ItemID != "":
 			m.VideoID, m.Text = body.ItemID, "[视频]"
+			if kind == 77 {
+				m.Text = "[图文]"
+			}
 			if t := strings.TrimSpace(body.Title); t != "" {
 				m.Text += " " + t
 			} else if body.Author != "" {
