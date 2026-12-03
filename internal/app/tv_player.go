@@ -1000,7 +1000,9 @@ func (a *app) tvOpenStream(tp *tvPlayer, resume time.Duration) {
 		openFn = openStreamPlayers
 	}
 	native := a.win != nil && media.NativeAvailable
-	opts := media.StreamOptions{Headers: tp.headers(), Client: t.svc.MediaClient(), FilterAds: !tp.live && t.state.AdsFiltered()}
+	// SplitAudio: a change of speed would stall a video Media Foundation
+	// plays with its sound (#26).
+	opts := media.StreamOptions{Headers: tp.headers(), Client: t.svc.MediaClient(), FilterAds: !tp.live && t.state.AdsFiltered(), SplitAudio: !tp.live}
 	vod := !tp.live
 	go func() {
 		pl, err := openFn(ctx, url, opts, native, vod)
