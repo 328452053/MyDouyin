@@ -1,5 +1,14 @@
 # PROGRESS
 
+## Windows MyTV 调速不卡的已知局限（2026-12-03，#26）
+
+- **只拆了 HLS 的 TS 片源**：MyTV 点播的 HLS 若是普通 MPEG-TS 分片、音轨是 AAC 或 MPEG 音频，画面交给 MF（代理把音轨剥掉），声音走 `audio.ts` 由 mygo/audio 保调变速播放。直链 MP4、网盘文件、MKV、fMP4 分片、AES 加密、声音在单独 rendition 里的 HLS 都没拆，交给 MF 带声音播，调速仍会停 170–410ms。抖音、红果、B 站、YouTube 和所有直播都没动。
+- **拆分时只给 MF 留码率最高的那一路**：MF 在没有音轨时切码率，时钟会往回跳一个分片长（bipbop 实测回跳约 10 秒，带声音时不会），所以主列表只留一个 variant，不再自适应码率。
+- **拖进度后声音最多晚约 1 秒出来**：往回拖或跳出 15 秒外要重开 `audio.ts`，先要拉到那一段（经 Tailscale 转发的非凡片源实测约 0.9 秒），拉到之前只有画面；往前追不超过 15 秒的直接丢帧，不重开。
+- **对口型用的是分片里画面和声音首个 PTS 之差**（`segmentPTS`），没有用画面闪光加提示音实测过音画同步，只测了两路的播放位置差（±60ms 以内）。
+- **实测都是在 MSI 桌面会话里用探针跑的 `OpenVideoWithOptions` + 每帧 `Sync`**，和 App 的调用一样，但没有在 Windows App 界面里点着 MyTV 播过。非凡资源的 CDN 在 MSI 上 403，经 Mac 转发后测的。
+- **Windows 上 `TestSABRPlaysBeforeTheOpeningAnswerEnds`、`TestSABRProxyFMP4AndSeek` 原本就失败**（改动前的 HEAD 在 MSI 上同样失败），与这次无关。
+
 ## 红果「刷剧」与老板键的已知局限（2026-12-03，#47 #48）
 
 - **老板键没在真键盘上按到过**：测的时候 Mac 锁着屏（`loginwindow` 占着安全输入），CGEvent 和 osascript 发出的 Ctrl+Option+B 到不了任何 App。验证过的部分：在真窗口里录制、保存，`mygo.GlobalShortcut.Register` 返回成功；在真窗口里直接调回调，藏起、回来、再藏起都对（自动化读到的窗口 `visible` 依次是 false、true、false）。系统热键怎么投递是 mygo 现成的 Carbon（macOS）和 `RegisterHotKey`（Windows）做的。Windows 没有实机跑。暂停后再接着播没实测（测试版没登录也没在放视频），用的是「关闭窗口时缩到托盘」那条暂停的路，播放器的切换函数也是同一个。
