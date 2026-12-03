@@ -109,7 +109,7 @@ type tsDemuxResult struct {
 	sps []byte
 	pps []byte
 
-	aacCfg    *aacConfigInfo
+	aacCfg     *aacConfigInfo
 	videoSamps []tsVideoSample
 	audioSamps []tsAudioSample
 }
@@ -1332,9 +1332,9 @@ func buildEmptySampleTables(sampleEntry []byte) []byte {
 // holds boxes (its decoder configuration first; nil ones are left out).
 func buildVideoTrak(trackID, timescale uint32, fourCC string, width, height uint16, boxes ...[]byte) []byte {
 	var hvc1 bytes.Buffer
-	hvc1.Write(make([]byte, 6))                       // reserved
+	hvc1.Write(make([]byte, 6))                          // reserved
 	_ = binary.Write(&hvc1, binary.BigEndian, uint16(1)) // data_reference_index
-	hvc1.Write(make([]byte, 16))                      // pre_defined + reserved
+	hvc1.Write(make([]byte, 16))                         // pre_defined + reserved
 	_ = binary.Write(&hvc1, binary.BigEndian, width)
 	_ = binary.Write(&hvc1, binary.BigEndian, height)
 	_ = binary.Write(&hvc1, binary.BigEndian, uint32(0x00480000)) // horizresolution 72 dpi
@@ -1366,9 +1366,9 @@ func buildVideoTrak(trackID, timescale uint32, fourCC string, width, height uint
 
 func buildAudioTrak(trackID uint32, cfg *aacConfigInfo) []byte {
 	var mp4a bytes.Buffer
-	mp4a.Write(make([]byte, 6))                       // reserved
+	mp4a.Write(make([]byte, 6))                          // reserved
 	_ = binary.Write(&mp4a, binary.BigEndian, uint16(1)) // data_reference_index
-	mp4a.Write(make([]byte, 8))                       // reserved
+	mp4a.Write(make([]byte, 8))                          // reserved
 	_ = binary.Write(&mp4a, binary.BigEndian, cfg.channels)
 	_ = binary.Write(&mp4a, binary.BigEndian, uint16(16)) // samplesize
 	mp4a.Write(make([]byte, 4))                           // pre_defined + reserved
@@ -1485,19 +1485,21 @@ func firstMediaSegmentURL(body string, base *url.URL) string {
 
 // rewriteM3U8ToFMP4 rewrites an HLS media playlist so AVFoundation fetches
 // init.mp4 via #EXT-X-MAP and per-segment remuxed fMP4 fragments via seg.m4s.
-func rewriteM3U8ToFMP4(body string, base *url.URL, proxyAddr, token string) string {
+func (route *proxyRoute) rewriteM3U8ToFMP4(body string, base *url.URL, proxyAddr, token string) string {
 	rewriteAuxURL := func(raw string) string {
 		ref, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil {
 			return raw
 		}
 		abs := base.ResolveReference(ref)
-		if abs.Scheme != "http" && abs.Scheme != "https" {
+		if !route.allowSubTarget(abs) {
 			return raw
 		}
-		ext := urlExt(abs.String(), ".ts")
-		enc := base64.RawURLEncoding.EncodeToString([]byte(abs.String()))
-		return fmt.Sprintf("http://%s/s/%s/seg%s?u=%s", proxyAddr, token, ext, enc)
+		absStr := abs.String()
+		ext := urlExt(absStr, ".ts")
+		enc := base64.RawURLEncoding.EncodeToString([]byte(absStr))
+		sig := route.signTarget(absStr)
+		return fmt.Sprintf("http://%s/s/%s/seg%s?u=%s&s=%s", proxyAddr, token, ext, enc, sig)
 	}
 
 	initURL := fmt.Sprintf("http://%s/s/%s/init.mp4", proxyAddr, token)
@@ -1547,13 +1549,15 @@ func rewriteM3U8ToFMP4(body string, base *url.URL, proxyAddr, token string) stri
 				continue
 			}
 			abs := base.ResolveReference(ref)
-			if abs.Scheme != "http" && abs.Scheme != "https" {
+			if !route.allowSubTarget(abs) {
 				out.WriteString(trimmed)
 				out.WriteByte('\n')
 				continue
 			}
-			enc := base64.RawURLEncoding.EncodeToString([]byte(abs.String()))
-			fmt.Fprintf(&out, "http://%s/s/%s/seg.m4s?u=%s&seq=%d\n", proxyAddr, token, enc, seq)
+			absStr := abs.String()
+			enc := base64.RawURLEncoding.EncodeToString([]byte(absStr))
+			sig := route.signTarget(absStr)
+			fmt.Fprintf(&out, "http://%s/s/%s/seg.m4s?u=%s&s=%s&seq=%d\n", proxyAddr, token, enc, sig, seq)
 			seq++
 		}
 	}
@@ -1566,7 +1570,7 @@ func rewriteM3U8ToFMP4(body string, base *url.URL, proxyAddr, token string) stri
 // playlist. Otherwise it falls back to normal rewriteM3U8.
 func (route *proxyRoute) rewritePlaylist(ctx context.Context, playlistText string, base *url.URL, proxyAddr, token string) string {
 	if !enableHEVCToFMP4 || route.passthrough {
-		return rewriteM3U8(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
 	}
 	// If this route already detected HEVC-in-TS (e.g. live playlist reload),
 	// reuse the existing plan without re-probing.
@@ -1574,47 +1578,49 @@ func (route *proxyRoute) rewritePlaylist(ctx context.Context, playlistText strin
 	existing := route.hevcRemux
 	route.mu.Unlock()
 	if existing != nil && strings.Contains(playlistText, "#EXTINF:") && !strings.Contains(playlistText, "#EXT-X-MAP:") {
-		return rewriteM3U8ToFMP4(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8ToFMP4(playlistText, base, proxyAddr, token)
 	}
 
 	segURL := firstMediaSegmentURL(playlistText, base)
 	if segURL == "" {
-		return rewriteM3U8(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
+	}
+	segParsed, err := url.Parse(segURL)
+	if err != nil || !route.allowSubTarget(segParsed) {
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, tsProbeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, segURL, nil)
 	if err != nil {
-		return rewriteM3U8(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
 	}
-	for k, v := range route.headers {
-		req.Header.Set(k, v)
-	}
+	route.applyHeaders(req.Header, req.URL)
 	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", tsProbeMaxBytes-1))
 
 	resp, err := fetch(route.client, req)
 	if err != nil {
-		return rewriteM3U8(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return rewriteM3U8(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
 	}
 	head, err := io.ReadAll(io.LimitReader(resp.Body, tsProbeMaxBytes*2))
 	if err != nil || len(head) < tsPacketSize {
-		return rewriteM3U8(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
 	}
 
 	plan, hasHEVC, err := probeTSHasHEVC(head)
 	if err != nil || !hasHEVC || plan == nil {
-		return rewriteM3U8(playlistText, base, proxyAddr, token)
+		return route.rewriteM3U8(playlistText, base, proxyAddr, token)
 	}
 
 	route.mu.Lock()
 	route.hevcRemux = plan
 	route.mu.Unlock()
-	return rewriteM3U8ToFMP4(playlistText, base, proxyAddr, token)
+	return route.rewriteM3U8ToFMP4(playlistText, base, proxyAddr, token)
 }
 
 func serveBytesWithRange(w http.ResponseWriter, r *http.Request, contentType string, data []byte) {

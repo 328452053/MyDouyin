@@ -313,9 +313,7 @@ func (route *proxyRoute) fetchTS(ctx context.Context, target string) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	for k, v := range route.headers {
-		req.Header.Set(k, v)
-	}
+	route.applyHeaders(req.Header, req.URL)
 	resp, err := fetch(route.client, req)
 	if err != nil {
 		return nil, err
