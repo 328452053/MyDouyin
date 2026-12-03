@@ -2246,7 +2246,7 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 	})
 }
 
-// speedMenu chooses the speed, as Douyin's: 2x down to 0.75x.
+// speedMenu chooses the speed: 3x down to 0.75x.
 func (a *app) speedMenu(c *ui.Context) {
 	label := "倍速"
 	if a.speed != 0 && a.speed != 1 {
