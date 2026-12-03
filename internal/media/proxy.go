@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -14,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -87,13 +90,16 @@ const (
 )
 
 type proxyRoute struct {
-	addr      string // host:port the route's player reaches the proxy at
-	source    string
-	headers   map[string]string
-	client    *http.Client // fetches source upstream
-	filterAds bool
-	split     *hlsSplit // see StreamOptions.SplitAudio; nil for none
-	mp4       *mp4Split
+	addr          string // host:port the route's player reaches the proxy at
+	source        string
+	sourceHost    string
+	sourcePrivate bool
+	signKey       [32]byte
+	headers       map[string]string
+	client        *http.Client // fetches source upstream
+	filterAds     bool
+	split         *hlsSplit // see StreamOptions.SplitAudio; nil for none
+	mp4           *mp4Split
 	// passthrough: see StreamOptions.passthrough.
 	passthrough bool
 	plan        *cencPlan
@@ -454,11 +460,15 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 	if err != nil {
 		return "", nil, err
 	}
+	var sourceHost string
+	var sourcePrivate bool
 	if opts.DASH == nil && opts.SABR == nil {
 		u, err := url.Parse(source)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return "", nil, errors.New("media: unsupported stream URL")
 		}
+		sourceHost = strings.ToLower(u.Hostname())
+		sourcePrivate = isPrivateOrLocalHost(sourceHost)
 	}
 	if err := p.ensureStarted(); err != nil {
 		return "", nil, err
@@ -472,6 +482,10 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 	if err != nil {
 		return "", nil, err
 	}
+	var signKey [32]byte
+	if _, err := rand.Read(signKey[:]); err != nil {
+		return "", nil, err
+	}
 
 	client := p.client
 	if opts.Client != nil {
@@ -479,14 +493,17 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 	}
 	routeCtx, routeCancel := context.WithCancel(context.Background())
 	route := &proxyRoute{
-		addr:        addr,
-		source:      source,
-		headers:     hdrs,
-		client:      client,
-		filterAds:   opts.FilterAds && vod,
-		passthrough: opts.passthrough,
-		ctx:         routeCtx,
-		cancel:      routeCancel,
+		addr:          addr,
+		source:        source,
+		sourceHost:    sourceHost,
+		sourcePrivate: sourcePrivate,
+		signKey:       signKey,
+		headers:       hdrs,
+		client:        client,
+		filterAds:     opts.FilterAds && vod,
+		passthrough:   opts.passthrough,
+		ctx:           routeCtx,
+		cancel:        routeCancel,
 
 		segmentAudio: opts.onSegmentAudio,
 	}
@@ -953,11 +970,19 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		target = string(raw)
+		if !route.verifyTarget(target, r.URL.Query().Get("s")) {
+			http.Error(w, "forbidden target", http.StatusForbidden)
+			return
+		}
 	}
 
 	u, err := url.Parse(target)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		http.Error(w, "forbidden scheme", http.StatusForbidden)
+		return
+	}
+	if !strings.HasPrefix(leaf, "stream") && !route.allowSubTarget(u) {
+		http.Error(w, "forbidden target", http.StatusForbidden)
 		return
 	}
 
@@ -987,9 +1012,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		for k, v := range route.headers {
-			upReq.Header.Set(k, v)
-		}
+		route.applyHeaders(upReq.Header, upReq.URL)
 		resp, err := fetch(route.client, upReq)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -1028,9 +1051,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	for k, v := range route.headers {
-		upReq.Header.Set(k, v)
-	}
+	route.applyHeaders(upReq.Header, upReq.URL)
 	for _, h := range []string{"Range", "If-Range", "If-Modified-Since", "If-None-Match"} {
 		if v := r.Header.Get(h); v != "" {
 			upReq.Header.Set(h, v)
@@ -1430,19 +1451,77 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	return true
 }
 
-func rewriteM3U8(body string, base *url.URL, proxyAddr, token string) string {
+func (r *proxyRoute) signTarget(rawURL string) string {
+	mac := hmac.New(sha256.New, r.signKey[:])
+	_, _ = mac.Write([]byte(rawURL))
+	sum := mac.Sum(nil)
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+
+func (r *proxyRoute) verifyTarget(rawURL, sig string) bool {
+	if rawURL == "" || sig == "" {
+		return false
+	}
+	return hmac.Equal([]byte(sig), []byte(r.signTarget(rawURL)))
+}
+
+func isPrivateOrLocalHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return true
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+func (r *proxyRoute) allowSubTarget(u *url.URL) bool {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return false
+	}
+	if !r.sourcePrivate && isPrivateOrLocalHost(u.Hostname()) {
+		return false
+	}
+	return true
+}
+
+func isSensitiveHeader(name string) bool {
+	return strings.EqualFold(name, "Authorization") ||
+		strings.EqualFold(name, "Cookie") ||
+		strings.EqualFold(name, "Proxy-Authorization")
+}
+
+func (r *proxyRoute) applyHeaders(dst http.Header, target *url.URL) {
+	sameHost := target != nil && r.sourceHost != "" && strings.EqualFold(target.Hostname(), r.sourceHost)
+	for k, v := range r.headers {
+		if !sameHost && isSensitiveHeader(k) {
+			continue
+		}
+		dst.Set(k, v)
+	}
+}
+
+func (r *proxyRoute) rewriteM3U8(body string, base *url.URL, proxyAddr, token string) string {
 	rewriteURL := func(raw string) string {
 		ref, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil {
 			return raw
 		}
 		abs := base.ResolveReference(ref)
-		if abs.Scheme != "http" && abs.Scheme != "https" {
+		if !r.allowSubTarget(abs) {
 			return raw
 		}
-		ext := urlExt(abs.String(), ".ts")
-		enc := base64.RawURLEncoding.EncodeToString([]byte(abs.String()))
-		return fmt.Sprintf("http://%s/s/%s/seg%s?u=%s", proxyAddr, token, ext, enc)
+		absStr := abs.String()
+		ext := urlExt(absStr, ".ts")
+		enc := base64.RawURLEncoding.EncodeToString([]byte(absStr))
+		sig := r.signTarget(absStr)
+		return fmt.Sprintf("http://%s/s/%s/seg%s?u=%s&s=%s", proxyAddr, token, ext, enc, sig)
 	}
 
 	var out strings.Builder
