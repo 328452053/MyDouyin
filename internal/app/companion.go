@@ -244,7 +244,7 @@ func (a *app) companionRows(c *ui.Context, row func(label, note string, control 
 	if srv == nil {
 		return
 	}
-	note := "在电视的「设置 → 电脑伴侣」里输入，5 分钟内有效"
+	note := "在电视侧边栏的「桌面伴侣」里输入，5 分钟内有效"
 	code := a.comp.code
 	if code == "" || time.Now().After(a.comp.codeExp) {
 		code, note = "——", "点「生成」得到配对码"
