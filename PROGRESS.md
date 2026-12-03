@@ -44,7 +44,9 @@
 - **本机没有 TikTok 账号，写入没实测**：图片帖、图片帖配乐、收藏换成 `/api/item/collect/`（取消是 `action=2`）这几项，都是报告者 @aiwenhan2012-star 在 macOS 上用真账号实测过的补丁；这边只用测试服务器核对了发出去的参数。
 - **关注仍关不上**：`/api/follow/` 的参数已经和网页版一致，服务器仍回 `follow_status 1` 加 `request ghosted`，实际没关注上。报告者补过 secsdk 的 csrf token，也确认 X-Bogus、X-Gnarly、msToken 都带了，还是一样。同一个账号在 Chrome 和官方 Mac App 上关注都正常，推测 TikTok 把隐藏的 WebView 当成了机器人。现在会如实提示失败。连续被 ghosted 十几次后，同一个 WebView 的收藏也会开始无声失败。
 - **点赞是账号风控**：同一个账号在 Chrome 和官方 Mac App 上也点不了，红心 3 秒后会被撤回，所以 App 这边没改。
-- **直播列表没有接口可用**：`/api/live/explore/` 已经不存在（回 `url doesn't match`）。网页版用的是 `webcast.tiktok.com/webcast/feed/`，可从隐藏 WebView 发过去没有 X-Bogus，回空。现在直播页会说明原因，并且停下不再重试。
+- **直播列表要借直播页签名**（报告者补丁）：`webcast/feed/` 只有在 `/live` 页面上发，安全 SDK 才会签上 X-Gnarly、X-Dynosaur。所以每拉一次列表，隐藏 WebView 都要先切到 `/live`，连拉 3 页，再切回原页面。这一趟要好几秒，期间其他 TikTok 接口会排队等 WebView 回来（`pageMu`）。本机没有账号，真实列表没实测，是报告者用真账号在 macOS 上测的。
+- **打开直播间时 `/api/live/detail/` 总回 400**（`status 10201 missing required fields`）：失败后会用列表里的地址播放，不影响观看，但每次打开都多一次白跑的请求。缺哪个字段没查到，要有账号对照网页版才能定位。
+- **电视端只有 FLV 的 TikTok 直播间**：`playLive` 会在所有 HLS 地址之后再试 FLV，经代理转成 HLS。单测用本地 FLV 样本跑通了，还没在真电视上播过 TikTok 直播。
 - **TikTok 图片帖的签名地址过期后不会刷新**：`refreshAlbum` 只会拿抖音的 ID 重新读，所以在 TikTok 模式下不跑。很久以前载入的图片帖如果图片打不开，要刷新一下列表。
 - **TikTok 模式没有「观看历史」「稍后再看」**：「我的」里这两个标签、底栏的「稍后再看」按钮和 L 键都已隐藏或失效，看过的视频也不再报给抖音。只会记进本地的跨模式历史。
 

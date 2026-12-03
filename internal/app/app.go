@@ -2288,6 +2288,8 @@ func (a *app) more(p *page) {
 					p.msg = ttPostsHeldBack
 				case errors.Is(err, tiktok.ErrNoSuchAPI): // asking again gets the same: stop, not retry each frame
 					p.msg, p.done = "TikTok 网页版已经没有这个列表的接口了，暂时看不了", true
+				case errors.Is(err, tiktok.ErrLiveList): // asking again only repeats it: stop, keeping the reason up
+					p.done = true
 				case !errors.Is(err, dy.ErrVerify) || p.verifyPath == "":
 				case p.verified: // passed, and held back still: asking again would only flash the verification
 					p.msg, p.verified = "验证过了，抖音仍没给结果，稍后再搜一次", false
