@@ -750,7 +750,7 @@ func writes(c *Client) map[string]error {
 	return map[string]error{
 		"SetLiked":        c.SetLiked("11", true),
 		"SetCommentLiked": c.SetCommentLiked("11", "c1", false, true),
-		"SetSaved":        c.SetSaved("11", true),
+		"SetSaved":        c.SetSaved("11", "MS4w_bob", true),
 		"SetFollowed":     follow,
 		"PublishComment":  publish,
 	}

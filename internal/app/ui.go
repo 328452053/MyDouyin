@@ -576,6 +576,9 @@ func (a *app) mineHeader(c *ui.Context) {
 	a.profileHeader(c, a.me, true)
 	ui.Row(c).Height(40).PaddingX(24).Gap(26).AlignItems(ui.Center).Children(func() {
 		for _, name := range mineTabs {
+			if a.mine != nil && a.mine[name] == nil { // a tab the platform has no list for (TikTok: 观看历史, 稍后再看)
+				continue
+			}
 			on := name == a.mineTab
 			b := ui.ButtonBase(c.Key("mine:" + name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(name)
 			b.Children(func() {
@@ -1564,7 +1567,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if !live && show[barSpeed] {
 				a.speedMenu(c)
 			}
-			if !live && show[barLater] {
+			if !live && show[barLater] && !a.isTikTok() { // 稍后再看 is Douyin's own
 				on := a.later[s.v.ID]
 				b := iconButton(c.Key("later"), onOff(on, iconLaterOn, iconLater), 17, onOff(on, vid.accent, white), onOff(on, "移出稍后再看", "稍后再看"))
 				if a.laterBusy[s.v.ID] {

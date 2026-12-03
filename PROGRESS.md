@@ -1,5 +1,14 @@
 # PROGRESS
 
+## MyTikTok 写入与直播列表的已知局限（2026-12-03，#42）
+
+- **本机没有 TikTok 账号，写入没实测**：图片帖、图片帖配乐、收藏换成 `/api/item/collect/`（取消是 `action=2`）这几项，都是报告者 @aiwenhan2012-star 在 macOS 上用真账号实测过的补丁；这边只用测试服务器核对了发出去的参数。
+- **关注仍关不上**：`/api/follow/` 的参数已经和网页版一致，服务器仍回 `follow_status 1` 加 `request ghosted`，实际没关注上。报告者补过 secsdk 的 csrf token，也确认 X-Bogus、X-Gnarly、msToken 都带了，还是一样。同一个账号在 Chrome 和官方 Mac App 上关注都正常，推测 TikTok 把隐藏的 WebView 当成了机器人。现在会如实提示失败。连续被 ghosted 十几次后，同一个 WebView 的收藏也会开始无声失败。
+- **点赞是账号风控**：同一个账号在 Chrome 和官方 Mac App 上也点不了，红心 3 秒后会被撤回，所以 App 这边没改。
+- **直播列表没有接口可用**：`/api/live/explore/` 已经不存在（回 `url doesn't match`）。网页版用的是 `webcast.tiktok.com/webcast/feed/`，可从隐藏 WebView 发过去没有 X-Bogus，回空。现在直播页会说明原因，并且停下不再重试。
+- **TikTok 图片帖的签名地址过期后不会刷新**：`refreshAlbum` 只会拿抖音的 ID 重新读，所以在 TikTok 模式下不跑。很久以前载入的图片帖如果图片打不开，要刷新一下列表。
+- **TikTok 模式没有「观看历史」「稍后再看」**：「我的」里这两个标签、底栏的「稍后再看」按钮和 L 键都已隐藏或失效，看过的视频也不再报给抖音。只会记进本地的跨模式历史。
+
 ## TikTok 作者作品被拒的已知局限（2026-12-03，#60 #51）
 
 - **App 这边拿不回来，只改了提示**：Mac（WKWebView）和 MSI（WebView2）上用全新的匿名身份，作者作品接口一开始都正常（23 个）。同一个身份连跑几轮之后，`/api/post/item_list/` 开始返回 200 但内容为空，加 `from_page=user`、`coverFormat` 等网页版参数也一样。此时推荐和评论照常能加载，TikTok **自己的**作者主页也只显示资料、没有作品，视频页、探索页、搜索页、作者主页上都没有出现滑块。等了 5 分钟、删掉 `ttwid` 后都没有恢复。所以没加「弹出验证」：试过，但验证页上没东西可点，等 3 分钟才会关掉。
@@ -84,8 +93,8 @@
 
 - **登录态下没实测**：本机和 ego lite 都没有 TikTok 登录。匿名实测：旧参数 `count&cursor` 回 400 `missing required fields`，补上 `pullType`、`level` 后变成 400 `login required`（字段校验已通过）；登录后能否拿到关注的视频、翻页时 `level` 的取值，要用真账号确认。
 - **个人资料走主页内嵌数据兜底**：`/api/user/detail/` 匿名时对任何账号都回 200 空正文（TikTok 自己的主页也是），资料改从 WebView 里同源取 `/@handle` 的 `webapp.user-detail`，每次约 1 秒。兜底只对按 handle 查询生效。
-- **别人主页的资料头部仍只走接口**：`openAuthor` 只拿到昵称和 secUid，没有 handle，接口回空时头部不显示；要修得先把作者的 `uniqueId` 一路带到 `openAuthor`。
-- **关注列表（「关注」页顶部那一排）**：走 `/api/user/list/?scene=21`，`maxCursor` 恒为 0、`minCursor` 接上一页，和网页版查自己关注时一样不带 secUid。匿名实测：不带 secUid 回 400 `not login`；带别人的 secUid 能拿到真实列表（`@tiktok` 的 2 个关注），返回结构已按这份数据核对过。登录后查自己这条没实测。和抖音一样登录后一次拉完，关注几千人时要翻很多页。点头像打开对方作品页，资料头部仍只走 `/api/user/detail/`（见上一条）。
+- **别人主页的资料头部**：#65（2026-12-03）已经把作者的 `uniqueId` 从信息流、评论、搜索一路带到 `openAuthorHandle`，接口回空时会改读 `/@handle`。仍缺 handle 的是评论里的 @ 链接和合集作者（`comment_links.go`），这两处只有 secUid。
+- **关注列表（「关注」页顶部那一排）**：走 `/api/user/list/?scene=21`，`maxCursor` 恒为 0、`minCursor` 接上一页，和网页版查自己关注时一样不带 secUid。匿名实测：不带 secUid 回 400 `not login`；带别人的 secUid 能拿到真实列表（`@tiktok` 的 2 个关注），返回结构已按这份数据核对过。登录后查自己这条没实测。和抖音一样登录后一次拉完，关注几千人时要翻很多页。点头像打开对方作品页，资料接口回空时也会改读 `/@handle`（见上一条）。
 - **作品/喜欢标签切换时一闪而过的 `verification required (empty…)`**：同样是 profile 类接口（`post/item_list`）回空正文，匿名下 TikTok 自己的主页也是 0 个作品，没法在未登录时定位，这次没改。
 
 ## MyTV 网盘扫码登录的已知局限（2026-12-01，用饭太硬实测）

@@ -420,9 +420,10 @@ type app struct {
 	sendShare      func(v dy.Video, u dy.User) error
 
 	// setLiked, setSaved, and setFollowed write to Douyin; a test puts its own.
-	// setSaved takes the item's dy.Video.AwemeType, 68 for a 图文 post.
+	// setSaved takes the whole item: Douyin wants its AwemeType (68 for a 图文
+	// post), TikTok its author's secUid.
 	setLiked    func(id string, on bool) error
-	setSaved    func(id string, awemeType int, on bool) error
+	setSaved    func(v dy.Video, on bool) error
 	setFollowed func(uid, secUID string, on bool) (int, error)
 	followState map[string]int  // latest follow_status by sec_uid (0, 1, 2)
 	followBusy  map[string]bool // follow/unfollow request in flight by sec_uid
@@ -689,8 +690,8 @@ func (a *app) collect(s *slot) {
 	if a.setSaved == nil {
 		return
 	}
-	save, kind := a.setSaved, s.v.AwemeType
-	a.write(s, &s.saving, &s.v.Saved, &s.v.Collects, func(id string, on bool) error { return save(id, kind, on) }, "收藏")
+	save, v := a.setSaved, s.v
+	a.write(s, &s.saving, &s.v.Saved, &s.v.Collects, func(_ string, on bool) error { return save(v, on) }, "收藏")
 }
 
 // followStatus returns the latest known follow status (0, 1, or 2) for secUID.
@@ -1090,7 +1091,7 @@ func (a *app) setLoudnessNorm(on bool) {
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
 // on Douyin, the screen put back if Douyin did not take it.
 func (a *app) toggleLater(v dy.Video) {
-	if a.setLater == nil || a.laterBusy[v.ID] || v.Live != nil {
+	if a.setLater == nil || a.isTikTok() || a.laterBusy[v.ID] || v.Live != nil { // setLater is Douyin's
 		return
 	}
 	if a.later == nil {
@@ -2206,6 +2207,8 @@ func (a *app) more(p *page) {
 				switch {
 				case errors.Is(err, tiktok.ErrVerify) && p.authorID != "":
 					p.msg = ttPostsHeldBack
+				case errors.Is(err, tiktok.ErrNoSuchAPI): // asking again gets the same: stop, not retry each frame
+					p.msg, p.done = "TikTok 网页版已经没有这个列表的接口了，暂时看不了", true
 				case !errors.Is(err, dy.ErrVerify) || p.verifyPath == "":
 				case p.verified: // passed, and held back still: asking again would only flash the verification
 					p.msg, p.verified = "验证过了，抖音仍没给结果，稍后再搜一次", false
@@ -3514,7 +3517,7 @@ func Run() error {
 	a.photos.keep, a.photos.budget, a.photos.releasePixels = photoKeep, photoBudget, true
 	a.openMusic = openMusic
 	a.openLivePhoto = a.openLiveClip
-	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, c.SetSaved, c.SetCommentLiked
+	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, douyinSave(c), c.SetCommentLiked
 	a.setFollowed = c.SetFollowed
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage
 	a.replies = c.Replies

@@ -1288,8 +1288,8 @@ func TestLikeSave(t *testing.T) {
 	answer := make(chan error)
 	var sent []string
 	a.setLiked = func(id string, on bool) error { sent = append(sent, fmt.Sprint("like ", id, " ", on)); return <-answer }
-	a.setSaved = func(id string, _ int, on bool) error {
-		sent = append(sent, fmt.Sprint("save ", id, " ", on))
+	a.setSaved = func(v dy.Video, on bool) error {
+		sent = append(sent, fmt.Sprint("save ", v.ID, " ", on))
 		return <-answer
 	}
 	tt := newTester(a)
@@ -2281,7 +2281,7 @@ func TestDanmakuArrivalDoesNotDropRailClick(t *testing.T) {
 		pages:    []*page{p},
 		posted:   make(chan func(), 16),
 		setLiked: func(string, bool) error { return nil },
-		setSaved: func(string, int, bool) error { return nil },
+		setSaved: func(dy.Video, bool) error { return nil },
 	})
 	tt := newTester(a)
 	tt.Frame()
