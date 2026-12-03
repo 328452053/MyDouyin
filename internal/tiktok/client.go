@@ -987,16 +987,30 @@ func (c *Client) SearchUsers(keyword string) ([]dy.User, error) {
 // Profile fetches a creator's profile by secUid or uniqueId. Given a
 // uniqueId, a failed /api/user/detail/ falls back to the creator's page.
 func (c *Client) Profile(secUID string) (dy.User, error) {
+	return c.ProfileWithHandle(secUID, "")
+}
+
+// ProfileWithHandle fetches a creator's profile by secUid (or uniqueId).
+// When /api/user/detail/ fails or returns empty, it falls back to /@handle
+// using handle (or secUID itself when it is already a uniqueId).
+func (c *Client) ProfileWithHandle(secUID, handle string) (dy.User, error) {
 	u, err := c.userDetail(secUID)
 	if err == nil && u.ID == "" {
 		err = errors.New("tiktok: user detail is empty")
 	}
-	if err != nil && !strings.HasPrefix(secUID, "MS4w") {
-		if pu, perr := c.profileFromPage(secUID); perr == nil {
+	if err == nil {
+		return u, nil
+	}
+	handle = strings.TrimSpace(handle)
+	if handle == "" && !strings.HasPrefix(secUID, "MS4w") {
+		handle = secUID
+	}
+	if handle != "" {
+		if pu, perr := c.profileFromPage(handle); perr == nil {
 			return pu, nil
 		}
 	}
-	return u, err
+	return dy.User{}, err
 }
 
 func (c *Client) userDetail(secUID string) (dy.User, error) {

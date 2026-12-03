@@ -188,8 +188,8 @@ type page struct {
 	next         dy.Pager[dy.Video]
 	list         []*slot
 	grid         bool
-	playing      bool // a grid page playing its idx
-	liveOnly     bool // dedicated 直播 page: never filtered by skipLive
+	playing      bool   // a grid page playing its idx
+	liveOnly     bool   // dedicated 直播 page: never filtered by skipLive
 	sheetAway    *sheet // the panel the live room at idx put away: the next video opens it again (#29)
 	gridList     ui.ListState
 	idx          int
@@ -390,10 +390,10 @@ type app struct {
 	bossHidden       bool
 	bossResume       func()
 	bossAcc, bossErr string
-	dmText      string // the bullet comment being written
-	dmBox       ui.Handle
-	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
-	laterBusy   map[string]bool // those with a change on its way
+	dmText           string // the bullet comment being written
+	dmBox            ui.Handle
+	later            map[string]bool // the videos in 稍后再看, by ID, as far as known
+	laterBusy        map[string]bool // those with a change on its way
 	// sendDanmaku and setLater write to Douyin; a test puts its own.
 	sendDanmaku func(id string, at time.Duration, text string) error
 	setLater    func(id string, on bool) error
@@ -1578,7 +1578,8 @@ func (a *app) loadAuthorProfile(sh *sheet) {
 	var get func(string) (dy.User, error)
 	switch {
 	case a.isTikTok() && a.tt != nil:
-		get = a.tt.Profile
+		tt, handle := a.tt, sh.v.AuthorHandle
+		get = func(id string) (dy.User, error) { return tt.ProfileWithHandle(id, handle) }
 	case !a.isTikTok() && a.c != nil:
 		get = a.c.Profile
 	default:
@@ -3249,6 +3250,12 @@ func (a *app) suggest() {
 // openAuthor opens a user's videos, their profile above, unless p is that
 // page already.
 func (a *app) openAuthor(p *page, name, id string) {
+	a.openAuthorHandle(p, name, id, "")
+}
+
+// openAuthorHandle is openAuthor with an optional handle (TikTok uniqueId)
+// for falling back to /@handle when /api/user/detail/ returns empty.
+func (a *app) openAuthorHandle(p *page, name, id, handle string) {
 	if id == "" || p.authorID == id {
 		return
 	}
@@ -3260,7 +3267,7 @@ func (a *app) openAuthor(p *page, name, id string) {
 		q := &page{title: "@" + name, authorID: id, next: a.tt.Posts(id), grid: true, covers: portraitCovers}
 		a.open(q)
 		go func() {
-			if u, err := a.tt.Profile(id); err == nil {
+			if u, err := a.tt.ProfileWithHandle(id, handle); err == nil {
 				a.post(func() { q.user = &u })
 			}
 		}()
