@@ -170,9 +170,9 @@ func (s *slot) at() time.Duration {
 	return s.resume
 }
 
-// speeds are the choices of the speed menu, fastest first: Douyin's, and
-// 2.5x and 3x above them (#50).
-var speeds = []float64{3, 2.5, 2, 1.5, 1.25, 1, 0.75}
+// speeds are the choices of the speed menu, fastest first: Douyin's, with
+// 1.75x between them and 2.5x and 3x above them (#50).
+var speeds = []float64{3, 2.5, 2, 1.75, 1.5, 1.25, 1, 0.75}
 
 const (
 	ahead               = 2 // fetch another page before reaching the end of the list
