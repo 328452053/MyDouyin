@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/tvbox"
@@ -1812,7 +1813,8 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 	if errMsg == "" && tp.pl.vp != nil && tp.pl.vp.Err() != nil && !errors.Is(tp.pl.vp.Err(), io.EOF) {
 		errMsg = "播放失败：" + tp.pl.vp.Err().Error()
 		if needsCodec = codecMissing(tp.pl.vp.Err()); needsCodec {
-			errMsg = a.hevcFixMessage("Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放")
+			errMsg = a.hevcFixMessage("Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放",
+				hg.ClassifyError(tp.pl.vp.Err()).Code)
 		}
 	}
 	if errMsg == "" && tp.detailErr != "" {
