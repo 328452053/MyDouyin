@@ -591,6 +591,7 @@ func (a *app) switchMode(next appMode) {
 	case a.mode == modeTVBox:
 		a.tvSuspend()
 	}
+	a.clearDanmakuCanvases()
 
 	if (a.mode == modeTikTok) != (next == modeTikTok) {
 		a.swapVideoState(next == modeTikTok)

@@ -1164,6 +1164,7 @@ func (a *app) hgCheckpoint(force bool) {
 // and 全屏 too.
 func (a *app) hgStopPlayer() {
 	a.hgReleasePlayer()
+	a.clearDanmakuCanvases()
 	if a.theater || a.fullScreen() {
 		a.setFullScreen(false)
 	}

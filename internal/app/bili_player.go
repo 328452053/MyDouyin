@@ -962,6 +962,7 @@ func (a *app) biliStopPlayer() {
 		bp.relatedGen++
 		a.bili.player = nil
 	}
+	a.clearDanmakuCanvases()
 	a.mainVideo.hide()
 	a.mainVideo.player = nil
 	if a.theater || a.fullScreen() {

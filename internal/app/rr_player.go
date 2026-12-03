@@ -466,6 +466,7 @@ func (a *app) rrStopPlayer() {
 		}
 		a.rr.player = nil
 	}
+	a.clearDanmakuCanvases()
 	a.mainVideo.hide()
 	a.mainVideo.player = nil
 	if a.theater || a.fullScreen() {
