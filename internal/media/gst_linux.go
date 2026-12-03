@@ -30,8 +30,11 @@ const PreferH264 = false
 // SupportsHEVCHardware reports whether Linux GStreamer can decode HEVC streams.
 func SupportsHEVCHardware() bool { return true }
 
-// SupportsAV1Hardware reports whether Linux GStreamer should prefer AV1 streams.
-func SupportsAV1Hardware() bool { return false }
+// SupportsAV1Hardware reports whether Linux GStreamer can decode AV1 streams.
+func SupportsAV1Hardware() bool { return true }
+
+// SABRSupportsAV1 reports whether a YouTube SABR stream in AV1 plays on Linux.
+func SABRSupportsAV1() bool { return SupportsAV1Hardware() }
 
 const (
 	fragStartBack = 3000 // ms
