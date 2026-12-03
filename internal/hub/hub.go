@@ -70,6 +70,21 @@ type Item struct {
 // Key identifies the item across local and server lists.
 func (i Item) Key() string { return string(i.Source) + ":" + i.ID }
 
+// finishedMargin is how close to the end of a video counts as watched through.
+const finishedMargin = 3 * time.Second
+
+// Finished reports whether the item has been watched through (within
+// finishedMargin when its duration is known).
+func (i Item) Finished() bool {
+	return !i.Live && i.Progress > 0 && i.Duration > 0 && i.Progress >= i.Duration-finishedMargin
+}
+
+// Unfinished reports whether the item has mid-playback progress that can be
+// resumed: not a live stream, played past the start, and not yet finished.
+func (i Item) Unfinished() bool {
+	return !i.Live && i.Progress > 0 && !i.Finished()
+}
+
 // Provider is one mode's way in: its search and, when signed in, its history.
 // A mode with neither (or not ready) returns nil, nil from both.
 type Provider interface {
