@@ -169,13 +169,23 @@ type Chat struct {
 }
 
 // Message is a direct message. Tip marks Douyin's own notes in a chat, as
-// "对方回复或关注你之前，只能发送一条文字消息". VideoID is the video a
-// message shares.
+// "对方回复或关注你之前，只能发送一条文字消息". Text is what the inbox's list
+// shows of it, a share's too.
 type Message struct {
 	Mine, Tip bool
 	Text      string
-	VideoID   string
+	Share     Share // what it shares, its ID "" for none
 	Time      time.Time
+}
+
+// Share is a work a message shares, or a comment on one, as the message
+// carries it: no author's name, and a comment's work no title, which the
+// work itself has.
+type Share struct {
+	ID                 string // the work's aweme_id
+	Album              bool   // a 图文 post
+	Title, Cover       string
+	Comment, Commenter string // a shared comment's
 }
 
 // Chats returns the logged-in user's conversations, the latest first, each
@@ -323,10 +333,10 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 		var body struct {
 			Text, Tips string
 			Template   []struct{ Key, Name string } // fills the tips' {{key}}s
-			ItemID     string                       `json:"itemId"` // a shared video's
+			ItemID     string                       `json:"itemId"` // a shared work's
 			Title      string                       `json:"content_title"`
-			Author     string                       `json:"content_name"`
-			Comment    string                       // a shared comment's, on the video
+			Cover      addr                         `json:"cover_url"`
+			Comment    string                       // a shared comment's, on the work
 			Commenter  string                       `json:"comment_user_name"`
 		}
 		json.Unmarshal(content, &body)
@@ -338,20 +348,16 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 			m.Tip, m.Text = true, body.Tips
 		case body.Text != "":
 			m.Text = body.Text
-		case body.ItemID != "" && body.Comment != "":
-			m.VideoID, m.Text = body.ItemID, "[评论] "+body.Comment
-			if body.Commenter != "" {
-				m.Text = "[评论] " + body.Commenter + "：" + body.Comment
-			}
 		case body.ItemID != "":
-			m.VideoID, m.Text = body.ItemID, "[视频]"
-			if kind == 77 {
-				m.Text = "[图文]"
-			}
-			if t := strings.TrimSpace(body.Title); t != "" {
-				m.Text += " " + t
-			} else if body.Author != "" {
-				m.Text += " @" + body.Author
+			m.Share = Share{ID: body.ItemID, Album: kind == 77, Title: strings.TrimSpace(body.Title), Cover: body.Cover.first(),
+				Comment: body.Comment, Commenter: body.Commenter}
+			switch {
+			case body.Comment != "":
+				m.Text = "[评论] " + body.Comment
+			case m.Share.Album:
+				m.Text = strings.TrimSpace("[图文] " + m.Share.Title)
+			default:
+				m.Text = strings.TrimSpace("[视频] " + m.Share.Title)
 			}
 		default:
 			m.Text = "[分享或卡片，请在抖音里查看]"

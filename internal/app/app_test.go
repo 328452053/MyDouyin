@@ -1093,21 +1093,34 @@ func TestSharedVideosOpen(t *testing.T) {
 	const id = "7097473243912621351"
 	a := withRoots(&app{c: live(t), pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 8)})
 	tt := newTester(a)
-	opened := func(how string) {
+	posted := func(how string) {
 		t.Helper()
 		select {
 		case fn := <-a.posted:
 			fn()
 		case <-time.After(20 * time.Second):
-			t.Fatalf("%s: nothing opened", how)
+			t.Fatalf("%s: nothing came back", how)
 		}
+	}
+	opened := func(how string) {
+		t.Helper()
 		if p := a.cur(); len(a.pages) != 2 || len(p.list) != 1 || p.list[0].v.ID != id {
 			t.Fatalf("%s: %d pages, toast %q", how, len(a.pages), a.toast)
 		}
 		a.pages = a.pages[:1]
 	}
-	a.dms = &dms{open: 0, chats: []dy.Chat{{ID: "a", Peer: dy.User{Name: "甲"}, Msgs: []dy.Message{{Text: "[视频] 猫", VideoID: id}}}}}
+	// Opening the chat reads the work, which shows its author on the card and
+	// plays at once when clicked.
+	a.dms = &dms{open: -1, chats: []dy.Chat{{ID: "a", Peer: dy.User{Name: "甲"}, Msgs: []dy.Message{{Text: "[视频] 猫", Share: dy.Share{ID: id}}}}}}
 	tt.Frame()
+	if err := tt.Click("甲"); err != nil {
+		t.Fatal(err)
+	}
+	posted("chat")
+	tt.Frame()
+	if w := a.dms.works[id]; w.Author == "" || !tt.HasText(w.Author) {
+		t.Fatalf("card shows %q, work %+v", tt.Texts(), w.ID)
+	}
 	if err := tt.Click("[视频] 猫"); err != nil {
 		t.Fatal(err)
 	}
@@ -1118,6 +1131,7 @@ func TestSharedVideosOpen(t *testing.T) {
 	if err := tt.Click("查看视频"); err != nil {
 		t.Fatal(err)
 	}
+	posted("notice")
 	opened("notice")
 }
 
