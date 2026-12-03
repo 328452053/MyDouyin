@@ -1491,6 +1491,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		if yp.seekWait.spinning(c, yp.pl.vp != nil && !yp.paused && !yp.finished, at) {
 			seekSpinner(c, "yt-seek-wait")
 		}
+		yp.pl.logShown("youtube", yp.video.ID, yp.errMsg)
 		if yp.loading {
 			ui.Column(c.Key("yt-loading")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(8).
 				Background(ui.RGBA(0, 0, 0, 0.45)).ZIndex(14).Children(func() {

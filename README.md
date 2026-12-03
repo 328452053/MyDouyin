@@ -343,7 +343,9 @@ MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 m
 
 ### Windows 红果装好 HEVC 扩展后仍报 `0xc00d36b4`，怎样取诊断？
 
-完全退出 MyDouyin，在 `MyDouyin.exe` 所在目录打开 PowerShell，运行：
+播放一集直到报错，打开「设置 → 更新」，点「诊断信息」一行的「复制」，粘贴到 issue 即可。里面有应用版本、系统、显卡和驱动版本，以及这次失败的 `MF playback failure:` 一行。
+
+需要更细的播放过程记录时，完全退出 MyDouyin，在 `MyDouyin.exe` 所在目录打开 PowerShell，运行：
 
 ```powershell
 $env:MYDOUYIN_VIDEO_DIAG = '1'

@@ -94,6 +94,12 @@ body:
     validations:
       required: true
   - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息
+      description: 出问题后打开「设置 → 更新」，点「诊断信息」一行的「复制」，粘贴到这里。里面有版本、系统、显卡、最近的日志和闪退记录。用户文件夹名和链接里的登录参数已经去掉，但日志里可能有看过的视频标题和账号昵称，介意的话贴之前删掉。0.2.74 之前的版本没有这个按钮，可以不填。
+      render: text
+  - type: textarea
     id: analysis
     attributes:
       label: 源码分析（选填）

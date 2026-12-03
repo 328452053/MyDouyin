@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"io"
 	"net"
 	"net/http"
@@ -144,7 +145,11 @@ func (r *proxyRoute) logMFPlaybackFailure(message string) {
 	case r.dash != nil && r.dash.video.hevcDiag != "":
 		diag = r.dash.video.hevcDiag
 	}
-	VideoDiagf("MF playback failure:%s decoder_input_subtype=unobserved (IMFMediaEngine) error=%s", diag, message)
+	line := fmt.Sprintf("MF playback failure:%s decoder_input_subtype=unobserved (IMFMediaEngine) error=%s", diag, message)
+	VideoDiagf("%s", line)
+	// Once a failure, so always: the app's log, which 复制诊断信息 brings,
+	// has it without MYDOUYIN_VIDEO_DIAG (#52).
+	log.Print(line)
 }
 
 func (r *proxyRoute) takeHeadRest() io.ReadCloser {

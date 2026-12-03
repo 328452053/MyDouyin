@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"regexp"
 	"runtime"
@@ -383,6 +384,7 @@ func (a *app) view(c *ui.Context) {
 	a.indicatorElsewhere(c)
 	a.settleSpeed(c)
 	if a.toast != "" {
+		log.Printf("toast: %s", a.toast)
 		c.Toast(a.toast)
 		a.toast = ""
 	}
@@ -1396,8 +1398,10 @@ func (a *app) playbackStatus(c *ui.Context, s *slot) {
 		err = s.vp.Err()
 	}
 	if err == nil {
+		s.logShown("", "", "")
 		return
 	}
+	s.logShown(a.mode.String(), s.v.ID, err.Error())
 	msg := "视频暂时无法播放"
 	switch {
 	case errors.Is(err, dy.ErrLiveEnded):

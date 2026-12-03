@@ -96,6 +96,9 @@ type players struct {
 	// music plays its music, nil for a post without (album.go).
 	album bool
 	music musicPlayer
+	// shownErr is the error the screen last showed for this load, logged
+	// once (logShown).
+	shownErr string
 }
 
 // close stops and lets go of whatever of pl there is.
@@ -2282,6 +2285,7 @@ func (a *app) more(p *page) {
 			}
 			p.fetching = false
 			if err != nil {
+				log.Printf("%s: %s: %v", a.mode, p.title, err)
 				p.msg = err.Error()
 				switch {
 				case errors.Is(err, tiktok.ErrVerify) && p.authorID != "":
@@ -3606,6 +3610,7 @@ func Run() error {
 		return nil
 	}
 	mygo.App.OnSecondInstance(func([]string, string) { mygo.App.Focus() })
+	startLog(logDir()) // after the lock: a second instance would rotate the first's log
 	c, err := dy.New()
 	if err != nil {
 		return err
@@ -3768,9 +3773,8 @@ func Run() error {
 			a.hgOpenReleaseNotice(launchNotice)
 		}
 		a.watchUpdates()
-		if f := settingsFile(); f != "" {
-			stalls := filepath.Join(filepath.Dir(f), "main-thread-stall.txt")
-			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, stalls, mainStallAfter)
+		if f := stallFile(); f != "" {
+			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
 		}
 		mygo.Theme.OnUpdated(func() { a.post(func() {}) })
 		if dir := os.Getenv("DY_SHOT"); dir != "" {

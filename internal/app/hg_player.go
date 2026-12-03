@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"slices"
@@ -638,6 +639,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 			}
 			hp.listLoading = false
 			if err != nil {
+				log.Printf("hongguo: episodes of %s: %v", hp.series.ID, err)
 				hp.listErr = hg.ClassifyError(err)
 				return
 			}
@@ -1062,6 +1064,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			hp.pb, hp.nextRendition = pb, nextRendition
 			if err != nil {
 				pl.close()
+				log.Printf("hongguo: play %s: %v", hp.series.ID, err)
 				hp.errInfo = hg.ClassifyError(err)
 				return
 			}
@@ -1697,6 +1700,7 @@ func (a *app) hgStageStatusOverlay(c *ui.Context, hp *hgPlayer) {
 		errInfo = hp.errInfo
 		onRetry = a.hgRetryPlayback
 	case hp.pl.vp != nil && hp.pl.vp.Err() != nil && !errors.Is(hp.pl.vp.Err(), io.EOF):
+		hp.pl.logShown("hongguo", hp.series.ID, hp.pl.vp.Err().Error())
 		errInfo = hg.ClassifyError(hp.pl.vp.Err())
 		onRetry = a.hgRetryPlayback
 	}
