@@ -8,27 +8,22 @@ import (
 	"time"
 )
 
-// DownloadSABR saves src's video with its audio muxed in to dst, an MP4 of
-// one fragment for each of the video's segments, as the Windows bridge cuts
-// them for MPEG-TS. progress hears how far it has got of the whole. The file
-// appears at dst only once complete.
+// DownloadSABR saves src's video with its audio muxed in to dst: the muxed
+// fMP4 stream sabrPlan serves Windows, its init saying the duration. progress
+// hears how far it has got of the whole. The file appears at dst only once
+// complete.
 func DownloadSABR(ctx context.Context, client *http.Client, headers map[string]string, src SABRSource, dst string, progress func(done, total time.Duration)) error {
 	if src.Live {
 		return errors.New("media: a live stream has no end to download to")
 	}
-	src.ForceMPEGTS = true // parses both inits into the sample metadata the mux reads
+	src.ForceMPEGTS, src.ForceMuxedFMP4 = false, true
 	p, err := newSABRPlan(ctx, ctx, client, &src, headers)
 	if err != nil {
 		return err
 	}
-	var aInit []byte
-	var aMeta *InitTrackMeta
-	if p.audio != nil {
-		aInit, aMeta = p.audio.initData, p.audio.meta
-	}
 	n, cum := p.video.numSegs, p.video.cumDurSec
 	total := time.Duration(cum[n] * float64(time.Second))
-	init, err := buildDASHMuxedInit(p.video.initData, p.video.meta, aInit, aMeta, src.Video.Width, src.Video.Height, total)
+	init, err := p.muxedInit(total)
 	if err != nil {
 		return err
 	}
@@ -44,21 +39,7 @@ func DownloadSABR(ctx context.Context, client *http.Client, headers map[string]s
 		return err
 	}
 	for i := range n {
-		raw, err := p.getSegment(ctx, p.video, i+1)
-		if err != nil {
-			return err
-		}
-		vSamples, err := ParseMoofSegment(raw, p.video.meta)
-		if err != nil {
-			return err
-		}
-		var aSamples []fMP4Sample
-		if aMeta != nil {
-			if aSamples, err = p.loadAudioSamplesForWindow(ctx, cum[i], cum[i+1], i == 0, i == n-1); err != nil {
-				return err
-			}
-		}
-		frag, err := muxDASHSegmentToFMP4(uint32(i+1), p.video.meta, vSamples, aMeta, aSamples)
+		frag, err := p.muxedSegment(ctx, i)
 		if err != nil {
 			return err
 		}

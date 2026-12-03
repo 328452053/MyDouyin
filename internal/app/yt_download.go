@@ -13,13 +13,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// ytSaveMaxHeight caps what a download picks: the mux reads H.264's and
-// HEVC's sample entries, not AV1's, and YouTube's H.264 stops at 1080p.
-const ytSaveMaxHeight = 1080
-
 // ytDownload saves yp's video, its sound muxed in, to Downloads (#58), from
 // a SABR session of its own beside the one playing, in the definition
-// playing up to 1080p, in H.264 that QuickTime and Windows' player open.
+// playing: in H.264, which any player opens, up to 1080p, and in AV1 for 2K
+// and 4K, where this computer decodes it.
 func (a *app) ytDownload(yp *ytPlayer) {
 	y := a.yt
 	ws := yp.session
@@ -38,12 +35,13 @@ func (a *app) ytDownload(yp *ytPlayer) {
 		return
 	}
 	want := yp.curHeight
-	if want <= 0 || want > ytSaveMaxHeight {
-		want = ytSaveMaxHeight
+	if want <= 0 {
+		want = 1080
 	}
-	vFmt, aFmt := yt.PickFormats(ws.Formats, want, true, false)
+	av1 := want > 1080 && y.cfg.AllowAV1
+	vFmt, aFmt := yt.PickFormats(ws.Formats, want, !av1, av1)
 	if vFmt == nil {
-		toast("yt-save:"+ws.VideoID, "这个视频没有能下载的 H.264 画质", 0)
+		toast("yt-save:"+ws.VideoID, "这个视频没有能下载的画质", 0)
 		return
 	}
 	dir, err := downloadsDir()
