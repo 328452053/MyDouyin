@@ -315,6 +315,10 @@ Drag **MyDouyin.app** into `/Applications`, click **Open Anyway** under **System
 
 All personal data stays in standard local OS configuration directories (`~/Library/Application Support/Douyin`, `~/Library/Application Support/TikTok`, and `~/Library/Application Support/mydouyin` on macOS, or `%APPDATA%` on Windows), including `bilibili-session.json`, `youtube-session.json`, `renren-session.json` (`0600` permissions), and cross-mode history in `hub.json`. MyTV keeps its sources, favorites, and watch history in `tvbox-state.json`, `tvbox-favorites.json`, and `tvbox-history.json` under `Douyin/tvbox/`, and the Android source engine installs to `Douyin/tvbox/engine` by default. Manual upgrades and in-app delta updates preserve all sessions, tracking lists, and preferences.
 
+## Reporting issues and contributing
+
+Open issues with the [bug report or feature request form](https://github.com/margbug01/MyDouyin/issues/new/choose), one problem per issue. Before you open a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md). If you use an AI agent to analyze or change this repository, install [pstack](https://github.com/backnotprop/pstack) and load poteto-mode first.
+
 ## Acknowledgements
 
 MyDouyin builds on and draws inspiration from the following open-source projects and contributors:
