@@ -155,6 +155,11 @@ func (f *fakeTVService) LoadConfig(_ context.Context, subURL, depot string) (*tv
 		}
 		return &tvbox.LoadedConfig{SourceURL: subURL, Sites: doc.Sites}, nil
 	}
+	if depot != "" {
+		cfg := *f.cfg
+		cfg.ActiveDepot = depot
+		return &cfg, nil
+	}
 	return f.cfg, nil
 }
 
@@ -1382,6 +1387,47 @@ func TestTVSiteProbeAndFilterAds(t *testing.T) {
 	waitTV(t, a, tt, "live", func() bool { return tv.player != nil && tv.player.live && tv.player.pl.vp != nil })
 	if _, _, _, fp := opened.last(); fp.opts.FilterAds {
 		t.Fatal("live stream got the VOD ad filter")
+	}
+}
+
+// Picking another 仓库 of a multi-repo subscription, from the site menu or
+// from 片源管理, loads that repo; it used to crash MyTV (#87).
+func TestTVSwitchDepot(t *testing.T) {
+	svc := newFakeTVService()
+	svc.cfg.Depots = []tvbox.Depot{{Name: "仓库甲", URL: "http://repo/a"}, {Name: "仓库乙", URL: "http://repo/b"}, {Name: "仓库丙", URL: "http://repo/c"}}
+	svc.cfg.ActiveDepot = "http://repo/a"
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("多仓库", "http://repo/index.json")
+	tv := a.tv
+	waitTV(t, a, tt, "home loaded", func() bool { return tv.homeLoaded })
+
+	switchTo := func(name, url string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		waitTV(t, a, tt, name+" loaded", func() bool {
+			return tv.loaded != nil && tv.loaded.ActiveDepot == url && tv.homeLoaded
+		})
+		if st := tvbox.NewStore(a.tvDir()).LoadState(); st.ActiveDepotURL != url {
+			t.Fatalf("saved depot = %q, want %q", st.ActiveDepotURL, url)
+		}
+	}
+
+	site, _ := tv.activeSite()
+	if err := tt.Click("切换站点：" + site.Name); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	switchTo("仓库乙", "http://repo/b")
+
+	a.tvOpenSubDialog()
+	tt.Frame()
+	switchTo("仓库甲", "http://repo/a")
+
+	if loaded, _, _, _ := svc.snapshot(); strings.Join(loaded, " ") != "http://repo/index.json| http://repo/index.json|http://repo/b http://repo/index.json|http://repo/a" {
+		t.Fatalf("LoadConfig calls = %v", loaded)
 	}
 }
 
