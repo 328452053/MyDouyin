@@ -2068,8 +2068,8 @@ func (a *app) escape() {
 		a.tvEscape()
 		return
 	}
-	if a.dmSettingsOpen {
-		a.dmSettingsOpen = false
+	if a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.moreOpen || a.shareOpen {
+		a.dmSettingsOpen, a.subtitleOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.moreOpen, a.shareOpen = false, false, false, false, false, false, false
 		return
 	}
 	if chat := a.liveChat; chat != nil && chat.gifts.open {
