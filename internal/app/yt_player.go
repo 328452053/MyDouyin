@@ -759,66 +759,15 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 					solvedURL, poToken, err = prepFn(ctx, svc, ws)
 					signed = time.Since(start) - watched
 					if err == nil {
-						var jsMu sync.Mutex
-						curJSURL := ws.PlayerJSURL
-						sabrSrc := &media.SABRSource{
-							VideoID:         ws.VideoID,
-							StreamingURL:    solvedURL,
-							UstreamerConfig: ws.UstreamerConfig,
-							PoToken:         poToken,
-							ClientNameID:    1,
-							ClientVersion:   ws.ClientVersion,
-							Video:           ytFormatToSABR(*vFmt),
-							Duration:        time.Duration(ws.Detail.DurationSec) * time.Second,
-							Live:            ws.IsLive,
-							OnMintPo: func(mctx context.Context) ([]byte, error) {
-								a.ytWeb.a = a
-								return a.ytWeb.MintPoToken(mctx, svc, ws.VideoID)
-							},
-							OnBackoff: func(wait time.Duration) {
-								secs := max(1, int(math.Ceil(wait.Seconds())))
-								a.post(func() {
-									if a.yt != y || y.player != yp || yp.loadGen != gen {
-										return
-									}
-									yp.status = fmt.Sprintf("YouTube 前贴片等待（约 %d 秒）…", secs)
-								})
-							},
-							OnSolveN: func(sctx context.Context, origN string) (string, error) {
-								jsMu.Lock()
-								jsURL := curJSURL
-								jsMu.Unlock()
-								if jsURL == "" {
-									return origN, nil
+						sabrSrc := a.ytSABRSource(svc, ws, vFmt, aFmt, solvedURL, poToken, prepFn, func(wait time.Duration) {
+							secs := max(1, int(math.Ceil(wait.Seconds())))
+							a.post(func() {
+								if a.yt != y || y.player != yp || yp.loadGen != gen {
+									return
 								}
-								a.ytWeb.a = a
-								return a.ytWeb.SolveN(sctx, svc, jsURL, origN)
-							},
-							OnReload: func(rctx context.Context, _ string) (media.SABRReloadResult, error) {
-								nws, rerr := svc.Watch(rctx, ws.VideoID)
-								if rerr != nil {
-									return media.SABRReloadResult{}, rerr
-								}
-								nu, np, perr := prepFn(rctx, svc, nws)
-								if perr != nil {
-									return media.SABRReloadResult{}, perr
-								}
-								if nws.PlayerJSURL != "" {
-									jsMu.Lock()
-									curJSURL = nws.PlayerJSURL
-									jsMu.Unlock()
-								}
-								return media.SABRReloadResult{
-									StreamingURL:    nu,
-									UstreamerConfig: nws.UstreamerConfig,
-									PoToken:         np,
-								}, nil
-							},
-						}
-						if aFmt != nil {
-							at := ytFormatToSABR(*aFmt)
-							sabrSrc.Audio = &at
-						}
+								yp.status = fmt.Sprintf("YouTube 前贴片等待（约 %d 秒）…", secs)
+							})
+						})
 						opts := media.StreamOptions{
 							Headers:  svc.MediaHeaders(),
 							Client:   svc.MediaClient(),
@@ -869,6 +818,67 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 			yp.playMedia(a.loudness(), a.muted)
 		})
 	}()
+}
+
+// ytSABRSource is the SABR stream of ws in the formats picked, solved and
+// with its PO token as prep gives them: what plays it and what saves it
+// (ytDownload) sign, mint and reload alike. onBackoff hears YouTube hold it
+// back for the ad it would have shown.
+func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.Format, solvedURL string, poToken []byte,
+	prep func(context.Context, yt.Service, *yt.WatchSession) (string, []byte, error), onBackoff func(time.Duration)) *media.SABRSource {
+	var jsMu sync.Mutex
+	curJSURL := ws.PlayerJSURL
+	src := &media.SABRSource{
+		VideoID:         ws.VideoID,
+		StreamingURL:    solvedURL,
+		UstreamerConfig: ws.UstreamerConfig,
+		PoToken:         poToken,
+		ClientNameID:    1,
+		ClientVersion:   ws.ClientVersion,
+		Video:           ytFormatToSABR(*vFmt),
+		Duration:        time.Duration(ws.Detail.DurationSec) * time.Second,
+		Live:            ws.IsLive,
+		OnMintPo: func(mctx context.Context) ([]byte, error) {
+			a.ytWeb.a = a
+			return a.ytWeb.MintPoToken(mctx, svc, ws.VideoID)
+		},
+		OnBackoff: onBackoff,
+		OnSolveN: func(sctx context.Context, origN string) (string, error) {
+			jsMu.Lock()
+			jsURL := curJSURL
+			jsMu.Unlock()
+			if jsURL == "" {
+				return origN, nil
+			}
+			a.ytWeb.a = a
+			return a.ytWeb.SolveN(sctx, svc, jsURL, origN)
+		},
+		OnReload: func(rctx context.Context, _ string) (media.SABRReloadResult, error) {
+			nws, rerr := svc.Watch(rctx, ws.VideoID)
+			if rerr != nil {
+				return media.SABRReloadResult{}, rerr
+			}
+			nu, np, perr := prep(rctx, svc, nws)
+			if perr != nil {
+				return media.SABRReloadResult{}, perr
+			}
+			if nws.PlayerJSURL != "" {
+				jsMu.Lock()
+				curJSURL = nws.PlayerJSURL
+				jsMu.Unlock()
+			}
+			return media.SABRReloadResult{
+				StreamingURL:    nu,
+				UstreamerConfig: nws.UstreamerConfig,
+				PoToken:         np,
+			}, nil
+		},
+	}
+	if aFmt != nil {
+		at := ytFormatToSABR(*aFmt)
+		src.Audio = &at
+	}
+	return src
 }
 
 func (a *app) openYTStreamNativeImmediate(ctx context.Context, rawURL string, opts media.StreamOptions, _ bool) (players, error) {
@@ -1807,6 +1817,9 @@ func (a *app) ytWatchFoot(c *ui.Context, yp *ytPlayer, winH float32) {
 			ui.Box(c).Width(1).Height(22).Margin(0, 8).Background(pal.hairline)
 			if watchQuiet(c, "yt-act-later", iconLater, "稍后观看").Clicked() {
 				a.ytAddToWatchLater(yp)
+			}
+			if watchQuiet(c, "yt-act-download", iconDownload, onOff(a.ytSaving[yp.video.ID], "下载中…", "下载")).Clicked() {
+				a.ytDownload(yp)
 			}
 			if watchQuiet(c, "yt-act-browser", iconGlobe, "浏览器打开").Clicked() {
 				u := "https://www.youtube.com/watch?v=" + yp.video.ID
