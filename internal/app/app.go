@@ -288,6 +288,10 @@ type app struct {
 	follows   []dy.User // the accounts it follows, atop 关注
 	followMsg string    // why they did not load
 
+	// saveToasts are a download's progress and outcome, each changing the
+	// toast of its ID in place, for the view to add (#57).
+	saveToasts []ui.Toast
+
 	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
@@ -2569,36 +2573,59 @@ func (a *app) prepare(s *slot) {
 }
 
 // save downloads the video at the chosen quality to Downloads, through the
-// platform's own client: streaming does not retain a full file.
+// platform's own client: streaming does not retain a full file. A toast
+// tells how far it is, then what it came to.
 func (a *app) save(s *slot) {
 	if s.v.IsAlbum() {
 		a.savePhotos(s, true)
 		return
 	}
-	home, err := os.UserHomeDir()
+	dir, err := downloadsDir()
 	if err != nil {
 		s.saved = "下载失败：" + err.Error()
 		return
 	}
 	s.saved = "保存中…"
 	u := videoQuality(s.v, a.quality).URL
-	dst := filepath.Join(home, "Downloads", fileName("抖音", s.v))
+	dst := filepath.Join(dir, fileName("抖音", s.v))
 	download := a.c.Download
 	if a.isTikTok() && a.tt != nil {
-		dst = filepath.Join(home, "Downloads", fileName("TikTok", s.v))
+		dst = filepath.Join(dir, fileName("TikTok", s.v))
 		download = a.tt.Download
 	}
+	id := "save:" + dst
+	a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: "下载中…", Timeout: -1})
 	go func() {
-		err := download(u, dst)
+		shown := ""
+		err := download(u, dst, func(done, total int64) {
+			if title := downloadProgress(done, total); title != shown {
+				shown = title
+				a.post(func() {
+					if s.saved == "保存中…" {
+						a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: title, Timeout: -1})
+					}
+				})
+			}
+		})
 		a.post(func() {
 			if err != nil {
 				s.saved = "下载失败：" + err.Error()
 			} else {
 				s.saved = "已存到 下载/" + filepath.Base(dst)
 			}
-			a.toast = s.saved
+			a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: s.saved})
 		})
 	}()
+}
+
+// downloadProgress is what a download's toast says: the share done, by
+// whole percents so that it changes a hundred times at most, and the size.
+func downloadProgress(done, total int64) string {
+	const mb = 1 << 20
+	if total <= 0 {
+		return fmt.Sprintf("下载中 %.0f MB", float64(done)/mb)
+	}
+	return fmt.Sprintf("下载中 %d%%（共 %.1f MB）", done*100/total, float64(total)/mb)
 }
 
 // fileName is a video's name in Downloads: its platform, author and id,

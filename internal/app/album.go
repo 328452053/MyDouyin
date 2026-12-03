@@ -734,12 +734,12 @@ func (a *app) savePhotos(s *slot, all bool) {
 	if s.saved == "保存中…" || !s.v.IsAlbum() {
 		return
 	}
-	home, err := os.UserHomeDir()
+	downloads, err := downloadsDir()
 	if err != nil {
 		s.saved = "下载失败：" + err.Error()
 		return
 	}
-	dir := filepath.Join(home, "Downloads", albumDir("抖音", s.v))
+	dir := filepath.Join(downloads, albumDir("抖音", s.v))
 	ps := s.photos()
 	n, from := len(ps), 0
 	if !all {
@@ -793,17 +793,17 @@ func (a *app) saveLiveClip(s *slot) {
 	if s.saved == "保存中…" || !ph.IsLive() || a.c == nil {
 		return
 	}
-	home, err := os.UserHomeDir()
+	downloads, err := downloadsDir()
 	if err != nil {
 		s.saved = "下载失败：" + err.Error()
 		return
 	}
-	dir := filepath.Join(home, "Downloads", albumDir("抖音", s.v))
+	dir := filepath.Join(downloads, albumDir("抖音", s.v))
 	dst := filepath.Join(dir, photoName(len(s.photos()), i, ".mp4"))
 	download := a.c.Download
 	s.saved = "保存中…"
 	go func() {
-		err := download(ph.LiveVideoURL, dst)
+		err := download(ph.LiveVideoURL, dst, nil) // a few hundred KB
 		a.post(func() {
 			if err != nil {
 				log.Printf("douyin: 实况 clip %d of %s: %v", i+1, s.v.ID, err)

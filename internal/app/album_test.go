@@ -444,9 +444,8 @@ func TestAlbumLink(t *testing.T) {
 // 图片 the one shown.
 func TestSaveAlbumPhotos(t *testing.T) {
 	a, tt, _ := newAlbumApp(t, albumVideo("p", 3, ""))
-	home := t.TempDir() // after fakeDouyin's own HOME
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	home := t.TempDir()
+	useDownloads(t, filepath.Join(home, "Downloads"))
 	s := a.cur().list[0]
 	dir := filepath.Join(home, "Downloads", "抖音-作者-p")
 	a.save(s)
@@ -954,8 +953,7 @@ func TestSaveLiveClip(t *testing.T) {
 	o := &clipOpener{}
 	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, liveAlbum("p", 3, "", map[int]time.Duration{1: 2 * time.Second}))
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	useDownloads(t, filepath.Join(home, "Downloads"))
 	s := a.cur().list[0]
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)

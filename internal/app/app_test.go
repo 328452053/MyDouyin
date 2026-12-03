@@ -2730,3 +2730,39 @@ func TestAccountCard(t *testing.T) {
 		t.Fatalf("press on 我的收藏 opened %q", a.cur().title)
 	}
 }
+
+// useDownloads has saves go to dir, off the user's Downloads.
+func useDownloads(t *testing.T, dir string) {
+	old := downloadsDir
+	downloadsDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { downloadsDir = old })
+}
+
+// 下载 tells in a toast how far the video is, the toast then saying where
+// it went (#57).
+func TestSaveVideoShowsProgress(t *testing.T) {
+	body := strings.Repeat("v", 4<<20)
+	half := make(chan struct{})
+	c, _ := fakeDouyin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		io.WriteString(w, body[:len(body)/2])
+		w.(http.Flusher).Flush()
+		<-half
+		io.WriteString(w, body[len(body)/2:])
+	})
+	dir := t.TempDir()
+	useDownloads(t, dir)
+	s := &slot{v: dy.Video{ID: "9", Author: "作者", PlayURL: "https://x.test/v.mp4"}}
+	a := withRoots(&app{pages: []*page{{title: "推荐", done: true, list: []*slot{s}}}, c: c, posted: make(chan func(), 256)})
+	tt := newTester(a)
+	a.save(s)
+	waitFor(t, a, tt, func() bool { return tt.HasText("下载中 50%（共 4.0 MB）") })
+	close(half)
+	waitFor(t, a, tt, func() bool { return tt.HasText("已存到 下载/抖音-作者-9.mp4") })
+	if tt.HasText("下载中 50%（共 4.0 MB）") {
+		t.Fatal("the progress stayed beside the outcome")
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "抖音-作者-9.mp4")); err != nil || len(b) != len(body) {
+		t.Fatalf("saved %d bytes: %v", len(b), err)
+	}
+}

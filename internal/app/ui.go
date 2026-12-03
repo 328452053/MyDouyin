@@ -382,6 +382,10 @@ func (a *app) view(c *ui.Context) {
 		c.Toast(a.toast)
 		a.toast = ""
 	}
+	for _, t := range a.saveToasts {
+		c.AddToast(t)
+	}
+	a.saveToasts = nil
 	if a.isShortVideo() && a.pip != nil { // 小窗 follows what this window plays
 		a.pip.Invalidate()
 	}
