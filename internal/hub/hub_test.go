@@ -33,6 +33,41 @@ func TestRecordUpsertsByKey(t *testing.T) {
 	}
 }
 
+func TestRecordSeekBackOverwritesProgress(t *testing.T) {
+	l, err := OpenLog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Record(Item{Source: YouTube, ID: "yt1", Title: "视频", Duration: 3 * time.Minute, Progress: 70 * time.Second, WatchedAt: at(1)})
+	l.Record(Item{Source: YouTube, ID: "yt1", Progress: 30 * time.Second, WatchedAt: at(2)})
+	got := l.Recent(0)
+	if len(got) != 1 {
+		t.Fatalf("want one entry, got %d", len(got))
+	}
+	if got[0].Progress != 30*time.Second {
+		t.Fatalf("progress after seek back = %v, want 30s", got[0].Progress)
+	}
+	if got[0].Duration != 3*time.Minute || got[0].Title != "视频" {
+		t.Fatalf("metadata lost after seek back: %+v", got[0])
+	}
+
+	// Unknown progress (0) on a metadata-only update still preserves known progress.
+	l.Record(Item{Source: YouTube, ID: "yt1", Author: "Creator", WatchedAt: at(3)})
+	got = l.Recent(0)
+	if got[0].Progress != 30*time.Second || got[0].Author != "Creator" {
+		t.Fatalf("zero progress should keep 30s, got %+v", got[0])
+	}
+
+	// Cross-source Merge still keeps max progress within one episode.
+	merged := Merge(
+		[]Item{{Source: YouTube, ID: "yt1", Progress: 70 * time.Second, WatchedAt: at(1)}},
+		[]Item{{Source: YouTube, ID: "yt1", Progress: 30 * time.Second, WatchedAt: at(2)}},
+	)
+	if len(merged) != 1 || merged[0].Progress != 70*time.Second {
+		t.Fatalf("Merge should keep max progress 70s, got %+v", merged)
+	}
+}
+
 func TestRecentNewestFirst(t *testing.T) {
 	l, _ := OpenLog("")
 	l.Record(Item{Source: Douyin, ID: "a", WatchedAt: at(1)})

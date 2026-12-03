@@ -81,8 +81,9 @@ func OpenLog(path string) (*Log, error) {
 }
 
 // Record puts it on the timeline, timestamped now unless it carries its own.
-// A key recorded again takes this play's episode, keeps the further progress
-// within one episode, and any metadata the earlier record had and this lacks.
+// A key recorded again takes this play's episode and progress (falling back to
+// the earlier progress only when this record has none), plus any metadata the
+// earlier record had and this lacks.
 func (l *Log) Record(it Item) {
 	if l == nil || it.ID == "" {
 		return
@@ -95,7 +96,7 @@ func (l *Log) Record(it Item) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if old, ok := l.watched[it.Key()]; ok {
-		it = mergeItem(old, it)
+		it = mergeRecord(old, it)
 	}
 	l.watched[it.Key()] = it
 	l.pruneLocked()

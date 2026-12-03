@@ -30,6 +30,7 @@ const (
 	ytHoverPrefetchDelay = 180 * time.Millisecond
 	ytPrefetchTTL        = 60 * time.Second
 	ytPrefetchMaxEntries = 4
+	ytCheckpointInterval = 15 * time.Second
 )
 
 type ytPrefetchEntry struct {
@@ -333,6 +334,16 @@ type ytPlayer struct {
 	comments    *ytCommentFeed
 	relatedList ui.ListState
 	chapList    ui.ListState
+
+	// Local hub timeline reporting (throttled on per-frame ticks)
+	lastHubWall time.Time
+}
+
+func (yp *ytPlayer) isLive() bool {
+	if yp == nil {
+		return false
+	}
+	return yp.video.IsLive || yp.detail.IsLive || (yp.session != nil && yp.session.IsLive)
 }
 
 func (yp *ytPlayer) stageKey() string {
@@ -509,8 +520,23 @@ func (a *app) ytStopPlayer() {
 }
 
 // ytCheckpoint puts the video playing, at where it is, on the cross-mode
-// timeline. The stop paths and a pause call it.
+// timeline. The stop paths, pause, seek, and completion call it.
 func (a *app) ytCheckpoint() {
+	y := a.yt
+	if y == nil || y.player == nil {
+		return
+	}
+	yp := y.player
+	pos := yp.at()
+	if yp.finished {
+		if dur := yp.duration(); dur > 0 {
+			pos = dur
+		}
+	}
+	a.ytCheckpointAt(pos, true)
+}
+
+func (a *app) ytCheckpointAt(pos time.Duration, force bool) {
 	y := a.yt
 	if y == nil || y.player == nil {
 		return
@@ -519,15 +545,46 @@ func (a *app) ytCheckpoint() {
 	if yp.video.ID == "" || yp.pl.vp == nil {
 		return
 	}
-	pos := yp.at()
+	now := time.Now()
+	if !force && !yp.lastHubWall.IsZero() && now.Sub(yp.lastHubWall) < ytCheckpointInterval {
+		return
+	}
+	if yp.isLive() {
+		yp.lastHubWall = now
+		a.recordItem(hub.Item{
+			Source: hub.YouTube, ID: yp.video.ID, Title: yp.video.Title,
+			Author: yp.video.Author, Cover: yp.video.Cover,
+			Live: true,
+		})
+		return
+	}
 	if pos <= 0 {
 		return
 	}
+	yp.lastHubWall = now
 	a.recordItem(hub.Item{
 		Source: hub.YouTube, ID: yp.video.ID, Title: yp.video.Title,
 		Author: yp.video.Author, Cover: yp.video.Cover,
 		Duration: yp.duration(), Progress: pos,
 	})
+}
+
+func (a *app) ytUpdatePlayback(yp *ytPlayer, at, dur time.Duration) {
+	if yp == nil || yp.pl.vp == nil || yp.paused {
+		return
+	}
+	yp.lastAt = at
+	yp.resume = at
+	if !yp.isLive() && dur > 0 && !yp.seeking && (at >= dur-500*time.Millisecond || errors.Is(yp.pl.vp.Err(), io.EOF)) {
+		yp.finished = true
+		yp.paused = true
+		yp.lastAt = dur
+		yp.resume = dur
+		yp.pauseMedia()
+		a.ytCheckpointAt(dur, true)
+		return
+	}
+	a.ytCheckpointAt(at, false)
 }
 
 func (a *app) ytTogglePlay() {
@@ -559,6 +616,7 @@ func (a *app) ytSeekRelative(delta time.Duration) {
 		target = dur
 	}
 	yp.jump(target)
+	a.ytCheckpoint()
 }
 
 func (a *app) ytOpenVideo(v yt.Video) {
@@ -1402,15 +1460,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 				}
 			}
 		}
-		if yp.pl.vp != nil && !yp.paused {
-			yp.lastAt = at
-			yp.resume = at
-			if dur > 0 && at >= dur-500*time.Millisecond && !yp.seeking {
-				yp.finished = true
-				yp.paused = true
-				yp.pauseMedia()
-			}
-		}
+		a.ytUpdatePlayback(yp, at, dur)
 
 		// Native bilingual / Chinese subtitle overlay above HUD.
 		if !a.clear && !a.subtitlesOff && yp.activeSubIdx >= 0 && len(yp.subCues) > 0 {
@@ -1529,6 +1579,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 					yp.dragging = false
 					if !ev.Canceled {
 						yp.jump(time.Duration(float64(dur) * float64(f)))
+						a.ytCheckpoint()
 					}
 					return true
 				}
@@ -2015,6 +2066,7 @@ func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer, width float32) {
 				TextColor(onOff(active, pal.accent, pal.faint)).SingleLine()
 		}).Clicked() {
 			yp.jump(time.Duration(ch.StartSec) * time.Second)
+			a.ytCheckpoint()
 		}
 	}).Grow(1).Padding(4, 8, 12, 8)
 }
