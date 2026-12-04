@@ -25,42 +25,42 @@ import (
 // (连播, the bullet comments, the definition, the volume). They live beside
 // the login's cookies.
 type settings struct {
-	AutoNext       bool     `json:"autoNext"`
-	SkipLive       bool     `json:"skipLive,omitempty"`
-	LoudnessNorm   bool     `json:"loudnessNorm,omitempty"` // 音量均衡
-	Danmaku        bool     `json:"danmaku"`
-	DanmakuSpeed   float64  `json:"danmakuSpeed,omitempty"`
-	DanmakuSize    float32  `json:"danmakuSize,omitempty"`
-	DanmakuWeight  int      `json:"danmakuWeight,omitempty"`
-	DanmakuStroke  string   `json:"danmakuStroke,omitempty"`
-	DanmakuOpacity float32  `json:"danmakuOpacity,omitempty"`
-	DanmakuArea    float32  `json:"danmakuArea,omitempty"`
-	DanmakuMerge   *bool    `json:"danmakuMerge,omitempty"` // nil or true folds repeats into one, as 来了×12
-	DanmakuBlock   []string `json:"danmakuBlock,omitempty"` // words whose bullet comments are not shown
-	Quality        string   `json:"quality"`                // "" or 智能 for Douyin's pick
-	LiveQuality    string   `json:"liveQuality,omitempty"`  // "" or 智能 for live default
-	Volume         float64  `json:"volume"`
-	PlaybackSpeed  float64  `json:"playbackSpeed"`
-	SpeedStep      float64  `json:"speedStep,omitempty"` // 调速步进 of the speed keys
-	Muted          bool     `json:"muted"`
-	AutoUpdate     bool     `json:"autoUpdate"`
-	Theme          string   `json:"theme,omitempty"` // "", "light", or "dark"
-	Mode           string   `json:"mode,omitempty"`
-	HGDirect       *bool    `json:"hgDirect,omitempty"`
-	HGSignerURL    string   `json:"hgSignerURL,omitempty"`
-	HGSignerToken  string   `json:"hgSignerToken,omitempty"`
-	HGFeedScope    string   `json:"hgFeedScope,omitempty"`    // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
-	HGFeedEpisodes bool     `json:"hgFeedEpisodes,omitempty"` // 刷剧's wheel and ↑/↓ go to the next episode, not drama
-	HGSourceReader bool     `json:"hgSourceReader,omitempty"` // Media Engine here rejected 红果's HEVC (#52)
-	ProxyURL       string   `json:"proxyUrl,omitempty"`       // TikTok's proxy, http(s):// or socks5://; "" finds the system's
-	TikTokRegion   string   `json:"tiktokRegion,omitempty"`   // e.g. "US", "JP", "GB"
-	Subtitles      *bool    `json:"subtitles,omitempty"`      // nil or true shows WebVTT subtitles on TikTok
-	SubTranslate   *bool    `json:"subTranslate,omitempty"`   // nil or true translates non-Chinese subtitles to Chinese
-	SubtitleSize   float32  `json:"subtitleSize,omitempty"`   // 字幕大小, a scale of subSizes; 0 for 标准
-	SeeThrough     float64  `json:"seeThrough,omitempty"`     // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
-	CloseToTray    bool     `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
-	Companion      bool     `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
-	UIScale        float32  `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
+	AutoNext       bool          `json:"autoNext"`
+	SkipLive       bool          `json:"skipLive,omitempty"`
+	LoudnessNorm   bool          `json:"loudnessNorm,omitempty"` // 音量均衡
+	Danmaku        bool          `json:"danmaku"`
+	DanmakuSpeed   float64       `json:"danmakuSpeed,omitempty"`
+	DanmakuSize    float32       `json:"danmakuSize,omitempty"`
+	DanmakuWeight  int           `json:"danmakuWeight,omitempty"`
+	DanmakuStroke  string        `json:"danmakuStroke,omitempty"`
+	DanmakuOpacity float32       `json:"danmakuOpacity,omitempty"`
+	DanmakuArea    float32       `json:"danmakuArea,omitempty"`
+	DanmakuMerge   *bool         `json:"danmakuMerge,omitempty"` // nil or true folds repeats into one, as 来了×12
+	DanmakuBlock   []string      `json:"danmakuBlock,omitempty"` // words whose bullet comments are not shown
+	Quality        string        `json:"quality"`                // "" or 智能 for Douyin's pick
+	LiveQuality    string        `json:"liveQuality,omitempty"`  // "" or 智能 for live default
+	Volume         float64       `json:"volume"`
+	PlaybackSpeed  float64       `json:"playbackSpeed"`
+	SpeedStep      float64       `json:"speedStep,omitempty"` // 调速步进 of the speed keys
+	Muted          bool          `json:"muted"`
+	AutoUpdate     bool          `json:"autoUpdate"`
+	Theme          string        `json:"theme,omitempty"` // "", "light", or "dark"
+	Mode           string        `json:"mode,omitempty"`
+	HGDirect       *bool         `json:"hgDirect,omitempty"`
+	HGSignerURL    string        `json:"hgSignerURL,omitempty"`
+	HGSignerToken  string        `json:"hgSignerToken,omitempty"`
+	HGFeedScope    string        `json:"hgFeedScope,omitempty"`    // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
+	HGFeedEpisodes bool          `json:"hgFeedEpisodes,omitempty"` // 刷剧's wheel and ↑/↓ go to the next episode, not drama
+	HGSourceReader bool          `json:"hgSourceReader,omitempty"` // Media Engine here rejected 红果's HEVC (#52)
+	ProxyURL       string        `json:"proxyUrl,omitempty"`       // TikTok's proxy, http(s):// or socks5://; "" finds the system's
+	TikTokRegion   string        `json:"tiktokRegion,omitempty"`   // e.g. "US", "JP", "GB"
+	Subtitles      *bool         `json:"subtitles,omitempty"`      // nil or true shows WebVTT subtitles on TikTok
+	SubTranslate   *bool         `json:"subTranslate,omitempty"`   // nil or true translates non-Chinese subtitles to Chinese
+	SubtitleSize   float32       `json:"subtitleSize,omitempty"`   // 字幕大小, a scale of subSizes; 0 for 标准
+	SeeThrough     float64       `json:"seeThrough,omitempty"`     // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
+	CloseToTray    bool          `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
+	Companion      bool          `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
+	UIScale        float32       `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
 	YTQuality      int           `json:"ytQuality,omitempty"`      // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
 	YTTheater      bool          `json:"ytTheater,omitempty"`      // MyYouTube opens videos in 剧场 (#130)
 	AISub          *aisub.Config `json:"aiSub,omitempty"`          // AI 实时字幕用户自填接口配置
