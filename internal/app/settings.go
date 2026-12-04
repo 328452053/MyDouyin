@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/aisub"
 	"douyin/internal/dy"
 	"douyin/internal/yt"
 	"github.com/egoist/mygo"
@@ -60,8 +61,10 @@ type settings struct {
 	CloseToTray    bool     `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
 	Companion      bool     `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32  `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
-	YTQuality      int      `json:"ytQuality,omitempty"`      // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
-	YTTheater      bool     `json:"ytTheater,omitempty"`      // MyYouTube opens videos in 剧场 (#130)
+	YTQuality      int           `json:"ytQuality,omitempty"`      // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
+	YTTheater      bool          `json:"ytTheater,omitempty"`      // MyYouTube opens videos in 剧场 (#130)
+	AISub          *aisub.Config `json:"aiSub,omitempty"`          // AI 实时字幕用户自填接口配置
+	AISubAuto      bool          `json:"aiSubAuto,omitempty"`      // 无自带字幕时自动启用 AI 字幕
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -83,6 +86,16 @@ func (s settings) equal(other settings) bool {
 		}
 		if b != nil {
 			vb = *b
+		}
+		return va == vb
+	}
+	eqAISub := func(a, b *aisub.Config) bool {
+		var va, vb aisub.Config
+		if a != nil {
+			va = a.Normalized()
+		}
+		if b != nil {
+			vb = b.Normalized()
 		}
 		return va == vb
 	}
@@ -124,6 +137,8 @@ func (s settings) equal(other settings) bool {
 		s.UIScale == other.UIScale &&
 		s.YTQuality == other.YTQuality &&
 		s.YTTheater == other.YTTheater &&
+		eqAISub(s.AISub, other.AISub) &&
+		s.AISubAuto == other.AISubAuto &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -196,6 +211,12 @@ func (a *app) loadSettings(file string) {
 		a.ytQuality = s.YTQuality
 	}
 	a.ytTheater = s.YTTheater
+	if s.AISub != nil {
+		a.aiSub.cfg = s.AISub.Normalized()
+	} else {
+		a.aiSub.cfg = aisub.Config{}
+	}
+	a.aiSub.autoEnable = s.AISubAuto
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -225,6 +246,10 @@ func (a *app) current() settings {
 	if a.subTranslateOff {
 		f := false
 		subTr = &f
+	}
+	var aiSubCfg *aisub.Config
+	if norm := a.aiSub.cfg.Normalized(); !norm.IsZero() {
+		aiSubCfg = &norm
 	}
 	return settings{
 		AutoNext:       a.autoNext,
@@ -265,6 +290,8 @@ func (a *app) current() settings {
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
 		YTQuality:      a.ytQuality,
 		YTTheater:      a.ytTheater,
+		AISub:          aiSubCfg,
+		AISubAuto:      a.aiSub.autoEnable,
 		KeyBindings:    a.keyOverrides,
 	}
 }
@@ -359,6 +386,7 @@ type settingsPage int
 
 const (
 	settingsPlay settingsPage = iota
+	settingsAISub
 	settingsDanmaku
 	settingsHongguo
 	settingsTV
@@ -367,7 +395,7 @@ const (
 	settingsUpdate
 )
 
-var settingsPageNames = [...]string{"播放", "弹幕", "红果短剧", "MyTV", "快捷键", "账号", "更新"}
+var settingsPageNames = [...]string{"播放", "AI 字幕", "弹幕", "红果短剧", "MyTV", "快捷键", "账号", "更新"}
 
 // openSettings opens the settings on page p rather than the mode's own.
 func (a *app) openSettings(p settingsPage) {
@@ -630,6 +658,8 @@ func (a *app) settingsBody(c *ui.Context) {
 				})
 			})
 		}
+	case settingsAISub:
+		a.aiSubSettings(c, group, row)
 	case settingsDanmaku:
 		on := !a.dmOff
 		group("", func() {

@@ -1336,8 +1336,10 @@ func (a *app) stage(c *ui.Context, p *page) {
 				a.loadDanmaku(s, at)
 			}
 		}
-		if s.v.Live == nil && !s.v.IsAlbum() {
-			a.ensureSubtitle(s)
+		if !s.v.IsAlbum() {
+			if s.v.Live == nil {
+				a.ensureSubtitle(s)
+			}
 			subAt := at
 			if s.vp == nil {
 				subAt = s.at()
@@ -1346,7 +1348,12 @@ func (a *app) stage(c *ui.Context, p *page) {
 			if !wantControls {
 				subBottom = 72
 			}
-			a.subtitleOverlay(c, s, subAt, subBottom, bounds.H)
+			hasNative := a.isTikTok() && s.v.Live == nil && len(s.v.Subtitles) > 0
+			if !a.syncAndDrawAISubtitle(c, "dy", a.slotAISubSource(s), subAt, a.paused, hasNative, subBottom, bounds.H) {
+				if s.v.Live == nil {
+					a.subtitleOverlay(c, s, subAt, subBottom, bounds.H)
+				}
+			}
 		}
 		if !a.clear && !s.v.IsAlbum() && (s.v.Live == nil || !a.paused) {
 			isLive := s.v.Live != nil && a.liveChat != nil
@@ -1699,9 +1706,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if show[barQuality] && (!live || len(s.v.Qualities) > 0) {
 				a.qualityMenu(c, s)
 			}
-			if !live {
-				a.subtitleMenu(c, s)
-			}
+			a.subtitleMenu(c, s)
 			if !live && show[barSpeed] {
 				a.speedMenu(c)
 			}

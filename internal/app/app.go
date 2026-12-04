@@ -519,6 +519,7 @@ type app struct {
 	subTranslateOff      bool
 	subtitleLang         string
 	subtitleOpen         bool
+	aiSub                aiSubState
 	fetchSubtitle        func(string) ([]tiktok.SubtitleCue, error)
 	translateCues        func([]tiktok.SubtitleCue, string) ([]tiktok.SubtitleCue, error)
 	translateText        func(string, string) (string, error)
@@ -3820,6 +3821,7 @@ func Run() error {
 					a.release(s)
 				}
 			}
+			a.closeAISubSession()
 			a.setPip(false)
 			if err := a.flushSettings(); err != nil {
 				log.Printf("settings: %v", err)
