@@ -281,7 +281,10 @@ func (a *app) view(c *ui.Context) {
 				a.stage(c, p)
 				if a.sheet != nil {
 					w, _ := c.Size()
-					a.theaterSide(c, "theater-comments", sideW(w), func() { a.commentPanel(c, a.sheet) })
+					panel := a.theaterSide(c, "theater-comments", sideW(w), func() { a.commentPanel(c, a.sheet) })
+					if a.mode == modeDouyin {
+						panel.Transition(videoSheetMotion)
+					}
 				}
 			})
 			return
@@ -1180,6 +1183,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 	}
 	box := ui.Box(c.Key("stage")).Grow(1).Radius(12).Clip().Background(ui.RGB(0, 0, 0))
+	if a.mode == modeDouyin {
+		box.Transition(ui.ElementTransition{Width: true, Duration: videoSheetMotion.Duration, Ease: smoothstep})
+	}
 	if p.idx < len(p.list) && !a.listen && !a.pipOn && (nativePlayer(p.list[p.idx].vp) || nativePlayer(a.clipPlayer(p.list[p.idx]))) {
 		box.Background(ui.Color{})
 	}
@@ -1878,7 +1884,7 @@ const (
 // theaterSide is a panel w wide in 网页全屏, the comments or the episodes: beside
 // the video where the window leaves it theaterVideoW, else over it at the
 // right, as a phone's sheet, the window as narrow as the user made it.
-func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) {
+func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) ui.Element {
 	// Inset 16 all round: apart from the video beside it as from the window's
 	// edges. Where the window's own buttons sit over its top (Windows' on the
 	// right, or macOS's when the window leaves no room left of it), it starts
@@ -1892,7 +1898,7 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) {
 	if !panelBeside(winW, w) {
 		box.Absolute().Top(0).Right(0).Bottom(0).ZIndex(40)
 	}
-	box.Children(panel)
+	return box.Children(panel)
 }
 
 // theaterVideoW is the least the video keeps beside a panel in 网页全屏: room
@@ -2483,7 +2489,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		canFollow := s.v.AuthorID != "" && s.v.AuthorID != a.me.ID
 		ui.Box(c.Key("author-wrap")).Size(avatarSize, avatarSize+onOff(canFollow, float32(10), float32(0))).Margin(0, 0, 2, 0).Children(func() {
 			// The avatar opens TA的作品 beside the video (#29); the name
-			// under it and F open the author's page.
+			// opens the author's page.
 			works := s.v.Live == nil && a.tabShows(sheetTabAuthor, s.v)
 			ab := ui.ButtonBase(c.Key("avatar")).Absolute().Top(0).Left(0).FocusRing(false).Label(onOff(works, "TA的作品", "作者主页")).
 				Radius(999).Border(2, white)
@@ -2492,13 +2498,8 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 				switch {
 				case !works:
 					a.openAuthorHandle(p, s.v.Author, s.v.AuthorID, s.v.AuthorHandle)
-				case a.sheet == nil:
-					a.comments(s)
-					a.showSheetTab(a.sheet, sheetTabAuthor)
-				case a.sheet.tab == sheetTabAuthor:
-					a.sheet = nil
 				default:
-					a.pickSheetTab(a.sheet, sheetTabAuthor)
+					a.toggleVideoSheet(s, sheetTabAuthor)
 				}
 			}
 			if canFollow {
@@ -2552,14 +2553,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 				a.like(s)
 			}
 			if action("comments", iconComment, "评论", count(s.v.Comments), white).Clicked() {
-				switch {
-				case a.sheet == nil:
-					a.comments(s)
-				case a.sheet.tab == sheetTabComments:
-					a.sheet = nil
-				default:
-					a.pickSheetTab(a.sheet, sheetTabComments)
-				}
+				a.toggleVideoSheet(s, sheetTabComments)
 			}
 			collect := action("collects", iconStar, onOff(s.v.Saved, "取消收藏", "收藏"), count(s.v.Collects), onOff(s.v.Saved, starColor, white))
 			if s.saving {
@@ -2865,12 +2859,24 @@ func sideW(winW float32) float32 {
 	return 380
 }
 
+var videoSheetMotion = ui.ElementTransition{
+	Duration: 180 * time.Millisecond,
+	Ease:     smoothstep,
+	Position: true,
+	Enter:    &ui.Motion{X: 16, XPercent: 100},
+	Exit:     &ui.Motion{X: 16, XPercent: 100},
+}
+
 // commentPanel is the panel beside the video: its tabs, and under them the
 // tab on screen, which dissolves into the one pressed next rather than cuts.
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	winW, _ := c.Size()
 	panelW := sideW(winW)
-	ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
+	panel := ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised)
+	if a.mode == modeDouyin && !a.theater {
+		panel.Transition(videoSheetMotion)
+	}
+	panel.Children(func() {
 		a.sheetTabsRow(c, sh)
 		dissolve := ui.Animation{Duration: 150 * time.Millisecond, Ease: smoothstep, NonMotion: true}
 		body := ui.Column(c.Key("sheet-body")).Grow(1).MinHeight(0)
