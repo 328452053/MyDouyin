@@ -78,6 +78,7 @@ func TestSeekingDoesNotAutoAdvance(t *testing.T) {
 }
 
 func TestProfileSelectionBeforeQueuedAutoNext(t *testing.T) {
+	t.Parallel()
 	p := stub("@作者", 3)
 	p.grid, p.playing = true, true
 	p.list[0].v.Desc = "第一条作品"
@@ -120,6 +121,7 @@ func TestProfileSelectionBeforeQueuedAutoNext(t *testing.T) {
 }
 
 func TestPlaybackShowsCoverUntilFirstPicture(t *testing.T) {
+	t.Parallel()
 	p := stub("推荐", 1)
 	s := p.list[0]
 	s.v.Poster = "cover"
@@ -149,6 +151,7 @@ func TestPlaybackShowsCoverUntilFirstPicture(t *testing.T) {
 }
 
 func TestPlaybackErrorCanRetry(t *testing.T) {
+	t.Parallel()
 	p := stub("推荐", 1)
 	s := p.list[0]
 	s.loading = false

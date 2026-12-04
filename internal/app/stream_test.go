@@ -83,6 +83,7 @@ func TestStreamPlayerDrawsAndLoops(t *testing.T) {
 }
 
 func TestLivePictureTimeoutAfterWindowReturns(t *testing.T) {
+	t.Parallel()
 	vp, err := ui.NewVideoPlayer(still{})
 	if err != nil {
 		t.Fatal(err)

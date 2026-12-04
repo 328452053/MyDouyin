@@ -140,6 +140,7 @@ func TestDanmakuMergeLive(t *testing.T) {
 // blocked word with Enter, removes it with its chip, turns merging off, and
 // the next launch reads both back.
 func TestDanmakuFilterSettings(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "settings.json")
 	p := stub("推荐", 1)
 	p.list[0].v = dy.Video{ID: "v", Duration: time.Minute}

@@ -104,6 +104,7 @@ func TestBiliLiveDanmakuTrimPrunesField(t *testing.T) {
 }
 
 func TestDanmakuClearCanvasesOnModeSwitchAndStop(t *testing.T) {
+	t.Parallel()
 	a, _, _ := newBiliTestApp(t, &stubBiliService{})
 	seedCaches := func() {
 		sh := a.danmakuText("测试弹幕画布释放")

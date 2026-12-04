@@ -50,6 +50,7 @@ func TestOrbitLayoutNoOverlap(t *testing.T) {
 }
 
 func TestOrbitHomeInteractions(t *testing.T) {
+	t.Parallel()
 	picks := &page{title: "精选", grid: true, done: true}
 	for i := range 8 {
 		picks.list = append(picks.list, &slot{
@@ -72,7 +73,7 @@ func TestOrbitHomeInteractions(t *testing.T) {
 		orbit: orbitState{source: orbitPicks},
 		hot:   []dy.Hot{{Word: "热搜第一", Value: 120000}},
 	}
-	tt := ui.NewTester(a.view, 1280, 820)
+	tt := newTesterSized(a, 1280, 820)
 	if !tt.HasText("测试视频 0 号作品") {
 		t.Fatal("missing surrounding orbit video card")
 	}
@@ -316,12 +317,13 @@ func newOrbitScrollTestApp(n int) (*app, *ui.Tester) {
 		pages: []*page{home},
 		orbit: orbitState{source: orbitPicks},
 	}
-	tt := ui.NewTester(a.view, 1280, 820)
+	tt := newTesterSized(a, 1280, 820)
 	tt.Frame()
 	return a, tt
 }
 
 func TestOrbitWheelCyclesAndRespectsCooldown(t *testing.T) {
+	t.Parallel()
 	a, tt := newOrbitScrollTestApp(24)
 	if !tt.HasText("环视频 0 号") || tt.HasText("环视频 8 号") {
 		t.Fatalf("expected ring 0 visible initially")
@@ -354,6 +356,7 @@ func TestOrbitWheelCyclesAndRespectsCooldown(t *testing.T) {
 }
 
 func TestOrbitWheelUpReturnsAndZeroDoesNotBurnCooldown(t *testing.T) {
+	t.Parallel()
 	a, tt := newOrbitScrollTestApp(24)
 
 	// Advance to ring 1 first.
@@ -388,6 +391,7 @@ func TestOrbitWheelUpReturnsAndZeroDoesNotBurnCooldown(t *testing.T) {
 }
 
 func TestOrbitTrackpadSwipeAdvancesOncePerSwipe(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping slow playback/wall-clock test in short mode")
 	}
@@ -414,6 +418,7 @@ func TestOrbitTrackpadSwipeAdvancesOncePerSwipe(t *testing.T) {
 }
 
 func TestOrbitScrollIgnoredWhenHiddenOrOverSidePanel(t *testing.T) {
+	t.Parallel()
 	a, tt := newOrbitScrollTestApp(24)
 
 	// Hidden pure-search mode ignores canvas scrolling.
@@ -460,6 +465,7 @@ func TestOrbitScrollIgnoredWhenHiddenOrOverSidePanel(t *testing.T) {
 // #25: MyTikTok has the account card too, with the account's @handle and
 // only the lists TikTok keeps.
 func TestTikTokAccountCard(t *testing.T) {
+	t.Parallel()
 	feed := &page{title: "For You", done: true}
 	a := withRoots(&app{pages: []*page{feed}, signedIn: true, me: dy.User{ID: "MS4w_me", Name: "Me", Handle: "ikun", Following: 5}})
 	a.mode, a.ttFeed = modeTikTok, feed
@@ -606,6 +612,7 @@ func TestRelationsDialog(t *testing.T) {
 // On Douyin the card's 粉丝 lists the account's followers too, past the
 // empty first page Douyin answers.
 func TestDouyinFollowersFromCard(t *testing.T) {
+	t.Parallel()
 	c, asked := fakeDouyin(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path != "/aweme/v1/web/user/follower/list/":

@@ -15,6 +15,7 @@ import (
 )
 
 func TestStreamPlaybackRoundTrip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping slow playback/wall-clock test in short mode")
 	}

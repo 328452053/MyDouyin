@@ -355,6 +355,7 @@ func waitYTPost(t *testing.T, a *app, tt *ui.Tester, cond func() bool) {
 }
 
 func TestYTModeSwitchLazyInitAndPersistence(t *testing.T) {
+	t.Parallel()
 	initCalls := 0
 	svc := &stubYTService{
 		homeFn: func(context.Context, string) (yt.FeedPage, error) {
@@ -422,6 +423,7 @@ func TestYTModeSwitchLazyInitAndPersistence(t *testing.T) {
 }
 
 func TestYTDisplayRejectsHDRAndResumesWithSDR(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("reproduces the macOS native display error and YouTube format selection")
 	}
@@ -498,6 +500,7 @@ func TestYTDisplayRejectsHDRAndResumesWithSDR(t *testing.T) {
 }
 
 func TestYTDirectVideoURLOpensSABRPlayerWithSubtitlesAndChapters(t *testing.T) {
+	t.Parallel()
 	opened := &biliOpenedPlayers{}
 	svc := &stubYTService{
 		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
@@ -657,6 +660,7 @@ func TestYTDirectVideoURLOpensSABRPlayerWithSubtitlesAndChapters(t *testing.T) {
 }
 
 func TestYTProxyPropagationAndDeviceOAuthLogin(t *testing.T) {
+	t.Parallel()
 	var pollCount int
 	var openedMu sync.Mutex
 	var openedURL string
@@ -881,6 +885,7 @@ func TestYTLiveIntegration(t *testing.T) {
 }
 
 func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
+	t.Parallel()
 	var lyrics strings.Builder
 	lyrics.WriteString("Film Noir out now\n\nLyrics:\n")
 	for i := 1; i <= 50; i++ {
@@ -1000,6 +1005,7 @@ func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
 // Clicking the progress bar seeks: its handler once asked a stale element for
 // its bounds, which panicked, so every click and drag was dropped.
 func TestYTProgressBarClickSeeks(t *testing.T) {
+	t.Parallel()
 	var fp *fakeHGVideoPlayer
 	svc := &stubYTService{
 		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
@@ -1046,6 +1052,7 @@ func TestYTProgressBarClickSeeks(t *testing.T) {
 // A signed-in home comes from the TV client, which names a video's author but
 // sends no avatar: the cards show first and take their avatars after.
 func TestYTHomeCardsTakeAvatarsAfterShowing(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	svc := &stubYTService{
 		homeFn: func(context.Context, string) (yt.FeedPage, error) {
@@ -1080,6 +1087,7 @@ func TestYTHomeCardsTakeAvatarsAfterShowing(t *testing.T) {
 // YouTube's bot check of a flagged proxy exit offers the web sign-in that
 // passes it; other refusals do not.
 func TestYTSignInRefusalOffersVerify(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		ws     yt.WatchSession
@@ -1118,6 +1126,7 @@ func TestYTSignInRefusalOffersVerify(t *testing.T) {
 // A seek that waits for its data shows a spinner until the video plays on;
 // a video waiting for its first picture shows none (its cover shows).
 func TestYTSeekShowsSpinnerUntilVideoPlaysOn(t *testing.T) {
+	t.Parallel()
 	var fp *fakeHGVideoPlayer
 	svc := &stubYTService{
 		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
@@ -1177,6 +1186,7 @@ func TestYTSeekShowsSpinnerUntilVideoPlaysOn(t *testing.T) {
 }
 
 func TestYTWatchStartsStreamBeforeDetailArrives(t *testing.T) {
+	t.Parallel()
 	releaseDetail := make(chan struct{})
 	svc := &stubYTService{
 		watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
@@ -1306,6 +1316,7 @@ func TestYTWebJSCacheSigningSeedAndIdlePolicy(t *testing.T) {
 }
 
 func TestYTHoverPrefetchDebouncesConsumesOnceAndPreconnects(t *testing.T) {
+	t.Parallel()
 	var watchCalls int
 	var preconnectHits int
 	var mu sync.Mutex

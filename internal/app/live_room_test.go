@@ -16,6 +16,7 @@ import (
 )
 
 func TestLiveRoomCommentsGiftsAndControls(t *testing.T) {
+	t.Parallel()
 	p := stub("直播", 2)
 	s := p.list[0]
 	s.v.Live = &dy.Live{WebRID: "123", Viewers: "19"}
@@ -59,6 +60,7 @@ func TestLiveRoomCommentsGiftsAndControls(t *testing.T) {
 }
 
 func TestLiveLotteryShowsOnStageUntilDraw(t *testing.T) {
+	t.Parallel()
 	p := stub("直播", 1)
 	s := p.list[0]
 	s.v.Live = &dy.Live{WebRID: "123"}
@@ -85,6 +87,7 @@ func TestLiveLotteryShowsOnStageUntilDraw(t *testing.T) {
 }
 
 func TestLiveCommentSendRetainsDraftAndDeduplicatesEcho(t *testing.T) {
+	t.Parallel()
 	p := stub("直播", 2)
 	s := p.list[0]
 	s.v.Live = &dy.Live{WebRID: "123"}
@@ -249,6 +252,7 @@ func TestLiveCandidatesPreferFLV(t *testing.T) {
 }
 
 func TestLiveQualityMenuAndSwitch(t *testing.T) {
+	t.Parallel()
 	p := stub("直播", 1)
 	s := p.list[0]
 	s.liveFreshAt = time.Now()
@@ -332,6 +336,7 @@ func TestLiveQualityMenuAndSwitch(t *testing.T) {
 }
 
 func TestLiveRoomRefreshFailoverEndedAndRetry(t *testing.T) {
+	t.Parallel()
 	p := stub("直播", 1)
 	s := p.list[0]
 	s.loading = false
@@ -434,6 +439,7 @@ func TestLiveRoomRefreshFailoverEndedAndRetry(t *testing.T) {
 }
 
 func TestLiveRoomReopensFrozenPictureAtLiveEdge(t *testing.T) {
+	t.Parallel()
 	p := stub("直播", 1)
 	s := p.list[0]
 	old := &fakeHGVideoPlayer{err: errors.New("frozen picture")}
@@ -466,6 +472,7 @@ func TestLiveRoomReopensFrozenPictureAtLiveEdge(t *testing.T) {
 }
 
 func TestLiveQualitySettingsPersistence(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	a.loadSettings(file)
@@ -484,6 +491,7 @@ func TestLiveQualitySettingsPersistence(t *testing.T) {
 // one, the failure not shown meanwhile; once none is left the failure
 // shows, and 重新加载 starts over from the first.
 func TestLiveRoomSwitchesStreamWithoutPicture(t *testing.T) {
+	t.Parallel()
 	path, err := filepath.Abs("../../testdata/silent.mp4")
 	if err != nil {
 		t.Fatal(err)

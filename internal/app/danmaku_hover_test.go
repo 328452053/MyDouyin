@@ -106,6 +106,7 @@ func TestDanmakuHoverLetGoFliesAcross(t *testing.T) {
 // In the player, resting the pointer on a flying comment holds it there on a
 // pill as the video plays on; moving off, it flies on from there.
 func TestDanmakuHoverInPlayer(t *testing.T) {
+	t.Parallel()
 	p := stub("推荐", 1)
 	s := p.list[0]
 	s.v = dy.Video{ID: "v", Author: "作者", Duration: time.Minute}

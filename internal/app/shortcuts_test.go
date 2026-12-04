@@ -17,6 +17,7 @@ import (
 // held past the keyboard's repeat, it plays at 2x until let go of, and the
 // speed chosen stays as it was; Z likes.
 func TestPlayerKeys(t *testing.T) {
+	t.Parallel()
 	a, tt, s := newPlayingShortVideo(t)
 	a.setLiked = func(string, bool) error { return nil }
 
@@ -77,6 +78,7 @@ func newPlayingShortVideo(t *testing.T) (*app, *ui.Tester, *slot) {
 // Keys bound in 快捷键 replace the defaults: 播放/暂停 on P, and 前进 on .,
 // which keeps 前进's hold to play at 2x.
 func TestReboundPlayerKeys(t *testing.T) {
+	t.Parallel()
 	a, tt, s := newPlayingShortVideo(t)
 	a.bindKey(actPlayPause, keyCombo{0, ui.KeyP})
 	a.bindKey(actSeekForward, keyCombo{0, ui.KeyPeriod})
@@ -131,6 +133,7 @@ func TestRecommendDefaultPreservesCustomP(t *testing.T) {
 
 // MyTV's player takes rebound keys: 播放/暂停, 网页全屏 and 加速.
 func TestReboundKeysMyTV(t *testing.T) {
+	t.Parallel()
 	svc := newFakeTVService()
 	svc.play.Subs = nil
 	a, tt, _ := newTVTestApp(t, svc)
@@ -153,6 +156,7 @@ func TestReboundKeysMyTV(t *testing.T) {
 
 // 哔哩哔哩's player seeks with 前进's keys too, and holding one plays at 2x.
 func TestReboundSeekBili(t *testing.T) {
+	t.Parallel()
 	a, tt := newBiliPlayingApp(t, &stubBiliService{})
 	a.bindKey(actSeekForward, keyCombo{0, ui.KeyPeriod})
 	tt.KeyDown(ui.KeyPeriod)
@@ -172,6 +176,7 @@ func TestReboundSeekBili(t *testing.T) {
 // ] and [ change the speed by 调速步进 within 0.25x to 4x and \ goes back to
 // 1x, each saying so; a live room keeps to 1x; ⌘⇧[ stays 透明度's.
 func TestSpeedKeys(t *testing.T) {
+	t.Parallel()
 	a := withRoots(&app{pages: []*page{stub("推荐", 2)}, speed: 1})
 	a.speedStep = 0.1
 	tt := newTester(a)
@@ -223,6 +228,7 @@ func TestSpeedKeys(t *testing.T) {
 // MyTV's player takes the speed keys too, down to 0.5x, which its menu
 // offers; its live channels keep to 1x.
 func TestSpeedKeysMyTV(t *testing.T) {
+	t.Parallel()
 	svc := newFakeTVService()
 	svc.play.Subs = nil
 	a, tt, opened := newTVTestApp(t, svc)
@@ -266,6 +272,7 @@ func TestSpeedKeysMyTV(t *testing.T) {
 // S and W go to the next and previous video as ↓ and ↑ do, and type in the
 // search box rather than switching under it.
 func TestWASDSteps(t *testing.T) {
+	t.Parallel()
 	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
 	tt := newTester(a)
 	tt.Frame()
@@ -295,6 +302,7 @@ func TestWASDSteps(t *testing.T) {
 }
 
 func TestSeekKeysIndicator(t *testing.T) {
+	t.Parallel()
 	a, tt, s := newPlayingShortVideo(t)
 
 	// Short tap → seeks +5s and shows 快进 +5秒 indicator.
@@ -338,6 +346,7 @@ func TestSeekKeysIndicator(t *testing.T) {
 }
 
 func TestShortVideoShortcutsBlockedByModals(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		open func(a *app)

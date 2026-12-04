@@ -104,6 +104,7 @@ func TestImagesClearAndInFlightLoad(t *testing.T) {
 }
 
 func TestClearInactiveModeImagesOnSwitchMode(t *testing.T) {
+	t.Parallel()
 	feed := stub("推荐", 2)
 	a := withRoots(&app{
 		pages:          []*page{feed},
@@ -168,6 +169,7 @@ func TestClearInactiveModeImagesOnSwitchMode(t *testing.T) {
 }
 
 func TestClearInactiveAlbumPhotosOnLeave(t *testing.T) {
+	t.Parallel()
 	alb := albumVideo("alb-1", 3, "")
 	vid1 := dy.Video{ID: "vid-1"}
 	vid2 := dy.Video{ID: "vid-2"}
@@ -216,6 +218,7 @@ func TestClearInactiveAlbumPhotosOnLeave(t *testing.T) {
 }
 
 func TestOrbitPageReturnAfterModeSwitchDoesNotPrefetchCovers(t *testing.T) {
+	t.Parallel()
 	a := withRoots(&app{
 		pages:      []*page{stub("推荐", 1)},
 		orbitPicks: &page{},
@@ -241,6 +244,7 @@ func TestOrbitPageReturnAfterModeSwitchDoesNotPrefetchCovers(t *testing.T) {
 }
 
 func TestDouyinOrbitPaginationAfterSwitchToTikTok(t *testing.T) {
+	t.Parallel()
 	returned := dy.Video{ID: "new", Cover: "https://dy.test/new.png"}
 	release := make(chan struct{})
 	p := stub("精选", 2*orbitRing-1)

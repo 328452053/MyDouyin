@@ -58,6 +58,7 @@ func TestHGOrbitLayoutNoOverlapAndPortraitAspect(t *testing.T) {
 }
 
 func TestHGOrbitDualWingSplitCycleSwitchAndDetailReturn(t *testing.T) {
+	t.Parallel()
 	makeSeries := func(prefix string, start, count int) []hg.Series {
 		out := make([]hg.Series, count)
 		for i := range count {

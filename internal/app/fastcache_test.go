@@ -62,6 +62,7 @@ func TestOrbitFastCacheSavesUnseenRingAndRestoresInstantly(t *testing.T) {
 }
 
 func TestHGDiscoverStaleWhileRevalidateCache(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Seed disk cache as a previous session would.
@@ -137,6 +138,7 @@ func TestHGDiscoverStaleWhileRevalidateCache(t *testing.T) {
 }
 
 func TestHGDiscoverStaleCacheKeptOnRefreshError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeJSONAtomic(filepath.Join(dir, "hg-discover.json"), hgDiscoverSnapshot{
 		SavedAt: time.Now(),
