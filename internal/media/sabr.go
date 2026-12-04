@@ -106,12 +106,13 @@ type sabrTrackState struct {
 	videoRange string
 	channels   int
 
-	mu        sync.Mutex
-	segOrder  []int
-	segCache  map[int][]byte    // 1-based SABR segment_num -> raw moof+mdat bytes
-	segBytes  int               // total byte size of entries currently in segCache
-	segTime   map[int][2]int64  // segment_num -> {startMs, durMs} from its media header (live)
-	liveUntil map[int]time.Time // announced live segments retained until expiry or fetched
+	mu                   sync.Mutex
+	segOrder             []int
+	segCache             map[int][]byte    // 1-based SABR segment_num -> raw moof+mdat bytes
+	segBytes             int               // total byte size of entries currently in segCache
+	segTime              map[int][2]int64  // segment_num -> {startMs, durMs} from its media header (live)
+	livePublishedThrough int               // highest segment number published in a live playlist
+	liveUntil            map[int]time.Time // announced live segments protected until expiry or fetched
 
 	sampleOrder []int
 	sampleCache map[int][]fMP4Sample // 1-based segment_num -> parsed audio samples (TS mode)
@@ -131,16 +132,6 @@ func (ts *sabrTrackState) getSeg(segNum int) ([]byte, bool) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	b, ok := ts.segCache[segNum]
-	return b, ok
-}
-
-func (ts *sabrTrackState) getLiveSeg(segNum int) ([]byte, bool) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	b, ok := ts.segCache[segNum]
-	if ok {
-		delete(ts.liveUntil, segNum)
-	}
 	return b, ok
 }
 
@@ -170,13 +161,19 @@ func (ts *sabrTrackState) putSegAt(segNum int, data []byte, startMs, durMs int64
 		ts.segCache[segNum] = data
 		ts.segBytes += len(data)
 	}
+	if ts.live && (len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > sabrSegCacheBytes) {
+		slices.Sort(ts.segOrder)
+	}
 	now := time.Now()
 	for len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > sabrSegCacheBytes {
-		// Prefer evicting unannounced or expired entries. The byte budget wins
-		// over live-playlist grace if every retained entry is still announced.
 		evictIdx := 0
+		// Prefer entries behind the published edge whose grace has ended.
+		// Segments ahead of that edge need room for the next playlist.
 		for i, n := range ts.segOrder {
-			if until, pinned := ts.liveUntil[n]; !pinned || !now.Before(until) {
+			if n > ts.livePublishedThrough {
+				break
+			}
+			if !now.Before(ts.liveUntil[n]) {
 				evictIdx = i
 				break
 			}
@@ -702,6 +699,9 @@ func buildSABRLivePlaylist(ts *sabrTrackState, initURI, segPrefix string) string
 	for _, n := range run {
 		ts.liveUntil[n] = expires
 	}
+	if len(run) > 0 {
+		ts.livePublishedThrough = max(ts.livePublishedThrough, run[len(run)-1])
+	}
 	durs := make([]int64, len(run))
 	for i, n := range run {
 		durs[i] = ts.liveDurLocked(n)
@@ -730,7 +730,7 @@ func buildSABRLivePlaylist(ts *sabrTrackState, initURI, segPrefix string) string
 func (p *sabrPlan) liveSegment(ctx context.Context, ts *sabrTrackState, segNum int) ([]byte, error) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if data, ok := ts.getLiveSeg(segNum); ok {
+		if data, ok := ts.getSeg(segNum); ok {
 			return data, nil
 		}
 		if time.Now().After(deadline) {
@@ -1379,7 +1379,41 @@ func (p *sabrPlan) serveM4SSegment(ctx context.Context, w http.ResponseWriter, r
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	serveBytes(w, r, ct, data)
+	if !p.src.Live || r.Method != http.MethodGet {
+		serveBytes(w, r, ct, data)
+		return
+	}
+
+	protectedThrough := time.Now().Add(sabrLiveGrace)
+	response := &sabrLiveSegmentResponse{ResponseWriter: w}
+	serveBytes(response, r, ct, data)
+	if response.status == http.StatusOK && response.written == len(data) {
+		ts.mu.Lock()
+		// A playlist published during the download renews its grace period.
+		if !ts.liveUntil[segNum].After(protectedThrough) {
+			delete(ts.liveUntil, segNum)
+		}
+		ts.mu.Unlock()
+	}
+}
+
+type sabrLiveSegmentResponse struct {
+	http.ResponseWriter
+	status  int
+	written int
+}
+
+func (w *sabrLiveSegmentResponse) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *sabrLiveSegmentResponse) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	if err == nil {
+		w.written += n
+	}
+	return n, err
 }
 
 func serveBytes(w http.ResponseWriter, r *http.Request, ct string, data []byte) {
