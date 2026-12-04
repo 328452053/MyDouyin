@@ -740,10 +740,16 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			if urlExt(source, "") == "" && (strings.Contains(strings.ToLower(ct), "audio/mpeg") || queryNamesMP3(source)) {
 				ext = ".mp3"
 			}
+			noHeadCache := os.Getenv("MYDOUYIN_NO_HEAD_CACHE") == "1"
+			tryMP4Split := opts.SplitMP4Audio && splitAudioSupported && ext == ".mp4" && !route.passthrough && !noHeadCache &&
+				resp.StatusCode == http.StatusPartialContent && wholeResponse(resp) && resp.Header.Get("Content-Encoding") == ""
 			if resp.StatusCode == http.StatusPartialContent {
 				total, hasTotal := parseContentRangeTotal(resp.Header.Get("Content-Range"))
 				head, rerr := io.ReadAll(io.LimitReader(resp.Body, vodHeadCacheSize))
 				if rerr == nil && len(head) > 0 && hasTotal && total > 0 {
+					if tryMP4Split {
+						_, head = mp4ProgressiveMoov(head, uint64(total), resp.Body)
+					}
 					route.headData = head
 					route.headTotal = total
 					route.headType = ct
@@ -802,15 +808,14 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			if route.mkvPlan == nil && rewriteHEV1 && !route.passthrough {
 				patchHEV1InPlace(route.headData)
 			}
-			if os.Getenv("MYDOUYIN_NO_HEAD_CACHE") == "1" {
+			if noHeadCache {
 				// An A/B of the head cache (#40): the player reads the
 				// upstream as it asks, the preflight having only checked
 				// what the stream is.
 				route.dropHeadRest()
 				route.headData, route.headTotal = nil, 0
 			}
-			if opts.SplitMP4Audio && splitAudioSupported && ext == ".mp4" && !route.passthrough && route.mkvPlan == nil &&
-				resp.StatusCode == http.StatusPartialContent && wholeResponse(resp) && resp.Header.Get("Content-Encoding") == "" {
+			if tryMP4Split && route.mkvPlan == nil {
 				route.mp4 = newMP4Split(route)
 			}
 			VideoDiagf("proxy preflight HTTP %d head=%d total=%d headRest=%v", resp.StatusCode, len(route.headData), route.headTotal, route.headRest != nil)
