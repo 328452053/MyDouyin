@@ -17,8 +17,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"douyin/internal/bili"
 	"douyin/internal/aisub"
+	"douyin/internal/bili"
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/yt"
