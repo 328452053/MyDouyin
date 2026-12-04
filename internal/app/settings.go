@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"douyin/internal/dy"
+	"douyin/internal/yt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -58,6 +59,8 @@ type settings struct {
 	CloseToTray    bool     `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
 	Companion      bool     `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32  `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
+	YTQuality      int      `json:"ytQuality,omitempty"`      // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
+	YTTheater      bool     `json:"ytTheater,omitempty"`      // MyYouTube opens videos in 剧场 (#130)
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -117,6 +120,8 @@ func (s settings) equal(other settings) bool {
 		s.CloseToTray == other.CloseToTray &&
 		s.Companion == other.Companion &&
 		s.UIScale == other.UIScale &&
+		s.YTQuality == other.YTQuality &&
+		s.YTTheater == other.YTTheater &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -184,6 +189,10 @@ func (a *app) loadSettings(file string) {
 	if slices.Contains(uiScales, s.UIScale) {
 		a.uiScale = s.UIScale
 	}
+	if slices.Contains(ytQualities, s.YTQuality) {
+		a.ytQuality = s.YTQuality
+	}
+	a.ytTheater = s.YTTheater
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -250,6 +259,8 @@ func (a *app) current() settings {
 		CloseToTray:    a.closeToTray,
 		Companion:      a.comp.on,
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
+		YTQuality:      a.ytQuality,
+		YTTheater:      a.ytTheater,
 		KeyBindings:    a.keyOverrides,
 	}
 }
@@ -579,6 +590,26 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 		})
 		group("客厅电视", func() { a.companionRows(c, row) })
+		if a.mode == modeYouTube {
+			group("MyYouTube", func() {
+				row("固定画质", "每条视频都从这一档起播；视频没有这一档时用不超过它的最高一档", func() {
+					labels := make([]string, len(ytQualities))
+					label := ""
+					for i, h := range ytQualities {
+						labels[i] = yt.QualityLabel(h, 0)
+						if h == a.ytQuality {
+							label = labels[i]
+						}
+					}
+					if ui.Select(c.Key("ytQuality"), &label, labels).Width(120).Label("YouTube 固定画质").Changed() {
+						a.ytSetQuality(ytQualities[slices.Index(labels, label)])
+					}
+				})
+				row("默认剧场模式", "打开视频就铺满窗口，侧栏收起；播放条上的「剧场」按钮也会改这一项", func() {
+					ui.Switch(c.Key("ytTheater"), &a.ytTheater).Label("默认剧场模式开关")
+				})
+			})
+		}
 		if a.isTikTok() || a.mode == modeYouTube {
 			subOn := !a.subtitlesOff
 			trOn := !a.subTranslateOff
@@ -931,7 +962,9 @@ func (a *app) settingsBody(c *ui.Context) {
 		case u.busy && u.progress < 1:
 			status = "正在下载 " + percent(u.progress)
 		case u.busy:
-			status = "正在安装，装好后自动重启"
+			status = "正在安装"
+		case u.ready:
+			status = "v" + u.found.Version + " 已下载好，重启后生效"
 		case u.err != "":
 			status = u.err
 		case u.found != nil:
@@ -943,6 +976,12 @@ func (a *app) settingsBody(c *ui.Context) {
 		}
 		group("", func() {
 			row(version, status, func() {
+				if u.ready {
+					if ui.Button(c.Key("relaunch"), "立即重启").Clicked() {
+						a.relaunchUpdated()
+					}
+					return
+				}
 				if u.found != nil && !u.busy {
 					if ui.Button(c.Key("install"), "查看更新").Clicked() {
 						a.settingsOpen = false

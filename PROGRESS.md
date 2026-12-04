@@ -1,5 +1,13 @@
 # PROGRESS
 
+## YouTube 固定画质、默认剧场、前贴片倒计时与后台更新的已知局限（2026-12-04，#128 #129 #130 #131）
+
+- **前贴片没法真跳过（#129）**：广告本来就没播，SABR 每次请求都把广告槽报成「拒绝」（`internal/media/sabr.go` 的 `adSkips`）。剩下的等待是 YouTube 服务器给的 backoff，时长约为广告长度的 0.8 倍（[yt-dlp #14646](https://github.com/yt-dlp/yt-dlp/issues/14646)、[iter.ca](https://iter.ca/post/yt-adblock/)），等待期间服务器不给任何正片分段，所以也没法在等的时候预取正片。网上流传的 `contentPlaybackContext.isInlinePlaybackNoAd: true` 已经失效：2026-12-04 用 WEB 客户端对 dQw4w9WgXcQ 请求 `/youtubei/v1/player`，带不带这个参数都返回 `SLOT_TRIGGER_EVENT_BEFORE_CONTENT` 的前贴片槽；另外 4 条视频直接要求人机验证，没测到。这次只做了倒计时和进度条，没在 App 里用真带广告的视频看过倒计时。
+- **重启后只回到长视频（#131）**：B 站、YouTube、红果、人人、影视的播放页会按 hub 时间线记的位置重新打开；抖音、TikTok 的推荐流和各家直播间只回到原来的模式。参数往返（`--resume=<源>:<ID>`）用假播放器测过，没用正式签名的更新包走过一次真重启。
+- **装好后不马上重启时**：mygo 的 `Install` 不影响正在运行的 App。macOS 是退出后由辅助进程换包；Windows 是运行中就把文件换掉，旧进程继续跑。Windows 上换完文件后长时间继续播放有没有问题，没实测。
+- **双击切剧场会先闪一下暂停（#130）**：第一下单击照常暂停，第二下恢复播放再切剧场，和 YouTube 网页一样。测试里的 Tester 只发单击，双击没在真窗口里点过。
+- **固定 2K、4K 要有 AV1 硬解**：没有 AV1 硬解的电脑选不到 2K、4K，固定成 4K 时按 1080P 播，画质菜单里会写「本片没有 4K，已回退到 1080P」。
+
 ## R2 连不上时回退 GitHub 的已知局限（2026-12-04，#87）
 
 - **只在连接出错时回退**：更新检查、更新下载、引擎清单和引擎安装包连 `dl.imclawd.tech` 出错（如运营商 reset）时，改从 GitHub Release 的 `latest/download/<同名文件>` 再取一次（`internal/netproxy/mirror.go`）。R2 返回 4xx/5xx 不回退；连接被吞、一直没响应时，mygo 30 秒的响应头超时可能先到，也不回退。本机用造出来的 reset 验证过：清单和 12 MB 安装包都从 GitHub 取到，大小与清单一致。报告者那边的运营商没实测，GitHub 在他那边能不能直连不知道。

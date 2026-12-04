@@ -371,6 +371,8 @@ type app struct {
 
 	quality     string  // the definition chosen, "" or "智能" for Douyin's pick
 	liveQuality string  // the live room definition chosen, "" or "智能" for live default
+	ytQuality   int     // MyYouTube's 固定画质: the height each video starts at, 0 for 自动 (#128)
+	ytTheater   bool    // MyYouTube opens videos in 剧场, as its 剧场 button last left it (#130)
 	volume      float64 // 0 to 1
 	muted       bool
 	clear       bool    // 清屏: the video alone, without its text, rail or bullet comments
@@ -485,9 +487,10 @@ type app struct {
 	saved        settings     // latest settings queued for disk
 	settingsSave settingsWriter
 
-	hub    *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
-	hubUI  hubUIState // its 历史 / 全部来源搜索 panel
-	hubRev int        // counts what was recorded, so the panel reloads after one
+	hub     *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
+	hubUI   hubUIState // its 历史 / 全部来源搜索 panel
+	hubRev  int        // counts what was recorded, so the panel reloads after one
+	hubLast hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
 	mode          appMode
 	brandMenuOpen bool
@@ -3850,6 +3853,7 @@ func Run() error {
 		if launchNotice != "" {
 			a.hgOpenReleaseNotice(launchNotice)
 		}
+		a.resumeLaunch(os.Args[1:])
 		a.watchUpdates()
 		if f := stallFile(); f != "" {
 			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
