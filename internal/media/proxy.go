@@ -13,8 +13,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -116,11 +116,13 @@ type proxyRoute struct {
 
 	// Optional one-shot cached playlist from preflight probe so the first
 	// Media Foundation request does not fetch the .m3u8 a second time.
-	mu         sync.Mutex
-	hevcRemux  *tsFMP4Plan
-	cachedBody []byte
-	cachedType string
-	cachedAt   time.Time
+	mu                 sync.Mutex
+	hevcRemux          *tsFMP4Plan
+	avcVariants        map[string]bool
+	avcProbeGeneration map[string]string
+	cachedBody         []byte
+	cachedType         string
+	cachedAt           time.Time
 
 	// Optional cached head bytes from VOD preflight so HEAD and initial Range
 	// reads respond immediately from RAM instead of paying another network RTT.
