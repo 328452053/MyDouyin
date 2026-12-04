@@ -19,7 +19,9 @@ func TestVideoSheetKeepsReboundFullscreen(t *testing.T) {
 	previous := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	previous.loadSettings(file)
 	previous.bindKey(actFullscreen, keyCombo{0, ui.KeyF})
-	previous.saveSettings()
+	if err := previous.flushSettings(); err != nil {
+		t.Fatal(err)
+	}
 
 	p := stub("推荐", 1)
 	s := p.list[0]
