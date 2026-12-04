@@ -50,6 +50,7 @@ type settings struct {
 	HGSignerToken  string   `json:"hgSignerToken,omitempty"`
 	HGFeedScope    string   `json:"hgFeedScope,omitempty"`    // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
 	HGFeedEpisodes bool     `json:"hgFeedEpisodes,omitempty"` // 刷剧's wheel and ↑/↓ go to the next episode, not drama
+	HGSourceReader bool     `json:"hgSourceReader,omitempty"` // Media Engine here rejected 红果's HEVC (#52)
 	ProxyURL       string   `json:"proxyUrl,omitempty"`       // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion   string   `json:"tiktokRegion,omitempty"`   // e.g. "US", "JP", "GB"
 	Subtitles      *bool    `json:"subtitles,omitempty"`      // nil or true shows WebVTT subtitles on TikTok
@@ -111,6 +112,7 @@ func (s settings) equal(other settings) bool {
 		s.HGSignerToken == other.HGSignerToken &&
 		s.HGFeedScope == other.HGFeedScope &&
 		s.HGFeedEpisodes == other.HGFeedEpisodes &&
+		s.HGSourceReader == other.HGSourceReader &&
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
@@ -173,6 +175,7 @@ func (a *app) loadSettings(file string) {
 		a.hgFeedScope = s.HGFeedScope
 	}
 	a.hgFeedEpisodes = s.HGFeedEpisodes
+	a.hgSourceReader = s.HGSourceReader
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
@@ -250,6 +253,7 @@ func (a *app) current() settings {
 		HGSignerToken:  strings.TrimSpace(a.hgSignerToken),
 		HGFeedScope:    a.hgFeedScope,
 		HGFeedEpisodes: a.hgFeedEpisodes,
+		HGSourceReader: a.hgSourceReader,
 		ProxyURL:       a.proxyURL,
 		TikTokRegion:   region,
 		Subtitles:      subs,

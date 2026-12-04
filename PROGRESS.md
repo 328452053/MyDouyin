@@ -121,6 +121,8 @@
 
 - 报告者在 Windows 10 + AMD RX 5700 XT 上对照同一个已修正 HEVC Level 的文件，Media Engine 返回 `0xc00d36b4`，Source Reader 能正常出画。MSI 的 RTX 4070 两条路径都能打开同一红果样本，本次改动仍需在报告者的 AMD 机器上确认。
 - 红果点播遇到 `0xc00d5212` 或 `0xc00d36b4` 会先用 Source Reader 重试同一清晰度。回退支持 MP4 和双轨 DASH，要先把当集写成临时 MP4，下载上限为 45 秒和 512 MiB，关闭播放器会清理文件。设备仍需有能解码片源的 Media Foundation 解码器。
+- 0.2.80 上 RX 6750 GRE 的回退打开了临时文件，但一直不出帧，进程 CPU 为 0。根因没有找到：MSI（RTX 4070 + Intel Arc）上用同一条 App 流程和真实加密样片（含单声道 44.1k 音轨、续播 seek）都正常出画，手头没有 AMD 卡。已知的结构差别只有一个：报告能出画的 RX 5700 XT 补丁是一开始就走 Source Reader，0.2.80 则先让 Media Engine 失败再回退。所以 Source Reader 播起来过一次后，设置里记 `hgSourceReader`，之后（包括重启后）直接用 Source Reader，不再先试 Media Engine，也不用 Media Engine 预热；Source Reader 打不开而 Media Engine 能播时清掉这条记录。只在 Source Reader 真播起来后才记，没装 HEVC 扩展时两者都失败，一键安装、一键修复的引导照常出现。
+- 回退各步（拒绝原因、写入字节与耗时、文件尺寸与时长、首帧耗时、失败原因）写进 app.log；Source Reader 单次读取超过 5 秒会记一行，读完再记一次总耗时，用来定位「零 CPU 卡住」卡在首帧、seek 后还是播放中。这些行在 AMD 机器上的结果还没拿到。
 
 ## 红果「刷剧」与老板键的已知局限（2026-12-03，#47 #48）
 
