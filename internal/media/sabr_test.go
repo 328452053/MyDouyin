@@ -896,16 +896,19 @@ func TestSABRSegCacheRespectsByteBudget(t *testing.T) {
 		minKeep  = 2
 	)
 	ts := newSABRTrackState(SABRTrack{Itag: 313, Width: 3840, Height: 2160})
+	sharedPayload := make([]byte, segSize)
 	for i := 1; i <= segCount; i++ {
-		ts.putSeg(i, make([]byte, segSize))
+		// Reuse one backing array; this test measures cache entry byte accounting,
+		// not independently allocated heap size.
+		ts.putSeg(i, sharedPayload)
 	}
 
 	var sum int
 	for _, b := range ts.segCache {
 		sum += len(b)
 	}
-	t.Logf("retained %d segments, %d bytes (%.2f MiB) out of %d MiB inserted",
-		len(ts.segCache), ts.segBytes, float64(ts.segBytes)/(1<<20), (segCount*segSize)>>20)
+	t.Logf("retained %d segments with %d entry-payload bytes (%.2f MiB)",
+		len(ts.segCache), ts.segBytes, float64(ts.segBytes)/(1<<20))
 
 	if ts.segBytes != sum {
 		t.Fatalf("segBytes = %d, sum(segCache) = %d", ts.segBytes, sum)
@@ -935,6 +938,16 @@ func TestSABRSegCacheRespectsByteBudget(t *testing.T) {
 	if _, ok := ts.getSeg(oldest); !ok {
 		t.Fatalf("overwritten segment %d was unexpectedly evicted", oldest)
 	}
+	sum = 0
+	for _, b := range ts.segCache {
+		sum += len(b)
+	}
+	if ts.segBytes != sum {
+		t.Fatalf("after 10 MiB overwrite: segBytes = %d, sum(segCache) = %d", ts.segBytes, sum)
+	}
+	if len(ts.segCache) != len(ts.segOrder) {
+		t.Fatalf("after 10 MiB overwrite: len(segCache) = %d != len(segOrder) = %d", len(ts.segCache), len(ts.segOrder))
+	}
 
 	// Overwrite with a smaller payload and verify segBytes accounting.
 	ts.putSeg(segCount, make([]byte, 1<<20))
@@ -949,21 +962,37 @@ func TestSABRSegCacheRespectsByteBudget(t *testing.T) {
 		t.Fatalf("after overwrite: len(segCache) = %d != len(segOrder) = %d", len(ts.segCache), len(ts.segOrder))
 	}
 
-	// Live streams: fetch published playlist, arrive next segment, then fetch
-	// the oldest segment of that published playlist — it must still be cached.
+	// A published live window retains its first segment while the player starts
+	// another segment and a new arrival forces byte-budget eviction.
 	live := newSABRTrackState(SABRTrack{Itag: 313, Width: 3840, Height: 2160})
 	live.live = true
-	for i := 1; i <= sabrLiveWindow+2; i++ {
-		live.putSegAt(i, make([]byte, segSize), int64(i*5000), 5000)
+	livePayload := make([]byte, 4<<20)
+	for i := 1; i <= sabrLiveWindow; i++ {
+		live.putSegAt(i, livePayload, int64(i*5000), 5000)
 	}
+	playlist := buildSABRLivePlaylist(live, "video_init.mp4", "video_seg_")
 	run := live.liveRun(sabrLiveWindow)
 	if len(run) != sabrLiveWindow {
-		t.Fatalf("liveRun len = %d, want %d", len(run), sabrLiveWindow)
+		t.Fatalf("live playlist window len = %d, want %d", len(run), sabrLiveWindow)
 	}
 	firstOfPublished := run[0]
-	live.putSegAt(sabrLiveWindow+3, make([]byte, segSize), int64((sabrLiveWindow+3)*5000), 5000)
-	if _, ok := live.getSeg(firstOfPublished); !ok {
-		t.Fatalf("oldest segment %d of published live playlist was evicted on next arrival", firstOfPublished)
+	if !strings.Contains(playlist, fmt.Sprintf("video_seg_%d.m4s", firstOfPublished)) {
+		t.Fatalf("published playlist does not contain first segment %d: %s", firstOfPublished, playlist)
+	}
+	plan := &sabrPlan{}
+	if _, err := plan.liveSegment(context.Background(), live, run[1]); err != nil {
+		t.Fatalf("read second published segment %d: %v", run[1], err)
+	}
+
+	live.putSegAt(sabrLiveWindow+1, livePayload, int64((sabrLiveWindow+1)*5000), 5000)
+	if live.segBytes > sabrSegCacheBytes {
+		t.Fatalf("live segBytes = %d exceeds sabrSegCacheBytes = %d", live.segBytes, sabrSegCacheBytes)
+	}
+	if _, ok := live.getSeg(run[1]); ok {
+		t.Fatalf("already-read segment %d should be evicted under byte pressure", run[1])
+	}
+	if _, err := plan.liveSegment(context.Background(), live, firstOfPublished); err != nil {
+		t.Fatalf("read first segment %d from the older published playlist: %v", firstOfPublished, err)
 	}
 	sum = 0
 	for _, b := range live.segCache {
@@ -972,4 +1001,8 @@ func TestSABRSegCacheRespectsByteBudget(t *testing.T) {
 	if live.segBytes != sum {
 		t.Fatalf("live segBytes = %d, sum(segCache) = %d", live.segBytes, sum)
 	}
+	if len(live.segCache) != len(live.segOrder) {
+		t.Fatalf("live len(segCache) = %d != len(segOrder) = %d", len(live.segCache), len(live.segOrder))
+	}
+
 }

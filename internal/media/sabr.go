@@ -36,6 +36,7 @@ const (
 	sabrLiveEdgeMs = 1<<53 - 1
 	// sabrLiveWindow is how many of the newest segments a live playlist lists.
 	sabrLiveWindow = 8
+	sabrLiveGrace  = 60 * time.Second
 )
 
 // ErrSABRLiveUnsupported: the MPEG-TS bridge (Windows) cuts a VOD on its sidx
@@ -105,11 +106,12 @@ type sabrTrackState struct {
 	videoRange string
 	channels   int
 
-	mu       sync.Mutex
-	segOrder []int
-	segCache map[int][]byte   // 1-based SABR segment_num -> raw moof+mdat bytes
-	segBytes int              // total byte size of entries currently in segCache
-	segTime  map[int][2]int64 // segment_num -> {startMs, durMs} from its media header (live)
+	mu        sync.Mutex
+	segOrder  []int
+	segCache  map[int][]byte    // 1-based SABR segment_num -> raw moof+mdat bytes
+	segBytes  int               // total byte size of entries currently in segCache
+	segTime   map[int][2]int64  // segment_num -> {startMs, durMs} from its media header (live)
+	liveUntil map[int]time.Time // announced live segments retained until expiry or fetched
 
 	sampleOrder []int
 	sampleCache map[int][]fMP4Sample // 1-based segment_num -> parsed audio samples (TS mode)
@@ -120,6 +122,7 @@ func newSABRTrackState(t SABRTrack) *sabrTrackState {
 		track:       t,
 		segCache:    make(map[int][]byte),
 		segTime:     make(map[int][2]int64),
+		liveUntil:   make(map[int]time.Time),
 		sampleCache: make(map[int][]fMP4Sample),
 	}
 }
@@ -128,6 +131,16 @@ func (ts *sabrTrackState) getSeg(segNum int) ([]byte, bool) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	b, ok := ts.segCache[segNum]
+	return b, ok
+}
+
+func (ts *sabrTrackState) getLiveSeg(segNum int) ([]byte, bool) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	b, ok := ts.segCache[segNum]
+	if ok {
+		delete(ts.liveUntil, segNum)
+	}
 	return b, ok
 }
 
@@ -140,12 +153,6 @@ func (ts *sabrTrackState) putSeg(segNum int, data []byte) {
 func (ts *sabrTrackState) putSegAt(segNum int, data []byte, startMs, durMs int64) {
 	if segNum <= 0 || len(data) == 0 {
 		return
-	}
-	minKeep := 2
-	if ts.live {
-		// Keep extra grace segments beyond sabrLiveWindow so the oldest
-		// segment of a freshly served live playlist survives the next arrival.
-		minKeep = sabrLiveWindow + 4
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -163,26 +170,31 @@ func (ts *sabrTrackState) putSegAt(segNum int, data []byte, startMs, durMs int64
 		ts.segCache[segNum] = data
 		ts.segBytes += len(data)
 	}
-	evicted := 0
-	for len(ts.segOrder)-evicted > sabrSegCacheLimit || (ts.segBytes > sabrSegCacheBytes && len(ts.segOrder)-evicted > minKeep) {
-		evict := ts.segOrder[evicted]
-		evicted++
+	now := time.Now()
+	for len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > sabrSegCacheBytes {
+		// Prefer evicting unannounced or expired entries. The byte budget wins
+		// over live-playlist grace if every retained entry is still announced.
+		evictIdx := 0
+		for i, n := range ts.segOrder {
+			if until, pinned := ts.liveUntil[n]; !pinned || !now.Before(until) {
+				evictIdx = i
+				break
+			}
+		}
+		evict := ts.segOrder[evictIdx]
+		ts.segOrder = slices.Delete(ts.segOrder, evictIdx, evictIdx+1)
 		if old, ok := ts.segCache[evict]; ok {
 			ts.segBytes -= len(old)
 			delete(ts.segCache, evict)
 		}
 		delete(ts.segTime, evict)
-	}
-	if evicted > 0 {
-		ts.segOrder = slices.Delete(ts.segOrder, 0, evicted)
+		delete(ts.liveUntil, evict)
 	}
 }
 
 // liveRun returns the newest run of consecutive cached segments with known
 // times, oldest first, at most limit long.
-func (ts *sabrTrackState) liveRun(limit int) []int {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
+func (ts *sabrTrackState) liveRunLocked(limit int) []int {
 	newest := 0
 	for n := range ts.segCache {
 		if _, ok := ts.segTime[n]; ok && n > newest {
@@ -203,6 +215,12 @@ func (ts *sabrTrackState) liveRun(limit int) []int {
 	}
 	slices.Reverse(run)
 	return run
+}
+
+func (ts *sabrTrackState) liveRun(limit int) []int {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.liveRunLocked(limit)
 }
 
 // liveDurLocked is a live segment's length. Live media headers leave it out,
@@ -678,8 +696,12 @@ func (p *sabrPlan) followLive(ctx context.Context) {
 // buildSABRLivePlaylist lists a live track's newest segments, with no end:
 // the player reloads it and finds the segments followLive added since.
 func buildSABRLivePlaylist(ts *sabrTrackState, initURI, segPrefix string) string {
-	run := ts.liveRun(sabrLiveWindow)
 	ts.mu.Lock()
+	run := ts.liveRunLocked(sabrLiveWindow)
+	expires := time.Now().Add(sabrLiveGrace)
+	for _, n := range run {
+		ts.liveUntil[n] = expires
+	}
 	durs := make([]int64, len(run))
 	for i, n := range run {
 		durs[i] = ts.liveDurLocked(n)
@@ -708,7 +730,7 @@ func buildSABRLivePlaylist(ts *sabrTrackState, initURI, segPrefix string) string
 func (p *sabrPlan) liveSegment(ctx context.Context, ts *sabrTrackState, segNum int) ([]byte, error) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if data, ok := ts.getSeg(segNum); ok {
+		if data, ok := ts.getLiveSeg(segNum); ok {
 			return data, nil
 		}
 		if time.Now().After(deadline) {
