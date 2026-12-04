@@ -449,7 +449,12 @@ data class QrStart(
 )
 
 @Serializable
-data class QrPoll(val status: String = "waiting", val account: String = "", val message: String = "") {
+data class QrPoll(
+    val status: String = "waiting",
+    val account: String = "",
+    val message: String = "",
+    val qrUrl: String = "",
+) {
     val done: Boolean get() = status == "confirmed" || status == "success" || status == "ok"
     val dead: Boolean get() = status == "expired" || status == "failed" || status == "canceled"
 }

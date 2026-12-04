@@ -329,7 +329,8 @@ private fun LoginModal(vm: AppViewModel) {
             is Load.Ready -> {
                 val q = s.value
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    QrCode(q.qrUrl.ifEmpty { q.verificationUrl }, 220.dp)
+                    val code = q.qrUrl.ifEmpty { q.verificationUrl }
+                    if (code.isNotEmpty() && !login.retry) QrCode(code, 220.dp)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(300.dp)) {
                         if (q.userCode.isNotEmpty()) {
                             Text("设备码", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
@@ -340,8 +341,10 @@ private fun LoginModal(vm: AppViewModel) {
                         Text(login.message.ifEmpty { "等待扫码…" }, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
                     }
                 }
-                if (login.message.contains("过期")) PillButton("刷新二维码", { vm.startLogin(login.mode, preferWeb = !isTv) })
             }
+        }
+        if (login.retry || login.start is Load.Failed) {
+            PillButton("刷新二维码", { vm.startLogin(login.mode, preferWeb = !isTv) })
         }
     }
 }

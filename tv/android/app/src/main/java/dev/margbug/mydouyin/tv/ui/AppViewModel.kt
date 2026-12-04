@@ -117,7 +117,7 @@ data class SearchUi(
     val submitted: String = "",
 )
 
-data class LoginUi(val mode: Mode, val start: Load<QrStart> = Load.Loading, val message: String = "")
+data class LoginUi(val mode: Mode, val start: Load<QrStart> = Load.Loading, val message: String = "", val retry: Boolean = false)
 
 internal data class WebLoginUi(val site: WebLoginSite, val importing: Boolean = false, val error: String = "")
 
@@ -917,7 +917,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 login = login?.copy(start = Load.Failed(errorOf(it)))
                 return@launch
             }
-            login = login?.copy(start = Load.Ready(start))
+            var code = start
+            login = login?.copy(start = Load.Ready(code))
             val deadline = SystemClock.uptimeMillis() + start.expiresInSec * 1000L
             while (SystemClock.uptimeMillis() < deadline) {
                 delay(2_000)
@@ -925,7 +926,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (it is CancellationException) throw it
                     null
                 } ?: continue
-                login = login?.copy(message = poll.message.ifEmpty { pollLabel(poll.status) })
+                if (poll.qrUrl.isNotEmpty()) code = code.copy(qrUrl = poll.qrUrl)
+                login = login?.copy(start = Load.Ready(code), message = poll.message.ifEmpty { pollLabel(poll.status) }, retry = poll.dead)
                 if (poll.done) {
                     showToast("${m.fallbackLabel} 登录成功 ${poll.account}")
                     refreshAuth()
@@ -934,9 +936,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     closeLogin()
                     return@launch
                 }
-                if (poll.dead) break
+                if (poll.dead) return@launch
             }
-            login = login?.copy(message = "二维码已过期，按 OK 刷新")
+            login = login?.copy(message = "二维码已过期", retry = true)
         }
     }
 

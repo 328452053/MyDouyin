@@ -297,6 +297,7 @@ const (
 )
 
 type QRPoll struct {
+	QRURL   string `json:"qrUrl,omitempty"`
 	Status  string `json:"status"`
 	Account string `json:"account"`
 	Message string `json:"message"`
