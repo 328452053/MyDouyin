@@ -786,7 +786,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				// A deadline of its own: a netdisk MKV's Tracks and Cues can
 				// take more than what the preflight's has left.
 				mkvCtx, mkvCancel := context.WithTimeout(ctx, mkvProbeTimeout)
-				plan, merr := newMKVPlan(mkvCtx, client, route.source, hdrs, route.headData, route.headTotal)
+				plan, merr := newMKVPlan(mkvCtx, routeCtx, client, route.source, hdrs, route.headData, route.headTotal)
 				mkvCancel()
 				if errors.Is(merr, ErrNeedsExternalPlayer) {
 					route.dropHeadRest()
@@ -1006,7 +1006,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if route.split.accept(ts) {
-			ts = stripTS(ts, isVideoStreamType)
+			ts = stripTS(ts, false)
 		}
 		serveBytesWithRange(w, r, "video/mp2t", ts)
 		return

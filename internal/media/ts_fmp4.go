@@ -773,50 +773,26 @@ func unwrapAudioTimestamps(samps []tsAudioSample, videoRef int64) {
 // splitAnnexBNALUs splits an Annex-B byte stream into individual NAL units
 // (without start codes).
 func splitAnnexBNALUs(data []byte) [][]byte {
-	var nals [][]byte
-	n := len(data)
-	i := 0
-	// Find first start code.
-	for i+2 < n {
-		if data[i] == 0x00 && data[i+1] == 0x00 {
-			if data[i+2] == 0x01 {
-				i += 3
-				break
-			}
-			if i+3 < n && data[i+2] == 0x00 && data[i+3] == 0x01 {
-				i += 4
-				break
-			}
-		}
-		i++
-	}
-	if i >= n {
+	startCode := annexBStartCode[1:]
+	first := bytes.Index(data, startCode)
+	if first < 0 {
 		return nil
 	}
-	nalStart := i
-	for i+2 < n {
-		if data[i] == 0x00 && data[i+1] == 0x00 {
-			if data[i+2] == 0x01 {
-				if i > nalStart {
-					nals = append(nals, data[nalStart:i])
-				}
-				i += 3
-				nalStart = i
-				continue
-			}
-			if i+3 < n && data[i+2] == 0x00 && data[i+3] == 0x01 {
-				if i > nalStart {
-					nals = append(nals, data[nalStart:i])
-				}
-				i += 4
-				nalStart = i
-				continue
-			}
+	data = data[first+len(startCode):]
+	var nals [][]byte
+	for len(data) > 0 {
+		next := bytes.Index(data, startCode)
+		if next < 0 {
+			return append(nals, data)
 		}
-		i++
-	}
-	if nalStart < n {
-		nals = append(nals, data[nalStart:n])
+		end := next
+		if end > 0 && data[end-1] == 0 {
+			end-- // four-byte start code
+		}
+		if end > 0 {
+			nals = append(nals, data[:end])
+		}
+		data = data[next+len(startCode):]
 	}
 	return nals
 }
