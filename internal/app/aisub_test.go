@@ -138,8 +138,6 @@ func TestAISubSettingsPresetPersistAndTestConnection(t *testing.T) {
 	}
 	a.aiSub.cfg.LLMBaseURL = "https://api.openai.com/v1"
 	a.aiSub.cfg.LLMModel = "gpt-4o-mini"
-	tt.Scroll(650, 300, 0, -420)
-	tt.Frame()
 
 	if err := tt.Click("测试连接"); err != nil {
 		t.Fatal(err)
