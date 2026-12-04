@@ -1164,7 +1164,6 @@ func (a *app) hgCheckpoint(force bool) {
 // and 全屏 too.
 func (a *app) hgStopPlayer() {
 	a.hgReleasePlayer()
-	a.clearDanmakuCanvases()
 	if a.theater || a.fullScreen() {
 		a.setFullScreen(false)
 	}
@@ -1182,6 +1181,7 @@ func (a *app) hgReleasePlayer() {
 		hp.dmGen++
 		a.hg.player = nil
 	}
+	a.clearDanmakuCanvases()
 	a.mainVideo.hide()
 	a.mainVideo.player = nil
 }
@@ -1588,6 +1588,9 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		if !a.clear {
 			a.danmakuLayer(c, "hg-danmaku-layer", !hp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				if hp.seeking && hp.isSeeking() {
+					return nil, seekPollEvery
+				}
 				if overBar || hp.hud.overlayHovered { // the bar and the controls over the comments take the pointer
 					pt = dmPointer{}
 				}
