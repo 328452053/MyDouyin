@@ -589,6 +589,7 @@ func (a *app) switchMode(next appMode) {
 		a.mainVideo.hide()
 		a.mainVideo.player = nil
 	case a.mode == modeHongguo:
+		a.setPip(false)
 		a.hgSuspend()
 	case a.mode == modeBili:
 		a.biliSuspend()
