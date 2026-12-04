@@ -381,6 +381,7 @@ func (a *app) view(c *ui.Context) {
 		a.ytLoginDialog(c)
 		a.ytAccountDialog(c)
 		a.ytVerifyDialog(c)
+		a.ytDownloadDialogs(c)
 	}
 	if a.mode == modeRenren {
 		a.rrLoginDialog(c)

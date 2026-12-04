@@ -552,10 +552,8 @@ type app struct {
 	newYTService         func(yt.Config) yt.Service // test hook for lazy YouTube service creation
 	openYTStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	prepareYTSABR        func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
-	// saveYTSABR is media.DownloadSABR; a test puts its own. ytSaving are the
-	// videos being saved, by ID, so a second click does not start another.
+	// saveYTSABR is media.DownloadSABR; tests can supply a local downloader.
 	saveYTSABR           func(ctx context.Context, client *http.Client, headers map[string]string, src media.SABRSource, dst string, progress func(done, total time.Duration)) error
-	ytSaving             map[string]bool
 	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
 	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
@@ -3737,11 +3735,17 @@ func (a *app) ytCheck(ids []string) {
 		if !wait(id+" first picture", start, time.Minute, func(yp *ytPlayer) bool { return videoPictureReady(yp.pl.vp) }) {
 			os.Exit(1)
 		}
-		if os.Getenv("DY_YT_SAVE") != "" { // downloads it as the 下载 button does, and logs how long that took
+		if os.Getenv("DY_YT_SAVE") != "" {
 			start := time.Now()
-			a.call(func() { a.ytDownload(a.yt.player) })
+			a.call(func() {
+				a.ytChooseDownload(a.yt.player)
+				if a.yt.downloadOptionsOpen {
+					a.yt.downloadOptionsOpen = false
+					a.ytQueueDownload(a.yt.downloadOptions)
+				}
+			})
 			for saving := true; saving && time.Since(start) < time.Hour; time.Sleep(200 * time.Millisecond) {
-				a.call(func() { saving = a.ytSaving[id] })
+				a.call(func() { saving = a.yt.downloading(id) })
 			}
 			continue
 		}

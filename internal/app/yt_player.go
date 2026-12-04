@@ -1994,8 +1994,8 @@ func (a *app) ytWatchFoot(c *ui.Context, yp *ytPlayer, winH float32) {
 			if watchQuiet(c, "yt-act-later", iconLater, "稍后观看").Clicked() {
 				a.ytAddToWatchLater(yp)
 			}
-			if watchQuiet(c, "yt-act-download", iconDownload, onOff(a.ytSaving[yp.video.ID], "下载中…", "下载")).Clicked() {
-				a.ytDownload(yp)
+			if watchQuiet(c, "yt-act-download", iconDownload, onOff(a.yt.downloading(yp.video.ID), "下载中…", "下载")).Clicked() {
+				a.ytChooseDownload(yp)
 			}
 			if watchQuiet(c, "yt-act-browser", iconGlobe, "浏览器打开").Clicked() {
 				u := "https://www.youtube.com/watch?v=" + yp.video.ID

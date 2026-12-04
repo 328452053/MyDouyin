@@ -73,10 +73,13 @@ func (a *app) ytDock(c *ui.Context, y *ytApp, winH float32) {
 		{key: "mine", icon: iconUser, label: "我的", root: ytRootMine},
 	}
 
-	dock, look := a.dockFrame(c, "yt-dock", winH, len(items)+1, 1) // 历史 and its divider
+	dock, look := a.dockFrame(c, "yt-dock", winH, len(items)+2, 1) // 历史、下载 and divider
 	dock.Children(func() {
 		if dockRow(c, "yt-dock:hist", iconHistory, "历史", a.hubUI.open, pal.accent, look, "") {
 			a.openHubHistory()
+		}
+		if dockRow(c, "yt-dock:downloads", iconDownload, "下载列表", y.downloadsOpen, pal.accent, look, "") {
+			y.downloadsOpen = true
 		}
 		ui.Box(c.Key("yt-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
