@@ -147,6 +147,7 @@ func TestLiveCommentSendRetainsDraftAndDeduplicatesEcho(t *testing.T) {
 }
 
 func TestLiveCandidatesOrderAndDedup(t *testing.T) {
+	t.Parallel()
 	v := dy.Video{
 		Live: &dy.Live{
 			HLS:            "https://cdn.test/fallback.m3u8",
@@ -209,6 +210,7 @@ func TestLiveCandidatesOrderAndDedup(t *testing.T) {
 // A Douyin room plays its pick as FLV first, nearest the live edge, and
 // falls back to the same pick's HLS within the 4 streams build tries.
 func TestLiveCandidatesPreferFLV(t *testing.T) {
+	t.Parallel()
 	v := dy.Video{Live: &dy.Live{
 		HLS:            "https://cdn.test/sd.m3u8",
 		H264HLS:        "https://cdn.test/origin.m3u8",

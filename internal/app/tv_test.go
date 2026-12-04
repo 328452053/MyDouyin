@@ -2861,6 +2861,7 @@ func TestTVSubtitleSize(t *testing.T) {
 }
 
 func TestTVExplainErrWindowsWinsock(t *testing.T) {
+	t.Parallel()
 	refused := fmt.Errorf("connectex: %w", syscall.Errno(10061))
 	if got := tvErrorText(refused); !strings.Contains(got, "拒绝连接") {
 		t.Fatalf("WSAECONNREFUSED = %q", got)

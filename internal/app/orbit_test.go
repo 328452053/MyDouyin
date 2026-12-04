@@ -16,6 +16,7 @@ import (
 )
 
 func TestOrbitLayoutNoOverlap(t *testing.T) {
+	t.Parallel()
 	sizes := [][2]float32{
 		{960, 620},
 		{1100, 760},
@@ -147,6 +148,7 @@ func TestOrbitHomeInteractions(t *testing.T) {
 // what it fetched is the source's too, each page fetched once: 换一批 goes on
 // after it rather than skipping it.
 func TestOrbitPlayFetchesThroughSource(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	src := &page{title: "关注", grid: true, next: func() ([]dy.Video, error) {
 		calls++
@@ -183,6 +185,7 @@ func TestOrbitPlayFetchesThroughSource(t *testing.T) {
 }
 
 func TestOrbitPicksDefaultFirstAndInfiniteNonRepeating(t *testing.T) {
+	t.Parallel()
 	if orbitSources[0].id != orbitPicks || (orbitState{}).source != orbitPicks {
 		t.Fatalf("orbitPicks must be first and default: sources=%+v default=%v", orbitSources, (orbitState{}).source)
 	}
@@ -245,6 +248,7 @@ func TestOrbitPicksDefaultFirstAndInfiniteNonRepeating(t *testing.T) {
 }
 
 func TestCycleOrbitWaitsForFreshBatchInsteadOfWrapping(t *testing.T) {
+	t.Parallel()
 	gate := make(chan struct{})
 	seq := 0
 	orbitPage := &page{
@@ -384,6 +388,9 @@ func TestOrbitWheelUpReturnsAndZeroDoesNotBurnCooldown(t *testing.T) {
 }
 
 func TestOrbitTrackpadSwipeAdvancesOncePerSwipe(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow playback/wall-clock test in short mode")
+	}
 	a, tt := newOrbitScrollTestApp(24)
 	swipe := func() {
 		for range 40 {

@@ -205,6 +205,7 @@ func TestCommentComposeImageUploadAndErrorRetention(t *testing.T) {
 }
 
 func TestPrepareCommentImageReencodesGIFToJPEG(t *testing.T) {
+	t.Parallel()
 	palImg := image.NewPaletted(image.Rect(0, 0, 64, 48), color.Palette{color.Black, color.White})
 	var buf bytes.Buffer
 	if err := gif.Encode(&buf, palImg, nil); err != nil {

@@ -1389,6 +1389,7 @@ func TestHGPlayerUpcomingSeasonKeepsPlaybackAndEmptySeriesShowsNotice(t *testing
 }
 
 func TestLiveHongguoCENCPlayback(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("HG_LIVE_PLAYBACK") == "" {
 		t.Skip("set HG_LIVE_PLAYBACK=1 to run live Hongguo CENC playback test")
 	}
@@ -1783,6 +1784,7 @@ func TestHGPlayerNarrowTheaterBar(t *testing.T) {
 }
 
 func TestPlanFit(t *testing.T) {
+	t.Parallel()
 	const tall, taller, wide = 9.0 / 16, 9.0 / 20, 16.0 / 9
 	screen := [2]float32{1920, 1080}
 	for _, tc := range []struct {

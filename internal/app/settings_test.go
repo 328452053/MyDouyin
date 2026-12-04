@@ -218,6 +218,7 @@ func flushTestSettings(t *testing.T, a *app) {
 // Changing only the bar's playback speed must save it for the next launch,
 // including returning to normal speed after choosing 2x.
 func TestPlaybackSpeedSettings(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a := &app{}
 	a.loadSettings(file)
@@ -407,6 +408,7 @@ func TestKeyBindingSettings(t *testing.T) {
 // Existing settings without a speed stay at 1x; invalid values cannot reach
 // the audio/video players, and any other speed is kept within 0.25x to 4x.
 func TestLoadPlaybackSpeed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		json string

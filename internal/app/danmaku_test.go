@@ -14,6 +14,7 @@ import (
 )
 
 func TestDanmakuFieldPruneBounded(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	var f dmField
 
@@ -64,6 +65,7 @@ func TestDanmakuFieldPruneBounded(t *testing.T) {
 }
 
 func TestBiliLiveDanmakuTrimPrunesField(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	lp := &biliLivePlayer{
 		startedAt: time.Now().Add(-20 * time.Minute),

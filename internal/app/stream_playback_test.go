@@ -15,6 +15,9 @@ import (
 )
 
 func TestStreamPlaybackRoundTrip(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow playback/wall-clock test in short mode")
+	}
 	path := os.Getenv("DY_TEST_MP4")
 	if path == "" {
 		path = "../../testdata/silent.mp4"

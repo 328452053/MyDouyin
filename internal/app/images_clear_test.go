@@ -43,6 +43,7 @@ func seedLoadedImage(t *testing.T, im *images, url string, w, h int) {
 }
 
 func TestImagesClearAndInFlightLoad(t *testing.T) {
+	t.Parallel()
 	var none *images
 	none.clear() // nil-safe
 
@@ -275,6 +276,7 @@ func TestDouyinOrbitPaginationAfterSwitchToTikTok(t *testing.T) {
 }
 
 func TestHGOrbitDiscoverAfterSwitchToBili(t *testing.T) {
+	t.Parallel()
 	returned := hg.Series{ID: "new", CoverURL: "https://hg.test/new.png"}
 	release := make(chan struct{})
 	h := &hgApp{

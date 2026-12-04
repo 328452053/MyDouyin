@@ -53,6 +53,9 @@ func TestCollectFolderHover(t *testing.T) {
 }
 
 func TestCollectIntoFolder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow playback/wall-clock test in short mode")
+	}
 	for _, tc := range []struct {
 		name, moveReply, wantToast string
 		alreadySaved               bool

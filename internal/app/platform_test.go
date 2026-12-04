@@ -83,6 +83,7 @@ func TestMyTikTokModeIsolatesState(t *testing.T) {
 }
 
 func TestSettingsPersistPlatformProxyAndRegion(t *testing.T) {
+	t.Parallel()
 
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a := &app{settingsFile: file, mode: modeTikTok}
@@ -219,6 +220,7 @@ func TestTikTokCommentTranslation(t *testing.T) {
 }
 
 func TestAllowTikTokPopupOAuthHosts(t *testing.T) {
+	t.Parallel()
 	for _, u := range []string{
 		"",
 		"about:blank",

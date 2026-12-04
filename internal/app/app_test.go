@@ -602,6 +602,7 @@ func redIn(tt *ui.Tester, r ui.Rect) int {
 // A video saves under its platform's name, without the characters a file
 // name cannot have.
 func TestSave(t *testing.T) {
+	t.Parallel()
 	if got := fileName("抖音", dy.Video{ID: "7", Author: "a/b:c*"}); got != "抖音-a_b_c_-7.mp4" {
 		t.Fatalf("name %q", got)
 	}
@@ -785,6 +786,7 @@ func TestControlBar(t *testing.T) {
 // A burst like a real video's (22 a second) must never overlap within a lane
 // at any moment of its flight; the excess is dropped, the user's own is not.
 func TestDanmakuLanesNeverOverlap(t *testing.T) {
+	t.Parallel()
 	const w = 800
 	f := &dmField{}
 	type flying struct {
@@ -835,6 +837,7 @@ func sameDanmaku(d dy.Danmaku) dy.Danmaku { return d }
 // Dense traffic must keep entering at the right, even with over 40 older
 // comments still crossing the video. Lane spacing already bounds the crowd.
 func TestDanmakuCrowdFillsWidth(t *testing.T) {
+	t.Parallel()
 	for _, width := range []float32{800, 1280} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			s := &slot{}
@@ -861,6 +864,7 @@ func TestDanmakuCrowdFillsWidth(t *testing.T) {
 // A bullet comment flies from its time for flight, and not before or after;
 // those flown are let go, and the one still flying keeps its lane.
 func TestDanmakuFlight(t *testing.T) {
+	t.Parallel()
 	s := &slot{danmaku: []dy.Danmaku{{At: time.Second, Text: "早了"}, {At: 3 * time.Second, Text: "正在飞"}, {At: 9 * time.Second, Text: "还没到"}}}
 	a := &app{}
 	fly := func(at time.Duration) (map[string]dmFlying, time.Duration) {
@@ -1054,6 +1058,7 @@ func TestBigCardOnWideWindow(t *testing.T) {
 // clock it gives the view, having no sound, counts its own 2 seconds; a
 // rewind, as a loop does, sets that clock back to its start.
 func TestPacedSilent(t *testing.T) {
+	t.Parallel()
 	f, err := media.Open("../../testdata/silent.mp4")
 	if err != nil {
 		t.Fatal(err)
@@ -1618,6 +1623,7 @@ func TestSharePanel(t *testing.T) {
 // Seeking a video's decoder ends what it decodes, as a loop's end does, and
 // its Rewind then goes on from there, its clock with it.
 func TestPacedSeek(t *testing.T) {
+	t.Parallel()
 	f, err := media.Open("../../testdata/silent.mp4")
 	if err != nil {
 		t.Fatal(err)
@@ -1916,6 +1922,9 @@ func TestReplies(t *testing.T) {
 // A slow trackpad swipe sends its scrolls for longer than step's 400 ms;
 // it is one swipe and moves one video. A mouse wheel moves one a notch.
 func TestSwipeStepsOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow playback/wall-clock test in short mode")
+	}
 	a := withRoots(&app{pages: []*page{stub("推荐", 5)}})
 	tt := newTester(a)
 	tt.Frame()
@@ -2027,6 +2036,7 @@ func TestCommentEmojiAndPics(t *testing.T) {
 // emojiSpans makes each emoji Douyin names an object at its rune, as for
 // bullet comments, in the text's size and weight; other names stay text.
 func TestEmojiSpans(t *testing.T) {
+	t.Parallel()
 	a := &app{emoji: map[string]string{"[赞]": "e"}}
 	spans, pics := a.emojiSpans("好看[赞][不认识]啊", 17, 600)
 	if len(spans) != 3 || spans[0].Text != "好看" || spans[1].ObjectWidth == 0 || spans[2].Text != "[不认识]啊" || spans[2].Weight != 600 {
@@ -2174,6 +2184,7 @@ func TestRefresh(t *testing.T) {
 // A video played past watchedAfter is queued once to tell Douyin, and a
 // batch goes once watchBatch wait; nothing is queued logged out.
 func TestWatchedBatches(t *testing.T) {
+	t.Parallel()
 	var told []string
 	a := &app{signedIn: true, posted: make(chan func(), 64)}
 	a.sendWatched = func(id, uid string, _ int) error { told = append(told, id+"/"+uid); return nil }
@@ -2311,6 +2322,7 @@ func TestFindInHistory(t *testing.T) {
 // What waits to be told when the app quits is told after the next launch,
 // once the account it was watched on is back; not to another account.
 func TestWatchedKeptOverQuit(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "settings.json")
 	launch := func(account string) *app {
 		a := &app{signedIn: true, me: dy.User{ID: account}, settingsFile: file, posted: make(chan func(), 64)}
@@ -2431,6 +2443,7 @@ func TestRailHitArea(t *testing.T) {
 // for it with the first; once passed, held back still, they say so rather
 // than show the verification again, which flashed it (2026-11-19).
 func TestRepliesVerifyOnce(t *testing.T) {
+	t.Parallel()
 	a := &app{posted: make(chan func(), 8), loginOpen: true, login: login{verify: true, stop: func() {}}}
 	held := func() ([]dy.Comment, error) { return nil, dy.ErrVerify }
 	run := func(th *thread) {
@@ -2542,6 +2555,7 @@ func TestDanmakuArrivalDoesNotDropRailClick(t *testing.T) {
 // Releasing an off-screen slot drops its cached comment sheet so scrolled-past
 // videos do not accumulate comments in memory.
 func TestReleaseClearsOffscreenComments(t *testing.T) {
+	t.Parallel()
 	s1 := &slot{v: dy.Video{ID: "1"}, comments: &sheet{total: 10, items: []dy.Comment{{ID: "c1", Text: "a"}}}}
 	s2 := &slot{v: dy.Video{ID: "2"}, comments: &sheet{total: 10, items: []dy.Comment{{ID: "c2", Text: "b"}}}}
 	a := &app{sheet: s2.comments}
@@ -3018,6 +3032,9 @@ func useDownloads(t *testing.T, dir string) {
 // 下载 tells in a toast how far the video is, the toast then saying where
 // it went (#57).
 func TestSaveVideoShowsProgress(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow playback/wall-clock test in short mode")
+	}
 	body := strings.Repeat("v", 4<<20)
 	half := make(chan struct{})
 	c, _ := fakeDouyin(t, func(w http.ResponseWriter, r *http.Request) {

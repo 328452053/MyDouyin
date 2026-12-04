@@ -122,6 +122,7 @@ func TestReboundPlayerKeys(t *testing.T) {
 }
 
 func TestRecommendDefaultPreservesCustomP(t *testing.T) {
+	t.Parallel()
 	b := resolveKeys(map[string]string{"playPause": "P"})
 	if b[actPlayPause].name != "P" || len(b[actRecommend].combos) != 0 {
 		t.Fatalf("custom P = %q, recommend = %q", b[actPlayPause].name, b[actRecommend].name)

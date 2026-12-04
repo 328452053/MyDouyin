@@ -1999,6 +1999,7 @@ func TestRRSeasonSwitcherLabelsAndNavigation(t *testing.T) {
 }
 
 func TestRRLiveAVFoundationPlayback(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DY_RR_LIVE") != "1" {
 		t.Skip("set DY_RR_LIVE=1 to verify live Renren Video native playback")
 	}

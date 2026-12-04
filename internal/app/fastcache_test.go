@@ -18,6 +18,7 @@ import (
 )
 
 func TestOrbitFastCacheSavesUnseenRingAndRestoresInstantly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	orbitPage := &page{title: "精选", grid: true}
 	for i := range 16 {
@@ -191,6 +192,7 @@ func waitCoverFile(t testing.TB, path string) {
 }
 
 func TestImagesDiskCoverCacheAndPrune(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 120, 120)))

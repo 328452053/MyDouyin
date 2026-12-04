@@ -433,6 +433,7 @@ func TestPipShowsAlbum(t *testing.T) {
 
 // A 图文 post's link is its /note/ page.
 func TestAlbumLink(t *testing.T) {
+	t.Parallel()
 	if u := videoURL(albumVideo("7", 2, "")); u != "https://www.douyin.com/note/7" {
 		t.Fatal(u)
 	}
@@ -1023,6 +1024,7 @@ func TestPipShowsLivePhoto(t *testing.T) {
 
 // Cards of a post with a 实况 picture say 实况.
 func TestLivePhotoCards(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		v    dy.Video
 		want string

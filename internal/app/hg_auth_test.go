@@ -563,6 +563,7 @@ func TestHGCloudFavoriteOnDetailPage(t *testing.T) {
 
 // Single videos are read after series; when they fail, the series still show.
 func TestHGCloudHistoryKeepsSeriesWhenSingleVideosFail(t *testing.T) {
+	t.Parallel()
 	acct := &fakeHGAccount{
 		hist: []hg.CloudProgress{
 			{Series: hg.Series{ID: "1"}, EpisodeIndex: 3, UpdatedAt: time.Unix(100, 0)},
