@@ -436,9 +436,10 @@ type app struct {
 	shareLoading bool
 	shareMsg     string
 	shared       map[string]string
-	// friendsToShare and sendShare are dy's ShareFriends and ShareTo; a test
-	// puts its own.
+	// friendsToShare, prepareShare and sendShare are dy's ShareFriends,
+	// PrepareShare and ShareTo; a test puts its own.
 	friendsToShare func() ([]dy.Sharee, error)
+	prepareShare   func(v dy.Video) error
 	sendShare      func(v dy.Video, u dy.Sharee) error
 
 	markNotInterested func(id string) error
@@ -1048,6 +1049,20 @@ func (a *app) loadShareFriends() {
 			}
 			a.shareFriends, a.shareMsg = us, ""
 		})
+	}()
+}
+
+// openShare opens v's share panel: whom to share to asked again, and v's
+// page loaded meanwhile, where the sharing goes, so a pick finds it up (#134).
+func (a *app) openShare(v dy.Video) {
+	a.loadShareFriends()
+	if a.prepareShare == nil || !a.signedIn {
+		return
+	}
+	go func() {
+		if err := a.prepareShare(v); err != nil {
+			log.Printf("douyin: share page not loaded ahead: %v", err)
+		}
 	}()
 }
 
@@ -3831,6 +3846,7 @@ func Run() error {
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage
 	a.replies = c.Replies
 	a.friendsToShare = c.ShareFriends
+	a.prepareShare = c.PrepareShare
 	a.sendShare = func(v dy.Video, u dy.Sharee) error { return c.ShareTo(v, u, false) }
 	a.markNotInterested, a.setRecommended = c.MarkNotInterested, c.SetRecommended
 	a.setLater = c.SetWatchLater

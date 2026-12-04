@@ -1637,8 +1637,9 @@ func waitFor(t *testing.T, a *app, tt *ui.Tester, ok func() bool) {
 
 // 分享 opens a panel of whom Douyin's share panel offers, not everyone
 // followed (#53), which its search narrows, typing a space without pausing;
-// a 分享 sends the video to one, showing 发送中… then 已分享; one that fails
-// goes back to 分享 and says why.
+// opening it loads the video's page, where sharing goes, ahead (#134); a 分享
+// sends the video to one, showing 发送中… then 已分享; one that fails goes
+// back to 分享 and says why.
 func TestSharePanel(t *testing.T) {
 	t.Parallel()
 	p := stub("推荐", 1)
@@ -1652,9 +1653,20 @@ func TestSharePanel(t *testing.T) {
 	answer := make(chan error)
 	var sent []string
 	a.sendShare = func(v dy.Video, u dy.Sharee) error { sent = append(sent, v.ID+" "+u.Name); return <-answer }
+	prepared := make(chan string, 1)
+	a.prepareShare = func(v dy.Video) error { prepared <- v.ID; return nil }
+	a.signedIn = true
 	tt := newTester(a)
 	if err := tt.Click("分享"); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case id := <-prepared:
+		if id != "42" {
+			t.Fatalf("loaded ahead the page of %q", id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("opening 分享 loaded no page ahead")
 	}
 	tt.Frame()
 	if !tt.HasText("载入中…") {
