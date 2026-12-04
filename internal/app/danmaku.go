@@ -1030,7 +1030,7 @@ func (a *app) danmakuLayer(c *ui.Context, key string, moving bool, fly func(w, h
 		var late time.Duration
 		var pt dmPointer
 		if moving {
-			late = time.Since(p.Now())
+			late = a.clockNow().Sub(p.Now())
 			pt.x, pt.y, pt.over = canvas.PointerPosition()
 		}
 		flying, next := fly(r.W, r.H, late, pt)
