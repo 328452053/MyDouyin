@@ -601,7 +601,7 @@ func (a *app) rrTogglePlay() {
 	}
 	if rp.finished {
 		rp.finished = false
-		rp.jump(0)
+		a.rrSeek(rp, 0)
 		rp.paused = false
 		rp.playMedia(a.loudness(), a.muted)
 		return
