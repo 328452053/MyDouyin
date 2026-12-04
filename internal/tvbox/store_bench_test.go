@@ -6,6 +6,21 @@ import (
 	"time"
 )
 
+func BenchmarkActiveSubtitle2000(b *testing.B) {
+	cues := make([]SubtitleCue, 2000)
+	for i := range cues {
+		start := time.Duration(i) * time.Second
+		cues[i] = SubtitleCue{Start: start, End: start + time.Second, Text: "subtitle"}
+	}
+	index := IndexSubtitles(cues)
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := index.Active(1999 * time.Second); got != "subtitle" {
+			b.Fatal(got)
+		}
+	}
+}
+
 func BenchmarkSaveHistory(b *testing.B) {
 	dir := b.TempDir()
 	s := NewStore(dir)
