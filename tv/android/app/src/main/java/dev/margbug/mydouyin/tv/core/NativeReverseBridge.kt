@@ -13,6 +13,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.util.concurrent.ConcurrentHashMap
@@ -34,9 +35,46 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+
+internal const val DESKTOP_CHROME_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+internal enum class WebLoginSite(
+    val mode: Mode,
+    private val domain: String,
+    val loginUrl: String,
+    private val sessionCookies: Set<String>,
+) {
+    DOUYIN(Mode.DOUYIN, "douyin.com", "https://www.douyin.com/user/self", setOf("sessionid")),
+    TIKTOK(Mode.TIKTOK, "tiktok.com", "https://www.tiktok.com/login", setOf("sessionid", "sessionid_ss", "sid_tt"));
+
+    val cookieUrl: String get() = "https://www.$domain/"
+
+    fun allowsNavigation(url: String): Boolean {
+        val target = url.toHttpUrlOrNull() ?: return false
+        return target.isHttps && target.port == 443 && target.username.isEmpty() && target.password.isEmpty() &&
+            (target.host == domain || target.host.endsWith(".$domain"))
+    }
+
+    fun cookiesForImport(header: String?): List<WebAuthCookie>? {
+        val cookies = header.orEmpty().split(';').mapNotNull { pair ->
+            val separator = pair.indexOf('=')
+            if (separator < 0) return@mapNotNull null
+            val name = pair.substring(0, separator).trim()
+            val value = pair.substring(separator + 1).trim()
+            if (name.isEmpty() || value.isEmpty()) null else WebAuthCookie(name, value)
+        }
+        return cookies.takeIf { it.any { cookie -> cookie.name in sessionCookies } }
+    }
+
+    companion object {
+        fun forMode(mode: Mode): WebLoginSite? = entries.firstOrNull { it.mode == mode }
+    }
+}
 
 /**
  * Android capabilities the Go core asks for (contract §4.1 "Reverse Bridge"):
@@ -185,6 +223,12 @@ class NativeReverseBridge(
             throw IllegalStateException("此电视系统没有可用的 WebView：${t.message}")
         }
         if (pageUrl != url) {
+            val userAgent = if (WebLoginSite.entries.any { it.allowsNavigation(url) }) {
+                DESKTOP_CHROME_USER_AGENT
+            } else {
+                WebSettings.getDefaultUserAgent(context)
+            }
+            if (view.settings.userAgentString != userAgent) view.settings.userAgentString = userAgent
             pageUrl = url
             pageReady = CompletableDeferred()
             view.loadUrl(url)
