@@ -210,3 +210,28 @@ func TestClearInactiveAlbumPhotosOnLeave(t *testing.T) {
 		t.Fatalf("a.photos not cleared on grid page: len=%d bytes=%d", len(a.photos.m), a.photos.bytes)
 	}
 }
+
+func TestOrbitPageReturnAfterModeSwitchDoesNotPrefetchCovers(t *testing.T) {
+	a := withRoots(&app{
+		pages:      []*page{stub("推荐", 1)},
+		orbitPicks: &page{},
+		posted:     make(chan func(), 16),
+	})
+	a.img = newImages(nil, a.post)
+	p := a.orbitPicks
+	p.list = []*slot{{v: dy.Video{ID: "v1", Cover: "https://dy.test/c1.png"}}}
+	a.orbit.source = orbitPicks
+
+	// User switches away to Bili before the in-flight orbit page returns.
+	a.switchMode(modeBili)
+	if len(a.img.m) != 0 {
+		t.Fatalf("a.img not cleared on switchMode: len=%d", len(a.img.m))
+	}
+
+	// Late page load adds items to p.list, but must NOT re-populate a.img.
+	p.list = append(p.list, &slot{v: dy.Video{ID: "v2", Cover: "https://dy.test/c2.png"}})
+	a.onOrbitSourceLoaded(p, 1)
+	if len(a.img.m) != 0 {
+		t.Fatalf("late orbit load re-populated inactive a.img: len=%d", len(a.img.m))
+	}
+}
