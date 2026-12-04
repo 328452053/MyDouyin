@@ -52,6 +52,10 @@ type Core struct {
 	modes map[Mode]*lazyMode
 	info  Info
 
+	// profileMu keeps users of an adapter's profile files out of a companion
+	// import, from the old adapters' final flush through the last file write.
+	profileMu sync.RWMutex
+
 	api    *http.Server
 	remote *http.Server
 	// remoteKey is the phone remote's secret, in the URL its QR code holds.
@@ -262,11 +266,9 @@ func (c *Core) Stop() {
 	for _, s := range sessions {
 		s.release()
 	}
-	for _, l := range c.modes {
-		if a := l.loaded(); a != nil {
-			a.Close()
-		}
-	}
+	c.profileMu.Lock()
+	c.resetModes()
+	c.profileMu.Unlock()
 	if c.env.hub != nil {
 		_ = c.env.hub.Flush()
 	}
@@ -275,21 +277,38 @@ func (c *Core) Stop() {
 // Trim answers Android's onTrimMemory: the modes drop their caches, and the
 // heap goes back to the OS.
 func (c *Core) Trim(level int) {
+	c.profileMu.RLock()
 	for _, l := range c.modes {
 		if a := l.loaded(); a != nil {
 			a.Trim()
 		}
 	}
+	c.profileMu.RUnlock()
 	debug.FreeOSMemory()
 }
 
-// mode is m's adapter, built on first use.
+// mode builds m for callers that only read its profile state.
 func (c *Core) mode(m Mode) (adapter, error) {
+	c.profileMu.RLock()
+	defer c.profileMu.RUnlock()
+	return c.modeLocked(m)
+}
+
+// modeLocked builds m on first use. The caller holds profileMu for as
+// long as the operation can write through the adapter.
+func (c *Core) modeLocked(m Mode) (adapter, error) {
 	l := c.modes[m]
 	if l == nil {
 		return nil, errNotFound("未知模式：" + string(m))
 	}
 	return l.get(c.env)
+}
+
+// resetModes closes all loaded adapters while the caller holds profileMu for writing.
+func (c *Core) resetModes() {
+	for _, l := range c.modes {
+		l.reset()
+	}
 }
 
 // signInMode is m's adapter for reporting its login: the built one, else
@@ -306,7 +325,7 @@ func (c *Core) signInMode(m Mode) adapter {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(c.env.profileDir), filepath.FromSlash(f))); err != nil {
 		return nil
 	}
-	a, _ := c.mode(m)
+	a, _ := c.modeLocked(m)
 	return a
 }
 
