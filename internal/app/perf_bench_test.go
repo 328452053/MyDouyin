@@ -146,7 +146,12 @@ func BenchmarkViewFrames(b *testing.B) {
 				tt.Advance(refresh)
 			}
 		}
-		for i := range 32 {
+		warmFrames := 32
+		if !rebuild {
+			// Let the stage controls auto-hide and finish their 200 ms fade.
+			warmFrames = 1 + int((controlsHideAfter+250*time.Millisecond)/refresh)
+		}
+		for i := range warmFrames {
 			step(i)
 		}
 		before := builds
