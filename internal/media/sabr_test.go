@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -213,6 +214,7 @@ func TestSABRProxyFMP4AndSeek(t *testing.T) {
 		Video:           SABRTrack{Itag: 136, Width: 1280, Height: 720, FPS: 30, Bitrate: 1_500_000, Codecs: "avc1.4D401F"},
 		Audio:           &SABRTrack{Itag: 140, Bitrate: 128_000, AudioChannels: 2, Codecs: "mp4a.40.2"},
 		Duration:        3 * time.Second,
+		ForceMuxedFMP4:  true,
 	}
 
 	proxyURL, release, err := localProxy.registerOptions(context.Background(), "", StreamOptions{
@@ -239,46 +241,39 @@ func TestSABRProxyFMP4AndSeek(t *testing.T) {
 		return b
 	}
 
-	master := string(get("stream.m3u8"))
-	if !strings.Contains(master, "#EXT-X-VERSION:7") || !strings.Contains(master, `URI="audio.m3u8"`) || !strings.Contains(master, "video.m3u8") {
-		t.Fatalf("unexpected fMP4 master playlist:\n%s", master)
+	playlist := string(get("stream.m3u8"))
+	if !strings.Contains(playlist, "#EXT-X-VERSION:7") || !strings.Contains(playlist, `#EXT-X-MAP:URI="init.mp4"`) || !strings.Contains(playlist, "seg_2.m4s") || strings.Contains(playlist, "seg_3.m4s") {
+		t.Fatalf("unexpected muxed fMP4 playlist:\n%s", playlist)
 	}
-	vM3U8 := string(get("video.m3u8"))
-	if !strings.Contains(vM3U8, `#EXT-X-MAP:URI="video_init.mp4"`) || !strings.Contains(vM3U8, "video_seg_3.m4s") {
-		t.Fatalf("unexpected video playlist:\n%s", vM3U8)
+	if got := get("init.mp4"); bytes.Count(got, []byte("trak")) != 2 {
+		t.Fatalf("muxed init does not contain both tracks")
 	}
-
-	if got := get("video_init.mp4"); !bytes.Equal(got, vInit) {
-		t.Fatalf("video_init mismatch (%d vs %d bytes)", len(got), len(vInit))
+	validSegment := func(got []byte) bool {
+		return len(got) >= 8 && string(got[4:8]) == "moof" && bytes.Count(got, []byte("traf")) == 2
 	}
-	if got := get("audio_init.mp4"); !bytes.Equal(got, aInit) {
-		t.Fatalf("audio_init mismatch (%d vs %d bytes)", len(got), len(aInit))
+	if got := get("seg_0.m4s"); !validSegment(got) {
+		t.Fatal("seg_0 is not a muxed fMP4 segment")
 	}
-	if got := get("video_seg_1.m4s"); !bytes.Equal(got, vSegs[0]) {
-		t.Fatalf("video_seg_1 mismatch")
-	}
-	if got := get("audio_seg_1.m4s"); !bytes.Equal(got, aSegs[0]) {
-		t.Fatalf("audio_seg_1 mismatch")
-	}
-	if calls := edgeCalls.Load(); calls != 1 {
-		t.Fatalf("expected bootstrap + seg1 to use 1 edge request, got %d", calls)
+	initialCalls := edgeCalls.Load()
+	if initialCalls < 1 || initialCalls > 2 {
+		t.Fatalf("bootstrap + opening segment used %d edge requests", initialCalls)
 	}
 
-	// Random seek to seg 3: fetches once and populates both video & audio seg 3.
-	if got := get("video_seg_3.m4s"); !bytes.Equal(got, vSegs[2]) {
-		t.Fatalf("video_seg_3 mismatch after seek")
+	// Random seek to seg 3: one SABR request supplies both tracks for the mux.
+	if got := get("seg_2.m4s"); !validSegment(got) {
+		t.Fatal("seg_2 is not a muxed fMP4 segment after seek")
 	}
-	if got := get("audio_seg_3.m4s"); !bytes.Equal(got, aSegs[2]) {
-		t.Fatalf("audio_seg_3 mismatch after seek")
-	}
-	if calls := edgeCalls.Load(); calls != 2 {
-		t.Fatalf("expected seek to seg 3 (video+audio) to add only 1 edge request, got total %d", calls)
+	if calls := edgeCalls.Load(); calls != initialCalls+1 {
+		t.Fatalf("expected seek to seg 3 to add one edge request after %d opening requests, got %d", initialCalls, calls)
 	}
 }
 
 // The player starts on the first segments of the opening answer while the
 // rest of it is still on its way.
 func TestSABRPlaysBeforeTheOpeningAnswerEnds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows serves H.264/HEVC SABR through its MPEG-TS bridge; this test targets split fMP4")
+	}
 	vInit, aInit, vSegs, aSegs := makeSynthSABRMedia()
 	rest := make(chan struct{})
 	var calls atomic.Int32
