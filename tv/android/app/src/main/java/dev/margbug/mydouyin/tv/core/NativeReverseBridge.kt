@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.ProxyInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
@@ -39,7 +40,7 @@ import okhttp3.WebSocketListener
 
 /**
  * Android capabilities the Go core asks for (contract §4.1 "Reverse Bridge"):
- * the system HTTP proxy, pushed to `POST /api/v1/native/proxy` whenever it changes, and
+ * the system HTTP proxy, pushed to `POST /api/v1/native/proxy` at startup and on changes on API 24+, and
  * `webview.eval` requests arriving on `WS /api/v1/native/bridge`.
  */
 class NativeReverseBridge(
@@ -61,12 +62,16 @@ class NativeReverseBridge(
 
     fun start() {
         publishProxy(currentProxy(context))
-        runCatching { connectivity?.registerDefaultNetworkCallback(proxyCallback) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { connectivity?.registerDefaultNetworkCallback(proxyCallback) }
+        }
         bridgeJob = scope.launch { runBridge() }
     }
 
     fun stop() {
-        runCatching { connectivity?.unregisterNetworkCallback(proxyCallback) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { connectivity?.unregisterNetworkCallback(proxyCallback) }
+        }
         bridgeJob?.cancel()
         Handler(Looper.getMainLooper()).post {
             webView?.destroy()
