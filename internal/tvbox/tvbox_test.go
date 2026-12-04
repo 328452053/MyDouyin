@@ -486,6 +486,31 @@ func TestLoadLive(t *testing.T) {
 	}
 }
 
+// A published list (issue #30) starts with "&#EXTM3U"; it must still parse as
+// M3U, both as a live source URL and as pasted subscription text.
+func TestLoadLiveStrayM3UHeader(t *testing.T) {
+	t.Parallel()
+	m3u := "&#EXTM3U  url-tvg=\"https://epg/a.xml.gz,https://epg/b.xml.gz\"\r\n" +
+		"#EXTINF:-1 group-title=\"PRIVADO\" tvg-id=\"456832\" tvg-logo=\"https://l/1.png\",Canal 1\r\nhttp://live/1.m3u8\r\n"
+	want := LiveChannel{Name: "Canal 1", Group: "PRIVADO", Logo: "https://l/1.png", URLs: []string{"http://live/1.m3u8"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, m3u) }))
+	defer srv.Close()
+	c := newTestClient()
+
+	groups, err := c.LoadLive(context.Background(), LiveSource{URL: srv.URL + "/adult.m3u"})
+	if err != nil || len(groups) != 1 || len(groups[0].Channels) != 1 {
+		t.Fatalf("live url = %+v %v", groups, err)
+	}
+	if ch := groups[0].Channels[0]; ch.Name != want.Name || ch.Group != want.Group || ch.Logo != want.Logo || !reflect.DeepEqual(ch.URLs, want.URLs) {
+		t.Fatalf("live url channel = %+v", ch)
+	}
+
+	cfg, err := c.ParseTextConfig(context.Background(), m3u)
+	if err != nil || len(cfg.Lives) != 1 || len(cfg.Lives[0].Channels) != 1 || cfg.Lives[0].Channels[0].Name != want.Name {
+		t.Fatalf("pasted = %+v %v", cfg, err)
+	}
+}
+
 func TestSubtitles(t *testing.T) {
 	t.Parallel()
 	srt := "\ufeff1\r\n00:00:01,000 --> 00:00:03,500\r\n<i>Hello</i> <font color=\"red\">world</font>\r\n\r\n2\r\n00:00:03,000 --> 00:00:05,000\r\n第二行\r\n"
