@@ -170,11 +170,18 @@ func (c *Client) parseConfig(ctx context.Context, text, subURL, finalURL, depotU
 		Flags:     rc.Flags,
 	}
 
-	// A bare T4 endpoint (e.g. alist-tvbox /t4/{t4token}) answers with home
-	// content instead of a config; treat the subscription URL as one T4 site.
+	// A bare site endpoint answers with home content instead of a config;
+	// treat the subscription URL as that one site. A 苹果CMS API (e.g.
+	// .../api.php/provide/vod) wraps its list in code and msg ("数据列表"),
+	// which T4 (e.g. alist-tvbox /t4/{t4token}) has not: asked as T4 to play,
+	// it would answer that list again and the episode not play (#123).
 	if len(rc.Sites) == 0 && len(rc.Lives) == 0 && (rc.Class != nil || rc.List != nil) {
+		key, t := "t4", SiteT4
+		if rc.Code != nil && rc.Msg != nil {
+			key, t = "cms", SiteCMSJSON
+		}
 		cfg.Sites = []Site{{
-			Key: "t4", Name: t4SiteName(finalURL), Type: SiteT4, API: finalURL,
+			Key: key, Name: bareSiteName(t, finalURL), Type: t, API: finalURL,
 			Searchable: 1, QuickSearch: 1, Filterable: 1, Changeable: 1,
 		}}
 		cfg.Diag = LoadDiagnostics{TotalSites: 1, SupportedSites: 1}
@@ -317,11 +324,11 @@ func diagHint(d LoadDiagnostics) string {
 	return ""
 }
 
-func t4SiteName(rawURL string) string {
+func bareSiteName(t SiteType, rawURL string) string {
 	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
-		return "T4 · " + u.Host
+		return t.Label() + " · " + u.Host
 	}
-	return "T4"
+	return t.Label()
 }
 
 // rawConfig mirrors the subset of a TVBox config MyDouyin understands.
@@ -337,6 +344,8 @@ type rawConfig struct {
 	Spider    flexString        `json:"spider"`
 	Class     json.RawMessage   `json:"class"`
 	List      json.RawMessage   `json:"list"`
+	Code      json.RawMessage   `json:"code"` // with msg, a 苹果CMS API's envelope
+	Msg       json.RawMessage   `json:"msg"`
 }
 
 type rawDepot struct {
