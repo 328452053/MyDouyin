@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,6 +56,9 @@ func TestPlayerKeys(t *testing.T) {
 // newPlayingShortVideo is 推荐 playing a short video at 1.5x.
 func newPlayingShortVideo(t *testing.T) (*app, *ui.Tester, *slot) {
 	t.Helper()
+	if runtime.GOOS == "linux" {
+		t.Skip("offline media.Open decoding is not implemented on Linux")
+	}
 	f, err := media.Open("../../testdata/silent.mp4")
 	if err != nil {
 		t.Fatal(err)

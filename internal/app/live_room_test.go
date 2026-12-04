@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -491,6 +492,9 @@ func TestLiveQualitySettingsPersistence(t *testing.T) {
 // one, the failure not shown meanwhile; once none is left the failure
 // shows, and 重新加载 starts over from the first.
 func TestLiveRoomSwitchesStreamWithoutPicture(t *testing.T) {
+	if runtime.GOOS == "linux" && testing.Short() {
+		t.Skip("GStreamer runtime is skipped in short Linux CI")
+	}
 	t.Parallel()
 	path, err := filepath.Abs("../../testdata/silent.mp4")
 	if err != nil {
