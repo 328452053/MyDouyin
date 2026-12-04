@@ -142,6 +142,7 @@ private fun ReadyRoot(vm: AppViewModel) {
         when (remote.kind) {
             ModalKind.PHONE_REMOTE -> PhoneRemoteModal(vm)
             ModalKind.LOGIN -> LoginModal(vm)
+            ModalKind.LOGOUT -> AccountModal(vm)
         }
     }
     WebLoginDialog(vm)
@@ -295,6 +296,16 @@ private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable 
     if (isTv) LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { close.requestFocus() }
+    }
+}
+
+@Composable
+private fun AccountModal(vm: AppViewModel) {
+    val mode = vm.accountMode
+    ModalFrame(vm.modeInfo(mode).label, vm::closeModal) {
+        val account = vm.auth.modes[mode.id]?.account.orEmpty()
+        Text(account.ifBlank { "已登录" }, color = TvColors.text)
+        PillButton("退出登录", { vm.logout(mode) })
     }
 }
 

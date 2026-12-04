@@ -313,13 +313,13 @@ fun SettingsPane(vm: AppViewModel) {
                 val info = vm.modeInfo(m)
                 val signedIn = st?.signedIn ?: info.signedIn
                 val action = when {
-                    signedIn -> "已登录 ${st?.account.orEmpty()} · ${if (isTv) "OK 退出" else "退出"}"
+                    signedIn -> listOfNotNull("已登录", st?.account?.takeIf { it.isNotBlank() }, "管理").joinToString(" · ")
                     isTv -> "未登录 · OK 扫码"
                     WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
                     else -> "未登录 · 扫码登录"
                 }
                 SettingRow(info.label, action) {
-                    if (signedIn) vm.logout(m) else vm.startLogin(m, preferWeb = !isTv)
+                    if (signedIn) vm.openAccount(m) else vm.startLogin(m, preferWeb = !isTv)
                 }
             }
         }

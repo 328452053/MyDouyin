@@ -445,6 +445,7 @@ data class QrStart(
     val userCode: String = "",
     val verificationUrl: String = "",
     val expiresInSec: Int = 180,
+    val pollIntervalSec: Int = 2,
     val hint: String = "",
 )
 
@@ -454,6 +455,7 @@ data class QrPoll(
     val account: String = "",
     val message: String = "",
     val qrUrl: String = "",
+    val slowDown: Boolean = false,
 ) {
     val done: Boolean get() = status == "confirmed" || status == "success" || status == "ok"
     val dead: Boolean get() = status == "expired" || status == "failed" || status == "canceled"

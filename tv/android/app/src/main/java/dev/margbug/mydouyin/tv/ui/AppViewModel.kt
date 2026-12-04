@@ -402,7 +402,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val detail = (e as? CoreException)?.detail
         val hint = when (detail?.action) {
             ErrorAction.LOGIN -> "（到 设置 → 账号 扫码登录）"
-            ErrorAction.PROXY -> "（需要代理：手机扫码助手里填写）"
+            ErrorAction.PROXY -> if (detail.code == "youtube_verification") "" else "（需要代理：手机扫码助手里填写）"
             ErrorAction.COMPANION -> "（需要桌面伴侣在线）"
             else -> if (detail?.code == NEED_SOURCE) "（MyTV → 片源，或用手机扫码助手粘贴订阅）" else ""
         }
@@ -920,12 +920,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var code = start
             login = login?.copy(start = Load.Ready(code))
             val deadline = SystemClock.uptimeMillis() + start.expiresInSec * 1000L
+            var interval = start.pollIntervalSec.coerceAtLeast(2) * 1_000L
             while (SystemClock.uptimeMillis() < deadline) {
-                delay(2_000)
+                delay(interval)
+                if (SystemClock.uptimeMillis() >= deadline) break
                 val poll = runCatching { c.qrPoll(m, start.sessionId) }.getOrElse {
                     if (it is CancellationException) throw it
                     null
                 } ?: continue
+                if (poll.slowDown) interval += 5_000
                 if (poll.qrUrl.isNotEmpty()) code = code.copy(qrUrl = poll.qrUrl)
                 login = login?.copy(start = Load.Ready(code), message = poll.message.ifEmpty { pollLabel(poll.status) }, retry = poll.dead)
                 if (poll.done) {
@@ -990,10 +993,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var accountMode by mutableStateOf(Mode.YOUTUBE)
+        private set
+
+    fun openAccount(m: Mode) {
+        accountMode = m
+        intent(UiIntent.OpenModal(ModalKind.LOGOUT))
+    }
+
     fun logout(m: Mode) {
         val c = client ?: return
         viewModelScope.launch {
             runCatching { c.logout(m) }.onSuccess {
+                if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGOUT) closeModal()
                 showToast("已退出 ${m.fallbackLabel}")
                 refreshAuth()
                 loadModes()
