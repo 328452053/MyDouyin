@@ -59,6 +59,7 @@ type settings struct {
 	SubtitleSize   float32       `json:"subtitleSize,omitempty"`   // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough     float64       `json:"seeThrough,omitempty"`     // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	CloseToTray    bool          `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
+	KeepOverlays   bool          `json:"keepOverlays,omitempty"`   // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	Companion      bool          `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32       `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
 	YTQuality      int           `json:"ytQuality,omitempty"`      // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
@@ -133,6 +134,7 @@ func (s settings) equal(other settings) bool {
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
+		s.KeepOverlays == other.KeepOverlays &&
 		s.Companion == other.Companion &&
 		s.UIScale == other.UIScale &&
 		s.YTQuality == other.YTQuality &&
@@ -203,6 +205,7 @@ func (a *app) loadSettings(file string) {
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
+	a.keepOverlay = s.KeepOverlays
 	a.comp.on = s.Companion // started once the hub's log is open (Run)
 	if slices.Contains(uiScales, s.UIScale) {
 		a.uiScale = s.UIScale
@@ -286,6 +289,7 @@ func (a *app) current() settings {
 		SubtitleSize:   a.subSize,
 		SeeThrough:     a.seeThrough,
 		CloseToTray:    a.closeToTray,
+		KeepOverlays:   a.keepOverlay,
 		Companion:      a.comp.on,
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
 		YTQuality:      a.ytQuality,
@@ -539,6 +543,12 @@ func (a *app) settingsBody(c *ui.Context) {
 				on := a.skipLive
 				if ui.Switch(c.Key("skipLive"), &on).Label("跳过直播开关").Changed() {
 					a.setSkipLive(on)
+				}
+			})
+			row("沉浸播放", "抖音播放时鼠标不动 2.5 秒，自动隐藏控制栏、简介和右侧按钮", func() {
+				on := !a.keepOverlay
+				if ui.Switch(c.Key("immersive"), &on).Label("沉浸播放开关").Changed() {
+					a.keepOverlay = !on
 				}
 			})
 			row("音量均衡", "自动平衡不同视频和直播间的响度差异", func() {
