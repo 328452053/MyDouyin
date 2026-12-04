@@ -204,6 +204,9 @@ upload_r2_batch() {
 
 publish_r2() {
   command -v wrangler >/dev/null 2>&1 || die "wrangler not found (install via brew install cloudflare-wrangler)"
+  if [[ $dry_run -eq 0 && $r2_jobs -gt 1 && -z ${CLOUDFLARE_API_TOKEN:-} ]]; then
+    wrangler whoami >/dev/null
+  fi
   upload_r2_batch "public, max-age=31536000, immutable" ${immutable_files[@]+"${immutable_files[@]}"}
   upload_r2_batch "no-cache" ${mutable_files[@]+"${mutable_files[@]}"}
   if [[ $dry_run -eq 0 ]]; then

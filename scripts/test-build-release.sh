@@ -109,6 +109,7 @@ pub_log="$tmp/publish.log"
 cat >"$fake_bin/wrangler" <<'EOF'
 #!/bin/bash
 set -euo pipefail
+[[ $1 == "whoami" ]] && exit 0
 sleep 0.05
 if [[ ${MOCK_WRANGLER_FAIL:-0} == 1 && "$*" == *"part2"* ]]; then
   exit 1
