@@ -2655,7 +2655,12 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 					state := a.shared[s.v.ID+"|"+u.ID]
 					ui.Row(c.Key("to:" + u.ID)).Height(56).PaddingX(16).Gap(12).AlignItems(ui.Center).Children(func() {
 						a.avatar(c, vid, u.Avatar, u.Name, 40)
-						ui.Text(c, u.Name).FontSize(14).TextColor(vid.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+							ui.Text(c, u.Name).FontSize(14).TextColor(vid.text).SingleLine().Shrink(1).MinWidth(0)
+							if u.Group {
+								ui.Text(c, "群聊").FontSize(11).TextColor(vid.faint).Padding(1, 5).Radius(4).Background(vid.hover)
+							}
+						})
 						label := map[string]string{"": "分享", "sending": "发送中…", "done": "已分享"}[state]
 						b := ui.ButtonBase(c.Key("send")).Height(32).Width(72).Radius(8).Center().FocusRing(false).Label("分享给" + u.Name)
 						bg := vid.accent
@@ -3777,7 +3782,11 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 									ui.Text(c, ch.Peer.Name).FontSize(13.5).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).Grow(1)
 									ui.Text(c, ago(m.Time, time.Now())).FontSize(11).TextColor(pal.faint)
 								})
-								a.chatText(c, m.Text, 12.5, pal.muted).SingleLine()
+								text := m.Text
+								if m.Sender.Name != "" {
+									text = m.Sender.Name + "：" + text
+								}
+								a.chatText(c, text, 12.5, pal.muted).SingleLine()
 							})
 						})
 						if b.Clicked() {
@@ -3818,61 +3827,75 @@ func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
 				row.Justify(ui.End)
 				bg, ink, when = pal.accent, white, ui.RGBA(255, 255, 255, 0.55)
 			}
+			sender := m.Sender.Name != "" && (i == 0 || ch.Msgs[i-1].Sender.ID != m.Sender.ID)
 			row.Children(func() {
-				s := m.Share
-				switch {
-				case m.Sticker != nil:
-					a.chatSticker(c, m.Sticker, m.Text, pal.muted)
-				case s.ID == "":
-					ui.Column(c).MaxWidth(250).Padding(8, 12).Radius(12).Background(bg).Gap(3).Children(func() {
-						a.chatText(c, m.Text, 13.5, ink).Selectable()
-						ui.Text(c, ago(m.Time, time.Now())).FontSize(10).TextColor(when)
+				if sender {
+					ui.Column(c).Gap(4).AlignItems(ui.Start).Children(func() {
+						ui.Text(c, m.Sender.Name).FontSize(11).TextColor(pal.faint).SingleLine().MaxWidth(250).Margin(0, 4)
+						a.chatMessage(c, d, m, bg, ink, when)
 					})
-				case s.Comment != "":
-					w := d.works[s.ID]
-					b := ui.ButtonBase(c.Key("share")).Column().AlignItems(ui.Stretch).Width(230).Padding(10, 12).Radius(12).Background(bg).Gap(6).FocusRing(false).Label(m.Text)
-					b.Children(func() {
-						if s.Commenter != "" {
-							ui.Text(c, "分享 @"+s.Commenter+" 的评论").FontSize(11.5).TextColor(when).SingleLine()
-						}
-						a.chatText(c, s.Comment, 13.5, ink).MaxLines(4)
-						ui.Box(c).Height(1).Background(when).Margin(2, 0)
-						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-							a.shareCover(c, b, onOff(s.Cover != "", s.Cover, w.Cover), 56, 56, 18)
-							ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-								ui.Text(c, onOff(s.Album || w.IsAlbum(), "来自图文", "来自视频")).FontSize(11).TextColor(when)
-								if t := strings.TrimSpace(w.Desc); t != "" {
-									a.chatText(c, t, 12.5, ink).MaxLines(2)
-								}
-							})
-						})
-					})
-					if b.Clicked() {
-						a.playShare(d, s)
-					}
-				default:
-					w := d.works[s.ID]
-					b := ui.ButtonBase(c.Key("share")).Size(120, 160).Radius(10).Clip().FocusRing(false).Label(m.Text)
-					b.Children(func() {
-						a.shareCover(c, b, onOff(s.Cover != "", s.Cover, w.Cover), 120, 160, 30)
-						if s.Album {
-							ui.Icon(c, iconImages).Size(16, 16).TextColor(white).Absolute().Top(7).Right(7)
-						}
-						if w.Author != "" {
-							ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(18, 7, 6, 7).Gap(5).AlignItems(ui.Center).
-								Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.6), 180).Children(func() {
-								a.avatar(c, pal, w.Avatar, w.Author, 16)
-								ui.Text(c, w.Author).FontSize(11.5).FontWeight(500).TextColor(white).SingleLine().Shrink(1).MinWidth(0)
-							})
-						}
-					})
-					if b.Clicked() {
-						a.playShare(d, s)
-					}
+				} else {
+					a.chatMessage(c, d, m, bg, ink, when)
 				}
 			})
 		}
 	})
+}
+
+// chatMessage draws one message's body: a sticker, a text bubble, a shared
+// comment with its work, or a shared work's cover.
+func (a *app) chatMessage(c *ui.Context, d *dms, m dy.Message, bg, ink, when ui.Color) {
+	s := m.Share
+	switch {
+	case m.Sticker != nil:
+		a.chatSticker(c, m.Sticker, m.Text, pal.muted)
+	case s.ID == "":
+		ui.Column(c).MaxWidth(250).Padding(8, 12).Radius(12).Background(bg).Gap(3).Children(func() {
+			a.chatText(c, m.Text, 13.5, ink).Selectable()
+			ui.Text(c, ago(m.Time, time.Now())).FontSize(10).TextColor(when)
+		})
+	case s.Comment != "":
+		w := d.works[s.ID]
+		b := ui.ButtonBase(c.Key("share")).Column().AlignItems(ui.Stretch).Width(230).Padding(10, 12).Radius(12).Background(bg).Gap(6).FocusRing(false).Label(m.Text)
+		b.Children(func() {
+			if s.Commenter != "" {
+				ui.Text(c, "分享 @"+s.Commenter+" 的评论").FontSize(11.5).TextColor(when).SingleLine()
+			}
+			a.chatText(c, s.Comment, 13.5, ink).MaxLines(4)
+			ui.Box(c).Height(1).Background(when).Margin(2, 0)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				a.shareCover(c, b, onOff(s.Cover != "", s.Cover, w.Cover), 56, 56, 18)
+				ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					ui.Text(c, onOff(s.Album || w.IsAlbum(), "来自图文", "来自视频")).FontSize(11).TextColor(when)
+					if t := strings.TrimSpace(w.Desc); t != "" {
+						a.chatText(c, t, 12.5, ink).MaxLines(2)
+					}
+				})
+			})
+		})
+		if b.Clicked() {
+			a.playShare(d, s)
+		}
+	default:
+		w := d.works[s.ID]
+		b := ui.ButtonBase(c.Key("share")).Size(120, 160).Radius(10).Clip().FocusRing(false).Label(m.Text)
+		b.Children(func() {
+			a.shareCover(c, b, onOff(s.Cover != "", s.Cover, w.Cover), 120, 160, 30)
+			if s.Album {
+				ui.Icon(c, iconImages).Size(16, 16).TextColor(white).Absolute().Top(7).Right(7)
+			}
+			if w.Author != "" {
+				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(18, 7, 6, 7).Gap(5).AlignItems(ui.Center).
+					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.6), 180).Children(func() {
+					a.avatar(c, pal, w.Avatar, w.Author, 16)
+					ui.Text(c, w.Author).FontSize(11.5).FontWeight(500).TextColor(white).SingleLine().Shrink(1).MinWidth(0)
+				})
+			}
+		})
+		if b.Clicked() {
+			a.playShare(d, s)
+		}
+	}
 }
 
 func (a *app) chatText(c *ui.Context, text string, size float32, color ui.Color) ui.Element {

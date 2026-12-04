@@ -427,14 +427,14 @@ type app struct {
 	shareOpen    bool
 	shareQuery   string
 	shareBox     ui.Handle
-	shareFriends []dy.User
+	shareFriends []dy.Sharee
 	shareLoading bool
 	shareMsg     string
 	shared       map[string]string
 	// friendsToShare and sendShare are dy's ShareFriends and ShareTo; a test
 	// puts its own.
-	friendsToShare func() ([]dy.User, error)
-	sendShare      func(v dy.Video, u dy.User) error
+	friendsToShare func() ([]dy.Sharee, error)
+	sendShare      func(v dy.Video, u dy.Sharee) error
 
 	markNotInterested func(id string) error
 	setRecommended    func(id string, on bool) error
@@ -1047,7 +1047,7 @@ func (a *app) loadShareFriends() {
 
 // shareTo sends v to u in a direct message, the panel's button showing how
 // it goes; one that fails can be tried again, and says why.
-func (a *app) shareTo(v dy.Video, u dy.User) {
+func (a *app) shareTo(v dy.Video, u dy.Sharee) {
 	if a.sendShare == nil {
 		return
 	}
@@ -3724,7 +3724,7 @@ func Run() error {
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage
 	a.replies = c.Replies
 	a.friendsToShare = c.ShareFriends
-	a.sendShare = func(v dy.Video, u dy.User) error { return c.ShareTo(v, u, false) }
+	a.sendShare = func(v dy.Video, u dy.Sharee) error { return c.ShareTo(v, u, false) }
 	a.markNotInterested, a.setRecommended = c.MarkNotInterested, c.SetRecommended
 	a.setLater = c.SetWatchLater
 	a.sendWatched = c.Watched
