@@ -45,6 +45,7 @@ func TestUpdatePillAndDialog(t *testing.T) {
 	}
 	a.checkUpdate(false)
 	pump("the check")
+	tt.Frame() // the top bar uses the previous frame's measured button bounds
 
 	pillRect, ok := tt.Find("有新版本 v9.9.9")
 	if !ok {

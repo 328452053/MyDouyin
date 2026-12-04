@@ -17,6 +17,7 @@ func TestCompanionServiceServesAPairedTV(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("APPDATA", home)
 	root, err := os.UserConfigDir()
 	if err != nil {
 		t.Fatal(err)
