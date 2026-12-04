@@ -1,5 +1,11 @@
 # PROGRESS
 
+## R2 连不上时回退 GitHub 的已知局限（2026-12-04，#87）
+
+- **只在连接出错时回退**：更新检查、更新下载、引擎清单和引擎安装包连 `dl.imclawd.tech` 出错（如运营商 reset）时，改从 GitHub Release 的 `latest/download/<同名文件>` 再取一次（`internal/netproxy/mirror.go`）。R2 返回 4xx/5xx 不回退；连接被吞、一直没响应时，mygo 30 秒的响应头超时可能先到，也不回退。本机用造出来的 reset 验证过：清单和 12 MB 安装包都从 GitHub 取到，大小与清单一致。报告者那边的运营商没实测，GitHub 在他那边能不能直连不知道。
+- **取的是 GitHub 最新 Release**：R2 先发、GitHub 后发的那几分钟里，两边版本可能对不上，这时回退会 404，下次检查再取。
+- **引擎回退要求 xiugou-tv 有 Release**：`publish-tvbox-engine.sh` 从 1.3.3 起同时在 `margbug01/xiugou-tv` 建 Release；1.3.2 及更早只在 R2 上。红果播放配置 `hg-playback.json` 不回退，取不到用内置默认值。
+
 ## 红果搜索与抖音互动（2026-12-03，#73 #72）
 
 - 红果综合搜索首屏的条数由上游决定。本机搜「重生」，请求 20 条和 40 条的首屏都返回 5 条。桌面端会在首屏显示后提前取一页，当前搜索页会保留各分类的结果和滚动位置。
