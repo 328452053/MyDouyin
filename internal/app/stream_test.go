@@ -30,7 +30,6 @@ func TestStreamPlayerDrawsAndLoops(t *testing.T) {
 	bitmap := p.bitmap
 	changed, looped := false, false
 	previous := live.Position()
-	started := time.Now()
 	end := time.Now().Add(4 * time.Second)
 	for time.Now().Before(end) && (!changed || !looped) {
 		time.Sleep(16 * time.Millisecond)
@@ -38,13 +37,7 @@ func TestStreamPlayerDrawsAndLoops(t *testing.T) {
 		tt.Frame()
 		at := live.Position()
 		changed = changed || tt.Image().RGBAAt(80, 45) != first
-		duration := live.Duration()
-		if player := live.Player(); player != nil && duration > 0 {
-			// Native backends may keep reporting the initial position while frames advance.
-			looped = looped || time.Since(started) > duration+500*time.Millisecond && !player.Ended()
-		} else {
-			looped = looped || at+500*time.Millisecond < previous
-		}
+		looped = looped || at+500*time.Millisecond < previous
 		previous = at
 		if p.Err() != nil {
 			t.Fatal(p.Err())
@@ -54,11 +47,7 @@ func TestStreamPlayerDrawsAndLoops(t *testing.T) {
 		}
 	}
 	if !changed || !looped {
-		ended := false
-		if player := live.Player(); player != nil {
-			ended = player.Ended()
-		}
-		t.Fatalf("picture changed=%v looped=%v duration=%v position=%v ended=%v", changed, looped, live.Duration(), live.Position(), ended)
+		t.Fatalf("picture changed=%v looped=%v", changed, looped)
 	}
 	pl := players{vp: p, live: live}
 	pl.pause()

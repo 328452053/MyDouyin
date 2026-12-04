@@ -85,7 +85,9 @@ func TestStreamPlaybackRoundTrip(t *testing.T) {
 			t.Fatal("return reloaded or lost pause")
 		}
 	}
-	wait("rendered position", func() bool { return tt.HasText(clock(at) + " / " + clock(duration)) })
+	if !tt.HasText(clock(at) + " / " + clock(duration)) {
+		t.Fatalf("rendered position missing: %v", tt.Texts())
+	}
 	if d := s.at() - at; d > 100*time.Millisecond || d < -100*time.Millisecond {
 		t.Fatalf("round trip moved progress by %v", d)
 	}

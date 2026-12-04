@@ -1025,10 +1025,6 @@ func (v *VideoDecoder) Next() (ui.VideoFrame, error) {
 		if sample == 0 {
 			continue
 		}
-		if time.Duration(ts)*100 < v.at {
-			mfRelease(&sample)
-			continue
-		}
 
 		var dur100 int64
 		_ = mfCall(sample, vtSampleGetDuration, uintptr(unsafe.Pointer(&dur100)))

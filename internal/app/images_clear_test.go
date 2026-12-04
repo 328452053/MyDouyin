@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/png"
@@ -9,6 +10,8 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/hg"
+	"douyin/internal/tiktok"
 )
 
 func testPNGBytes(t *testing.T, w, h int) []byte {
@@ -233,5 +236,75 @@ func TestOrbitPageReturnAfterModeSwitchDoesNotPrefetchCovers(t *testing.T) {
 	a.onOrbitSourceLoaded(p, 1)
 	if len(a.img.m) != 0 {
 		t.Fatalf("late orbit load re-populated inactive a.img: len=%d", len(a.img.m))
+	}
+}
+
+func TestDouyinOrbitPaginationAfterSwitchToTikTok(t *testing.T) {
+	returned := dy.Video{ID: "new", Cover: "https://dy.test/new.png"}
+	release := make(chan struct{})
+	p := stub("精选", 2*orbitRing-1)
+	p.done = false
+	p.next = func() ([]dy.Video, error) {
+		<-release
+		return []dy.Video{returned}, nil
+	}
+	a := withRoots(&app{
+		pages:      []*page{stub("推荐", 1)},
+		orbitPicks: p,
+		posted:     make(chan func(), 16),
+		tt:         &tiktok.Client{},
+		ttFeed:     stub("For You", 0),
+	})
+	a.orbit.source = orbitPicks
+	a.img = newImages(func(string) ([]byte, error) { return nil, errors.New("unexpected cover fetch") }, a.post)
+
+	a.cycleOrbit()
+	if !p.fetching {
+		t.Fatal("换一批 did not start pagination")
+	}
+	a.switchMode(modeTikTok)
+	close(release)
+	(<-a.posted)()
+
+	if a.mode != modeTikTok || len(p.list) != 2*orbitRing || p.list[2*orbitRing-1].v.ID != returned.ID {
+		t.Fatalf("mode=%v, Douyin orbit list=%d items, want TikTok with the returned Douyin page retained", a.mode, len(p.list))
+	}
+	if len(a.img.m) != 0 {
+		t.Fatalf("late Douyin pagination started %d cover loads in TikTok", len(a.img.m))
+	}
+}
+
+func TestHGOrbitDiscoverAfterSwitchToBili(t *testing.T) {
+	returned := hg.Series{ID: "new", CoverURL: "https://hg.test/new.png"}
+	release := make(chan struct{})
+	h := &hgApp{
+		root: hgRootOrbit,
+		svc: &stubHGService{
+			discoverFn: func(context.Context, string, string) (hg.Page[hg.Series], error) {
+				<-release
+				return hg.Page[hg.Series]{Items: []hg.Series{returned}, Cursor: "next", HasMore: true}, nil
+			},
+		},
+	}
+	h.discoverList("漫剧").appendUnique([]hg.Series{{ID: "other-wing", CoverURL: "https://hg.test/comic.png"}})
+	a := &app{
+		mode:           modeHongguo,
+		hg:             h,
+		posted:         make(chan func(), 16),
+		newBiliService: func(bili.Config) bili.Service { return nil },
+	}
+	h.img = newImages(func(string) ([]byte, error) { return nil, errors.New("unexpected cover fetch") }, a.post)
+
+	a.hgLoadDiscover("真人剧", false)
+	a.switchMode(modeBili)
+	close(release)
+	(<-a.posted)()
+
+	l := h.discoverList("真人剧")
+	if a.mode != modeBili || !l.loaded || l.loading || len(l.items) != 1 || l.items[0].ID != returned.ID || l.cursor != "next" || !l.hasMore {
+		t.Fatalf("mode=%v, Hongguo Discover=%+v, want Bilibili with the returned Hongguo page retained", a.mode, l)
+	}
+	if len(h.img.m) != 0 {
+		t.Fatalf("late Hongguo Discover started %d cover loads in Bilibili", len(h.img.m))
 	}
 }

@@ -400,18 +400,8 @@ func TestHGDiscoverChannelCacheAndDeduplication(t *testing.T) {
 		t.Fatalf("unexpected dedup order: %+v", recList.items)
 	}
 
-	// Wait for orbit's background channel warm-up before measuring cache hits.
-	waitUntil(t, a, tt, "orbit discover channels warmed", func() bool {
-		for _, channel := range []string{"真人剧", "漫剧"} {
-			l := a.hg.discoverList(channel)
-			if !l.loaded || l.loading {
-				return false
-			}
-		}
-		return true
-	})
-
-	// Switch to 漫剧, then back to 推荐: both channels should reuse their cache.
+	// Switch to 漫剧 (already warmed by orbit startup), then back to 推荐:
+	// both channels must reuse their in-memory cache without extra Discover calls.
 	svc.mu.Lock()
 	recCallsBefore := len(svc.discoverCalls)
 	svc.mu.Unlock()
@@ -644,7 +634,6 @@ func TestHGFilterPanelReloadAndDropStaleGen(t *testing.T) {
 
 func TestHGSearchSuggestFilterAndEscape(t *testing.T) {
 	secondPage := make(chan struct{}, 1)
-	secondPageStarted := make(chan struct{}, 1)
 	t.Cleanup(func() { close(secondPage) })
 	svc := &stubHGService{
 		suggestFn: func(_ context.Context, prefix string) ([]string, error) {
@@ -656,7 +645,6 @@ func TestHGSearchSuggestFilterAndEscape(t *testing.T) {
 			}
 			first := hg.Series{ID: "sa1", Title: "霸总真人版"}
 			if cursor == "next" {
-				secondPageStarted <- struct{}{}
 				<-secondPage
 				return hg.Page[hg.Series]{Items: []hg.Series{first, {ID: "sa2", Title: "霸总第二页"}}}, nil
 			}
@@ -685,19 +673,11 @@ func TestHGSearchSuggestFilterAndEscape(t *testing.T) {
 	// Submit search via Enter -> pushes hgPageSearch.
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	requestDeadline := time.After(3 * time.Second)
-	requested := false
-	for !requested {
-		select {
-		case <-secondPageStarted:
-			requested = true
-		case fn := <-a.posted:
-			fn()
-			tt.Frame()
-		case <-requestDeadline:
-			t.Fatal("timed out waiting for the second search page request")
-		}
-	}
+	waitUntil(t, a, tt, "second search page requested", func() bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.searchCalls) == 2
+	})
 	if !tt.HasText("霸总真人版") || tt.HasText("霸总第二页") {
 		t.Fatalf("first page should display while the second is pending: %q", tt.Texts())
 	}
