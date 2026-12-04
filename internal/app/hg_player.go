@@ -1181,6 +1181,7 @@ func (a *app) hgReleasePlayer() {
 		hp.dmGen++
 		a.hg.player = nil
 	}
+	a.clearDanmakuCanvases()
 	a.mainVideo.hide()
 	a.mainVideo.player = nil
 }
@@ -1196,7 +1197,7 @@ func (a *app) hgTogglePlay() {
 	if hp.finished {
 		// Replay current episode from start when user clicks play after ending.
 		hp.finished = false
-		hp.jump(0)
+		a.hgSeek(hp, 0)
 		hp.paused = false
 		hp.playMedia(a.loudness(), a.muted)
 		return
@@ -1587,6 +1588,9 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		if !a.clear {
 			a.danmakuLayer(c, "hg-danmaku-layer", !hp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				if hp.seeking && hp.isSeeking() {
+					return nil, seekPollEvery
+				}
 				if overBar || hp.hud.overlayHovered { // the bar and the controls over the comments take the pointer
 					pt = dmPointer{}
 				}
