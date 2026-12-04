@@ -533,6 +533,9 @@ func TestStorePersistence(t *testing.T) {
 		t.Fatal("second toggle should remove")
 	}
 
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
 	r := NewStore(dir)
 	st = r.LoadState()
 	if len(st.Subscriptions) != 2 || st.Subscriptions[0].Name != "改名" || st.ActiveSubID != sub.ID {

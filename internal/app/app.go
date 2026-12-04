@@ -479,7 +479,8 @@ type app struct {
 	settingsOpen bool         // the settings dialog (settings.go)
 	settingsPage settingsPage // the page of it shown
 	settingsFile string       // where the settings are kept, "" not to keep them
-	saved        settings     // as last written
+	saved        settings     // latest settings queued for disk
+	settingsSave settingsWriter
 
 	hub    *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI  hubUIState // its 历史 / 全部来源搜索 panel
@@ -3759,6 +3760,9 @@ func Run() error {
 				}
 			}
 			a.setPip(false)
+			if err := a.flushSettings(); err != nil {
+				log.Printf("settings: %v", err)
+			}
 		})
 		a.win.OnLeaveFullScreen(func() {
 			a.syncAlwaysOnTop()
