@@ -1,5 +1,10 @@
 # 更新说明
 
+## 0.2.78
+
+- 不挂代理也能检查和下载更新了（感谢 @aovwor，#87）：部分网络连更新服务器会被断开，报「An existing connection was forcibly closed by the remote host」。现在连不上时自动改从 GitHub 下载同一个文件，签名照常校验。MyTV「更新引擎」也一样。
+- 安卓源引擎升级到 1.3.3（#87）：「🏵️天堂｜蓝光秒播」这类带 protobuf 的爬虫不再报「ClassFormatError … illegal modifiers: 0x1041」；「💯快映｜4K臻享」播放网盘线路时不再报 `ViewTreeObserver$OnDrawListener`，会弹出网盘扫码登录。已装过引擎的，在「设置 → MyTV」点一下「**更新引擎**」。
+
 ## 0.2.77
 
 - 抖音播放时，默认按 `F` 在右侧打开或收起「TA 的作品」，按 `X` 切换评论，视频继续播放。两个键都能在「设置 → 快捷键」里修改，已有的全屏绑键会保留（#97）。搜索框和弹窗取得焦点时，上下键、空格不会再切换或暂停短视频（#109）。
