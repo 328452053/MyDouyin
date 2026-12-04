@@ -1244,7 +1244,7 @@ func (a *app) orbitCenterHub(c *ui.Context, w, h float32) {
 				return
 			}
 			if srcPage != nil && len(srcPage.list) > 0 && !a.orbit.hidden {
-				btn := iconButton(c.Key("orbit-cycle"), iconRefresh, 14, onOff(a.orbit.pendingAdvance, pal.accent, pal.faint), "换一批")
+				btn := refreshIconButton(c.Key("orbit-cycle"), 14, onOff(a.orbit.pendingAdvance, pal.accent, pal.faint), "换一批")
 				if a.orbit.pendingAdvance {
 					btn.Opacity(0.6)
 				} else if btn.Clicked() {
