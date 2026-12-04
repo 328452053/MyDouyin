@@ -84,6 +84,14 @@ func TestLoadConfigDecoding(t *testing.T) {
 	mux.HandleFunc("/t4/tok", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"class":[{"type_id":"1","type_name":"电影"}],"list":[]}`)
 	})
+	// A 苹果CMS API, as ikunzyapi.com answered on 2026-12-04: the same list
+	// for its bare URL and for ?play=&flag=, which it does not know (#123).
+	mux.HandleFunc("/api.php/provide/vod", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"code":1,"msg":"数据列表","page":1,"pagecount":1,"limit":"20","total":1,"list":[{"vod_id":70387,"vod_name":"Doubt","vod_play_from":"ikm3u8"}],"class":[{"type_id":13,"type_name":"日剧"}]}`)
+	})
+	mux.HandleFunc("/ep1/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXTINF:5,\nseg0.ts\n#EXT-X-ENDLIST\n")
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	c := newTestClient()
@@ -177,6 +185,21 @@ func TestLoadConfigDecoding(t *testing.T) {
 		}
 		if len(cfg.Sites) != 1 || cfg.Sites[0].Type != SiteT4 || cfg.Sites[0].API != srv.URL+"/t4/tok" {
 			t.Fatalf("bare t4 = %+v", cfg.Sites)
+		}
+	})
+
+	t.Run("bare 苹果CMS API plays its episode URLs", func(t *testing.T) {
+		cfg, err := c.LoadConfig(ctx, srv.URL+"/api.php/provide/vod", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Sites) != 1 || cfg.Sites[0].Type != SiteCMSJSON || cfg.Sites[0].API != srv.URL+"/api.php/provide/vod" {
+			t.Fatalf("bare cms = %+v", cfg.Sites)
+		}
+		ep := srv.URL + "/ep1/index.m3u8"
+		res, err := c.Play(ctx, cfg.Sites[0], "ikm3u8", ep)
+		if err != nil || res.URL != ep {
+			t.Fatalf("Play = %+v, %v; want %s", res, err, ep)
 		}
 	})
 
