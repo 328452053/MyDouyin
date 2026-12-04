@@ -29,6 +29,12 @@ const (
 const (
 	hgWebLoginDomain = "hongguoduanju.com"
 	hgWebLoginURL    = "https://" + hgWebLoginDomain + "/"
+
+	hgWebLoginScrollableDialog = `document.addEventListener("DOMContentLoaded", () => {
+	const style = document.createElement("style");
+	style.textContent = '[role="dialog"]{overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior:contain}';
+	document.head.appendChild(style);
+});`
 )
 
 var (
@@ -929,7 +935,7 @@ func (a *app) hgOpenWebLogin() {
 	if a.win != nil {
 		v, err := a.win.NewWebView(mygo.WebViewOptions{
 			URL:             "about:blank",
-			Page:            mygo.PageOptions{UserAgentSuffix: safariUA},
+			Page:            mygo.PageOptions{UserAgentSuffix: safariUA, PreloadScript: hgWebLoginScrollableDialog},
 			BackgroundColor: onOff(pal.dark, "#1b1c23", "#ffffff"),
 		})
 		if err != nil {
