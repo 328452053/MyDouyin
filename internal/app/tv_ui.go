@@ -1343,7 +1343,7 @@ func (a *app) tvRemoteView(c *ui.Context, t *tvApp) {
 			a.rrErrorBanner(c, "tv-remote", t.remoteErr, func() { a.tvBrowseRemote(t.remotePath) })
 		})
 		return
-	case t.remoteLoading && len(t.remoteEntries) == 0:
+	case t.remoteLoading:
 		a.tvEmpty(c, "正在读取网盘…", "")
 		return
 	case t.remoteLoaded && len(t.remoteEntries) == 0:
