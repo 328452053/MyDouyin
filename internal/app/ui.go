@@ -1026,6 +1026,9 @@ func (a *app) grid(c *ui.Context, p *page) {
 		nCardRows = (len(p.list) + cols - 1) / cols
 	}
 	totalRows := nCardRows + 1 // trailing status/footer row
+	if p == a.picks {
+		a.settlePickPreview(c)
+	}
 	p.gridList.KeepOffset = true
 	p.gridList.Key = func(row int) any {
 		if row == nCardRows {
@@ -1068,7 +1071,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 						ui.Row(c.Key(fmt.Sprint("side", r))).Gap(16).AlignItems(ui.Start).Children(func() {
 							for j := range side {
 								if idx := 1 + r*side + j; idx < len(p.list) {
-									a.card(c.Key(fmt.Sprint(idx)), p, idx, p.list[idx]).Grow(1).Basis(0).MinWidth(0)
+									a.card(c.Key(fmt.Sprint(idx)), p, idx, p.list[idx], viewport).Grow(1).Basis(0).MinWidth(0)
 								} else {
 									ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 								}
@@ -1087,7 +1090,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 			for j := range cols {
 				idx := start + j
 				if idx < len(p.list) {
-					a.card(c.Key(fmt.Sprint(idx)), p, idx, p.list[idx]).Grow(1).Basis(0).MinWidth(0)
+					a.card(c.Key(fmt.Sprint(idx)), p, idx, p.list[idx], viewport).Grow(1).Basis(0).MinWidth(0)
 				} else {
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 				}
@@ -1144,14 +1147,20 @@ func (a *app) cardByline(c *ui.Context, p *page, v dy.Video, size float32, weigh
 
 // card is a video in the grid: its cover with its likes and length, its text
 // in two lines, and its author and day.
-func (a *app) card(c *ui.Context, p *page, i int, s *slot) ui.Element {
+func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) ui.Element {
 	v := s.v
 	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(v.Desc)
+	previewing := a.previews(p, i) && s.vp != nil
 	b.Children(func() {
 		cover := ui.Box(c).AspectRatio(p.covers.ratio()).Radius(10).Clip().Background(pal.well)
 		cover.Children(func() {
-			if bmp := a.img.getSized(v.Cover, coverEdge); bmp != nil {
+			if bmp := a.img.getSized(v.Cover, coverEdge); bmp != nil && !(previewing && videoPictureReady(s.vp)) {
 				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+			}
+			if previewing {
+				a.mainVideo.video(c, s.vp, true, viewport, 10).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+				a.previewControls(c)
+				return
 			}
 			if b.Hovered() {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
@@ -1182,6 +1191,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot) ui.Element {
 	})
 	if b.Hovered() {
 		a.img.get(v.Poster) // what the stage shows until the video does, there as it is clicked
+		a.hoverPick(c, p, i)
 	}
 	if b.Clicked() {
 		a.play(p, i)
@@ -1204,10 +1214,11 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		b.Background(ui.Color{})
 	}
 	b.Children(func() {
-		if s.vp != nil {
+		previewing := a.previews(p, 0) && s.vp != nil
+		if previewing {
 			a.mainVideo.video(c, s.vp, true, viewport, 12).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
 		}
-		if !videoPictureReady(s.vp) {
+		if !previewing || !videoPictureReady(s.vp) {
 			a.playbackCover(c, a.img.getSized(cover, wideCoverEdge), ui.Cover)
 		}
 		if v.Live != nil {
@@ -1215,15 +1226,101 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		} else if v.IsAlbum() {
 			albumBadge(c, v)
 		}
-		ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Padding(60, 18, 16, 18).Gap(6).
+		ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Padding(60, 18, onOff[float32](previewing, 52, 16), 18).Gap(6).
 			Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.6), 180).Children(func() {
 			a.cardByline(c, p, v, 15, 700, ui.RGBA(255, 255, 255, 0.88), white)
 			ui.Text(c, v.Desc).FontSize(13.5).TextColor(ui.RGBA(255, 255, 255, 0.85)).MaxLines(2)
 		})
+		if previewing {
+			a.previewControls(c)
+		}
 	})
+	if b.Hovered() {
+		a.hoverPick(c, p, 0)
+	}
 	if b.Clicked() {
 		a.play(p, 0)
 	}
+}
+
+// pickPreview is which of 精选's covers plays (#210): one at a time, the big
+// card's until the pointer rests on another card for pickHoverDelay, and the
+// big card's again once it has left them that long. Moving on to another
+// releases the one before (fill). Silent until 声音 is turned on.
+type pickPreview struct {
+	idx    int       // the card playing
+	seen   int       // the card the last frame built hovered, -1 for none
+	hover  int       // the card the pointer is on, -1 for none
+	since  time.Time // when it came there
+	sound  bool
+	paused bool
+}
+
+// pickHoverDelay is how long the pointer rests on a card before it plays, so
+// passing over the grid opens no stream.
+const pickHoverDelay = 350 * time.Millisecond
+
+// previews reports whether p's card i plays as a preview: 精选's covers'
+// one, unless a 图文 post's, whose card shows its cover.
+func (a *app) previews(p *page, i int) bool {
+	return p == a.picks && !p.plays() && i == a.pickPrev.idx && i < len(p.list) && !p.list[i].v.IsAlbum()
+}
+
+// hoverPick notes that the pointer is over p's card i, built this frame, and
+// comes back once it may have rested there long enough.
+func (a *app) hoverPick(c *ui.Context, p *page, i int) {
+	pv := &a.pickPrev
+	if p != a.picks {
+		return
+	}
+	pv.seen = i
+	if i != pv.hover {
+		pv.hover, pv.since = i, c.Now()
+		c.After(pickHoverDelay)
+	}
+}
+
+// settlePickPreview plays the card the pointer rests on once it has rested
+// pickHoverDelay, and the big card's once it has left them that long. The
+// grid's rows are built after it (ui.List), so it goes by the frame before.
+func (a *app) settlePickPreview(c *ui.Context) {
+	pv := &a.pickPrev
+	if pv.seen < 0 && pv.hover >= 0 { // the pointer left the cards
+		pv.hover, pv.since = -1, c.Now()
+	}
+	pv.seen = -1
+	if pv.hover >= 0 {
+		c.After(pickHoverDelay) // to find it gone, as no card says so
+	}
+	want := max(0, pv.hover)
+	if want == pv.idx {
+		return
+	}
+	if wait := pickHoverDelay - c.Now().Sub(pv.since); wait > 0 {
+		c.After(wait)
+		return
+	}
+	pv.idx, pv.paused = want, false
+	a.fill()
+}
+
+// previewControls are the playing card's 暂停/播放 at its bottom left and
+// 声音 at its bottom right (#210).
+func (a *app) previewControls(c *ui.Context) {
+	pv := &a.pickPrev
+	ui.Row(c.Key("preview-controls")).Absolute().Left(6).Right(6).Bottom(6).AlignItems(ui.Center).Children(func() {
+		if iconButton(c.Key("preview-play"), onOff(pv.paused, iconPlay, iconPause), 14, white, onOff(pv.paused, "播放预览", "暂停预览")).
+			Background(ui.RGBA(0, 0, 0, 0.45)).Clicked() {
+			pv.paused = !pv.paused
+			a.sync()
+		}
+		ui.Box(c).Grow(1)
+		if iconButton(c.Key("preview-sound"), onOff(pv.sound, iconVolume, iconMuted), 14, white, onOff(pv.sound, "预览静音", "预览打开声音")).
+			Background(ui.RGBA(0, 0, 0, 0.45)).Clicked() {
+			pv.sound = !pv.sound
+			a.sync()
+		}
+	})
 }
 
 // controlsHideAfter is how long the bottom playback bar stays visible after

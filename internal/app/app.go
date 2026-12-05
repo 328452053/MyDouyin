@@ -310,6 +310,8 @@ type app struct {
 	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
+	pickPrev pickPreview // which of 精选's covers plays, and how (#210)
+
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
 	orbitPicks   *page                    // 引力场's own deduplicated, infinitely refreshable 精选 stream
@@ -2583,14 +2585,14 @@ func (a *app) fill() {
 		}
 	}
 	defer a.preloadNextVideo(p)
-	if !p.plays() { // covers, the grid asking for more as it scrolls; only 精选's first plays
+	if !p.plays() { // covers, the grid asking for more as it scrolls; only 精选's card previewing plays
 		if a.isHome(p) {
 			a.ensureOrbitLoaded()
 			a.sync()
 			return
 		}
 		for i, s := range p.list {
-			if i == 0 && p == a.picks && !s.v.IsAlbum() { // a 图文 post's card shows its cover
+			if a.previews(p, i) {
 				a.prepare(s)
 			} else if s != a.held {
 				a.release(s)
@@ -3385,7 +3387,7 @@ func (a *app) release(s *slot) {
 }
 
 // sync plays the current video and holds the others; 精选's covers play
-// their first video, silent.
+// the one card previewing, silent until its 声音 is turned on (#210).
 func (a *app) sync() {
 	if !a.isShortVideo() {
 		return
@@ -3395,8 +3397,12 @@ func (a *app) sync() {
 	for i, s := range p.list {
 		switch {
 		case !s.opened():
-		case !p.plays() && i == 0 && p == a.picks && !s.v.IsAlbum(): // a 图文 post's card is its cover
-			s.play(false)
+		case !p.plays() && a.previews(p, i):
+			if a.pickPrev.paused {
+				s.pause()
+			} else {
+				s.play(a.pickPrev.sound)
+			}
 		case i == p.idx && !a.paused && p.plays():
 			s.play(true)
 			s.clock.run(now)
