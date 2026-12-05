@@ -739,6 +739,7 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 	bp.errMsg = ""
 
 	gen := bp.loadGen
+	pauseOnOpen := a.pauseOnOpen()
 	bvid := bp.video.BVID
 	qn := bp.wantQN
 	svc := b.svc
@@ -909,8 +910,12 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 				bp.resume = 0
 			}
 			volumeNow.Store(a.loudness())
-			bp.paused = false
-			bp.playMedia(a.sound(modeBili))
+			bp.paused = pauseOnOpen()
+			if bp.paused {
+				bp.pauseMedia()
+			} else {
+				bp.playMedia(a.sound(modeBili))
+			}
 		})
 	}()
 }
@@ -1257,6 +1262,7 @@ func (a *app) biliTryFallbackDASH(bp *biliPlayer) {
 	}
 
 	resume := bp.resume
+	pauseOnOpen := a.pauseOnOpen()
 	bp.releasePlayer()
 	ctx, cancel := context.WithCancel(context.Background())
 	bp.cancel = cancel
@@ -1315,8 +1321,12 @@ func (a *app) biliTryFallbackDASH(bp *biliPlayer) {
 				bp.seekMedia(resume)
 			}
 			volumeNow.Store(a.loudness())
-			bp.paused = false
-			bp.playMedia(a.sound(modeBili))
+			bp.paused = pauseOnOpen()
+			if bp.paused {
+				bp.pauseMedia()
+			} else {
+				bp.playMedia(a.sound(modeBili))
+			}
 		})
 	}()
 }

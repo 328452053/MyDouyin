@@ -1056,6 +1056,7 @@ func (a *app) rrResolveAndPlay(rp *rrPlayer, epSID, quality string, resume time.
 	rp.status = onOff(retryAliCDN, "正在切换备用线路重试…", "正在解析播放流…")
 
 	gen := rp.loadGen
+	pauseOnOpen := a.pauseOnOpen()
 	dramaID := rp.drama.ID
 	svc := r.svc
 	native := a.win != nil && media.NativeAvailable
@@ -1088,7 +1089,7 @@ func (a *app) rrResolveAndPlay(rp *rrPlayer, epSID, quality string, resume time.
 		}
 
 		a.post(func() {
-			a.rrFinishStreamLoad(r, rp, gen, ctx, cancel, pb, pl, resume, err)
+			a.rrFinishStreamLoad(r, rp, gen, ctx, cancel, pb, pl, resume, pauseOnOpen(), err)
 		})
 	}()
 }
@@ -1113,6 +1114,7 @@ func (a *app) rrOpenPlayback(rp *rrPlayer, pb rr.Playback, resume time.Duration,
 	rp.status = onOff(rp.playingTrailer, "正在加载预告片…", "正在打开视频流…")
 
 	gen := rp.loadGen
+	pauseOnOpen := a.pauseOnOpen()
 	dramaID := rp.drama.ID
 	epSID := rrFirstNonEmpty(pb.EpisodeSID, rp.currentEpisodeSID())
 	quality := rrFirstNonEmpty(rp.wantQuality, pb.Quality)
@@ -1132,7 +1134,7 @@ func (a *app) rrOpenPlayback(rp *rrPlayer, pb rr.Playback, resume time.Duration,
 			})
 		})
 		a.post(func() {
-			a.rrFinishStreamLoad(r, rp, gen, ctx, cancel, finalPB, pl, resume, err)
+			a.rrFinishStreamLoad(r, rp, gen, ctx, cancel, finalPB, pl, resume, pauseOnOpen(), err)
 		})
 	}()
 }
@@ -1190,6 +1192,7 @@ func (a *app) rrFinishStreamLoad(
 	pb rr.Playback,
 	pl players,
 	resume time.Duration,
+	paused bool,
 	err error,
 ) {
 	if a.rr != r || r.player != rp || rp.loadGen != gen || ctx.Err() != nil {
@@ -1236,8 +1239,12 @@ func (a *app) rrFinishStreamLoad(
 		rp.resume = 0
 	}
 	volumeNow.Store(a.loudness())
-	rp.paused = false
-	rp.playMedia(a.sound(modeRenren))
+	rp.paused = paused
+	if rp.paused {
+		rp.pauseMedia()
+	} else {
+		rp.playMedia(a.sound(modeRenren))
+	}
 }
 
 func (a *app) rrRetryPlayback(rp *rrPlayer) {

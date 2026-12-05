@@ -990,6 +990,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 	hp.errInfo = hg.ErrorInfo{}
 
 	gen := hp.loadGen
+	pauseOnOpen := a.pauseOnOpen()
 	svc := h.svc
 	quality := hp.quality
 	native := a.win != nil && media.NativeAvailable
@@ -1171,8 +1172,12 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 				hp.resume = 0
 			}
 			volumeNow.Store(a.loudness())
-			hp.paused = false
-			hp.playMedia(a.sound(modeHongguo))
+			hp.paused = pauseOnOpen()
+			if hp.paused {
+				hp.pauseMedia()
+			} else {
+				hp.playMedia(a.sound(modeHongguo))
+			}
 			if h.hist != nil && hp.series.ID != "" {
 				dur := hp.duration()
 				if dur > 0 && ep.Duration <= 0 {

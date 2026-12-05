@@ -63,6 +63,26 @@ func (a *app) pausePlayback() func() {
 	return toggle
 }
 
+func (a *app) pauseOnScreenLock() {
+	a.screenLocked = true
+	a.screenLocks++
+	if !a.isShortVideo() || a.cur().plays() {
+		a.pausePlayback()
+	}
+	if sp, ok := a.sidePlayback(); ok && !sp.paused && sp.vp != nil && sp.vp.Playing() {
+		sp.toggle()
+	}
+	a.syncAwake()
+	a.redraw()
+}
+
+// pauseOnOpen captures whether playback should start paused when a stream
+// finishes opening, even if the screen has unlocked by then.
+func (a *app) pauseOnOpen() func() bool {
+	locked, locks := a.screenLocked, a.screenLocks
+	return func() bool { return locked || locks != a.screenLocks }
+}
+
 // bossKey is 老板键 (#48): it pauses and hides the window and its Dock or
 // taskbar icon at once, behind the tray; pressed again, it brings the
 // window back and plays on what it paused.

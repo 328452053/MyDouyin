@@ -1085,6 +1085,7 @@ func (a *app) tvOpenStream(tp *tvPlayer, resume time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	tp.cancel = cancel
 	gen := tp.loadGen
+	pauseOnOpen := a.pauseOnOpen()
 	tp.loading, tp.errMsg = true, ""
 	tp.status = onOff(tp.live, "正在连接直播源…", "正在打开视频流…")
 	openFn := a.openTVStream
@@ -1099,11 +1100,11 @@ func (a *app) tvOpenStream(tp *tvPlayer, resume time.Duration) {
 	vod := !tp.live
 	go func() {
 		pl, err := openFn(ctx, url, opts, native, vod)
-		a.post(func() { a.tvFinishStream(tp, gen, ctx, cancel, pl, resume, err) })
+		a.post(func() { a.tvFinishStream(tp, gen, ctx, cancel, pl, resume, pauseOnOpen(), err) })
 	}()
 }
 
-func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel context.CancelFunc, pl players, resume time.Duration, err error) {
+func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel context.CancelFunc, pl players, resume time.Duration, paused bool, err error) {
 	t := a.tv
 	if t == nil || t.player != tp || tp.loadGen != gen || ctx.Err() != nil {
 		pl.close()
@@ -1153,8 +1154,12 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 		}
 		return
 	}
-	tp.paused = false
-	tp.playMedia(a.sound(modeTVBox))
+	tp.paused = paused
+	if tp.paused {
+		tp.pauseMedia()
+	} else {
+		tp.playMedia(a.sound(modeTVBox))
+	}
 }
 
 // tvApplyStart settles where a freshly opened VOD stream starts once dur is
