@@ -138,6 +138,9 @@ func TestLiveBuffersLongAndLargeVideos(t *testing.T) {
 // the first picture as the sound plays on. Once both hold it plays at the
 // rate asked (#195).
 func TestLiveTakesFastRatesOnceReady(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow integration test in short mode")
+	}
 	t.Parallel()
 	path, err := filepath.Abs("../../testdata/silent.mp4")
 	if err != nil {
