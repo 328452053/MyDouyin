@@ -864,16 +864,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 		box.Background(ui.Color{})
 	}
 	box.Children(func() {
-		picture := ui.Box(c.Key("bili-live-pic")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-				return true
-			}
-			if ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0 {
-				a.biliToggleLivePlay()
-				return true
-			}
-			return false
-		})
+		picture := ui.Box(c.Key("bili-live-pic")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.biliToggleLivePlay))
 
 		bounds := box.Bounds()
 		now := c.Now()

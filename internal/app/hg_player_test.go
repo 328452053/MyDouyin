@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -2332,5 +2333,151 @@ func TestMinimizedHGMovesOnAsEpisodeEnds(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("the episode ended while minimized and did not move on: playing episode %d", a.hg.player.epIdx)
 		}
+	}
+}
+
+// A remote's keys work 红果 (#194): 选集 picks an episode with the arrows,
+// which the player's ↑/↓ and ←/→ give way to meanwhile, Enter plays it and
+// Escape closes 选集 only; 追剧 toggles; 选季 goes to the next season out;
+// 换一部 goes on to another drama.
+func TestHGRemoteKeys(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	svc.seasonsFn = func(context.Context, string) ([]hg.Season, error) {
+		return []hg.Season{
+			{SeriesID: "ser-1", Label: "第1季", ReleaseStatus: hg.ReleaseFinished, Current: true},
+			{SeriesID: "ser-up", Label: "第2季", ReleaseStatus: hg.ReleaseUpcoming},
+			{SeriesID: "ser-3", Label: "第3季", ReleaseStatus: hg.ReleaseReleased},
+		}, nil
+	}
+	svc.episodesFn = func(_ context.Context, id string) ([]hg.Episode, error) {
+		return []hg.Episode{{ID: id + "-ep-1", Index: 1}, {ID: id + "-ep-2", Index: 2}}, nil
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	eps := make([]hg.Episode, 12)
+	for i := range eps {
+		eps[i] = hg.Episode{ID: fmt.Sprintf("ep-%d", i+1), Index: i + 1, Duration: 90 * time.Second}
+	}
+	a.hgOpenPlayer(hg.Series{ID: "ser-1", Title: "遥控短剧"}, eps, 0)
+	waitUntil(t, a, tt, "episode 1 playing with its seasons", func() bool {
+		hp := a.hg.player
+		return hp.pl.vp != nil && !hp.loading && len(hp.seasons) == 3
+	})
+	press := func(mods ui.Modifiers, k ui.Key) {
+		tt.Key(mods, k)
+		tt.Frame()
+	}
+	hp := a.hg.player
+
+	press(0, ui.KeyE)
+	press(0, ui.KeyRight)
+	press(0, ui.KeyDown)
+	if !hp.drawerOpen || hp.drawerTab != hgDrawerTabEpisodes || hp.epIdx != 0 || hp.at() != 0 {
+		t.Fatalf("选集 then → ↓: drawer %v tab %d, episode index %d at %v; want 选集 open, still episode 1 at 0", hp.drawerOpen, hp.drawerTab, hp.epIdx, hp.at())
+	}
+	press(0, ui.KeyEnter)
+	waitUntil(t, a, tt, "episode 7 playing", func() bool { return hp.epIdx == 6 && svc.resolveCount("ep-7") == 1 })
+
+	press(0, ui.KeyE)
+	press(0, ui.KeyEscape)
+	if a.hg.player != hp || hp.drawerOpen {
+		t.Fatalf("Escape in 选集: player %p (was %p), drawer open %v; want the player kept, 选集 closed", a.hg.player, hp, hp.drawerOpen)
+	}
+	press(0, ui.KeyDown)
+	if hp.epIdx != 7 {
+		t.Fatalf("↓ after 选集 closed went to episode index %d, want 7", hp.epIdx)
+	}
+
+	press(0, ui.KeyC)
+	if !hgIsFavorited(a.hg, "ser-1") {
+		t.Fatal("追剧 key did not add the drama to 追剧")
+	}
+	press(0, ui.KeyC)
+	if hgIsFavorited(a.hg, "ser-1") {
+		t.Fatal("追剧 key again did not take it out")
+	}
+
+	press(ui.Shift, ui.KeyE)
+	waitUntil(t, a, tt, "season 3 playing", func() bool { return hp.series.ID == "ser-3" && hp.listLoaded && hp.pl.vp != nil })
+	press(ui.Shift, ui.KeyE)
+	waitUntil(t, a, tt, "back to season 1", func() bool { return hp.series.ID == "ser-1" && hp.listLoaded })
+
+	press(0, ui.KeyN)
+	if a.hg.root != hgRootFeed || a.hg.player == hp {
+		t.Fatalf("换一部 outside 刷剧: root %v, same player %v; want 刷剧", a.hg.root, a.hg.player == hp)
+	}
+}
+
+// 换一部 in 刷剧 goes to the next drama though its wheel is set to 换一集.
+func TestHGNextDramaKeyInFeed(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{}
+	svc.episodesFn = func(_ context.Context, id string) ([]hg.Episode, error) {
+		return []hg.Episode{{ID: id + "-ep-1", Index: 1}, {ID: id + "-ep-2", Index: 2}}, nil
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	a.hgFeedEpisodes = true
+	h := a.hg
+	h.root, h.feed, h.feedIdx = hgRootFeed, []hg.Series{{ID: "drama-a"}, {ID: "drama-b"}}, 0
+	a.hgFeedOpen(h.feed[0])
+	waitUntil(t, a, tt, "drama A listed", func() bool { return a.hg.player.listLoaded })
+	tt.Key(0, ui.KeyN)
+	tt.Frame()
+	if h.feedIdx != 1 || a.hg.player.series.ID != "drama-b" || !a.hg.player.feed {
+		t.Fatalf("换一部 in 刷剧: feed index %d, playing %q; want drama B", h.feedIdx, a.hg.player.series.ID)
+	}
+}
+
+// Over a drama's picture (#194) the wheel turns the sound and leaves the
+// episode, but goes to the next drama in 刷剧; a double click goes full
+// screen with the first click's pause undone.
+func TestHGPictureWheelAndDoubleClick(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-w", Title: "滚轮短剧"}, []hg.Episode{{ID: "ep-1", Index: 1}, {ID: "ep-2", Index: 2}}, 0)
+	waitUntil(t, a, tt, "episode 1 playing", func() bool { return a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	hp := a.hg.player
+	a.setVolume(0.5, false)
+	const x, y = 300, 300
+
+	tt.Wheel(x, y, 0, -40)
+	tt.Frame()
+	if hp.epIdx != 0 || math.Abs(a.volume-0.6) > 1e-9 {
+		t.Fatalf("wheel up over the picture: episode index %d, volume %v; want episode 1 at 0.6", hp.epIdx, a.volume)
+	}
+
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if !a.theater || hp.paused {
+		t.Fatalf("double click: theater %v, paused %v; want full screen, playing", a.theater, hp.paused)
+	}
+
+	hp.feed = true
+	a.hg.feed = []hg.Series{hp.series, {ID: "ser-next"}}
+	tt.Wheel(x, y, 0, 40)
+	tt.Frame()
+	if math.Abs(a.volume-0.6) > 1e-9 || a.hg.player.series.ID != "ser-next" {
+		t.Fatalf("wheel in 刷剧: volume %v, playing %q; want the volume kept and the next drama", a.volume, a.hg.player.series.ID)
 	}
 }

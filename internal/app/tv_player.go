@@ -1721,16 +1721,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		box.Background(ui.Color{})
 	}
 	box.Children(func() {
-		picture := ui.Box(c.Key("tv-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			switch {
-			case ev.Kind == ui.InputPointerDown && ev.Button == 0:
-				return true
-			case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
-				a.tvTogglePlay()
-				return true
-			}
-			return false
-		})
+		picture := ui.Box(c.Key("tv-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.tvTogglePlay))
 		bounds := box.Bounds()
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, onOff(tp.live, rotationLiveBottom, rotationVODBottom)))

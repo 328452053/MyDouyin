@@ -1445,19 +1445,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 	}
 
 	box.Children(func() {
-		picture := ui.Box(c.Key("yt-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			switch {
-			case ev.Kind == ui.InputPointerDown && ev.Button == 0:
-				return true
-			case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
-				a.ytTogglePlay()
-				if ev.Clicks == 2 { // the first click's pause undone, as YouTube's own double click
-					a.toggleTheater()
-				}
-				return true
-			}
-			return false
-		})
+		picture := ui.Box(c.Key("yt-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.ytTogglePlay))
 
 		bounds := box.Bounds()
 		now := c.Now()

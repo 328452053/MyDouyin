@@ -15,8 +15,12 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/bili"
 	"douyin/internal/dy"
 	"douyin/internal/hg"
+	"douyin/internal/rr"
+	"douyin/internal/tvbox"
+	"douyin/internal/yt"
 )
 
 type fakeHGService struct {
@@ -502,5 +506,38 @@ func TestModeLogosTransparentCorners(t *testing.T) {
 				t.Fatalf("%s corner (%d,%d) alpha = %d, want 0 (transparent rounded corner)", asset.name, pt[0], pt[1], alpha)
 			}
 		}
+	}
+}
+
+// 循环切换模式 (#194) goes round the modes in the brand menu's order, from
+// any page, and past the one 分屏 plays beside the main pane.
+func TestCycleModeKey(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // tiktok.New reads TikTok/cookies.json under it
+	a := withRoots(&app{
+		pages:          []*page{stub("推荐", 1)},
+		posted:         make(chan func(), 256),
+		hgDirect:       true,
+		newHGService:   func(hg.Config) (hg.Service, error) { return &fakeHGService{}, nil },
+		newBiliService: func(bili.Config) bili.Service { return &stubBiliService{} },
+		newYTService:   func(yt.Config) yt.Service { return &stubYTService{} },
+		newRRService:   func(rr.Config) rr.Service { return &stubRRService{} },
+		newTVService:   func(tvbox.Config) tvbox.Service { return &fakeTVService{} },
+	})
+	tt := newTester(a)
+	tt.Frame()
+	var got []appMode
+	for range modeOrder {
+		tt.Key(0, ui.KeyM)
+		tt.Frame()
+		got = append(got, a.mode)
+	}
+	if want := append(slices.Clone(modeOrder[1:]), modeDouyin); !slices.Equal(got, want) {
+		t.Fatalf("M went %v, want %v", got, want)
+	}
+
+	a.split.on, a.split.side = true, modeHongguo
+	a.cycleMode()
+	if a.mode != modeTikTok {
+		t.Fatalf("with 红果 beside, from 抖音 to %v; want TikTok", a.mode)
 	}
 }

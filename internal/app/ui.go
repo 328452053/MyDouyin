@@ -143,6 +143,16 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key5, func() { a.switchMode(modeYouTube) })
 		c.OnShortcut(ui.Cmd, ui.Key6, func() { a.switchMode(modeRenren) })
 		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
+		for _, k := range a.bound(actCycleMode).combos {
+			c.OnShortcut(k.mods, k.key, func() {
+				if !c.ShortcutRepeated() {
+					a.cycleMode()
+				}
+			})
+		}
+		if a.hgPlaying() && a.hg.player != nil {
+			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
+		}
 	}
 	if a.isShortVideo() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.step(1) })
@@ -2407,6 +2417,43 @@ func (a *app) toggleFullScreen() {
 		a.win.SetFullScreen(on)
 	}
 	a.theater = on || a.theaterPrev
+}
+
+// wheelVolume is how much a turn of the wheel, or a trackpad's swipe, ev
+// turns the sound up (above 0) or down; false for an event that turns none.
+func wheelVolume(ev ui.InputEvent) (float64, bool) {
+	if ev.Kind != ui.InputScroll || ev.DY == 0 || ev.Momentum {
+		return 0, false
+	}
+	const step = 0.1
+	if ev.Precise {
+		return min(step, max(-step, -float64(ev.DY)*step/40)), true
+	}
+	return math.Copysign(step, -float64(ev.DY)), true
+}
+
+// videoInput is what the pointer does over a long video's picture (#194): a
+// click plays or pauses it; a double click goes full screen or back, the
+// first click's pause undone; the wheel turns the sound up or down rather
+// than going to another episode.
+func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
+	return func(ev ui.InputEvent) bool {
+		switch {
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+			return true
+		case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
+			toggle()
+			if ev.Clicks == 2 {
+				a.toggleFullScreen()
+			}
+			return true
+		}
+		if d, ok := wheelVolume(ev); ok {
+			a.nudgeVolume(d)
+			return true
+		}
+		return false
+	}
 }
 
 // setFullScreen has the video fill the screen, or not: the window full

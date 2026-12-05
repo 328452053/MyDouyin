@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -613,6 +614,26 @@ func (a *app) switchMode(next appMode) {
 	}
 	a.saveSettings()
 	a.redraw()
+}
+
+// modeOrder is the order the brand menu lists the modes in, which 循环切换模式
+// goes round.
+var modeOrder = []appMode{modeDouyin, modeHongguo, modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox}
+
+// cycleMode switches to the mode after this one in modeOrder (#194), past
+// the one 分屏 plays beside it and any that cannot open now, as TikTok
+// without its client.
+func (a *app) cycleMode() {
+	i := slices.Index(modeOrder, a.mode)
+	for n := 1; n < len(modeOrder); n++ {
+		next := modeOrder[(i+n)%len(modeOrder)]
+		if a.split.on && next == a.split.side {
+			continue
+		}
+		if a.switchMode(next); a.mode == next {
+			return
+		}
+	}
 }
 
 // suspendMode lets m's players and streams go as it leaves the window,
