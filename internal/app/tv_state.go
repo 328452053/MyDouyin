@@ -306,6 +306,7 @@ type tvApp struct {
 	posterPress tvLongPress
 
 	playerPicking bool // the 选择程序 dialog is open
+	configCardGen int  // cancels stale config-center detail callbacks (#200)
 
 	// Download link and file chooser state on the Android engine settings card.
 	compFilePicking     bool

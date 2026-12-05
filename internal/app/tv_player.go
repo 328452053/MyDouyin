@@ -651,6 +651,8 @@ func (a *app) tvOpenConfigCard(tp *tvPlayer) {
 	if svc == nil {
 		return
 	}
+	t.configCardGen++
+	gen := t.configCardGen
 	a.tvStartCompanionUI()
 	a.toast = "正在打开「" + tvFirst(tp.vod.Title, "网盘配置") + "」…"
 	go func() {
@@ -658,7 +660,7 @@ func (a *app) tvOpenConfigCard(tp *tvPlayer) {
 		d, err := svc.Detail(ctx, tp.site, tp.vod.ID)
 		cancel()
 		a.post(func() {
-			if a.tv != t {
+			if a.tv != t || t.configCardGen != gen {
 				return
 			}
 			if err != nil {
@@ -837,6 +839,7 @@ func (a *app) tvOpenRemoteAt(lib tvbox.RemoteLibrary, e tvbox.RemoteEntry, resum
 // tvPushPlayer shows tp on page pg, replacing a player already on top.
 func (a *app) tvPushPlayer(pg *tvPage, tp *tvPlayer) {
 	t := a.tv
+	t.configCardGen++
 	t.siteMenuOpen = false
 	if top := t.top(); top != nil && top.kind != tvPageSearch {
 		if t.player != nil {
