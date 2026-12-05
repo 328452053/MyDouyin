@@ -947,7 +947,7 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 		}
 		if !a.split.on {
 			sub := "副栏接着播上次的长视频，主栏照常用"
-			if sideable(a.mode) {
+			if _, playing := a.playback(a.mode); playing {
 				sub = "这里在播的挪到副栏，主栏回到上一个模式"
 			}
 			if action("split-open", iconLayers, "分屏", sub) {

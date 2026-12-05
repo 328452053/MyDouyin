@@ -105,14 +105,14 @@ func (a *app) dropPicture(m appMode) {
 }
 
 // splitOpen turns 分屏 on. What plays in a long-video mode moves to the side
-// and plays on; from 抖音 or TikTok the side takes the long-video mode shown
-// last, which opens again where it was.
+// and plays on; otherwise the main pane stays as it is (#217) and the side
+// takes the long-video mode shown last, which opens again where it was.
 func (a *app) splitOpen() {
 	if a.split.on {
 		return
 	}
 	a.split.on, a.split.zoomed, a.split.side, a.split.sideMuted = true, false, modeNone, false
-	if sideable(a.mode) {
+	if _, playing := a.playback(a.mode); playing {
 		a.splitPin()
 		return
 	}
@@ -137,9 +137,15 @@ func (a *app) splitButton(c *ui.Context) {
 
 // splitPin, 固定到分屏, moves the main pane's mode to the side, where it plays
 // on, in place of what was there; the main pane goes back to the mode before.
+// A mode playing nothing stays in the main pane, where a video can be opened:
+// beside, it would only say so (#217).
 func (a *app) splitPin() {
 	pin := a.mode
 	if !a.split.on || !sideable(pin) {
+		return
+	}
+	if _, playing := a.playback(pin); !playing {
+		a.toast = modeTitle(pin) + " 现在没有在播：先在这里打开视频，再点「固定到分屏」"
 		return
 	}
 	if old := a.split.side; old != modeNone && old != pin {
@@ -231,6 +237,14 @@ type sidePlay struct {
 
 // sidePlayback reads the side mode's player; false while it has none.
 func (a *app) sidePlayback() (sidePlay, bool) {
+	if !a.split.on {
+		return sidePlay{}, false
+	}
+	return a.playback(a.split.side)
+}
+
+// playback reads m's player; false while it has none.
+func (a *app) playback(m appMode) (sidePlay, bool) {
 	follow := func(vp videoPlayer) {
 		if s, ok := vp.(*streamPlayer); ok {
 			s.update()
@@ -245,10 +259,7 @@ func (a *app) sidePlayback() (sidePlay, bool) {
 		}
 		return ""
 	}
-	if !a.split.on {
-		return sidePlay{}, false
-	}
-	switch a.split.side {
+	switch m {
 	case modeHongguo:
 		if a.hg == nil || a.hg.player == nil {
 			break

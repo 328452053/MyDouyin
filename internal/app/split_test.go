@@ -5,6 +5,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +158,36 @@ func TestSplitFromDouyinOffersTheSide(t *testing.T) {
 		t.Fatalf("the empty side shows %q", tt.Texts())
 	}
 	shot(t, tt, "split-empty.png")
+}
+
+// #217: in 红果 with nothing playing, the menu's 分屏 and 固定到分屏 leave
+// 红果 in the main pane, where a drama can be opened; moving it beside left
+// the side saying 红果 plays nothing and the main pane back on 抖音.
+func TestSplitLeavesAnIdleModeInTheMainPane(t *testing.T) {
+	t.Parallel()
+	a, tt, _, _ := newHGPlayerTestEnv(t, &playerStubHGService{}, time.Minute)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	menu := func(label string) {
+		t.Helper()
+		a.brandMenuOpen = true
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%s: %v; texts %q", label, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	menu("分屏")
+	if !a.split.on || a.mode != modeHongguo || a.split.side == modeHongguo {
+		t.Fatalf("分屏 from an idle 红果: on %v, side %v, main %v", a.split.on, a.split.side, a.mode)
+	}
+	menu("固定到分屏")
+	if a.mode != modeHongguo || a.split.side == modeHongguo {
+		t.Fatalf("固定到分屏 from an idle 红果: side %v, main %v", a.split.side, a.mode)
+	}
+	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "先在这里打开视频") }) {
+		t.Fatalf("固定到分屏 with nothing playing said nothing: %q", tt.Texts())
+	}
 }
 
 // #204, #209: the window's own buttons sit over the side pane's top where it
