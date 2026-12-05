@@ -510,10 +510,12 @@ func (a *app) searchList(c *ui.Context) {
 	left, width := a.searchField(c)
 	ui.Column(c.Key("hot")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Children(func() {
-		a.hubSearchRows(c, q, func(w string) {
-			a.query = w
-			a.search(w)
-		})
+		if q == "" {
+			a.hubRecentRows(c, func(w string) {
+				a.query = w
+				a.search(w)
+			})
+		}
 		if q == "" && len(words) > 0 {
 			ui.Text(c, "抖音热搜").FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(2, 10, 6, 10)
 		}
@@ -550,6 +552,7 @@ func (a *app) searchList(c *ui.Context) {
 				}
 			})
 		}
+		a.hubEverywhereRow(c, q)
 	})
 }
 
