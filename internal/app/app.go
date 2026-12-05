@@ -569,6 +569,12 @@ type app struct {
 	loginOpen bool // Douyin's login shows over the window
 	loginGen  int  // counts the logins shown, each waited for once
 	login     login
+
+	// The Douyin accounts kept and the one in use (dy_accounts.go).
+	accounts dy.Accounts
+	acctBack *string // the account to go back to if the login shown to add or switch closes without one
+	acctBusy bool    // the client's login is being read or changed
+	acctGen  int     // counts the accounts used: what one before asked for lands nowhere
 }
 
 // notes is the notifications, loaded a page at a time.
@@ -2625,6 +2631,7 @@ func (a *app) play(p *page, i int) {
 // loadAccount fetches the account logged in and all it follows, for the dock and 关注.
 // shortcut: loads every account followed at once; page it on scroll if lists of thousands matter.
 func (a *app) loadAccount() {
+	gen := a.acctGen
 	go func() {
 		me, err := a.c.Self()
 		var us []dy.User
@@ -2634,6 +2641,12 @@ func (a *app) loadAccount() {
 			us, err = allUsers(a.c.Following(me.ID))
 		}
 		a.post(func() {
+			if a.acctGen != gen { // another account's now
+				return
+			}
+			if me.ID != "" {
+				a.rememberAccount(me)
+			}
 			a.setFollows(false, us, err)
 			if a.isTikTok() {
 				if a.dySnap == nil {
@@ -3898,6 +3911,8 @@ func Run() error {
 		return c.SendDanmaku(id, a.me.UID, at, text)
 	}
 	a.web.a = a
+	a.accounts = c.Accounts()
+	a.web.session.Store(douyinSession(a.accounts.Current))
 	a.ttWeb.a = a
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)

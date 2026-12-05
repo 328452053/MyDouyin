@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,6 +37,9 @@ type web struct {
 	idleGen  int
 	busy     int // scripts or navigation still using the page
 	closed   bool
+	// session holds the data of the account in use (dy_accounts.go), which
+	// the page opens in and Cookies reads; nil is the default session.
+	session atomic.Pointer[mygo.Session]
 }
 
 const (
@@ -84,7 +88,7 @@ func (w *web) open(url string) error {
 	if w.a.win == nil {
 		return errors.New("窗口还没打开")
 	}
-	v, err := w.a.win.NewWebView(mygo.WebViewOptions{URL: url, Page: mygo.PageOptions{UserAgentSuffix: safariUA}})
+	v, err := w.a.win.NewWebView(mygo.WebViewOptions{URL: url, Page: mygo.PageOptions{UserAgentSuffix: safariUA, Session: w.session.Load()}})
 	if err != nil {
 		return err
 	}
@@ -347,14 +351,22 @@ func wholeRead(list func() ([]mygo.Cookie, error), mark func() error) ([]mygo.Co
 	return cs, err
 }
 
-// siteCookies are the store's cookies of site and its subdomains, from a
-// whole read.
+// siteCookies are the default store's cookies of site and its subdomains,
+// from a whole read.
 func siteCookies(site string) ([]mygo.Cookie, error) {
+	return sessionCookies(mygo.DefaultSession(), site)
+}
+
+// sessionCookies are siteCookies of the store of s, nil the default one.
+func sessionCookies(s *mygo.Session, site string) ([]mygo.Cookie, error) {
+	if s == nil {
+		s = mygo.DefaultSession()
+	}
 	var mark func() error
 	if runtime.GOOS == "darwin" {
-		mark = func() error { return mygo.Cookies.Set(readMark) }
+		mark = func() error { return s.Cookies.Set(readMark) }
 	}
-	all, err := wholeRead(func() ([]mygo.Cookie, error) { return mygo.Cookies.List(mygo.CookieFilter{}) }, mark)
+	all, err := wholeRead(func() ([]mygo.Cookie, error) { return s.Cookies.List(mygo.CookieFilter{}) }, mark)
 	if err != nil {
 		return nil, err
 	}
@@ -365,10 +377,14 @@ func siteCookies(site string) ([]mygo.Cookie, error) {
 }
 
 func (w *web) Cookies() ([]dy.Cookie, error) {
-	list, err := siteCookies("douyin.com")
+	list, err := sessionCookies(w.session.Load(), "douyin.com")
 	if err != nil {
 		return nil, err
 	}
+	return dyCookies(list), nil
+}
+
+func dyCookies(list []mygo.Cookie) []dy.Cookie {
 	cs := make([]dy.Cookie, len(list))
 	for i, k := range list {
 		cs[i] = dy.Cookie{Name: k.Name, Value: k.Value, Domain: k.Domain, Path: k.Path, Expires: k.Expires.Unix(),
@@ -377,7 +393,7 @@ func (w *web) Cookies() ([]dy.Cookie, error) {
 			cs[i].Expires = 0
 		}
 	}
-	return cs, nil
+	return cs
 }
 
 type loginCheck uint8
@@ -423,6 +439,7 @@ func resolveStartupLogin(
 // with its cookies; not, the client goes on anonymous and the login shows,
 // the first time and after a logout.
 func (a *app) startLogin() {
+	a.acctBusy = true // a switch waits for the login read here
 	go func() {
 		cs, err := a.web.Cookies()
 		action := resolveStartupLogin(cs, err, a.c.CheckLogin, func() loginCheck {
@@ -437,6 +454,7 @@ func (a *app) startLogin() {
 			err = a.c.Logout() // cookies.json from elsewhere: no login of this device
 		}
 		a.post(func() {
+			a.acctBusy = false
 			if a.isTikTok() {
 				if a.dySnap == nil {
 					a.dySnap = &platformSnapshot{}
@@ -746,35 +764,30 @@ func (a *app) finishLogin(gen int, confirmed bool) {
 	})
 }
 
-// logout forgets the login: WebKit's Douyin cookies, the client's, and
-// what the account showed.
+// logout forgets the login in use: its session's Douyin data, the client's
+// cookies, what the account showed, and the account kept (dy_accounts.go).
+// Another account kept, the first, goes on in its place.
 func (a *app) logout() {
-	a.signedIn = false
-	if a.isMine(a.pages[0]) {
-		a.root(a.picks)
+	if a.accountBusy() {
+		return
 	}
-	a.me, a.follows, a.shareFriends, a.mine, a.later, a.stacks = dy.User{}, nil, nil, nil, nil, nil
-	a.followLive, a.followLiveSync = nil, syncGate{}
-	a.followState, a.followBusy = nil, nil
-	a.videoFeedback, a.feedbackNotice = nil, nil
-	a.watched = nil // the account's, not the next one's
-	if a.watchTimer != nil {
-		a.watchTimer.Stop()
-		a.watchTimer = nil
-	}
-	a.web.destroy()
+	session := a.accounts.Current
+	next, ok := a.accounts.Remove(session)
+	a.saveAccounts()
+	a.acctBusy = true
 	go func() {
 		err := a.c.Logout()
-		if list, lerr := siteCookies("douyin.com"); lerr == nil {
-			for _, k := range list {
-				mygo.Cookies.Delete(k)
-			}
-		}
 		a.post(func() {
+			a.acctBusy = false
+			a.resetAccount()
+			go clearDouyinSession(session) // the page went with resetAccount
 			if err != nil {
 				a.toast = "退出登录时出错：" + err.Error()
 			} else {
 				a.toast = "已退出登录"
+			}
+			if ok {
+				a.switchAccount(next)
 			}
 		})
 	}()
@@ -854,6 +867,7 @@ func (a *app) loginPanel(c *ui.Context) {
 			a.web.touch()
 		}
 	}
+	a.settleAccountLogin()
 }
 
 // verify shows Douyin's verification (dy.ErrVerify) over the window for the
