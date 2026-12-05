@@ -2193,7 +2193,7 @@ func (a *app) tvOpenNetdiskLogin(want string, from *tvPlayer) {
 				a.toast = "没找到登录入口，已打开「" + site.Name + "」"
 				return
 			}
-			a.tvRunSpiderAction(site, card)
+			a.tvOpenVodAt(site.Key, card, -1, "", 0)
 		})
 	}()
 }
@@ -2229,27 +2229,21 @@ func tvLoginCard(items []tvbox.Vod) (tvbox.Vod, bool) {
 	return tvbox.Vod{}, false
 }
 
-// tvRunSpiderAction executes a config/login card in-place without opening a
-// video player, letting the companion's /ui/events bridge display QR dialogs.
+// tvRunSpiderAction runs an action card's spider action() in place without
+// opening a video player, letting the companion's /ui/events bridge display
+// QR dialogs.
 func (a *app) tvRunSpiderAction(site tvbox.Site, v tvbox.Vod) {
 	t := a.ensureTV()
 	a.tvStartCompanionUI()
 	uis := t.companionUI()
-	svc := t.svc
-	if svc == nil {
+	if uis == nil {
 		return
 	}
 	a.toast = "正在打开「" + tvFirst(v.Title, "网盘配置") + "」…"
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var msg string
-		var err error
-		if v.Action != "" && uis != nil {
-			msg, err = uis.SpiderAction(ctx, site, v.Action)
-		} else {
-			_, err = svc.Detail(ctx, site, v.ID)
-		}
+		msg, err := uis.SpiderAction(ctx, site, v.Action)
 		a.post(func() {
 			if a.tv != t {
 				return

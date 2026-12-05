@@ -614,7 +614,7 @@ func (a *app) tvOpenVodAt(siteKey string, v tvbox.Vod, epIdx int, route string, 
 		a.toast = "当前订阅中没有站点「" + tvFirst(v.SiteName, siteKey) + "」"
 		return
 	}
-	if v.Action != "" || tvIsConfigCenterSite(site) {
+	if v.Action != "" {
 		a.tvRunSpiderAction(site, v)
 		return
 	}
@@ -632,8 +632,46 @@ func (a *app) tvOpenVodAt(siteKey string, v tvbox.Vod, epIdx int, route string, 
 	if t.store != nil {
 		tp.favorite = t.store.IsFavorite(site.Key, v.ID)
 	}
+	if tvIsConfigCenterSite(site) {
+		a.tvOpenConfigCard(tp)
+		return
+	}
 	a.tvPushPlayer(&tvPage{kind: tvPagePlayer, title: tp.title()}, tp)
 	a.tvLoadDetail(tp)
+}
+
+// tvOpenConfigCard opens a config center's card that has no action. 王二小's
+// 🐮配置┃中心🐮 cards do their work in the spider's detail, which pops its
+// dialog and has nothing to play; the netdisk files 饭太硬's 我的云盘┃配置
+// lists beside its config cards play. So the detail decides: the player
+// opens only when it has episodes.
+func (a *app) tvOpenConfigCard(tp *tvPlayer) {
+	t := a.tv
+	svc := t.svc
+	if svc == nil {
+		return
+	}
+	a.tvStartCompanionUI()
+	a.toast = "正在打开「" + tvFirst(tp.vod.Title, "网盘配置") + "」…"
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		d, err := svc.Detail(ctx, tp.site, tp.vod.ID)
+		cancel()
+		a.post(func() {
+			if a.tv != t {
+				return
+			}
+			if err != nil {
+				a.toast = "操作失败：" + tvErrorText(err)
+				return
+			}
+			if d == nil || !slices.ContainsFunc(d.Routes, func(r tvbox.PlayRoute) bool { return len(r.Episodes) > 0 }) {
+				return
+			}
+			a.tvPushPlayer(&tvPage{kind: tvPagePlayer, title: tp.title()}, tp)
+			a.tvShowDetail(tp, d, nil)
+		})
+	}()
 }
 
 // tvOpenMergedVod opens one title found on several sources: the one watched
@@ -834,29 +872,35 @@ func (a *app) tvLoadDetail(tp *tvPlayer) {
 			if a.tv != t || t.player != tp || tp.detailGen != gen {
 				return
 			}
-			tp.detailLoading = false
-			if err == nil && d == nil {
-				err = tvbox.ErrNoPlayableURL
-			}
-			if err != nil {
-				tp.detailErr = tvErrorText(err)
-				return
-			}
-			tp.detailLoaded = true
-			tp.detail = *d
-			tp.vod = tvMergeVod(tp.vod, d.Vod)
-			routeIdx := tvbox.PickDefaultRoute(d.Routes, tp.wantRoute)
-			if len(d.Routes) == 0 || len(d.Routes[routeIdx].Episodes) == 0 {
-				tp.detailErr = "这部影片没有可播放的剧集"
-				return
-			}
-			epIdx, resume := tp.wantEp, tp.resume
-			if epIdx < 0 || epIdx >= len(d.Routes[routeIdx].Episodes) {
-				epIdx, resume = 0, 0
-			}
-			a.tvPlayEpisode(routeIdx, epIdx, resume)
+			a.tvShowDetail(tp, d, err)
 		})
 	}()
+}
+
+// tvShowDetail shows the detail fetched for the current player tp and plays
+// its wanted episode.
+func (a *app) tvShowDetail(tp *tvPlayer, d *tvbox.VodDetail, err error) {
+	tp.detailLoading = false
+	if err == nil && d == nil {
+		err = tvbox.ErrNoPlayableURL
+	}
+	if err != nil {
+		tp.detailErr = tvErrorText(err)
+		return
+	}
+	tp.detailLoaded = true
+	tp.detail = *d
+	tp.vod = tvMergeVod(tp.vod, d.Vod)
+	routeIdx := tvbox.PickDefaultRoute(d.Routes, tp.wantRoute)
+	if len(d.Routes) == 0 || len(d.Routes[routeIdx].Episodes) == 0 {
+		tp.detailErr = "这部影片没有可播放的剧集"
+		return
+	}
+	epIdx, resume := tp.wantEp, tp.resume
+	if epIdx < 0 || epIdx >= len(d.Routes[routeIdx].Episodes) {
+		epIdx, resume = 0, 0
+	}
+	a.tvPlayEpisode(routeIdx, epIdx, resume)
 }
 
 // tvMergeVod keeps what the list knew where the detail leaves it out.
