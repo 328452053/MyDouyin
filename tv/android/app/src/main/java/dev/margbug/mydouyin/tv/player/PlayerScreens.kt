@@ -257,12 +257,13 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val showPanel = phase == LongPhase.BottomDrawer || phase == LongPhase.ChannelList
     var chrome by rememberSaveable { mutableStateOf(true) }
     var activeTab by rememberSaveable { mutableStateOf<DrawerTab?>(null) }
+    var lock by rememberSaveable { mutableStateOf(TouchLock.OPEN) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         TouchPlayerSurface(pb, Modifier.matchParentSize())
         DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter))
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
             .padding(bottom = if (showPanel) 180.dp else if (chrome) 132.dp else 16.dp, start = 16.dp, end = 16.dp))
-        if (!showPanel && vm.remote is RemoteState.LongPlayer) {
+        if (!showPanel && vm.remote is RemoteState.LongPlayer && !lock.locked) {
             Box(Modifier.matchParentSize().pointerInput(pb) {
                 detectTapGestures(onTap = { chrome = !chrome }, onDoubleTap = { pb.togglePlayPause() })
             })
@@ -275,14 +276,18 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
             when (phase) {
                 LongPhase.BottomDrawer -> BottomDrawer(vm, session, Modifier.align(Alignment.BottomCenter), activeTab)
                 LongPhase.ChannelList -> ChannelList(vm, Modifier.align(Alignment.CenterStart))
-                else -> if (chrome) TouchLongControls(vm, session, Modifier.align(Alignment.BottomCenter)) { tab ->
+                else -> if (chrome && !lock.locked) TouchLongControls(vm, session, Modifier.align(Alignment.BottomCenter)) { tab ->
                     activeTab = tab
                     vm.onKey(KeyInput(RemoteKey.MENU))
                 }
             }
         }
-        if (chrome || showPanel || session == null) {
+        if ((chrome || showPanel || session == null) && !lock.locked) {
             TouchPlayerHeader(session?.title.orEmpty(), Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        }
+        TouchLockLayer(lock, controlsShown = chrome && !showPanel && session != null) { next ->
+            if (next.locked != lock.locked) chrome = !next.locked
+            lock = next
         }
     }
 }
@@ -598,7 +603,8 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val options = state.phase == ShortPhase.OPTIONS && session != null
     var chrome by rememberSaveable { mutableStateOf(true) }
     var clean by rememberSaveable { mutableStateOf(false) }
-    val showControls = !drawer && !options && (chrome || state.phase == ShortPhase.ACTION_DOCK)
+    var lock by rememberSaveable { mutableStateOf(TouchLock.OPEN) }
+    val showControls = !lock.locked && !drawer && !options && (chrome || state.phase == ShortPhase.ACTION_DOCK)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val portrait = maxHeight >= maxWidth
         if (!portrait && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
@@ -609,7 +615,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
         val width = minOf(maxWidth, maxHeight * aspect)
         val stage = if (portrait) Modifier.matchParentSize() else Modifier.align(Alignment.Center).width(width).height(width / aspect)
         ShortVideoStage(vm, coverUrl, stage, crop = portrait, raisedSubtitles = showControls)
-        if (state.phase == ShortPhase.FEED_PLAYING && vm.remote is RemoteState.ShortFeed) {
+        if (state.phase == ShortPhase.FEED_PLAYING && vm.remote is RemoteState.ShortFeed && !lock.locked) {
             Box(Modifier.matchParentSize().shortFeedTouchGestures(
                 pb, session?.sessionId,
                 onTap = { chrome = !chrome },
@@ -666,8 +672,12 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 }
             }
         }
-        if (showControls || drawer || options || session == null) {
+        if ((showControls || drawer || options || session == null) && !lock.locked) {
             TouchPlayerHeader("", Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        }
+        TouchLockLayer(lock, controlsShown = showControls && session != null) { next ->
+            if (next.locked != lock.locked) chrome = !next.locked
+            lock = next
         }
     }
 }

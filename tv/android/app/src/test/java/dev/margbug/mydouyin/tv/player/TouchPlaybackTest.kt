@@ -58,6 +58,17 @@ class TouchPlaybackTest {
     }
 
     @Test
+    fun lockedScreenOnlyShowsTheLockIconAndTheIconUnlocks() {
+        val locked = TouchLock.OPEN.iconTapped()
+        assertEquals("locking shows the icon with its hint", TouchLock.LOCKED_ICON, locked)
+        val hidden = locked.iconTimedOut()
+        assertEquals(TouchLock.LOCKED, hidden)
+        assertEquals("a tap brings the icon back, it does not unlock", TouchLock.LOCKED_ICON, hidden.screenTapped())
+        assertEquals(TouchLock.OPEN, hidden.screenTapped().iconTapped())
+        assertEquals("taps reach the player when open", TouchLock.OPEN, TouchLock.OPEN.screenTapped())
+    }
+
+    @Test
     fun releasingAHeldBoostReturnsToThePickedSpeed() {
         val pb = PlaybackController(ContextWrapper(null), CoroutineScope(Dispatchers.Unconfined), { null }, { TvSettings() }, {})
         pb.setPlaybackSpeed(1.5f)
