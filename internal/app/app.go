@@ -434,6 +434,9 @@ type app struct {
 	dragging    bool    // the progress pressed, being dragged
 	dragAt      float32 // where along it, 0 to 1
 
+	commentsBelow bool    // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
+	commentsH     float32 // their height there; 0 until first laid out
+
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 
 	posted chan func() // what post runs, in a test without a window

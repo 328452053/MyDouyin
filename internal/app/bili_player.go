@@ -1351,6 +1351,13 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		bp.drawerInit = true
 	}
 
+	below := a.commentsBelow && bp.drawerOpen // 评论区位置 下方: the panel under the video (#207)
+	if a.theater && below {
+		a.belowSplit(c, "bili-theater-below", theaterMinH, func() { a.biliStage(c, b, bp, false) }, func() {
+			ui.Row(c).Fill().Padding(0, 16, 16, 16).AlignItems(ui.Stretch).Children(func() { a.biliDrawer(c, b, bp, winW-32) })
+		})
+		return
+	}
 	if a.theater {
 		row := ui.Row(c.Key("bili-player-row")).Grow(1).AlignItems(ui.Stretch)
 		row.Children(func() {
@@ -1363,15 +1370,24 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 	}
 
 	inset := biliPageInset(winW)
-
-	ui.Row(c.Key("bili-player-row")).Grow(1).MinHeight(0).Padding(6, inset, 16, inset).Gap(18).AlignItems(ui.Stretch).Children(func() {
-		// Left Main Watch Column: Title+Stats -> 16:9 Stage -> Danmaku Bar -> Action Bar + Synopsis
+	// Main Watch Column: Title+Stats -> 16:9 Stage -> Danmaku Bar -> Action Bar + Synopsis
+	watchMain := func() {
 		ui.Column(c.Key("bili-watch-main")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			a.biliWatchHeader(c, bp)
 			a.biliStage(c, b, bp, true)
 			a.biliDanmakuSendBar(c, bp)
 			a.biliWatchToolbarAndDesc(c, bp, winH)
 		})
+	}
+	if below {
+		ui.Column(c.Key("bili-player-below")).Grow(1).MinHeight(0).Padding(6, inset, 16, inset).Children(func() {
+			a.belowSplit(c, "bili-below", 360, watchMain, func() { a.biliDrawer(c, b, bp, winW-2*inset) })
+		})
+		return
+	}
+
+	ui.Row(c.Key("bili-player-row")).Grow(1).MinHeight(0).Padding(6, inset, 16, inset).Gap(18).AlignItems(ui.Stretch).Children(func() {
+		watchMain()
 
 		// Right Sidebar Column: UP Card / Bangumi Card -> 选集 / 评论 / 相关推荐 / 弹幕
 		if bp.drawerOpen {
@@ -1498,7 +1514,8 @@ func (a *app) biliDanmakuSendBar(c *ui.Context, bp *biliPlayer) {
 // about first, then what to do with it. A long description, opened, scrolls
 // in the room watchFootMaxHeight leaves.
 func (a *app) biliWatchToolbarAndDesc(c *ui.Context, bp *biliPlayer, winH float32) {
-	ui.Scroll(c.Key("bili-watch-foot:"+bp.video.BVID)).MaxHeight(watchFootMaxHeight(winH, bp.descOpen)).Shrink(0).FillWidth().
+	shrink := onOff[float32](a.commentsBelow && bp.drawerOpen, 1, 0) // over the comments, it gives the video room and scrolls (#207)
+	ui.Scroll(c.Key("bili-watch-foot:"+bp.video.BVID)).MaxHeight(watchFootMaxHeight(winH, bp.descOpen)).Shrink(shrink).MinHeight(0).FillWidth().
 		AlignItems(ui.Stretch).Padding(16, 2, 0, 2).Gap(14).TrackScroll(&bp.footScroll).Children(func() {
 		if desc := strings.TrimSpace(bp.video.Desc); desc != "" {
 			watchDesc(c, "bili-desc", &bp.descOpen, &bp.footScroll, func(lines int) ui.Element { return a.descRuns(c, desc, lines) }, nil)
@@ -2074,8 +2091,13 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 	bp.drawerW = sideW
 	// One panel: who made it, the bullet comments, then the episodes, comments
 	// and related videos, apart by hairlines.
-	ui.Column(c.Key("bili-drawer")).Width(sideW).MinHeight(0).Radius(12).Clip().
-		Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
+	drawer := ui.Column(c.Key("bili-drawer")).MinHeight(0).Radius(12).Clip()
+	if a.commentsBelow { // under the video, filling its pane (belowSplit)
+		drawer.Grow(1).MinWidth(0)
+	} else {
+		drawer.Width(sideW)
+	}
+	drawer.Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		ui.Row(c.Key("bili-drawer-head")).Padding(12, 12, 12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 			if bp.pgc != nil {
 				if bp.pgc.Cover != "" {

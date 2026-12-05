@@ -298,11 +298,18 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.mainVideo.background(c, pal.bg)
 		if a.theater && p.plays() { // 网页全屏: the video filling the window, its comments beside it once opened
+			if a.sheet != nil && a.commentsBelow {
+				w, _ := a.roomSize(c)
+				a.belowSplit(c, "theater-comments", theaterMinH, func() { a.stage(c, p) }, func() {
+					ui.Row(c).Fill().Padding(0, 16, 16, 16).AlignItems(ui.Stretch).Children(func() { a.commentPanel(c, a.sheet, w-32) })
+				})
+				return
+			}
 			ui.Row(c.Key("theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.stage(c, p)
 				if a.sheet != nil {
 					w, _ := a.roomSize(c)
-					panel := a.theaterSide(c, "theater-comments", sideW(w), func() { a.commentPanel(c, a.sheet) })
+					panel := a.theaterSide(c, "theater-comments", sideW(w), func() { a.commentPanel(c, a.sheet, sideW(w)) })
 					if a.mode == modeDouyin {
 						panel.Transition(videoSheetMotion)
 					}
@@ -334,6 +341,11 @@ func (a *app) view(c *ui.Context) {
 						}
 					}
 					ui.Row(c).Grow(1).Padding(0, 16, 16, 0).Gap(16).AlignItems(ui.Stretch).Children(func() {
+						if p.plays() && a.sheet != nil && a.commentsBelow && a.notes == nil && a.dms == nil {
+							w, _ := a.roomSize(c)
+							a.belowSplit(c, "comments-below", 240, func() { a.stage(c, p) }, func() { a.commentPanel(c, a.sheet, w-contentLeft-16) })
+							return
+						}
 						if p.plays() {
 							a.stage(c, p)
 						} else {
@@ -345,7 +357,8 @@ func (a *app) view(c *ui.Context) {
 						case a.dms != nil:
 							a.dmPanel(c, a.dms)
 						case a.sheet != nil && p.plays():
-							a.commentPanel(c, a.sheet)
+							winW, _ := a.roomSize(c)
+							a.commentPanel(c, a.sheet, sideW(winW))
 						case a.liveChat != nil && !a.liveChat.hidden && !a.clear:
 							a.liveMessagePanel(c, a.liveChat)
 						}
@@ -1876,6 +1889,9 @@ func (a *app) commentsPanel(c *ui.Context) theaterPanel {
 	if a.sheet == nil {
 		return theaterPanel{}
 	}
+	if a.commentsBelow { // under the video, not beside it: 去黑边 plans for the video alone
+		return theaterPanel{}
+	}
 	w, _ := a.roomSize(c)
 	return theaterPanel{w: sideW(w), close: func() { a.sheet = nil }}
 }
@@ -2116,6 +2132,33 @@ const theaterVideoW = 360
 // panelBeside tells whether theaterSide lays a panel w wide beside the video
 // in a window winW wide, rather than over it.
 func panelBeside(winW, w float32) bool { return winW >= theaterVideoW+w+32 }
+
+// commentsMinH is the least the comments keep under the video, for their
+// tabs and a comment or two (#207).
+const commentsMinH = 160
+
+// belowSplit lays stage over panel, the comments under the video while
+// 评论区位置 is 下方 (#207): the divider between them sizes the panel, its
+// height kept in a.commentsH, and a double click on it puts back the
+// default. stageMin is the least the video side keeps. The panel fills its
+// pane's width (commentPanel, biliDrawer): a width of its own, as the last
+// frame's, would hold the page that wide as the window narrows.
+func (a *app) belowSplit(c *ui.Context, key string, stageMin float32, stage func(), panel func()) {
+	_, roomH := a.roomSize(c)
+	def := max(commentsMinH, float32(math.Round(float64(roomH*0.42))))
+	if a.commentsH <= 0 {
+		a.commentsH = def
+	}
+	// Each pane is a row, as the stage and the panel are laid out beside each
+	// other: they take the room's width, not their content's, which a stage
+	// first laid out sizes to all its bar's buttons (barFit).
+	ui.SplitVertical(c, &a.commentsH, func() {
+		ui.Row(c.Key(key + "-stage")).Fill().MinWidth(0).AlignItems(ui.Stretch).Children(stage)
+	}, func() {
+		ui.Row(c.Key(key + "-pane")).Fill().MinWidth(0).AlignItems(ui.Stretch).Children(panel)
+	}).SplitSecond().SplitReset(def).SplitLimits(ui.SplitLimits{FirstMin: stageMin, SecondMin: commentsMinH}).
+		SplitGap(12).Label("评论区分隔条").Grow(1).AlignSelf(ui.Stretch).MinWidth(0).MinHeight(0)
+}
 
 // theaterDragH is how far down a player's stage moves the window in 网页全屏,
 // which draws no top bar.
@@ -3166,14 +3209,29 @@ var videoSheetMotion = ui.ElementTransition{
 	Exit:     &ui.Motion{X: 16, XPercent: 100},
 }
 
-// commentPanel is the panel beside the video: its tabs, and under them the
-// tab on screen, which dissolves into the one pressed next rather than cuts.
-func (a *app) commentPanel(c *ui.Context, sh *sheet) {
-	winW, _ := a.roomSize(c)
-	panelW := sideW(winW)
-	panel := ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised)
-	if a.mode == modeDouyin && !a.theater {
-		panel.Transition(videoSheetMotion)
+// commentsBelowMotion brings the comments up from under the video, as
+// videoSheetMotion brings them in from its right (#207).
+var commentsBelowMotion = ui.ElementTransition{
+	Duration: 180 * time.Millisecond,
+	Ease:     smoothstep,
+	Position: true,
+	Enter:    &ui.Motion{Y: 16, YPercent: 100},
+	Exit:     &ui.Motion{Y: 16, YPercent: 100},
+}
+
+// commentPanel is the panel beside the video, or under it (#207): its tabs,
+// and under them the tab on screen, which dissolves into the one pressed next
+// rather than cuts. panelW is its width beside the video, and the width its
+// lists lay out in.
+func (a *app) commentPanel(c *ui.Context, sh *sheet, panelW float32) {
+	panel := ui.Column(c.Key("comments")).Radius(12).Clip().Background(pal.raised)
+	if a.commentsBelow { // under the video, filling its pane (belowSplit)
+		panel.Grow(1).MinWidth(0)
+	} else {
+		panel.Width(panelW)
+	}
+	if a.mode == modeDouyin && (!a.theater || a.commentsBelow) {
+		panel.Transition(onOff(a.commentsBelow, commentsBelowMotion, videoSheetMotion))
 	}
 	panel.Children(func() {
 		a.sheetTabsRow(c, sh)

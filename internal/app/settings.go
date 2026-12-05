@@ -68,6 +68,8 @@ type settings struct {
 	SeeThrough     float64       `json:"seeThrough,omitempty"`     // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	CloseToTray    bool          `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
 	KeepOverlays   bool          `json:"keepOverlays,omitempty"`   // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
+	CommentsBelow  bool          `json:"commentsBelow,omitempty"`  // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
+	CommentsHeight float32       `json:"commentsHeight,omitempty"` // their height there, as the divider left it; 0 for the default
 	DockLabels     bool          `json:"dockLabels,omitempty"`     // 侧栏显示文字: each dock entry's name under its icon (#151)
 	Companion      bool          `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32       `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
@@ -155,6 +157,8 @@ func (s settings) equal(other settings) bool {
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
 		s.KeepOverlays == other.KeepOverlays &&
+		s.CommentsBelow == other.CommentsBelow &&
+		s.CommentsHeight == other.CommentsHeight &&
 		s.DockLabels == other.DockLabels &&
 		s.Companion == other.Companion &&
 		s.UIScale == other.UIScale &&
@@ -239,6 +243,7 @@ func (a *app) loadSettings(file string) {
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
 	a.keepOverlay = s.KeepOverlays
+	a.commentsBelow, a.commentsH = s.CommentsBelow, max(0, s.CommentsHeight)
 	a.dockLabels = s.DockLabels
 	a.comp.on = s.Companion // started once the hub's log is open (Run)
 	if slices.Contains(uiScales, s.UIScale) {
@@ -340,6 +345,8 @@ func (a *app) current() settings {
 		SeeThrough:     a.seeThrough,
 		CloseToTray:    a.closeToTray,
 		KeepOverlays:   a.keepOverlay,
+		CommentsBelow:  a.commentsBelow,
+		CommentsHeight: a.commentsH,
 		DockLabels:     a.dockLabels,
 		Companion:      a.comp.on,
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
@@ -605,6 +612,12 @@ func (a *app) settingsBody(c *ui.Context) {
 				on := a.skipAds
 				if ui.Switch(c.Key("skipAds"), &on).Label("跳过广告带货开关").Changed() {
 					a.setSkipAds(on)
+				}
+			})
+			row("评论区位置", "抖音和 B 站的评论区在视频右侧还是下方展开；下方展开时拖动分隔条调高度，适合竖屏", func() {
+				label := onOff(a.commentsBelow, "下方", "右侧")
+				if ui.Select(c.Key("commentsBelow"), &label, []string{"右侧", "下方"}).Width(120).Label("评论区位置选择").Changed() {
+					a.commentsBelow = label == "下方"
 				}
 			})
 			row("沉浸播放", "抖音播放时鼠标不动 2.5 秒，自动隐藏控制栏、简介和右侧按钮", func() {
