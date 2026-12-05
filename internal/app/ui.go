@@ -1073,6 +1073,35 @@ func bigSpan(cols int, colW, h float32) int {
 // spanWidth is n columns colW wide and the gaps between them.
 func spanWidth(n int, colW float32) float32 { return float32(n)*colW + 16*float32(n-1) }
 
+// cardByline makes the author a separate hit target inside the video card.
+func (a *app) cardByline(c *ui.Context, p *page, v dy.Video, size float32, weight int, base, hover ui.Color) {
+	ui.Row(c).AlignItems(ui.Center).Children(func() {
+		author := strings.TrimSpace(v.Author)
+		text := func(c *ui.Context, label string, ink ui.Color) ui.Element {
+			return ui.Text(c, label).FontSize(size).FontWeight(weight).TextColor(ink).SingleLine()
+		}
+		if author != "" {
+			name := "@" + author
+			if v.AuthorID == "" {
+				text(c, name, base).Shrink(1).MinWidth(0)
+			} else {
+				b := ui.ButtonBase(c.Key("author")).FocusRing(false).Label(name).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
+				b.Children(func() { text(c, name, onOff(b.Hovered(), hover, base)) })
+				if b.Clicked() {
+					a.openAuthorHandle(p, author, v.AuthorID, v.AuthorHandle)
+				}
+			}
+		}
+		if v.Live == nil {
+			day := ago(v.Created, time.Now())
+			if author != "" {
+				day = " · " + day
+			}
+			text(c, day, base)
+		}
+	})
+}
+
 // card is a video in the grid: its cover with its likes and length, its text
 // in two lines, and its author and day.
 func (a *app) card(c *ui.Context, p *page, i int, s *slot) ui.Element {
@@ -1109,7 +1138,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot) ui.Element {
 		if b.Hovered() {
 			title.TextColor(pal.strong)
 		}
-		ui.Text(c, byline(v)).FontSize(12).TextColor(pal.faint).SingleLine()
+		a.cardByline(c, p, v, 12, 0, pal.faint, pal.strong)
 	})
 	if b.Hovered() {
 		a.img.get(v.Poster) // what the stage shows until the video does, there as it is clicked
@@ -1148,7 +1177,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		}
 		ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Padding(60, 18, 16, 18).Gap(6).
 			Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.6), 180).Children(func() {
-			ui.Text(c, byline(v)).FontSize(15).FontWeight(700).TextColor(white)
+			a.cardByline(c, p, v, 15, 700, ui.RGBA(255, 255, 255, 0.88), white)
 			ui.Text(c, v.Desc).FontSize(13.5).TextColor(ui.RGBA(255, 255, 255, 0.85)).MaxLines(2)
 		})
 	})
@@ -3739,15 +3768,6 @@ func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, 
 		})
 	})
 	return btn
-}
-
-// byline is a card's author and when the video came out; a live room has
-// no date.
-func byline(v dy.Video) string {
-	if v.Live != nil {
-		return "@" + v.Author
-	}
-	return "@" + v.Author + " · " + ago(v.Created, time.Now())
 }
 
 // starColor is a saved video's star, as Douyin's.
