@@ -70,7 +70,7 @@ func (a *app) descText(c *ui.Context, p *page, s *slot, text string, size float3
 	}
 	links := splitDescLinks(text, mentions...)
 	style := func(e ui.Element) ui.Element {
-		e = e.FontSize(size).TextColor(color).MaxLines(2)
+		e = e.FontSize(size).TextColor(color).MaxLines(2).Selectable()
 		if s != nil {
 			e.TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4))
 		}

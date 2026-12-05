@@ -1632,7 +1632,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active boo
 		}
 		captionInk := ui.RGBA(255, 255, 255, 0.88)
 		if a.isTikTok() {
-			ui.Text(c, descText).FontSize(14).TextColor(captionInk).MaxLines(2).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4))
+			ui.Text(c, descText).FontSize(14).TextColor(captionInk).MaxLines(2).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4)).Selectable()
 		} else {
 			a.descText(c, p, s, descText, 14, captionInk, white, &hovered)
 		}
@@ -3568,9 +3568,9 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 	} else if cm.Text != "" {
 		spans, pics := a.emojiSpans(cm.Text, size, 0)
 		if len(pics) == 0 {
-			ui.Text(c, cm.Text).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text)
+			ui.Text(c, cm.Text).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Selectable()
 		} else {
-			ui.RichText(c, spans...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Label(cm.Text).DrawObjects(pics.draw)
+			ui.RichText(c, spans...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Label(cm.Text).DrawObjects(pics.draw).Selectable()
 		}
 	}
 	for i, pic := range cm.Pics {

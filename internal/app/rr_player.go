@@ -1730,37 +1730,35 @@ func (a *app) rrWatchToolbarAndDesc(c *ui.Context, rp *rrPlayer, winH float32) {
 	ui.Scroll(c.Key("rr-watch-foot:"+rp.drama.ID)).MaxHeight(watchFootMaxHeight(winH, rp.descOpen)).Shrink(0).FillWidth().
 		AlignItems(ui.Stretch).Padding(14, 2, 0, 2).Gap(12).TrackScroll(&rp.footScroll).Children(func() {
 		intro := strings.TrimSpace(rrFirstNonEmpty(rp.detail.Intro, rp.drama.Brief))
-		if intro != "" || rp.drama.Actors != "" || rp.drama.Director != "" {
-			btn := ui.ButtonBase(c.Key("rr-desc-toggle")).Column().FillWidth().AlignItems(ui.Stretch).Gap(4).FocusRing(false).Label("剧情简介")
-			btn.Children(func() {
-				if intro != "" {
-					lines := onOff(rp.descOpen, 0, 2)
-					ui.Text(c, intro).FontSize(13).LineHeight(1.5).
-						TextColor(onOff(btn.Hovered(), pal.text, pal.muted)).MaxLines(lines)
-				}
-				if rp.descOpen {
-					if rp.drama.Director != "" {
-						ui.Text(c, "导演："+rp.drama.Director).FontSize(12).TextColor(pal.faint)
-					}
-					if rp.drama.Actors != "" {
-						ui.Text(c, "主演："+rp.drama.Actors).FontSize(12).TextColor(pal.faint)
-					}
-					if len(rp.drama.Tags) > 0 {
-						ui.Row(c).Gap(6).Margin(2, 0, 0, 0).Children(func() {
-							for i, tag := range rp.drama.Tags[:min(8, len(rp.drama.Tags))] {
-								ui.Row(c.Key(fmt.Sprintf("rr-tag:%d", i))).Height(20).PaddingX(7).Radius(4).
-									AlignItems(ui.Center).Background(pal.pillBg).Children(func() {
-									ui.Text(c, tag).FontSize(11).TextColor(pal.muted).SingleLine()
-								})
-							}
-						})
-					}
-				}
-			})
-			if btn.Clicked() {
-				rp.descOpen = !rp.descOpen
-				rp.footScroll.Y = 0
+		var text func(int) ui.Element
+		if intro != "" {
+			text = func(lines int) ui.Element {
+				return ui.Text(c, intro).FontSize(13).LineHeight(1.5).TextColor(pal.muted).MaxLines(lines).Selectable()
 			}
+		}
+		var more func()
+		if rp.drama.Director != "" || rp.drama.Actors != "" || len(rp.drama.Tags) > 0 {
+			more = func() {
+				if rp.drama.Director != "" {
+					ui.Text(c, "导演："+rp.drama.Director).FontSize(12).TextColor(pal.faint).Selectable()
+				}
+				if rp.drama.Actors != "" {
+					ui.Text(c, "主演："+rp.drama.Actors).FontSize(12).TextColor(pal.faint).Selectable()
+				}
+				if len(rp.drama.Tags) > 0 {
+					ui.Row(c).Gap(6).Margin(2, 0, 0, 0).Children(func() {
+						for i, tag := range rp.drama.Tags[:min(8, len(rp.drama.Tags))] {
+							ui.Row(c.Key(fmt.Sprintf("rr-tag:%d", i))).Height(20).PaddingX(7).Radius(4).
+								AlignItems(ui.Center).Background(pal.pillBg).Children(func() {
+								ui.Text(c, tag).FontSize(11).TextColor(pal.muted).SingleLine()
+							})
+						}
+					})
+				}
+			}
+		}
+		if text != nil || more != nil {
+			watchDesc(c, "rr-desc", &rp.descOpen, &rp.footScroll, text, more)
 		}
 
 		ui.Row(c.Key("rr-watch-actions")).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -2741,7 +2739,7 @@ func (a *app) rrCommentBodyText(c *ui.Context, f *rrCommentFeed, cmKey, content 
 	if folded {
 		lines = biliFoldLines
 	}
-	ui.Text(c, content).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).MaxLines(lines)
+	ui.Text(c, content).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).MaxLines(lines).Selectable()
 	if long && biliTextButton(c, "rrcm-fold:"+cmKey, onOff(folded, "展开", "收起")) {
 		if f.unfolded == nil {
 			f.unfolded = map[string]bool{}

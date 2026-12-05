@@ -1950,6 +1950,35 @@ func watchFootMaxHeight(winH float32, descOpen bool) float32 {
 	return min(float32(260), max(float32(170), avail*0.34))
 }
 
+// watchDesc is the description under a watch page's stage: two lines until
+// 展开 opens the rest, its text selectable to copy (#215). text draws it at
+// lines, 0 for all, and returns its paragraph; more, if not nil, draws what
+// only the opened description shows. 展开 shows only while there is more.
+func watchDesc(c *ui.Context, key string, open *bool, scroll *ui.ScrollState, text func(lines int) ui.Element, more func()) {
+	ui.Column(c.Key(key)).FillWidth().AlignItems(ui.Stretch).Gap(2).Label("简介").Children(func() {
+		cut := false
+		if text != nil {
+			cut = text(onOff(*open, 0, 2)).Truncated()
+		}
+		if *open && more != nil {
+			more()
+		}
+		if (*open || cut || more != nil) && biliTextButton(c, key+":toggle", onOff(*open, "收起", "展开")) {
+			*open = !*open
+			scroll.Y = 0
+		}
+	})
+}
+
+// descRuns is a B 站 or YouTube description at lines: its links open where
+// they point, as a comment's.
+func (a *app) descRuns(c *ui.Context, desc string, lines int) ui.Element {
+	if biliLinkPattern.MatchString(desc) {
+		return a.biliCommentRuns(c, nil, bili.Comment{Content: desc}, 13, lines)
+	}
+	return ui.Text(c, desc).FontSize(13).TextColor(pal.muted).MaxLines(lines).Selectable()
+}
+
 // ytWatchHeader is the title over the stage and how the video has done, as
 // B 站's (biliWatchHeader).
 func (a *app) ytWatchHeader(c *ui.Context, yp *ytPlayer) {
@@ -1977,19 +2006,7 @@ func (a *app) ytWatchFoot(c *ui.Context, yp *ytPlayer, winH float32) {
 	ui.Scroll(c.Key("yt-below-stage:"+yp.video.ID)).MaxHeight(watchFootMaxHeight(winH, yp.descOpen)).Shrink(0).FillWidth().
 		AlignItems(ui.Stretch).Padding(16, 2, 0, 2).Gap(14).TrackScroll(&yp.belowScroll).Children(func() {
 		if desc := strings.TrimSpace(yp.detail.FullDescription); desc != "" {
-			btn := ui.ButtonBase(c.Key("yt-desc-toggle")).Column().FillWidth().AlignItems(ui.Stretch).FocusRing(false).Label("简介")
-			btn.Children(func() {
-				lines := onOff(yp.descOpen, 0, 2)
-				if biliLinkPattern.MatchString(desc) { // its links open where they point, as a comment's
-					a.biliCommentRuns(c, nil, bili.Comment{Content: desc}, 13, lines)
-					return
-				}
-				ui.Text(c, desc).FontSize(13).TextColor(onOff(btn.Hovered(), pal.text, pal.muted)).MaxLines(lines)
-			})
-			if btn.Clicked() {
-				yp.descOpen = !yp.descOpen
-				yp.belowScroll.Y = 0
-			}
+			watchDesc(c, "yt-desc", &yp.descOpen, &yp.belowScroll, func(lines int) ui.Element { return a.descRuns(c, desc, lines) }, nil)
 		}
 		ui.Row(c.Key("yt-watch-actions")).Gap(4).AlignItems(ui.Center).Children(func() {
 			if watchStat(c, "yt-act-like", onOff(yp.detail.Liked, iconThumbFill, iconThumb), "点赞",
@@ -2221,7 +2238,7 @@ func (a *app) ytCommentText(c *ui.Context, text string, size float32) {
 		a.biliCommentRuns(c, nil, bili.Comment{Content: text}, size, 0)
 		return
 	}
-	ui.Text(c, text).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text)
+	ui.Text(c, text).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Selectable()
 }
 
 // ytCommentMeta is when cm was written and its likes, as B 站's meta line.

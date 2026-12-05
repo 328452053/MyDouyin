@@ -947,17 +947,17 @@ func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
 	})
 	tt.Frame()
 
-	// Collapsed state: click the description, as B 站's, to expand.
+	// Collapsed state: 展开 under the description, as B 站's, expands it.
 	if a.yt.player.descOpen {
 		t.Fatal("expected description collapsed initially")
 	}
-	if err := tt.Click("简介"); err != nil {
-		t.Fatalf("click 简介: %v", err)
+	if err := tt.Click("展开"); err != nil {
+		t.Fatalf("click 展开: %v", err)
 	}
 	tt.Frame()
 
 	if !a.yt.player.descOpen {
-		t.Fatal("expected description expanded after clicking 简介")
+		t.Fatal("expected description expanded after clicking 展开")
 	}
 
 	subRect, ok := tt.Find("简介")
@@ -988,15 +988,15 @@ func TestYTWatchBelowStageScrollAndStageHeight(t *testing.T) {
 	}
 	t.Logf("below-stage verified: subRect.Y=%.1f scrollY=%.1f scrollMaxY=%.1f", subRect.Y, a.yt.player.belowScroll.Y, a.yt.player.belowScroll.MaxY)
 
-	// Scroll back to top and collapse by clicking the description again.
-	a.yt.player.belowScroll.Y = 0
+	// 收起 at the description's end folds it.
+	a.yt.player.belowScroll.Y = a.yt.player.belowScroll.MaxY
 	tt.Frame()
-	if err := tt.Click("简介"); err != nil {
-		t.Fatalf("click 简介: %v", err)
+	if err := tt.Click("收起"); err != nil {
+		t.Fatalf("click 收起: %v", err)
 	}
 	tt.Frame()
 	if a.yt.player.descOpen {
-		t.Fatal("expected description collapsed after clicking 简介 again")
+		t.Fatal("expected description collapsed after clicking 收起")
 	}
 }
 
