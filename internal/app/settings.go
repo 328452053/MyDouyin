@@ -52,6 +52,7 @@ type settings struct {
 	HGSignerToken  string        `json:"hgSignerToken,omitempty"`
 	HGFeedScope    string        `json:"hgFeedScope,omitempty"`    // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
 	HGFeedEpisodes bool          `json:"hgFeedEpisodes,omitempty"` // 刷剧's wheel and ↑/↓ go to the next episode, not drama
+	HGNextSeason   *bool         `json:"hgNextSeason,omitempty"`   // nil or true: a season's last episode goes on to the next season's first (#189)
 	HGSourceReader bool          `json:"hgSourceReader,omitempty"` // Media Engine here rejected 红果's HEVC (#52)
 	ExtPlayer      string        `json:"extPlayer,omitempty"`      // 外部播放器's ID, "" for the first found (#185)
 	ExtPlayerPath  string        `json:"extPlayerPath,omitempty"`  // the player program picked by hand
@@ -132,6 +133,7 @@ func (s settings) equal(other settings) bool {
 		s.HGSignerToken == other.HGSignerToken &&
 		s.HGFeedScope == other.HGFeedScope &&
 		s.HGFeedEpisodes == other.HGFeedEpisodes &&
+		eqBoolPtr(s.HGNextSeason, other.HGNextSeason, true) &&
 		s.HGSourceReader == other.HGSourceReader &&
 		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
 		s.ProxyURL == other.ProxyURL &&
@@ -201,6 +203,7 @@ func (a *app) loadSettings(file string) {
 		a.hgFeedScope = s.HGFeedScope
 	}
 	a.hgFeedEpisodes = s.HGFeedEpisodes
+	a.hgNextSeasonOff = s.HGNextSeason != nil && !*s.HGNextSeason
 	a.hgSourceReader = s.HGSourceReader
 	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
 	a.applyThemeSource()
@@ -248,10 +251,14 @@ func (a *app) current() settings {
 	if region == "" || region == "US" {
 		region = ""
 	}
-	var subs, subTr, dmMerge *bool
+	var subs, subTr, dmMerge, nextSeason *bool
 	if a.dmMergeOff {
 		f := false
 		dmMerge = &f
+	}
+	if a.hgNextSeasonOff {
+		f := false
+		nextSeason = &f
 	}
 	if a.subtitlesOff {
 		f := false
@@ -293,6 +300,7 @@ func (a *app) current() settings {
 		HGSignerToken:  strings.TrimSpace(a.hgSignerToken),
 		HGFeedScope:    a.hgFeedScope,
 		HGFeedEpisodes: a.hgFeedEpisodes,
+		HGNextSeason:   nextSeason,
 		HGSourceReader: a.hgSourceReader,
 		ExtPlayer:      a.ext.id,
 		ExtPlayerPath:  a.ext.path,
@@ -773,6 +781,12 @@ func (a *app) settingsBody(c *ui.Context) {
 			row("绕过系统代理", "红果接口和视频直连", func() {
 				if ui.Switch(c.Key("hgDirect"), &a.hgDirect).Label("红果直连开关").Changed() {
 					a.reconfigureHG()
+				}
+			})
+			nextSeason := !a.hgNextSeasonOff
+			row("自动连播下一季", "多季短剧播完一季的最后一集，接着播下一季第 1 集（刷剧时不切换）", func() {
+				if ui.Switch(c.Key("hgNextSeason"), &nextSeason).Label("自动连播下一季开关").Changed() {
+					a.hgNextSeasonOff = !nextSeason
 				}
 			})
 			a.hgAccountSettingsRow(c, row)
