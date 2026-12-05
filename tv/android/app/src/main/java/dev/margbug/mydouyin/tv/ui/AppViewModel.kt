@@ -280,15 +280,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- remote control
 
-    /** Bumped by every key while a player is up, so its chrome can show and auto-hide. */
-    var playerKeyTick by mutableIntStateOf(0)
+    var playerInputTick by mutableIntStateOf(0)
         private set
+
+    fun showPlayerChrome() {
+        playerInputTick++
+    }
 
     /** Feeds one key into the state machine; false hands it to Compose focus. */
     fun onKey(input: KeyInput): Boolean {
         if (restoreFocusKey == FOCUS_FIRST) restoreFocusKey = null
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && remote == RemoteState.BrowseContent && backInsidePage()) return true
-        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) playerKeyTick++
+        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) showPlayerChrome()
         return apply(RemoteMachine.onKey(remote, input))
     }
 

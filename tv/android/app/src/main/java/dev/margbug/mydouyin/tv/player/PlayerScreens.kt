@@ -63,6 +63,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -98,6 +100,7 @@ import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.PillButton
 import dev.margbug.mydouyin.tv.ui.StatusMessage
 import dev.margbug.mydouyin.tv.ui.formatTime
+import dev.margbug.mydouyin.tv.ui.tvPointerClick
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -183,11 +186,11 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     }
 }
 
-/** Chrome is shown on any key and hides 4 s later while playing. */
+/** Chrome is shown on key or pointer input and hides 4 s later while playing. */
 @Composable
 private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
     var visible by remember { mutableStateOf(true) }
-    LaunchedEffect(vm.playerKeyTick, pinned, vm.playback.isPlaying) {
+    LaunchedEffect(vm.playerInputTick, pinned, vm.playback.isPlaying) {
         visible = true
         if (!pinned && vm.playback.isPlaying) {
             delay(4_000)
@@ -196,6 +199,24 @@ private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
     }
     return visible
 }
+
+@Composable
+private fun Modifier.playerPointerInput(vm: AppViewModel): Modifier = pointerInput(vm) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if ((event.type == PointerEventType.Enter || event.type == PointerEventType.Move) &&
+                event.changes.any { it.type == PointerType.Mouse }
+            ) vm.showPlayerChrome()
+        }
+    }
+}.tvPointerClick(
+    onClick = {
+        vm.showPlayerChrome()
+        vm.intent(UiIntent.PlayerSurfaceClick)
+    },
+    onLongClick = { vm.onKey(KeyInput(RemoteKey.MENU)) },
+)
 
 // ------------------------------------------------------------------ long video
 
@@ -209,7 +230,7 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val session = pb.session
     val root = remember { FocusRequester() }
     val phase = state.phase
-    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable()) {
+    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().playerPointerInput(vm)) {
         PlayerSurface(pb, Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(pb.videoAspect.coerceIn(0.3f, 3f), matchHeightConstraintsFirst = true))
         DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = if (phase == LongPhase.BottomDrawer) 230.dp else 64.dp, start = 96.dp, end = 96.dp))
@@ -364,15 +385,15 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
             }
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 if (s.isLive) {
-                    KeyHint("OK / ↑", "频道列表")
+                    KeyHint("OK / ↑", "频道列表") { vm.onKey(KeyInput(RemoteKey.UP)) }
                     KeyHint("CH±", "换台")
-                    KeyHint("↓ / 菜单", "播放设置")
+                    KeyHint("↓ / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
                 } else {
                     KeyHint("← →", "快退快进 · 按住加速")
-                    KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放")
+                    KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放") { vm.onKey(KeyInput(RemoteKey.PLAY_PAUSE)) }
                     if (s.episodes.size > 1) KeyHint("↑ ↓", "上下集")
                     else if ((vm.playbackQueue?.cards?.size ?: 0) > 1) KeyHint("↑ ↓", "切换视频")
-                    KeyHint("长按 OK / 菜单", "播放设置")
+                    KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
                 }
             }
         }
@@ -527,7 +548,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val root = remember { FocusRequester() }
     var cleanScreen by remember { mutableStateOf(false) }
     val coverUrl = card?.let { LocalCoverUrl.current(it) } ?: session?.cover.orEmpty()
-    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable()) {
+    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().playerPointerInput(vm)) {
         if (!vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.fillMaxSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.fillMaxSize().background(Color(0x66000000)))
@@ -737,8 +758,8 @@ private fun InfoPanel(vm: AppViewModel, s: PlaySession?, buttons: List<DockButto
                 s != null && s.episodes.size > 1 -> "选集"
                 s?.source == Mode.TIKTOK -> "双语文案"
                 else -> "评论"
-            })
-            KeyHint("← / 菜单", buttons.joinToString(" ") { it.label })
+            }) { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }
+            KeyHint("← / 菜单", buttons.joinToString(" ") { it.label }) { vm.onKey(KeyInput(RemoteKey.MENU)) }
         }
     }
 }
