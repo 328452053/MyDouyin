@@ -90,6 +90,8 @@ func (a *app) view(c *ui.Context) {
 	}
 	giftOpen := a.isShortVideo() && a.liveChat != nil && a.liveChat.gifts.open
 	a.mainVideo.begin(a.win)
+	a.videoRotation.show(a.rotationVideo())
+	a.mainVideo.rotation = &a.videoRotation
 	defer a.mainVideo.end()
 	switch a.mode {
 	case modeHongguo:
@@ -1270,7 +1272,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		bounds := box.Bounds()
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && py >= bounds.H-68
+		overBar := over && bounds.H > 0 && (py >= bounds.H-68 || a.overVideoRotation(px, py, bounds, onOff(s.v.Live != nil, rotationLiveBottom, rotationVODBottom)))
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
 		pinned := a.keepOverlay || a.paused || a.dragging || a.listen || a.pipOn ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.moreOpen || a.shareOpen ||
@@ -1742,6 +1744,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				a.toggleFullScreen()
 			}
 		})
+		a.rotateVideoButton(c, onOff(live, rotationLiveBottom, rotationVODBottom))
 	})
 }
 
@@ -2176,6 +2179,7 @@ func (a *app) fitFor(c *ui.Context, vp videoPlayer, sw, base float32, side theat
 		return nil
 	}
 	vw, vh := vp.Size()
+	vw, vh = rotatedVideoSize(vw, vh, a.videoRotation.angle(vp))
 	return a.fitSize(c, vw, vh, sw, base, side)
 }
 

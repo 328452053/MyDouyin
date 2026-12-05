@@ -1685,7 +1685,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		})
 		bounds := box.Bounds()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && py >= bounds.H-72
+		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, onOff(tp.live, rotationLiveBottom, rotationVODBottom)))
 		pinned := tp.paused || tp.dragging || tp.loading || tp.errMsg != "" || tp.detailErr != "" ||
 			tp.menuOpen() || overBar || tp.hud.overlayHovered
 		wantControls, hideIn := tp.hud.want(tp.stageKey(), c.Now(), px, py, over, pinned)
@@ -2035,6 +2035,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				tp.drawerOpen = !tp.drawerOpen
 			}
 		})
+		a.rotateVideoButton(c, onOff(tp.live, rotationLiveBottom, rotationVODBottom))
 	})
 }
 
