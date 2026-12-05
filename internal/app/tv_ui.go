@@ -22,7 +22,7 @@ func (a *app) tvView(c *ui.Context) {
 		a.tvStartCompanionUI()
 	}
 
-	_, winH := c.Size()
+	_, winH := a.roomSize(c)
 	playing := a.tvPlaying() || a.tvLivePlaying()
 	ui.Box(c.Key("tv-root")).Fill().Children(func() {
 		a.mainVideo.background(c, pal.bg)
@@ -82,7 +82,7 @@ func (a *app) tvCompanionDialogOverlay(c *ui.Context, t *tvApp) {
 	}
 	top := *t.topDialog() // a copy: clicks in this build drop it from the stack
 	d := top.d
-	_, winH := c.Size()
+	_, winH := a.roomSize(c)
 	open := true
 	ui.DialogBase(c.Key("tv-comp-dlg"), &open, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.48))
@@ -424,7 +424,7 @@ func (a *app) tvSiteMenu(c *ui.Context) {
 			}
 			return false
 		})
-	_, winH := c.Size()
+	_, winH := a.roomSize(c)
 	ui.Column(c.Key("tv-site-menu")).Absolute().Top(50).Left(max(t.siteMenuX, 12)).Width(300).MaxHeight(winH-80).
 		Padding(6).Gap(4).Radius(14).Background(pal.popover).Border(1, pal.popoverBd).
 		Shadow(0, 14, 34, -6, pal.cardShadow).ZIndex(75).Children(func() {
@@ -629,7 +629,7 @@ func (a *app) tvDiagBanner(c *ui.Context, t *tvApp) {
 	if msg == "" {
 		msg = fmt.Sprintf("有 %d 个安卓站点（JAR / 脚本，type 3）暂时用不了，装好安卓源引擎就能用", d.SkippedType3)
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	ui.Row(c.Key("tv-diag")).Margin(8, inset+barGutter, 0, inset).Padding(8, 8, 8, 14).Gap(10).Radius(12).AlignItems(ui.Center).
 		Background(pal.accent.Alpha(0.08)).Border(1, pal.accent.Alpha(0.24)).Children(func() {
@@ -650,7 +650,7 @@ func (a *app) tvDiagBanner(c *ui.Context, t *tvApp) {
 // --- 片库 ---
 
 func (a *app) tvVodView(c *ui.Context, t *tvApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	if len(t.sites()) == 0 {
 		a.tvEmpty(c, "这个订阅没有桌面端可用的点播站点", "可以去「直播」看看，或在片源管理里换一个仓库")
@@ -782,7 +782,7 @@ func (a *app) tvEmpty(c *ui.Context, title, desc string) {
 // list is the grid's scroll state, kept where it outlives the frame: the
 // wheel moves it between frames.
 func (a *app) tvVodGrid(c *ui.Context, t *tvApp, key string, l *tvVodList, list *ui.ListState, emptyText string, onMore, onRetry func()) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	if l.err != "" && len(l.items) == 0 {
 		ui.Column(c.Key("tv-grid-err:"+key)).Padding(18, inset+barGutter, 32, inset).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -877,7 +877,7 @@ func (a *app) tvVodCardBody(c *ui.Context, t *tvApp, v tvbox.Vod, siteBadge bool
 // --- 聚合搜索 ---
 
 func (a *app) tvSearchView(c *ui.Context, t *tvApp, s *tvSearchState) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	hits := s.allHits()
 	n := 0
@@ -953,7 +953,7 @@ func (a *app) tvNoSources(c *ui.Context, title, desc string) {
 // tvMergedGrid is 同片归并: one poster per title, badged with its source count.
 func (a *app) tvMergedGrid(c *ui.Context, t *tvApp, s *tvSearchState) {
 	ms := s.merged()
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	cols := rrPosterCols(winW, inset)
 	nRows := (len(ms) + cols - 1) / cols
@@ -1100,7 +1100,7 @@ var tvViolet = ui.Hex("#7c5cff")
 
 // tvVodGridMixed is tvVodGrid for search, its cards tagged with their site.
 func (a *app) tvVodGridMixed(c *ui.Context, t *tvApp, l *tvVodList, list *ui.ListState) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	cols := rrPosterCols(winW, inset)
 	nRows := (len(l.items) + cols - 1) / cols
@@ -1145,7 +1145,7 @@ func tvDiscoverSource(src string) string {
 }
 
 func (a *app) tvDiscoverView(c *ui.Context, t *tvApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	if !t.hasSources() && !t.discHintGone {
 		ui.Row(c.Key("tv-disc-hint")).Margin(8, inset+barGutter, 0, inset).Padding(7, 8, 7, 14).Gap(10).Radius(12).AlignItems(ui.Center).
@@ -1285,7 +1285,7 @@ func (a *app) tvSearchHistory(c *ui.Context, t *tvApp, skip string) {
 // --- 网盘 ---
 
 func (a *app) tvRemoteView(c *ui.Context, t *tvApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	lib, ok := t.remoteLib()
 	if !ok {
@@ -1419,7 +1419,7 @@ func (a *app) tvBreadcrumb(c *ui.Context, t *tvApp, lib tvbox.RemoteLibrary, ins
 
 // tvRemoteDialog is 添加网盘: OpenList (AList) or WebDAV, its address and login.
 func (a *app) tvRemoteDialog(c *ui.Context, t *tvApp) {
-	_, winH := c.Size()
+	_, winH := a.roomSize(c)
 	ui.DialogBase(c.Key("tv-remote-dlg"), &t.remoteDialogOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(480).MaxHeight(winH-80).Padding(20, 22).Gap(12).Radius(18).AlignItems(ui.Stretch).
@@ -1735,7 +1735,7 @@ func (a *app) tvLiveView(c *ui.Context, t *tvApp) {
 		a.tvEmpty(c, "这个订阅没有直播源", "在片源管理里添加一个 M3U / TXT 直播地址即可")
 		return
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	if len(t.loaded.Lives) > 1 {
 		ui.ScrollHorizontal(c.Key("tv-live-srcs")).Height(38+barGutter).Padding(6, inset+barGutter, barGutter, inset).Gap(16).AlignItems(ui.Center).Children(func() {
@@ -1819,7 +1819,7 @@ func (a *app) tvLiveView(c *ui.Context, t *tvApp) {
 // --- 我的 ---
 
 func (a *app) tvMineView(c *ui.Context, t *tvApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	cols := rrPosterCols(winW, inset)
 	var hist []tvbox.HistoryEntry
@@ -1967,7 +1967,7 @@ func (a *app) tvSubDialog(c *ui.Context) {
 }
 
 func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
-	_, winH := c.Size()
+	_, winH := a.roomSize(c)
 	ui.DialogBase(c.Key("tv-subs"), &t.subDialogOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(560).MaxHeight(winH-80).Padding(20, 22).Gap(14).Radius(18).AlignItems(ui.Stretch).

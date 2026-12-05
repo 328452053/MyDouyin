@@ -190,7 +190,7 @@ func (a *app) view(c *ui.Context) {
 			c.OnShortcut(k.mods, k.key, toggle)
 		}
 	}
-	root.Children(func() {
+	content := func() {
 		if a.mode == modeHongguo {
 			a.hgView(c)
 			return
@@ -291,7 +291,7 @@ func (a *app) view(c *ui.Context) {
 			ui.Row(c.Key("theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.stage(c, p)
 				if a.sheet != nil {
-					w, _ := c.Size()
+					w, _ := a.roomSize(c)
 					panel := a.theaterSide(c, "theater-comments", sideW(w), func() { a.commentPanel(c, a.sheet) })
 					if a.mode == modeDouyin {
 						panel.Transition(videoSheetMotion)
@@ -343,7 +343,18 @@ func (a *app) view(c *ui.Context) {
 				})
 			})
 		})
+	}
+	root.Children(func() {
+		if a.split.on {
+			a.splitView(c, content)
+			return
+		}
+		content()
 	})
+	if a.split.search { // 副栏搜索 brought the side's mode here
+		a.split.search = false
+		c.Resolve(a.modeSearchBox()).Focus()
+	}
 	if a.isShortVideo() && c.Focused(a.searchBox) && !a.isHome(p) {
 		a.searchList(c)
 	}
@@ -426,7 +437,7 @@ const (
 // and width, centered over the content where it has the room, else as wide as
 // the room allows, against the buttons at the right.
 func (a *app) searchField(c *ui.Context) (left, width float32) {
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	l, r := a.topLeftEnd, a.topRightX
 	if l <= 0 { // not laid out yet: the brand's width
 		l = brandBarLeft() + 150
@@ -446,7 +457,7 @@ func (a *app) searchField(c *ui.Context) (left, width float32) {
 // topLeftMax is the most the top bar's left group (back and the title) takes,
 // so that the search field keeps searchMinW.
 func (a *app) topLeftMax(c *ui.Context) float32 {
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	r := a.topRightX
 	if r <= 0 {
 		r = w - 330
@@ -964,7 +975,7 @@ func (s coverShape) minWidth() float32 {
 // first video is a big card that plays, silent, as Douyin's does. Virtualized
 // via ui.List so off-screen covers are not built or retained in memory.
 func (a *app) grid(c *ui.Context, p *page) {
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	inner := w - contentLeft - 24 - barGutter - 16 // the grid's padding, the row's
 	if a.notes != nil || a.dms != nil {
 		inner -= 360 + 16
@@ -1853,7 +1864,7 @@ func (a *app) commentsPanel(c *ui.Context) theaterPanel {
 	if a.sheet == nil {
 		return theaterPanel{}
 	}
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	return theaterPanel{w: sideW(w), close: func() { a.sheet = nil }}
 }
 
@@ -2074,7 +2085,7 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) ui
 	// edges. Where the window's own buttons sit over its top (Windows' on the
 	// right, or macOS's when the window leaves no room left of it), it starts
 	// below them, so its own close button stays in reach.
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	top := float32(16)
 	if bar := c.TitleBar(); bar.Right > 0 || winW-16-w < bar.Left {
 		top = max(top, bar.Bottom+8)
@@ -2312,7 +2323,7 @@ func (a *app) fitSize(c *ui.Context, vw, vh int, sw, base float32, side theaterP
 	if !a.canFit() || sw-base < fitButtonW {
 		return nil
 	}
-	winW, winH := c.Size() // in 网页全屏 the stage is the window's height
+	winW, winH := a.roomSize(c) // in 网页全屏 the stage is the window's height
 	if vw <= 0 || vh <= 0 || winW <= 0 || winH <= 0 {
 		return nil
 	}
@@ -3109,7 +3120,7 @@ var videoSheetMotion = ui.ElementTransition{
 // commentPanel is the panel beside the video: its tabs, and under them the
 // tab on screen, which dissolves into the one pressed next rather than cuts.
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	panelW := sideW(winW)
 	panel := ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised)
 	if a.mode == modeDouyin && !a.theater {

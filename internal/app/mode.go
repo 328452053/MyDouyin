@@ -73,8 +73,13 @@ func (a *app) isShortVideo() bool {
 	return a.mode == modeDouyin || a.mode == modeTikTok
 }
 
-func (a *app) windowTitle() string {
-	switch a.mode {
+func (a *app) windowTitle() string { return modeTitle(a.mode) }
+
+func (a *app) brandLogo() *ui.Bitmap { return modeLogo(a.mode) }
+
+// modeTitle is m's name, as the window's title and the brand say it.
+func modeTitle(m appMode) string {
+	switch m {
 	case modeHongguo:
 		return "MyHongguo"
 	case modeTikTok:
@@ -91,8 +96,8 @@ func (a *app) windowTitle() string {
 	return "MyDouyin"
 }
 
-func (a *app) brandLogo() *ui.Bitmap {
-	switch a.mode {
+func modeLogo(m appMode) *ui.Bitmap {
+	switch m {
 	case modeHongguo:
 		return hongguoLogo
 	case modeTikTok:
@@ -264,8 +269,7 @@ func (a *app) hgSuspend() {
 		}
 		a.hg.img.clear()
 	}
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeHongguo)
 }
 
 // hgClose cleans up Hongguo resources on window close.
@@ -333,8 +337,7 @@ func (a *app) biliSuspend() {
 		}
 		a.bili.img.clear()
 	}
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeBili)
 }
 
 // biliClose cleans up Bilibili resources on window close.
@@ -403,8 +406,7 @@ func (a *app) ytSuspend() {
 		}
 		a.yt.img.clear()
 	}
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeYouTube)
 }
 
 // ytClose cleans up YouTube resources on window close.
@@ -473,8 +475,7 @@ func (a *app) rrSuspend() {
 		}
 		a.rr.img.clear()
 	}
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeRenren)
 }
 
 // rrClose cleans up Renren Video resources on window close.
@@ -529,8 +530,7 @@ func (a *app) tvSuspend() {
 		}
 		a.tv.img.clear()
 	}
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeTVBox)
 }
 
 // tvClose cleans up MyTV resources on window close.
@@ -577,8 +577,49 @@ func (a *app) switchMode(next appMode) {
 		a.setFullScreen(false)
 	}
 
-	switch {
-	case a.isShortVideo():
+	out := a.mode
+	if a.split.on && next == a.split.side { // 分屏: the side's mode comes here, this one goes beside it
+		a.split.side = onOff(sideable(out), out, modeNone)
+		a.muted, a.split.sideMuted = a.split.sideMuted, a.muted
+	}
+	if !a.split.on || out != a.split.side {
+		a.suspendMode(out)
+	}
+	if a.split.on { // the players changed panes: each surface places its own afresh, hiding none
+		a.mainVideo.player, a.splitVideo.player = nil, nil
+	}
+	a.clearDanmakuCanvases()
+
+	if (a.mode == modeTikTok) != (next == modeTikTok) {
+		a.swapVideoState(next == modeTikTok)
+	}
+	leftYouTube := a.mode == modeYouTube && next != modeYouTube && !(a.split.on && a.split.side == modeYouTube)
+	a.split.prev = a.mode
+	a.mode = next
+	if leftYouTube {
+		a.ytWeb.touch() // shorten idle timeout after leaving YouTube
+	}
+	if a.win != nil {
+		a.win.SetTitle(a.windowTitle())
+	}
+	a.enterMode(next)
+	if a.isShortVideo() && len(a.pages) > 0 {
+		a.paused = a.cur().paused
+		a.fill()
+	}
+	if a.split.on {
+		a.setVolume(a.volume, a.muted) // each player to the mute of the pane it is in now
+		a.redrawerMode(next)
+	}
+	a.saveSettings()
+	a.redraw()
+}
+
+// suspendMode lets m's players and streams go as it leaves the window,
+// keeping where each got to for when it comes back.
+func (a *app) suspendMode(m appMode) {
+	switch m {
+	case modeDouyin, modeTikTok:
 		if len(a.pages) > 0 {
 			a.cur().paused = a.paused
 		}
@@ -598,32 +639,26 @@ func (a *app) switchMode(next appMode) {
 		a.photos.clear()
 		a.mainVideo.hide()
 		a.mainVideo.player = nil
-	case a.mode == modeHongguo:
-		a.setPip(false)
+	case modeHongguo:
+		if m == a.mode { // 小窗 shows the main pane's episode, not the side's
+			a.setPip(false)
+		}
 		a.hgSuspend()
-	case a.mode == modeBili:
+	case modeBili:
 		a.biliSuspend()
-	case a.mode == modeYouTube:
+	case modeYouTube:
 		a.ytSuspend()
-	case a.mode == modeRenren:
+	case modeRenren:
 		a.rrSuspend()
-	case a.mode == modeTVBox:
+	case modeTVBox:
 		a.tvSuspend()
 	}
-	a.clearDanmakuCanvases()
+}
 
-	if (a.mode == modeTikTok) != (next == modeTikTok) {
-		a.swapVideoState(next == modeTikTok)
-	}
-	leftYouTube := a.mode == modeYouTube && next != modeYouTube
-	a.mode = next
-	if leftYouTube {
-		a.ytWeb.touch() // shorten idle timeout after leaving YouTube
-	}
-	if a.win != nil {
-		a.win.SetTitle(a.windowTitle())
-	}
-	switch next {
+// enterMode makes m ready to show: its service made once, what it shows
+// loaded, its player opened again where it was left.
+func (a *app) enterMode(m appMode) {
+	switch m {
 	case modeHongguo:
 		a.ensureHG()
 		a.hgEnsureActiveLoaded()
@@ -647,12 +682,6 @@ func (a *app) switchMode(next appMode) {
 	default:
 		a.startDouyinServices()
 	}
-	if a.isShortVideo() && len(a.pages) > 0 {
-		a.paused = a.cur().paused
-		a.fill()
-	}
-	a.saveSettings()
-	a.redraw()
 }
 
 func brandBarLeftFor(goos string) float32 {
@@ -782,6 +811,9 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 14, 34, -6, pal.cardShadow).ZIndex(75).Children(func() {
 		for _, it := range items {
 			active := a.mode == it.mode
+			if a.split.on && it.mode == a.split.side {
+				it.subtitle = "在副栏播放 · 点这里换到主栏"
+			}
 			b := ui.ButtonBase(c.Key("mode:"+it.mode.String())).Row().Padding(9, 10).Gap(10).Radius(10).
 				AlignItems(ui.Center).FocusRing(false).Label("切换到 " + it.title)
 			switch {
@@ -809,6 +841,41 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			if b.Clicked() {
 				a.switchMode(it.mode)
 			}
+		}
+		ui.Box(c).Height(1).Margin(2, 6).Background(pal.hairline)
+		// 分屏 (#166): what plays in a long-video mode goes beside the main pane.
+		action := func(key string, icon *ui.SVG, title, sub string) bool {
+			b := ui.ButtonBase(c.Key(key)).Row().Padding(8, 10).Gap(10).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(title)
+			if b.Hovered() {
+				b.Background(pal.hover)
+			}
+			b.Children(func() {
+				ui.Box(c).Size(28, 28).Center().Children(func() { ui.Icon(c, icon).Size(18, 18).TextColor(pal.text) })
+				ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
+					ui.Text(c, sub).FontSize(11.5).TextColor(pal.muted).SingleLine()
+				})
+			})
+			return b.Clicked()
+		}
+		if !a.split.on {
+			sub := "副栏接着播上次的长视频，主栏照常用"
+			if sideable(a.mode) {
+				sub = "这里在播的挪到副栏，主栏回到上一个模式"
+			}
+			if action("split-open", iconLayers, "分屏", sub) {
+				a.brandMenuOpen = false
+				a.splitOpen()
+			}
+			return
+		}
+		if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏") {
+			a.brandMenuOpen = false
+			a.splitPin()
+		}
+		if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏") {
+			a.brandMenuOpen = false
+			a.splitClose()
 		}
 	})
 }

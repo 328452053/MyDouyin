@@ -403,8 +403,7 @@ func (a *app) tvStopPlayer() {
 		tp.subGen++
 		a.tv.player = nil
 	}
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeTVBox)
 	if a.theater || a.fullScreen() {
 		a.setFullScreen(false)
 	}
@@ -506,7 +505,7 @@ func (a *app) tvTogglePlay() {
 		tp.seekMedia(0)
 		tp.seekWait.start()
 		tp.paused = false
-		tp.playMedia(a.loudness(), a.muted)
+		tp.playMedia(a.sound(modeTVBox))
 		return
 	}
 	tp.paused = !tp.paused
@@ -515,7 +514,7 @@ func (a *app) tvTogglePlay() {
 		tp.pauseMedia()
 	} else {
 		volumeNow.Store(a.loudness())
-		tp.playMedia(a.loudness(), a.muted)
+		tp.playMedia(a.sound(modeTVBox))
 	}
 }
 
@@ -776,8 +775,7 @@ func (a *app) tvPushPlayer(pg *tvPage, tp *tvPlayer) {
 			t.player.detailGen++
 			t.player.subGen++
 		}
-		a.mainVideo.hide()
-		a.mainVideo.player = nil
+		a.dropPicture(modeTVBox)
 		t.stack[len(t.stack)-1] = pg
 	} else {
 		a.tvStopPlayer()
@@ -1066,7 +1064,7 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 		return
 	}
 	tp.paused = false
-	tp.playMedia(a.loudness(), a.muted)
+	tp.playMedia(a.sound(modeTVBox))
 }
 
 // tvApplyStart settles where a freshly opened VOD stream starts once dur is
@@ -1600,7 +1598,7 @@ func (a *app) tvPlayerView(c *ui.Context, t *tvApp) {
 	if tp == nil {
 		return
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	if !tp.drawerInit {
 		tp.drawerOpen = winW >= rrPlayerDrawerDefaultMinW
 		tp.drawerInit = true
@@ -1936,6 +1934,7 @@ const (
 	tvBarSub
 	tvBarSpeed
 	tvBarCast
+	tvBarSplit // 分屏 (#166)
 	tvBarSkip
 	tvBarExt
 )
@@ -1949,13 +1948,14 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 	multi := !tp.live && len(tp.episodes()) > 1
 	streams := (tp.res != nil && len(tp.res.Streams) > 1) || (tp.live && len(tp.channel.URLs) > 1)
 	subs := !tp.live || (tp.res != nil && len(tp.res.Subs) > 0) // VOD can always search online
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	fit := a.fitFor(c, tp.pl.vp, w, tvBarBase, sidePanel(&tp.drawerOpen, sideW(winW)))
 	show := fitBar(w-fit.width(), tvBarBase, []float32{
 		tvBarDrawer: 61,
 		tvBarNav:    onOff(multi, float32(70), 0),
 		tvBarStream: onOff(streams, float32(82), 0),
 		tvBarSub:    onOff(subs, float32(64), 0),
+		tvBarSplit:  36,
 		tvBarSpeed:  onOff(!tp.live, float32(49), 0),
 		tvBarCast:   onOff(tp.cast != nil, float32(62), 49),
 		tvBarSkip:   onOff(!tp.live, float32(74), 0),
@@ -2024,6 +2024,9 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 			}
 			a.tvVolumeButton(c, tp)
 			a.fitButton(c, "tv-fit", fit)
+			if show[tvBarSplit] {
+				a.splitButton(c)
+			}
 			if iconButton(c.Key("tv-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}

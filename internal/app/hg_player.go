@@ -1147,7 +1147,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			}
 			volumeNow.Store(a.loudness())
 			hp.paused = false
-			hp.playMedia(a.loudness(), a.muted)
+			hp.playMedia(a.sound(modeHongguo))
 			if h.hist != nil && hp.series.ID != "" {
 				dur := hp.duration()
 				if dur > 0 && ep.Duration <= 0 {
@@ -1244,8 +1244,7 @@ func (a *app) hgReleasePlayer() {
 		a.hg.player = nil
 	}
 	a.clearDanmakuCanvases()
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeHongguo)
 }
 
 func (a *app) hgTogglePlay() {
@@ -1261,7 +1260,7 @@ func (a *app) hgTogglePlay() {
 		hp.finished = false
 		a.hgSeek(hp, 0)
 		hp.paused = false
-		hp.playMedia(a.loudness(), a.muted)
+		hp.playMedia(a.sound(modeHongguo))
 		return
 	}
 	hp.paused = !hp.paused
@@ -1270,7 +1269,7 @@ func (a *app) hgTogglePlay() {
 		a.hgCheckpoint(true)
 	} else {
 		volumeNow.Store(a.loudness())
-		hp.playMedia(a.loudness(), a.muted)
+		hp.playMedia(a.sound(modeHongguo))
 	}
 }
 
@@ -1612,7 +1611,7 @@ func (a *app) hgPlayerView(c *ui.Context, h *hgApp, p *hgPage) {
 		h.player = hp
 	}
 	if !hp.drawerInit {
-		winW, _ := c.Size()
+		winW, _ := a.roomSize(c)
 		hp.drawerOpen = winW >= hgDrawerDefaultMinW
 		hp.drawerInit = true
 	}
@@ -1966,6 +1965,9 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				a.setPip(!a.pipOn)
 			}
 
+			if show[hgBarSplit] {
+				a.splitButton(c)
+			}
 			if iconButton(c.Key("hg-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
@@ -1997,7 +1999,8 @@ type hgBarItem int
 const (
 	hgBarNav hgBarItem = iota // 上一集 and 下一集
 	hgBarEpisodes
-	hgBarPip // 小窗 (#150), before 评论: watched over other work, the stage often narrow
+	hgBarSplit // 分屏 (#166), before 小窗: the only way to 固定到分屏 from the player page
+	hgBarPip   // 小窗 (#150), before 评论: watched over other work, the stage often narrow
 	hgBarComments
 	hgBarDanmaku
 	hgBarSpeed
@@ -2012,7 +2015,7 @@ const (
 // hgBarWidth is how much of the bar each takes with the gap before it, as
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P; the
 // 弹幕 input as Douyin's barInput).
-var hgBarWidth = [hgBarItems]float32{70, 49, 36, 49, 36, 49, 76, 49, 34, 73, 270}
+var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 49, 36, 49, 76, 49, 34, 73, 270}
 
 // hgBarBase is what the bar always shows: padding, play, the time, the
 // volume, the two fills, gaps, the least room between.

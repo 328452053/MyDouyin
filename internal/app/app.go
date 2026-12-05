@@ -270,6 +270,8 @@ func (h *stageHUD) want(s *slot, now time.Time, px, py float32, over, pinned boo
 type app struct {
 	win                 *mygo.Window
 	mainVideo, pipVideo nativeSurface
+	splitVideo          nativeSurface // 分屏's side pane, in the main window (split.go)
+	split               splitState
 	videoRotation       videoRotation
 	captureMu           sync.Mutex
 	c                   *dy.Client
@@ -1245,11 +1247,11 @@ func (a *app) setVolume(v float64, muted bool) {
 			a.clip.pl.live.SetVolume(g)
 		}
 	}
-	a.hgApplyVolume(g, muted)
-	a.biliApplyVolume(g, muted)
-	a.ytApplyVolume(g, muted)
-	a.rrApplyVolume(g, muted)
-	a.tvApplyVolume(g, muted)
+	a.hgApplyVolume(a.sound(modeHongguo))
+	a.biliApplyVolume(a.sound(modeBili))
+	a.ytApplyVolume(a.sound(modeYouTube))
+	a.rrApplyVolume(a.sound(modeRenren))
+	a.tvApplyVolume(a.sound(modeTVBox))
 }
 
 // setLoudnessNorm turns 音量均衡 on or off for every stream, open or not.
@@ -2089,6 +2091,10 @@ func (a *app) escape() {
 	}
 	if a.brandMenuOpen {
 		a.brandMenuOpen = false
+		return
+	}
+	if a.split.zoomed {
+		a.split.zoomed = false
 		return
 	}
 	if a.picViewer.open {
@@ -3412,6 +3418,9 @@ func (a *app) syncAwake() {
 	case (a.tvPlaying() || a.tvLivePlaying()) && a.tv.player != nil:
 		vp := a.tv.player.pl.vp
 		on, display = vp != nil && vp.Playing(), true
+	}
+	if sp, ok := a.sidePlayback(); !on && ok && sp.vp != nil && sp.vp.Playing() { // 分屏's side plays on
+		on, display = true, true
 	}
 	if on == (a.awake != nil) && (!on || display == a.awakeDisplay) {
 		return

@@ -469,8 +469,7 @@ func (a *app) rrStopPlayer() {
 		a.rr.player = nil
 	}
 	a.clearDanmakuCanvases()
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeRenren)
 	if a.theater || a.fullScreen() {
 		a.setFullScreen(false)
 	}
@@ -606,7 +605,7 @@ func (a *app) rrTogglePlay() {
 		rp.finished = false
 		a.rrSeek(rp, 0)
 		rp.paused = false
-		rp.playMedia(a.loudness(), a.muted)
+		rp.playMedia(a.sound(modeRenren))
 		return
 	}
 	rp.paused = !rp.paused
@@ -615,7 +614,7 @@ func (a *app) rrTogglePlay() {
 		rp.pauseMedia()
 	} else {
 		volumeNow.Store(a.loudness())
-		rp.playMedia(a.loudness(), a.muted)
+		rp.playMedia(a.sound(modeRenren))
 	}
 }
 
@@ -694,8 +693,7 @@ func (a *app) rrOpenDramaAt(d rr.Drama, epSID string, epNo int, resume time.Dura
 			}
 			r.player = nil
 		}
-		a.mainVideo.hide()
-		a.mainVideo.player = nil
+		a.dropPicture(modeRenren)
 	} else {
 		a.rrStopPlayer()
 	}
@@ -1239,7 +1237,7 @@ func (a *app) rrFinishStreamLoad(
 	}
 	volumeNow.Store(a.loudness())
 	rp.paused = false
-	rp.playMedia(a.loudness(), a.muted)
+	rp.playMedia(a.sound(modeRenren))
 }
 
 func (a *app) rrRetryPlayback(rp *rrPlayer) {
@@ -1546,7 +1544,7 @@ func (a *app) rrPlayerView(c *ui.Context, r *rrApp, pg *rrPage) {
 		return
 	}
 
-	winW, winH := c.Size()
+	winW, winH := a.roomSize(c)
 	if !rp.drawerInit {
 		rp.drawerOpen = winW >= rrPlayerDrawerDefaultMinW
 		rp.drawerInit = true
@@ -1987,6 +1985,7 @@ func (a *app) rrStageStatusOverlay(c *ui.Context, rp *rrPlayer) {
 const (
 	rrPlayerBarDrawer = iota
 	rrPlayerBarNav
+	rrPlayerBarSplit // 分屏 (#166)
 	rrPlayerBarDanmaku
 	rrPlayerBarQuality
 	rrPlayerBarSpeed
@@ -2003,13 +2002,14 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 	}
 	hasMulti := len(rp.detail.Episodes) > 1 && !rp.playingTrailer
 	hasQuality := len(rp.pb.Qualities) > 0 || rp.pb.Quality != ""
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	fit := a.fitFor(c, rp.pl.vp, w, rrPlayerBarBase, sidePanel(&rp.drawerOpen, sideW(winW)))
 	show := fitBar(w-fit.width(), rrPlayerBarBase, []float32{
 		rrPlayerBarDrawer:     61,
 		rrPlayerBarNav:        onOff(hasMulti, float32(70), 0),
 		rrPlayerBarDanmaku:    onOff(!rp.playingTrailer, float32(36), 0),
 		rrPlayerBarQuality:    onOff(hasQuality && !rp.playingTrailer, float32(82), 0),
+		rrPlayerBarSplit:      36,
 		rrPlayerBarSpeed:      49,
 		rrPlayerBarSubtitle:   49,
 		rrPlayerBarDanmakuSet: onOff(!rp.playingTrailer, float32(34), 0),
@@ -2085,6 +2085,9 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 			a.rrVolumeButton(c, rp)
 			a.fitButton(c, "rr-fit", fit)
 
+			if show[rrPlayerBarSplit] {
+				a.splitButton(c)
+			}
 			if iconButton(c.Key("rr-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
