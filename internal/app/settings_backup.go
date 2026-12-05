@@ -49,6 +49,7 @@ func (s *settings) keepLocal(from settings) {
 	s.Mode = from.Mode
 	s.HGSignerToken = from.HGSignerToken
 	s.HGSourceReader = from.HGSourceReader
+	s.ExtPlayerPath = from.ExtPlayerPath
 	s.ProxyURL = from.ProxyURL
 	s.Companion = from.Companion
 	var cfg, local aisub.Config
