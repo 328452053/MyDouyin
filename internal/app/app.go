@@ -352,6 +352,8 @@ type app struct {
 	sugSeq int  // the search box's changes, the last of which a suggestion waits for
 	dms    *dms // the direct messages open beside the page, or nil
 
+	mentionSeq int // invalidates a pending mention lookup on another click or navigation
+
 	speed          float64     // 1 as recorded
 	speedStep      float64     // 调速步进, one of speedSteps; 0 for the default
 	keys           keyBindings // every action's keys (shortcuts.go); zero for the defaults
@@ -2535,6 +2537,7 @@ func (a *app) hold(s *slot) {
 
 // open preserves the current video while browsing a child page.
 func (a *app) open(p *page) {
+	a.mentionSeq++
 	old := a.cur()
 	old.paused = a.paused
 	if old.plays() && old.idx < len(old.list) {
@@ -2560,6 +2563,7 @@ func picksPage(c *dy.Client, title string, id int) *page {
 // shown; pressed with pages over it, r alone; r shown already, it is
 // refreshed, as Douyin's sidebar does pressed again; the dock does the same.
 func (a *app) root(r *page) {
+	a.mentionSeq++
 	a.mineFrom = nil
 	if r == a.follow || r == a.ttFollow { // who is followed may have changed elsewhere
 		a.refreshMe()
@@ -2704,6 +2708,7 @@ func (a *app) loadAccount() {
 // back closes the page on top and goes on with the one under it.
 // A grid page playing goes back to its covers first.
 func (a *app) back() {
+	a.mentionSeq++
 	if p := a.cur(); p.grid && p.playing {
 		p.paused = a.paused
 		if p.idx < len(p.list) {
