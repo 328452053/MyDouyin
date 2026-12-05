@@ -66,6 +66,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -471,7 +472,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun ensureFeed(m: Mode, channel: String) {
         val key = feedKey(m, channel)
         val st = feeds[key]
-        if (st == null || st.load is Load.Failed) loadFeed(m, channel, st?.filter ?: emptyMap())
+        if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track")) {
+            loadFeed(m, channel, st?.filter ?: emptyMap())
+        }
     }
 
     fun reloadFeed() {
@@ -537,8 +540,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- opening things
 
+    private fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
+
     /** OK on a card. [list] is its row/grid, used as the vertical feed or live channel list. */
     fun openCard(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
+        if (card.reservationOnly()) {
+            showToast("这部短剧还未上线")
+            return
+        }
         restoreFocusKey = lastFocusKey
         when (openActionFor(card)) {
             OpenAction.DETAIL -> openDetail(card)
@@ -553,7 +562,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 play(requestFor(card), live = true)
             }
             OpenAction.SHORT_FEED -> {
-                val cards = list.ifEmpty { listOf(card) }
+                val cards = list.filterNot { it.reservationOnly() }.ifEmpty { listOf(card) }
                 shortQueue = ShortQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 intent(UiIntent.PlayShort)
                 playShortCurrent()
