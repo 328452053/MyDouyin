@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"path"
+	"runtime"
 	"strings"
 	"time"
 
@@ -1626,9 +1627,8 @@ func tvCompanionLine(t *tvApp) (ui.Color, string, []string) {
 	}
 }
 
-// tvEngineSetting is the Android engine (T3): its status and what it can do
-// now, with the engine package and paths folded until asked for, as most
-// subscriptions never need them.
+// tvEngineSetting shows Android engine status, download and install actions,
+// and optional custom engine paths.
 func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 	cs := t.companion()
 	// The engine starts itself when a T3 site is first opened; poll the cheap
@@ -1643,6 +1643,7 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 	}
 	st := t.compStatus
 	dot, line, tags := tvCompanionLine(t)
+	revealDownload := false
 	ui.Column(c.Key("tv-set-engine")).Gap(10).Padding(12, 16, 14, 16).AlignItems(ui.Stretch).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
@@ -1674,7 +1675,17 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 				}
 			}
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			if a.rrPill(c, "tv-set-engine-download", "下载链接", t.compDownloadOpen) {
+				t.compDownloadOpen = !t.compDownloadOpen
+				revealDownload = t.compDownloadOpen
+				if t.compDownloadOpen && t.compDownloadURL == "" {
+					a.tvLoadCompanionDownload(t)
+				}
+			}
+			if a.rrPill(c, "tv-set-engine-import", "从文件安装", false) {
+				a.tvPickCompanionPackage()
+			}
 			if a.rrPill(c, "tv-set-engine-cfg", "手动配置", t.compConfigOpen) {
 				t.compConfigOpen = !t.compConfigOpen
 			}
@@ -1687,6 +1698,12 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 				ui.Text(c, "处理中…").FontSize(11.5).TextColor(pal.faint)
 			}
 		})
+		if t.compDownloadOpen {
+			panel := a.tvEngineDownload(c, t)
+			if revealDownload {
+				panel.ScrollIntoView()
+			}
+		}
 		if t.compConfigOpen {
 			labeled := func(label string, field func()) {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -1725,6 +1742,41 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 		if msg != "" {
 			ui.Text(c, msg).FontSize(12).FontWeight(600).TextColor(onOff(ok, tvOKColor, tvErrColor)).MaxLines(2)
 		}
+	})
+}
+
+func (a *app) tvEngineDownload(c *ui.Context, t *tvApp) ui.Element {
+	const mirrorURL = "https://github.com/margbug01/xiugou-tv/releases"
+	u := t.compDownloadURL
+	return ui.Column(c.Key("tv-engine-download")).Gap(6).Padding(10, 12).Radius(8).Background(pal.well).Children(func() {
+		ui.Text(c, "本机安装包 · "+runtime.GOOS+"-"+runtime.GOARCH).FontSize(12.5).FontWeight(600).TextColor(pal.text)
+		switch {
+		case t.compDownloadLoading:
+			ui.Text(c, "正在读取下载链接…").FontSize(12).TextColor(pal.faint)
+		case t.compDownloadErr != "":
+			ui.Text(c, t.compDownloadErr).FontSize(12).TextColor(tvErrColor).MaxLines(2)
+		case u != "":
+			ui.Text(c, u).FontSize(12).TextColor(pal.muted).MaxLines(2)
+		}
+		ui.Row(c).Wrap().Gap(8).Children(func() {
+			if u != "" {
+				if a.rrPill(c, "tv-engine-copy", "复制链接", false) {
+					if err := copyText(u); err != nil {
+						a.toast = "复制失败：" + err.Error()
+					} else {
+						a.toast = "已复制引擎下载链接"
+					}
+				}
+				if a.rrPill(c, "tv-engine-open", "浏览器下载", false) {
+					c.OpenURL(u)
+				}
+			} else if t.compDownloadErr != "" && a.rrPill(c, "tv-engine-link-retry", "重试", false) {
+				a.tvLoadCompanionDownload(t)
+			}
+			if a.rrPill(c, "tv-engine-mirror", "GitHub 备用下载", false) {
+				c.OpenURL(mirrorURL)
+			}
+		})
 	})
 }
 

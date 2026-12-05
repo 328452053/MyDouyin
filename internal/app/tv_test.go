@@ -67,10 +67,11 @@ type fakeTVService struct {
 	// CompanionService: compSt is what the engine reports now; StartCompanion
 	// and InstallCompanion move it to compNext. installGate, when set, holds
 	// InstallCompanion after its first progress report.
-	compSt      tvbox.CompanionStatus
-	compNext    tvbox.CompanionStatus
-	compLog     []string
-	installGate chan struct{}
+	compSt          tvbox.CompanionStatus
+	compNext        tvbox.CompanionStatus
+	compLog         []string
+	compDownloadURL string
+	installGate     chan struct{}
 }
 
 func (f *fakeTVService) logSite(s string) {
@@ -121,6 +122,9 @@ func (f *fakeTVService) StopCompanion() error {
 func (f *fakeTVService) ResetCompanion(context.Context) error {
 	f.logComp("reset")
 	return nil
+}
+func (f *fakeTVService) CompanionDownloadURL(context.Context) (string, error) {
+	return f.compDownloadURL, nil
 }
 func (f *fakeTVService) InstallCompanion(_ context.Context, src string, onProgress func(done, total int64)) (tvbox.CompanionStatus, error) {
 	f.logComp("install:" + src)
@@ -2705,6 +2709,36 @@ func TestTVCompanionOneClickInstall(t *testing.T) {
 	}
 	if tv.homeErr != "" {
 		t.Fatalf("stale site homeErr not cleared after hot-reload: %q", tv.homeErr)
+	}
+}
+
+func TestTVCompanionDownloadLinks(t *testing.T) {
+	const primary = "https://engine.example/tvbox-engine.zip"
+	const mirror = "https://github.com/margbug01/xiugou-tv/releases"
+	svc := newFakeTVService()
+	svc.compDownloadURL = primary
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	tvOpenSettings(t, a, tt)
+	tvClickScrolled(t, a, tt, "下载链接")
+	waitTV(t, a, tt, "independent download link", func() bool { return tt.HasText(primary) })
+	if !tt.HasText("从文件安装") {
+		t.Fatal("the local import action is missing next to the download actions")
+	}
+	oldCopy := copyText
+	defer func() { copyText = oldCopy }()
+	var copied string
+	copyText = func(s string) error { copied = s; return nil }
+	if err := tt.Click("复制链接"); err != nil {
+		t.Fatal(err)
+	}
+	if copied != primary {
+		t.Fatalf("copied %q, want %q", copied, primary)
+	}
+	tvClickScrolled(t, a, tt, "浏览器下载")
+	tvClickScrolled(t, a, tt, "GitHub 备用下载")
+	if got := tt.OpenedURLs(); !slices.Equal(got, []string{primary, mirror}) {
+		t.Fatalf("opened URLs = %v", got)
 	}
 }
 

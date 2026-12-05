@@ -530,6 +530,7 @@ type CompanionService interface {
 	StartCompanion(ctx context.Context) (CompanionStatus, error)
 	StopCompanion() error
 	ResetCompanion(ctx context.Context) error
+	CompanionDownloadURL(ctx context.Context) (string, error)
 	InstallCompanion(ctx context.Context, source string, onProgress func(done, total int64)) (CompanionStatus, error)
 	Close() error
 }
