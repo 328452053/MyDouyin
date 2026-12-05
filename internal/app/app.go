@@ -502,6 +502,7 @@ type app struct {
 	settingsFile string       // where the settings are kept, "" not to keep them
 	saved        settings     // latest settings queued for disk
 	settingsSave settingsWriter
+	backup       backupState // the settings' 备份 page (#189)
 
 	hub     *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI   hubUIState // its 历史 / 全部来源搜索 panel

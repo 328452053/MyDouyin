@@ -240,6 +240,8 @@ func (a *app) loadSettings(file string) {
 			a.toast = "代理设置无效：" + err.Error()
 		}
 	}
+	a.backup.dav = loadWebDAV(webdavFile(file))
+	a.backup.saved = a.backup.dav
 	a.settingsFile, a.saved = file, a.current()
 }
 
@@ -420,10 +422,11 @@ const (
 	settingsTV
 	settingsKeys
 	settingsAccount
+	settingsBackup
 	settingsUpdate
 )
 
-var settingsPageNames = [...]string{"播放", "AI 字幕", "弹幕", "红果短剧", "MyTV", "快捷键", "账号", "更新"}
+var settingsPageNames = [...]string{"播放", "AI 字幕", "弹幕", "红果短剧", "MyTV", "快捷键", "账号", "备份", "更新"}
 
 // openSettings opens the settings on page p rather than the mode's own.
 func (a *app) openSettings(p settingsPage) {
@@ -511,6 +514,9 @@ func (a *app) settingsDialog(c *ui.Context) {
 		a.hgSignerURLFocused, a.hgSignerTokenFocused = false, false
 		if a.hg != nil && a.hgConfig() != a.hg.cfg {
 			a.reconfigureHG()
+		}
+		if err := a.saveWebDAV(); err != nil {
+			a.toast = err.Error()
 		}
 	}
 	a.settingsWasOpen = a.settingsOpen
@@ -810,6 +816,8 @@ func (a *app) settingsBody(c *ui.Context) {
 		})
 	case settingsTV:
 		a.tvSettings(c, group, row)
+	case settingsBackup:
+		a.backupSettings(c, group, row)
 	case settingsKeys:
 		pill := func(e ui.Element, name string, color ui.Color) {
 			e.Height(26).PaddingX(10).Radius(6).AlignItems(ui.Center).Background(pal.raised).Border(1, color).Children(func() {
