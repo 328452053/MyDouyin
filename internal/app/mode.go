@@ -1,10 +1,12 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -616,17 +618,121 @@ func (a *app) switchMode(next appMode) {
 	a.redraw()
 }
 
-// modeOrder is the order the brand menu lists the modes in, which 循环切换模式
-// goes round.
-var modeOrder = []appMode{modeDouyin, modeHongguo, modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox}
+const modeCount = int(modeTVBox) + 1
 
-// cycleMode switches to the mode after this one in modeOrder (#194), past
+// modeLayout is the order the modes are listed in and the ones the lists
+// leave out (#197), which the brand menu, the edge dock and 循环切换模式 go
+// by alike. Its zero value lists every mode, in appMode's order.
+type modeLayout struct {
+	rank   [modeCount]int8 // where each mode is listed; ties keep appMode's order
+	hidden [modeCount]bool
+}
+
+// ordered is every mode in the order the lists have them.
+func (l modeLayout) ordered() []appMode {
+	ms := make([]appMode, modeCount)
+	for i := range ms {
+		ms[i] = appMode(i)
+	}
+	slices.SortStableFunc(ms, func(x, y appMode) int { return cmp.Compare(l.rank[x], l.rank[y]) })
+	return ms
+}
+
+// shown is the modes the lists show, in their order.
+func (l modeLayout) shown() []appMode {
+	return slices.DeleteFunc(l.ordered(), func(m appMode) bool { return l.hidden[m] })
+}
+
+// move swaps m with the mode d places from it, if there is one.
+func (l *modeLayout) move(m appMode, d int) {
+	ms := l.ordered()
+	i := slices.Index(ms, m)
+	if j := i + d; j >= 0 && j < len(ms) {
+		ms[i], ms[j] = ms[j], ms[i]
+	}
+	for r, m := range ms {
+		l.rank[m] = int8(r)
+	}
+}
+
+// hide leaves m out of the lists, or puts it back; the last mode shown
+// stays, so that the lists always offer one.
+func (l *modeLayout) hide(m appMode, hidden bool) {
+	if hidden && !l.hidden[m] && len(l.shown()) == 1 {
+		return
+	}
+	l.hidden[m] = hidden
+}
+
+// names is l as the settings keep it, by appMode.String: nil for the
+// order and the hidden of the zero layout.
+func (l modeLayout) names() (order, hidden []string) {
+	ms := l.ordered()
+	for i, m := range ms {
+		if m != appMode(i) {
+			order = make([]string, len(ms))
+			for i, m := range ms {
+				order[i] = m.String()
+			}
+			break
+		}
+	}
+	for _, m := range ms {
+		if l.hidden[m] {
+			hidden = append(hidden, m.String())
+		}
+	}
+	return order, hidden
+}
+
+// parseModeLayout reads a layout as names writes it. Modes it does not
+// list come after those it does, as one added in an update; a name it
+// does not know is left out; and with every mode hidden, the first shows.
+func parseModeLayout(order, hidden []string) modeLayout {
+	byName := func(s string) (appMode, bool) {
+		for i := range modeCount {
+			if appMode(i).String() == s {
+				return appMode(i), true
+			}
+		}
+		return 0, false
+	}
+	var ms []appMode
+	listed := [modeCount]bool{}
+	for _, s := range order {
+		if m, ok := byName(s); ok && !listed[m] {
+			listed[m] = true
+			ms = append(ms, m)
+		}
+	}
+	for i := range modeCount {
+		if !listed[i] {
+			ms = append(ms, appMode(i))
+		}
+	}
+	var l modeLayout
+	for r, m := range ms {
+		l.rank[m] = int8(r)
+	}
+	for _, s := range hidden {
+		if m, ok := byName(s); ok {
+			l.hidden[m] = true
+		}
+	}
+	if len(l.shown()) == 0 {
+		l.hidden[l.ordered()[0]] = false
+	}
+	return l
+}
+
+// cycleMode switches to the mode after this one in the lists (#194), past
 // the one 分屏 plays beside it and any that cannot open now, as TikTok
-// without its client.
+// without its client; from a mode they leave out, to their first.
 func (a *app) cycleMode() {
-	i := slices.Index(modeOrder, a.mode)
-	for n := 1; n < len(modeOrder); n++ {
-		next := modeOrder[(i+n)%len(modeOrder)]
+	ms := a.modes.shown()
+	i := slices.Index(ms, a.mode)
+	for n := 1; n <= len(ms); n++ {
+		next := ms[(i+n)%len(ms)]
 		if a.split.on && next == a.split.side {
 			continue
 		}
@@ -754,6 +860,24 @@ func (a *app) brandSwitcher(c *ui.Context) {
 	}
 }
 
+// modeAbout is what the brand menu says under each mode's name, and the
+// short name the edge dock gives it.
+var modeAbout = [modeCount]struct{ short, sub string }{
+	modeDouyin:  {"抖音", "刷抖音 · 直播 · 精选"},
+	modeHongguo: {"红果", "免费短剧 · 漫剧 · 榜单"},
+	modeTikTok:  {"TikTok", "For You · 字幕翻译 · 直播"},
+	modeBili:    {"B站", "B站首页 · 热门 · 弹幕"},
+	modeYouTube: {"YouTube", "YouTube · 双语字幕 · 订阅"},
+	modeRenren:  {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
+	modeTVBox:   {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
+}
+
+// modeKeyName is the window key that switches to m, ⌘1 to ⌘7 in appMode's
+// order whatever order the lists have.
+func modeKeyName(m appMode) string {
+	return onOff(runtime.GOOS == "darwin", "⌘", "Ctrl+") + strconv.Itoa(int(m)+1)
+}
+
 // brandMenu renders the floating glass mode-switcher popover and an outside
 // click-catcher backdrop while a.brandMenuOpen is true.
 func (a *app) brandMenu(c *ui.Context, x float32) {
@@ -769,74 +893,16 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			return false
 		})
 
-	type modeItem struct {
-		mode     appMode
-		icon     *ui.Bitmap
-		title    string
-		subtitle string
-		hint     string
-	}
-	items := []modeItem{
-		{
-			mode:     modeDouyin,
-			icon:     logo,
-			title:    "MyDouyin",
-			subtitle: "刷抖音 · 直播 · 精选",
-			hint:     onOff(runtime.GOOS == "darwin", "⌘1", "Ctrl+1"),
-		},
-		{
-			mode:     modeHongguo,
-			icon:     hongguoLogo,
-			title:    "MyHongguo",
-			subtitle: "免费短剧 · 漫剧 · 榜单",
-			hint:     onOff(runtime.GOOS == "darwin", "⌘2", "Ctrl+2"),
-		},
-		{
-			mode:     modeTikTok,
-			icon:     tiktokLogo,
-			title:    "MyTikTok",
-			subtitle: "For You · 字幕翻译 · 直播",
-			hint:     onOff(runtime.GOOS == "darwin", "⌘3", "Ctrl+3"),
-		},
-		{
-			mode:     modeBili,
-			icon:     biliLogo,
-			title:    "MyBili",
-			subtitle: "B站首页 · 热门 · 弹幕",
-			hint:     onOff(runtime.GOOS == "darwin", "⌘4", "Ctrl+4"),
-		},
-		{
-			mode:     modeYouTube,
-			icon:     youtubeLogo,
-			title:    "MyYouTube",
-			subtitle: "YouTube · 双语字幕 · 订阅",
-			hint:     onOff(runtime.GOOS == "darwin", "⌘5", "Ctrl+5"),
-		},
-		{
-			mode:     modeRenren,
-			icon:     renrenLogo,
-			title:    "MyRenren",
-			subtitle: "人人视频 · 美剧韩剧 · 弹幕",
-			hint:     onOff(runtime.GOOS == "darwin", "⌘6", "Ctrl+6"),
-		},
-		{
-			mode:     modeTVBox,
-			icon:     tvboxLogo,
-			title:    "MyTV",
-			subtitle: "TVBox 订阅 · T4 / CMS · 直播",
-			hint:     onOff(runtime.GOOS == "darwin", "⌘7", "Ctrl+7"),
-		},
-	}
-
 	ui.Column(c.Key("brand-menu")).Absolute().Top(50).Left(x).Width(272).Padding(6).Gap(4).Radius(14).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 14, 34, -6, pal.cardShadow).ZIndex(75).Children(func() {
-		for _, it := range items {
-			active := a.mode == it.mode
-			if a.split.on && it.mode == a.split.side {
-				it.subtitle = "在副栏播放 · 点这里换到主栏"
+		for _, m := range a.modes.shown() {
+			active := a.mode == m
+			subtitle := modeAbout[m].sub
+			if a.split.on && m == a.split.side {
+				subtitle = "在副栏播放 · 点这里换到主栏"
 			}
-			b := ui.ButtonBase(c.Key("mode:"+it.mode.String())).Row().Padding(9, 10).Gap(10).Radius(10).
-				AlignItems(ui.Center).FocusRing(false).Label("切换到 " + it.title)
+			b := ui.ButtonBase(c.Key("mode:"+m.String())).Row().Padding(9, 10).Gap(10).Radius(10).
+				AlignItems(ui.Center).FocusRing(false).Label("切换到 " + modeTitle(m))
 			switch {
 			case b.Hovered():
 				b.Background(pal.hover)
@@ -844,14 +910,14 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 				b.Background(pal.press)
 			}
 			b.Children(func() {
-				ui.Image(c, it.icon).Size(28, 28)
+				ui.Image(c, modeLogo(m)).Size(28, 28)
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Text(c, it.title).FontSize(13.5).FontWeight(onOff(active, 700, 600)).
+					ui.Text(c, modeTitle(m)).FontSize(13.5).FontWeight(onOff(active, 700, 600)).
 						TextColor(onOff(active, pal.strong, pal.text)).SingleLine()
-					ui.Text(c, it.subtitle).FontSize(11.5).TextColor(pal.muted).SingleLine()
+					ui.Text(c, subtitle).FontSize(11.5).TextColor(pal.muted).SingleLine()
 				})
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, it.hint).FontSize(11).TextColor(pal.faint).SingleLine()
+					ui.Text(c, modeKeyName(m)).FontSize(11).TextColor(pal.faint).SingleLine()
 					ui.Box(c).Size(14, 14).Center().Children(func() {
 						if active {
 							ui.Icon(c, iconCheck).Size(14, 14).TextColor(pal.accent)
@@ -860,7 +926,7 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 				})
 			})
 			if b.Clicked() {
-				a.switchMode(it.mode)
+				a.switchMode(m)
 			}
 		}
 		ui.Box(c).Height(1).Margin(2, 6).Background(pal.hairline)
@@ -898,5 +964,143 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			a.brandMenuOpen = false
 			a.splitClose()
 		}
+	})
+}
+
+// modeDock is the mode switcher that comes out of the window's left edge
+// while a player shows (#197), so that another mode is a click away however
+// deep the page: the pointer resting dockDwell at the edge brings it out, and
+// it goes once the pointer has been dockLinger away from it.
+type modeDock struct {
+	edgeAt time.Time // when the pointer came to the edge; zero away from it
+	awayAt time.Time // when the pointer left the dock out; zero near it
+	open   bool
+}
+
+const (
+	dockEdge   = 6  // how near the left edge the pointer brings the dock out
+	dockReach  = 96 // how near it the pointer keeps the dock out: its width and a margin
+	dockDwell  = 150 * time.Millisecond
+	dockLinger = 400 * time.Millisecond
+)
+
+var dockMotion = ui.ElementTransition{
+	Duration: 160 * time.Millisecond,
+	Ease:     smoothstep,
+	Enter:    &ui.Motion{X: -12},
+	Exit:     &ui.Motion{X: -12},
+}
+
+// edgeDock brings the dock out, or puts it away, by where the pointer is
+// in the window (px, over), and draws it while it is out. offered is false
+// where it has no place: no player showing, or a dialog or menu over it.
+func (a *app) edgeDock(c *ui.Context, px float32, over, offered bool) {
+	d := &a.edge
+	if !offered || a.dockOff {
+		*d = modeDock{}
+		return
+	}
+	now := c.Now()
+	wait := func(since *time.Time, d time.Duration) bool {
+		if since.IsZero() {
+			*since = now
+		}
+		left := d - now.Sub(*since)
+		if left > 0 {
+			c.After(left)
+		}
+		return left > 0
+	}
+	switch {
+	case !d.open && over && px <= dockEdge:
+		if !wait(&d.edgeAt, dockDwell) {
+			*d = modeDock{open: true}
+		}
+	case !d.open:
+		d.edgeAt = time.Time{}
+	case over && px <= dockReach:
+		d.awayAt = time.Time{}
+	case !wait(&d.awayAt, dockLinger):
+		*d = modeDock{}
+	}
+	_, h := c.Size()
+	ui.Column(c.Key("mode-dock-rail")).Absolute().Top(0).Bottom(0).Left(8).Justify(ui.Center).ZIndex(65).
+		HitTest(func(float32, float32, ui.Rect) bool { return false }).Children(func() {
+		if !d.open {
+			return
+		}
+		ui.Scroll(c.Key("mode-dock")).MaxHeight(h-16).Padding(6).Gap(4).Radius(14).
+			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 28, -8, pal.cardShadow).
+			Transition(dockMotion).Label("切换模式").Children(func() {
+			for _, m := range a.modes.shown() {
+				a.dockItem(c, m)
+			}
+		})
+	})
+}
+
+// dockItem is m in the edge dock: its logo and short name, a click from
+// switching to it as the brand menu does.
+func (a *app) dockItem(c *ui.Context, m appMode) {
+	active := m == a.mode
+	name, about := modeAbout[m].short, modeAbout[m].sub
+	if a.split.on && m == a.split.side {
+		name, about = name+"·副", "在副栏播放 · 点这里换到主栏"
+	}
+	b := ui.ButtonBase(c.Key("dock:" + m.String())).Column().Width(60).PaddingY(7).Gap(4).Radius(10).
+		AlignItems(ui.Center).Label("切换到 " + modeTitle(m)).Tooltip(modeTitle(m) + " · " + about + "（" + modeKeyName(m) + "）")
+	switch {
+	case b.Hovered():
+		b.Background(pal.hover)
+	case active:
+		b.Background(pal.press)
+	}
+	b.Children(func() {
+		ui.Image(c, modeLogo(m)).Size(26, 26)
+		ui.Text(c, name).FontSize(11).FontWeight(onOff(active, 600, 400)).TextColor(onOff(active, pal.strong, pal.text)).SingleLine()
+	})
+	if b.Clicked() {
+		a.edge = modeDock{}
+		a.switchMode(m)
+	}
+}
+
+// modeSettings is 设置 → 模式 (#197): the order the lists have the modes in,
+// the ones they leave out, and whether the left edge brings the dock out.
+func (a *app) modeSettings(c *ui.Context, group func(string, func()), row func(string, string, func())) {
+	group("顺序和显示", func() {
+		ms := a.modes.ordered()
+		lastShown := len(a.modes.shown()) == 1
+		for i, m := range ms {
+			row(modeTitle(m), modeAbout[m].sub, func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if ui.Button(c.Key("mode-up:"+m.String()), "上移").Disabled(i == 0).Label(modeTitle(m) + " 上移").Clicked() {
+						a.modes.move(m, -1)
+					}
+					if ui.Button(c.Key("mode-down:"+m.String()), "下移").Disabled(i == len(ms)-1).Label(modeTitle(m) + " 下移").Clicked() {
+						a.modes.move(m, 1)
+					}
+					shown := !a.modes.hidden[m]
+					sw := ui.Switch(c.Key("mode-shown:"+m.String()), &shown).Label("显示 " + modeTitle(m)).Disabled(shown && lastShown)
+					if sw.Changed() {
+						a.modes.hide(m, !shown)
+					}
+				})
+			})
+		}
+		row("恢复默认", "顺序和显示同时用于左上角的模式菜单、左边缘浮窗和「循环切换模式」快捷键，至少留一个", func() {
+			order, hidden := a.modes.names()
+			if ui.Button(c.Key("modes-reset"), "恢复默认").Disabled(order == nil && hidden == nil).Clicked() {
+				a.modes = modeLayout{}
+			}
+		})
+	})
+	group("左边缘浮窗", func() {
+		row("窗口左边缘呼出模式浮窗", "播放时把鼠标停在窗口最左边，弹出上面显示的模式，点一下直接切过去", func() {
+			on := !a.dockOff
+			if ui.Switch(c.Key("edgeDock"), &on).Label("左边缘模式浮窗开关").Changed() {
+				a.dockOff = !on
+			}
+		})
 	})
 }

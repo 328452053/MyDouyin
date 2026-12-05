@@ -381,6 +381,8 @@ func (a *app) view(c *ui.Context) {
 		a.rrSearchList(c)
 	}
 	a.brandMenu(c, a.brandMenuLeft())
+	px, _, over := root.PointerPosition()
+	a.edgeDock(c, px, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen)
 	a.settingsDialog(c)
 	a.updateDialog(c)
 	a.picViewerDialog(c) // comment pictures, of whichever mode

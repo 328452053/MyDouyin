@@ -2481,3 +2481,118 @@ func TestHGPictureWheelAndDoubleClick(t *testing.T) {
 		t.Fatalf("wheel in 刷剧: volume %v, playing %q; want the volume kept and the next drama", a.volume, a.hg.player.series.ID)
 	}
 }
+
+// Over a drama, the pointer resting at the window's left edge brings out a
+// dock of the modes shown (#197); one click there leaves the drama for that
+// mode as the brand menu does, and it goes once the pointer moves away.
+// Dialogs and 边缘浮窗 off keep it in.
+func TestEdgeModeDock(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-d", Title: "浮窗短剧"}, []hg.Episode{{ID: "ep-1", Index: 1}}, 0)
+	waitUntil(t, a, tt, "episode 1 playing", func() bool { return a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	a.modes.hide(modeTikTok, true)
+	docked := func() bool {
+		_, ok := tt.Find("切换到 MyBili")
+		return ok
+	}
+	rest := func(x float32, d time.Duration) {
+		tt.Move(x, 380)
+		tt.Frame()
+		tt.Advance(d)
+		tt.Frame()
+	}
+
+	rest(2, 50*time.Millisecond)
+	if docked() {
+		t.Fatal("the dock came out before the pointer rested at the edge")
+	}
+	rest(2, 200*time.Millisecond)
+	if !docked() {
+		t.Fatalf("no dock after resting at the edge; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("切换到 MyTikTok"); ok {
+		t.Fatal("the dock lists TikTok, which is hidden")
+	}
+	rest(40, time.Second)
+	if !docked() {
+		t.Fatal("the dock went with the pointer over it")
+	}
+	rest(600, time.Second)
+	if docked() {
+		t.Fatal("the dock stayed with the pointer away from it")
+	}
+
+	for name, keep := range map[string]func(bool){
+		"设置":   func(on bool) { a.settingsOpen = on },
+		"浮窗关闭": func(on bool) { a.dockOff = on },
+	} {
+		keep(true)
+		rest(2, 300*time.Millisecond)
+		keep(false)
+		if docked() {
+			t.Fatalf("the dock came out with %s", name)
+		}
+		rest(600, time.Second)
+	}
+
+	rest(2, 300*time.Millisecond)
+	if err := tt.Click("切换到 MyDouyin"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	mu.Lock()
+	ep1 := (*opened)[0].player
+	mu.Unlock()
+	if a.mode != modeDouyin || !ep1.closed || a.edge.open {
+		t.Fatalf("dock 抖音: mode %v, drama's stream closed %v, dock open %v", a.mode, ep1.closed, a.edge.open)
+	}
+}
+
+// With 分屏, the dock names the mode beside the main pane, and its click
+// swaps the panes as the brand menu's does.
+func TestEdgeModeDockInSplit(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-s", Title: "分屏短剧"}, []hg.Episode{{ID: "ep-1", Index: 1}}, 0)
+	waitUntil(t, a, tt, "episode 1 playing", func() bool { return a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	a.splitOpen()
+	tt.Frame()
+	if !a.split.on || a.split.side != modeHongguo || a.mode != modeDouyin {
+		t.Fatalf("分屏: on %v, side %v, main %v", a.split.on, a.split.side, a.mode)
+	}
+	tt.Move(2, 380)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("红果·副") {
+		t.Fatalf("the dock does not mark 红果 beside: %q", tt.Texts())
+	}
+	if err := tt.Click("切换到 MyHongguo"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.mode != modeHongguo || a.split.side != modeNone || !a.split.on {
+		t.Fatalf("dock 红果: main %v, side %v, split %v", a.mode, a.split.side, a.split.on)
+	}
+}

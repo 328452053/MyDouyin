@@ -511,6 +511,9 @@ type app struct {
 
 	mode          appMode
 	brandMenuOpen bool
+	modes         modeLayout // their order and the ones hidden from the lists (#197)
+	edge          modeDock   // the mode switcher out of the window's left edge
+	dockOff       bool       // 边缘浮窗 off: the left edge brings no dock out
 	hg            *hgApp
 	bili          *biliApp
 	yt            *ytApp
@@ -2095,6 +2098,10 @@ func (a *app) escape() {
 	}
 	if a.brandMenuOpen {
 		a.brandMenuOpen = false
+		return
+	}
+	if a.edge.open {
+		a.edge = modeDock{}
 		return
 	}
 	if a.split.zoomed {

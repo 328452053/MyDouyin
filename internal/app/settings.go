@@ -47,6 +47,9 @@ type settings struct {
 	AutoUpdate     bool          `json:"autoUpdate"`
 	Theme          string        `json:"theme,omitempty"` // "", "light", or "dark"
 	Mode           string        `json:"mode,omitempty"`
+	ModeOrder      []string      `json:"modeOrder,omitempty"`   // the modes' order in the lists, by appMode.String; nil for appMode's (#197)
+	HiddenModes    []string      `json:"hiddenModes,omitempty"` // the modes the lists leave out
+	EdgeDockOff    bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
 	HGDirect       *bool         `json:"hgDirect,omitempty"`
 	HGSignerURL    string        `json:"hgSignerURL,omitempty"`
 	HGSignerToken  string        `json:"hgSignerToken,omitempty"`
@@ -128,6 +131,9 @@ func (s settings) equal(other settings) bool {
 		s.AutoUpdate == other.AutoUpdate &&
 		s.Theme == other.Theme &&
 		s.Mode == other.Mode &&
+		slices.Equal(s.ModeOrder, other.ModeOrder) &&
+		slices.Equal(s.HiddenModes, other.HiddenModes) &&
+		s.EdgeDockOff == other.EdgeDockOff &&
 		d1 == d2 &&
 		s.HGSignerURL == other.HGSignerURL &&
 		s.HGSignerToken == other.HGSignerToken &&
@@ -196,6 +202,7 @@ func (a *app) loadSettings(file string) {
 	a.setDanmakuBlock(s.DanmakuBlock)
 	a.orbit.theme = s.Theme
 	a.mode = parseAppMode(s.Mode)
+	a.modes, a.dockOff = parseModeLayout(s.ModeOrder, s.HiddenModes), s.EdgeDockOff
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
 	a.hgSignerToken = strings.TrimSpace(s.HGSignerToken)
@@ -274,6 +281,7 @@ func (a *app) current() settings {
 	if norm := a.aiSub.cfg.Normalized(); !norm.IsZero() {
 		aiSubCfg = &norm
 	}
+	modeOrder, hiddenModes := a.modes.names()
 	return settings{
 		AutoNext:       a.autoNext,
 		SkipLive:       a.skipLive,
@@ -297,6 +305,9 @@ func (a *app) current() settings {
 		AutoUpdate:     a.upd.auto,
 		Theme:          a.orbit.theme,
 		Mode:           a.mode.String(),
+		ModeOrder:      modeOrder,
+		HiddenModes:    hiddenModes,
+		EdgeDockOff:    a.dockOff,
 		HGDirect:       &hgDirect,
 		HGSignerURL:    strings.TrimSpace(a.hgSignerURL),
 		HGSignerToken:  strings.TrimSpace(a.hgSignerToken),
@@ -416,6 +427,7 @@ type settingsPage int
 
 const (
 	settingsPlay settingsPage = iota
+	settingsModes
 	settingsAISub
 	settingsDanmaku
 	settingsHongguo
@@ -426,7 +438,7 @@ const (
 	settingsUpdate
 )
 
-var settingsPageNames = [...]string{"播放", "AI 字幕", "弹幕", "红果短剧", "MyTV", "快捷键", "账号", "备份", "更新"}
+var settingsPageNames = [...]string{"播放", "模式", "AI 字幕", "弹幕", "红果短剧", "MyTV", "快捷键", "账号", "备份", "更新"}
 
 // openSettings opens the settings on page p rather than the mode's own.
 func (a *app) openSettings(p settingsPage) {
@@ -707,6 +719,8 @@ func (a *app) settingsBody(c *ui.Context) {
 				})
 			})
 		}
+	case settingsModes:
+		a.modeSettings(c, group, row)
 	case settingsAISub:
 		a.aiSubSettings(c, group, row)
 	case settingsDanmaku:
