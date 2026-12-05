@@ -1,6 +1,7 @@
 package dev.margbug.mydouyin.tv.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.ComponentCallbacks2
 import android.net.wifi.WifiManager
 import android.os.SystemClock
@@ -97,9 +98,19 @@ data class FeedState(
 
 data class DetailUi(val card: MediaCard, val load: Load<Detail> = Load.Loading, val routeId: String = "", val group: Int = 0)
 
-/** The vertical feed being watched; [cards] grows as the feed pages in. */
-data class ShortQueue(val cards: List<MediaCard>, val index: Int, val feedKey: String?) {
+private fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
+
+/** The feed being watched. Its queue grows as more cards load. */
+data class PlaybackQueue(val cards: List<MediaCard>, val index: Int, val feedKey: String?) {
     val current: MediaCard get() = cards[index]
+
+    fun step(delta: Int): PlaybackQueue? = (index + delta).takeIf { it in cards.indices }?.let { copy(index = it) }
+
+    fun append(items: List<MediaCard>): PlaybackQueue {
+        val action = openActionFor(current)
+        val playable = items.filter { !it.reservationOnly() && (action != OpenAction.LONG_PLAYER || openActionFor(it) == action) }
+        return copy(cards = cards + playable)
+    }
 }
 
 /** Live channels the player can step through with CH+/CH- or the channel list. */
@@ -134,6 +145,13 @@ const val NEED_SOURCE = "need_source"
 /** [AppViewModel.restoreFocusKey] value asking the page's first card to take focus once it exists. */
 const val FOCUS_FIRST = "\u0000first"
 
+internal fun startupMode(lastModeId: String?, defaultMode: Mode, modes: List<ModeInfo>): Mode {
+    val available = modes.map { it.id }
+    return Mode.fromId(lastModeId.orEmpty())?.takeIf { it in available }
+        ?: defaultMode.takeIf { it in available }
+        ?: Mode.TVBOX
+}
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     var core by mutableStateOf<CoreUi>(CoreUi.Starting)
         private set
@@ -159,6 +177,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastBackAt = 0L
 
     // --- browsing ---
+    private val modePreferences = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
+    private var channelsJob: Job? = null
+
     var modes by mutableStateOf(Mode.entries.map { ModeInfo(it) })
         private set
     var mode by mutableStateOf(Mode.TVBOX)
@@ -185,7 +206,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var settings by mutableStateOf(TvSettings())
         private set
     val playback = PlaybackController(app, viewModelScope, { client }, { settings }, ::onPlaybackEnded)
-    var shortQueue by mutableStateOf<ShortQueue?>(null)
+    var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
         private set
     var liveList by mutableStateOf<LiveList?>(null)
         private set
@@ -242,7 +263,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     settings = runCatching { c.settings() }.getOrDefault(TvSettings())
                     loadModes()
-                    selectMode(settings.defaultMode)
+                    val lastModeId = modePreferences.all["lastMode"] as? String
+                    selectMode(startupMode(lastModeId, settings.defaultMode, modes))
                     refreshHistory()
                     launch { refreshCompanion() }
                     launch { runCatching { c.health() }.onSuccess { if (it.remoteWebUrl.isNotEmpty()) remoteWebUrl = it.remoteWebUrl } }
@@ -309,7 +331,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Effect.ClosePlayer -> {
                 resolveJob?.cancel()
                 playback.close()
-                shortQueue = null
+                playbackQueue = null
                 liveList = null
                 comments = null
                 prefetched.clear()
@@ -319,7 +341,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is Effect.SeekBy -> playback.seekBy(effect.seconds)
             is Effect.SetSpeed -> playback.setPlaybackSpeed(effect.speed)
             is Effect.FeedStep -> shortStep(effect.delta)
-            is Effect.EpisodeStep -> episodeStep(effect.delta)
+            is Effect.VideoStep -> videoStep(effect.delta)
             is Effect.ChannelStep -> liveStep(effect.delta)
         }
     }
@@ -422,6 +444,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun modeInfo(m: Mode = mode): ModeInfo = modes.firstOrNull { it.id == m } ?: ModeInfo(m)
 
+    fun chooseMode(m: Mode) {
+        if (modes.none { it.id == m }) return
+        modePreferences.edit().putString("lastMode", m.id).apply()
+        selectMode(m)
+    }
+
     fun selectMode(m: Mode) {
         if (m != mode || channels !is Load.Ready) {
             mode = m
@@ -434,11 +462,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadChannels(m: Mode) {
         val c = client ?: return
+        channelsJob?.cancel()
         channels = Load.Loading
-        viewModelScope.launch {
-            channels = runCatching { c.channels(m) }.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+        channelsJob = viewModelScope.launch {
+            val result = runCatching { c.channels(m) }
+            ensureActive()
+            channels = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
             val list = channels.valueOrNull.orEmpty()
-            if (mode == m && (channelId == null || list.none { it.id == channelId })) list.firstOrNull()?.let { selectChannel(it) }
+            if (channelId == null || list.none { it.id == channelId }) list.firstOrNull()?.let { selectChannel(it) }
         }
     }
 
@@ -516,7 +547,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (feeds[key] !== pending) return@launch
             val merged = if (next == null) pageNow else pageNow.copy(items = pageNow.items + next.items, nextCursor = next.nextCursor, hasMore = next.hasMore)
             feeds[key] = st.copy(load = Load.Ready(merged))
-            shortQueue?.let { q -> if (q.feedKey == key && next != null) shortQueue = q.copy(cards = q.cards + next.items) }
+            playbackQueue?.let { q -> if (q.feedKey == key && next != null) playbackQueue = q.append(next.items) }
         }
     }
 
@@ -540,9 +571,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- opening things
 
-    private fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
-
-    /** OK on a card. [list] is its row/grid, used as the vertical feed or live channel list. */
+    /** OK on a card. [list] is its row or grid, used for adjacent videos or live channels. */
     fun openCard(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
         if (card.reservationOnly()) {
             showToast("这部短剧还未上线")
@@ -552,6 +581,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (openActionFor(card)) {
             OpenAction.DETAIL -> openDetail(card)
             OpenAction.LONG_PLAYER -> {
+                val cards = list.filter { openActionFor(it) == OpenAction.LONG_PLAYER }.ifEmpty { listOf(card) }
+                playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 playOrigin = card
                 play(requestFor(card), live = false)
             }
@@ -563,9 +594,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             OpenAction.SHORT_FEED -> {
                 val cards = list.filterNot { it.reservationOnly() }.ifEmpty { listOf(card) }
-                shortQueue = ShortQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
+                playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 intent(UiIntent.PlayShort)
-                playShortCurrent()
+                playQueuedCard()
             }
         }
     }
@@ -693,8 +724,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- vertical feed ---
 
-    private fun playShortCurrent() {
-        val q = shortQueue ?: return
+    private fun playQueuedCard() {
+        val q = playbackQueue ?: return
         playOrigin = q.current
         resolve(requestFor(q.current))
     }
@@ -706,16 +737,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             episodeStep(delta)
             return
         }
-        val q = shortQueue ?: return
-        val i = q.index + delta
-        if (i !in q.cards.indices) {
+        stepQueue(delta)
+    }
+
+    private fun videoStep(delta: Int) {
+        val session = playback.session ?: return
+        if (session.episodes.size > 1) episodeStep(delta) else stepQueue(delta)
+    }
+
+    private fun stepQueue(delta: Int) {
+        val q = playbackQueue?.step(delta)
+        if (q == null) {
             showToast(if (delta > 0) "没有更多了" else "已经是第一个")
             return
         }
-        shortQueue = q.copy(index = i)
-        playShortCurrent()
+        playbackQueue = q
+        playQueuedCard()
         val key = q.feedKey
-        if (key != null && i >= q.cards.size - 3) {
+        if (key != null && q.index >= q.cards.size - 3) {
             val (m, ch) = key.split('/', limit = 2)
             Mode.fromId(m)?.let { loadMore(it, ch) }
         }
@@ -723,7 +762,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Resolves the next video in the background so ↓ starts at once. */
     private fun prefetchNext() {
-        val q = shortQueue ?: return
+        val q = playbackQueue ?: return
         val next = q.cards.getOrNull(q.index + 1) ?: return
         val req = requestFor(next)
         val key = keyOf(req)
@@ -762,7 +801,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun authorIdOf(s: PlaySession): String =
-        shortQueue?.current?.takeIf { it.id == s.id }?.authorId ?: ""
+        playbackQueue?.current?.takeIf { it.id == s.id }?.authorId ?: ""
 
     private fun actionToast(action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"

@@ -227,7 +227,7 @@ private fun ModePickerOverlay(vm: AppViewModel) {
                     CompositionLocalProvider(LocalAccent provides accent) {
                         TvSurface(
                             onClick = {
-                                vm.selectMode(m)
+                                vm.chooseMode(m)
                                 vm.intent(UiIntent.ModeChosen)
                             },
                             modifier = Modifier.size(width = 112.dp, height = 150.dp).let { if (m == vm.mode) it.focusRequester(first) else it },

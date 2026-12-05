@@ -355,12 +355,14 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                 if (s.isLive) {
                     KeyHint("OK / ↑", "频道列表")
                     KeyHint("CH±", "换台")
+                    KeyHint("↓ / 菜单", "播放设置")
                 } else {
                     KeyHint("← →", "快退快进 · 按住加速")
-                    KeyHint("OK", "暂停")
-                    if (s.episodes.size > 1) KeyHint("CH±", "上下集")
+                    KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放")
+                    if (s.episodes.size > 1) KeyHint("↑ ↓", "上下集")
+                    else if ((vm.playbackQueue?.cards?.size ?: 0) > 1) KeyHint("↑ ↓", "切换视频")
+                    KeyHint("长按 OK / 菜单", "播放设置")
                 }
-                KeyHint("↓ / 菜单", "选集 画质 倍速 字幕 弹幕")
             }
         }
     }
@@ -510,7 +512,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     }
     val pb = vm.playback
     val session = pb.session
-    val card = vm.shortQueue?.current
+    val card = vm.playbackQueue?.current
     val root = remember { FocusRequester() }
     var cleanScreen by remember { mutableStateOf(false) }
     val coverUrl = card?.let { LocalCoverUrl.current(it) } ?: session?.cover.orEmpty()
@@ -579,7 +581,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
 private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val pb = vm.playback
     val session = pb.session
-    val card = vm.shortQueue?.current
+    val card = vm.playbackQueue?.current
     val coverUrl = card?.let { LocalCoverUrl.current(it) } ?: session?.cover.orEmpty()
     val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
     var chrome by rememberSaveable { mutableStateOf(true) }
@@ -662,7 +664,7 @@ private fun ShortVideoStage(
     val isTv = LocalIsTv.current
     val pb = vm.playback
     val session = pb.session
-    val card = vm.shortQueue?.current
+    val card = vm.playbackQueue?.current
     Box(modifier) {
         if (isTv) PlayerSurface(pb, Modifier.fillMaxSize()) else TouchPlayerSurface(pb, Modifier.matchParentSize(), crop)
         val danmakuInset = if (isTv) TvDims.overscanV else 0.dp
@@ -695,7 +697,7 @@ private fun FadingPanel(shown: Boolean, modifier: Modifier, content: @Composable
 
 @Composable
 private fun InfoPanel(vm: AppViewModel, s: PlaySession?, buttons: List<DockButton>) {
-    val card = vm.shortQueue?.current
+    val card = vm.playbackQueue?.current
     Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
         ShortInfo(s, card?.author.orEmpty(), card?.title.orEmpty())
         Spacer(Modifier.height(28.dp))

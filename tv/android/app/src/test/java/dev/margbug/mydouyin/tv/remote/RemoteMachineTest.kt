@@ -96,16 +96,25 @@ class RemoteMachineTest {
     }
 
     @Test
-    fun longPlayerDrawerAndLiveChannels() {
-        val vod = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent)).down(DOWN)
-        assertEquals(LongPhase.BottomDrawer, (vod.state as RemoteState.LongPlayer).phase)
-        vod.down(UP)
-        assertFalse("drawer focus is Compose's", vod.lastConsumed)
-        vod.down(BACK)
-        assertEquals(LongPhase.Playing, (vod.state as RemoteState.LongPlayer).phase)
-        vod.down(OK).down(CHANNEL_DOWN)
-        assertEquals(listOf(Effect.TogglePlayPause, Effect.EpisodeStep(1)), vod.effects)
+    fun longPlayerTapsStepVideoAndTogglePlaybackOnce() {
+        val d = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent))
+        d.down(DOWN).down(DOWN, repeat = 1).up(DOWN).tap(UP).tap(OK).tap(OK)
+        assertEquals(LongPhase.Playing, (d.state as RemoteState.LongPlayer).phase)
+        assertEquals(listOf(Effect.VideoStep(1), Effect.VideoStep(-1), Effect.TogglePlayPause, Effect.TogglePlayPause), d.effects)
+    }
 
+    @Test
+    fun heldOkOpensDrawerAndDrawerKeysStayWithCompose() {
+        val d = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent)).down(OK).down(OK, repeat = 1).up(OK)
+        assertEquals(LongPhase.BottomDrawer, (d.state as RemoteState.LongPlayer).phase)
+        listOf(UP, DOWN, OK).forEach { d.down(it); assertFalse(it.name, d.lastConsumed) }
+        assertTrue(d.effects.isEmpty())
+        d.tap(BACK)
+        assertEquals(LongPhase.Playing, (d.state as RemoteState.LongPlayer).phase)
+    }
+
+    @Test
+    fun livePlayerKeepsChannelListAndChannelStep() {
         val live = Driver(RemoteState.LongPlayer(true, RemoteState.BrowseContent)).down(CHANNEL_DOWN).down(OK)
         assertEquals(LongPhase.ChannelList, (live.state as RemoteState.LongPlayer).phase)
         live.intent(UiIntent.PickedFromList)
@@ -118,8 +127,8 @@ class RemoteMachineTest {
     @Test
     fun shortFeedSwitchesItemsAndHoldRightIsDoubleSpeed() {
         val d = Driver(RemoteState.BrowseContent).intent(UiIntent.PlayShort)
-        d.down(DOWN).down(DOWN, repeat = 1).down(UP)
-        assertEquals("repeats do not skip items", listOf(Effect.FeedStep(1), Effect.FeedStep(-1)), d.effects)
+        d.down(DOWN).down(DOWN, repeat = 1).down(UP).down(OK).down(OK, repeat = 1).up(OK)
+        assertEquals(listOf(Effect.FeedStep(1), Effect.FeedStep(-1), Effect.TogglePlayPause), d.effects)
 
         d.effects.clear()
         d.down(RIGHT).down(RIGHT, repeat = 1).down(RIGHT, repeat = 2)
@@ -159,6 +168,8 @@ class RemoteMachineTest {
     fun modalBackReturnsToWhereItOpened() {
         val player = RemoteState.LongPlayer(false, RemoteState.BrowseContent)
         val d = Driver(player).intent(UiIntent.OpenModal(ModalKind.PHONE_REMOTE))
+        listOf(UP, DOWN, OK).forEach { d.down(it); assertFalse(it.name, d.lastConsumed) }
+        assertTrue(d.effects.isEmpty())
         d.down(BACK)
         assertEquals(player, d.state)
     }

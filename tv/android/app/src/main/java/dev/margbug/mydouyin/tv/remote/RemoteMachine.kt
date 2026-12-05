@@ -21,7 +21,12 @@ sealed interface RemoteState {
     data class ModePicker(val returnTo: Browse) : RemoteState
     data object DetailSheet : RemoteState
     data class Modal(val kind: ModalKind, val returnTo: RemoteState) : RemoteState
-    data class LongPlayer(val live: Boolean, val returnTo: RemoteState, val phase: LongPhase = LongPhase.Playing) : RemoteState
+    data class LongPlayer(
+        val live: Boolean,
+        val returnTo: RemoteState,
+        val phase: LongPhase = LongPhase.Playing,
+        val pendingOk: Boolean = false,
+    ) : RemoteState
     data class ShortFeed(val returnTo: RemoteState, val phase: ShortPhase = ShortPhase.FEED_PLAYING) : RemoteState
 }
 
@@ -62,7 +67,7 @@ sealed interface Effect {
     data class SeekBy(val seconds: Int) : Effect
     data class SetSpeed(val speed: Float) : Effect
     data class FeedStep(val delta: Int) : Effect
-    data class EpisodeStep(val delta: Int) : Effect
+    data class VideoStep(val delta: Int) : Effect
     data class ChannelStep(val delta: Int) : Effect
 }
 
@@ -135,24 +140,39 @@ object RemoteMachine {
 
     private fun longPlayer(state: RemoteState.LongPlayer, input: KeyInput): Transition {
         val key = input.key
+        if (!state.live && state.phase == LongPhase.Playing && key == RemoteKey.OK) {
+            return when {
+                input.phase == KeyPhase.UP && state.pendingOk ->
+                    Transition(state.copy(pendingOk = false), listOf(Effect.TogglePlayPause))
+                input.phase == KeyPhase.UP -> pass(state)
+                input.repeat > 0 && state.pendingOk ->
+                    Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
+                input.repeat > 0 -> Transition(state)
+                else -> Transition(state.copy(pendingOk = true))
+            }
+        }
         return when (val phase = state.phase) {
             LongPhase.Playing -> onDown(state, input) {
                 when (key) {
                     RemoteKey.LEFT, RemoteKey.RIGHT ->
                         if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
-                        else Transition(state.copy(phase = LongPhase.SeekPreview(direction(key) * SEEK_STEP_SEC, key)))
-                    RemoteKey.UP -> Transition(state.copy(phase = if (state.live) LongPhase.ChannelList else LongPhase.BottomDrawer))
-                    RemoteKey.DOWN, RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.BottomDrawer))
-                    RemoteKey.OK ->
-                        if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
-                        else Transition(state, listOf(Effect.TogglePlayPause))
+                        else Transition(state.copy(phase = LongPhase.SeekPreview(direction(key) * SEEK_STEP_SEC, key), pendingOk = false))
+                    RemoteKey.UP, RemoteKey.DOWN -> when {
+                        state.live -> Transition(state.copy(phase = if (key == RemoteKey.UP) LongPhase.ChannelList else LongPhase.BottomDrawer))
+                        input.repeat > 0 -> Transition(state)
+                        else -> Transition(state, listOf(Effect.VideoStep(if (key == RemoteKey.UP) -1 else 1)))
+                    }
+                    RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
+                    RemoteKey.OK -> Transition(state.copy(phase = LongPhase.ChannelList))
                     RemoteKey.PLAY_PAUSE -> Transition(state, listOf(Effect.TogglePlayPause))
                     RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
                     RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
                     RemoteKey.FAST_FORWARD -> Transition(state, if (state.live) emptyList() else listOf(Effect.SeekBy(SKIP_STEP_SEC)))
                     RemoteKey.REWIND -> Transition(state, if (state.live) emptyList() else listOf(Effect.SeekBy(-SKIP_STEP_SEC)))
-                    RemoteKey.CHANNEL_UP, RemoteKey.PREVIOUS -> Transition(state, listOf(step(state.live, -1)))
-                    RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT -> Transition(state, listOf(step(state.live, +1)))
+                    RemoteKey.CHANNEL_UP, RemoteKey.PREVIOUS ->
+                        Transition(state, if (input.repeat == 0) listOf(step(state.live, -1)) else emptyList())
+                    RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->
+                        Transition(state, if (input.repeat == 0) listOf(step(state.live, +1)) else emptyList())
                     RemoteKey.BACK -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
                 }
             }
@@ -195,7 +215,8 @@ object RemoteMachine {
                         RemoteKey.DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->
                             Transition(state, if (input.repeat == 0) listOf(Effect.FeedStep(+1)) else emptyList())
                         RemoteKey.LEFT, RemoteKey.MENU -> Transition(state.copy(phase = ShortPhase.ACTION_DOCK))
-                        RemoteKey.OK, RemoteKey.PLAY_PAUSE -> Transition(state, listOf(Effect.TogglePlayPause))
+                        RemoteKey.OK, RemoteKey.PLAY_PAUSE ->
+                            Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
                         RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
                         RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
                         RemoteKey.FAST_FORWARD -> Transition(state, listOf(Effect.SeekBy(SEEK_STEP_SEC)))
@@ -240,7 +261,7 @@ object RemoteMachine {
 
     private fun direction(key: RemoteKey) = if (key == RemoteKey.LEFT) -1 else 1
 
-    private fun step(live: Boolean, delta: Int): Effect = if (live) Effect.ChannelStep(delta) else Effect.EpisodeStep(delta)
+    private fun step(live: Boolean, delta: Int): Effect = if (live) Effect.ChannelStep(delta) else Effect.VideoStep(delta)
 
     private fun focusOf(state: RemoteState.Browse): Effect =
         if (state == RemoteState.BrowseRail) Effect.FocusRail else Effect.FocusContent
