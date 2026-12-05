@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -182,9 +183,11 @@ func (d davClient) folder() (*url.URL, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errors.New("WebDAV 地址要以 http:// 或 https:// 开头")
 	}
-	if !strings.HasSuffix(u.Path, "/") {
+	if !strings.HasSuffix(u.EscapedPath(), "/") {
 		u.Path += "/"
-		u.RawPath = ""
+		if u.RawPath != "" {
+			u.RawPath += "/"
+		}
 	}
 	return u, nil
 }
@@ -203,6 +206,30 @@ func (d davClient) do(ctx context.Context, method string, u *url.URL, body []byt
 	client := d.http
 	if client == nil {
 		client = &http.Client{Transport: mygonetproxy.Transport().Clone()}
+	}
+	if method != http.MethodGet {
+		dav := *client
+		dav.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			from := via[0].URL
+			if !strings.EqualFold(from.Host, next.URL.Host) || (from.Scheme != next.URL.Scheme && next.URL.Scheme != "https") {
+				return errors.New("WebDAV 重定向到其他站点，请直接填写目标文件夹地址")
+			}
+			if len(via) >= 10 {
+				return errors.New("WebDAV 重定向次数过多")
+			}
+			if next.Response.StatusCode == http.StatusSeeOther {
+				return http.ErrUseLastResponse
+			}
+			// net/http changes DAV methods to GET on 301/302 and drops
+			// the body for the rest of the redirect chain.
+			next.Method = req.Method
+			if next.Body == nil || next.Body == http.NoBody {
+				next.Body, _ = req.GetBody()
+				next.GetBody, next.ContentLength = req.GetBody, req.ContentLength
+			}
+			return nil
+		}
+		client = &dav
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -227,41 +254,67 @@ func davError(op string, code int) error {
 
 const propfindBody = `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`
 
-// ensureFolder checks the account on the folder, and makes the folder when
-// it is not there.
-func (d davClient) ensureFolder(ctx context.Context) (*url.URL, error) {
-	dir, err := d.folder()
-	if err != nil {
-		return nil, err
-	}
+var errNoCloudBackup = errors.New("云端还没有备份，先在一台电脑上「上传备份」")
+
+// probeFolder returns the collection URL that actually answered PROPFIND.
+func (d davClient) probeFolder(ctx context.Context, dir *url.URL) (*url.URL, bool, error) {
 	resp, err := d.do(ctx, "PROPFIND", dir, []byte(propfindBody), http.Header{
 		"Depth":        {"0"},
 		"Content-Type": {"application/xml; charset=utf-8"},
 	})
 	if err != nil {
+		return nil, false, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusMultiStatus:
+		return resp.Request.URL, true, nil
+	case http.StatusNotFound:
+		return resp.Request.URL, false, nil
+	case http.StatusOK:
+		var dav struct {
+			XMLName xml.Name `xml:"DAV: multistatus"`
+		}
+		if xml.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&dav) == nil {
+			return resp.Request.URL, true, nil
+		}
+		return nil, false, errors.New("服务器没有返回 WebDAV 目录，请填写网盘的 WebDAV 文件夹地址")
+	default:
+		return nil, false, davError("连接", resp.StatusCode)
+	}
+}
+
+func (d davClient) collection(ctx context.Context, create bool) (*url.URL, error) {
+	dir, err := d.folder()
+	if err != nil {
 		return nil, err
 	}
-	resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusMultiStatus, http.StatusOK:
-		return dir, nil
-	case http.StatusNotFound:
-	default:
-		return nil, davError("连接", resp.StatusCode)
+	dir, exists, err := d.probeFolder(ctx, dir)
+	if err != nil || exists {
+		return dir, err
 	}
-	resp, err = d.do(ctx, "MKCOL", dir, nil, nil)
+	if !create {
+		return nil, errNoCloudBackup
+	}
+	resp, err := d.do(ctx, "MKCOL", dir, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusMethodNotAllowed { // 405: there already
-		return nil, davError("建文件夹", resp.StatusCode)
+	switch resp.StatusCode {
+	case http.StatusCreated:
+		return resp.Request.URL, nil
+	case http.StatusMethodNotAllowed: // Another client may have made it after the probe.
+		dir, exists, err = d.probeFolder(ctx, dir)
+		if err != nil || exists {
+			return dir, err
+		}
 	}
-	return dir, nil
+	return nil, davError("建文件夹", resp.StatusCode)
 }
 
 func (d davClient) upload(ctx context.Context, data []byte) error {
-	dir, err := d.ensureFolder(ctx)
+	dir, err := d.collection(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -278,7 +331,7 @@ func (d davClient) upload(ctx context.Context, data []byte) error {
 }
 
 func (d davClient) download(ctx context.Context) ([]byte, error) {
-	dir, err := d.folder()
+	dir, err := d.collection(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +343,7 @@ func (d davClient) download(ctx context.Context) ([]byte, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return nil, errors.New("云端还没有备份，先在一台电脑上「上传备份」")
+		return nil, errNoCloudBackup
 	default:
 		return nil, davError("下载", resp.StatusCode)
 	}
@@ -403,7 +456,7 @@ func (a *app) webdavRun(work func(context.Context, davClient) ([]byte, error), d
 
 func (a *app) webdavTest() {
 	a.webdavRun(func(ctx context.Context, d davClient) ([]byte, error) {
-		_, err := d.ensureFolder(ctx)
+		_, err := d.collection(ctx, true)
 		return nil, err
 	}, func(_ []byte, err error) {
 		a.toast = "WebDAV 连接正常"

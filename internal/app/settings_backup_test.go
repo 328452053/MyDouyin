@@ -64,6 +64,57 @@ func (f *fakeDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func TestWebDAVBackupUsesCanonicalCollection(t *testing.T) {
+	t.Parallel()
+	dav := &fakeDAV{dirs: map[string]bool{"/dav/备份/": true}, files: map[string][]byte{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/alias/" {
+			http.Redirect(w, r, "/dav/%E5%A4%87%E4%BB%BD/", http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/alias/") {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/dav/备份/" && r.Method == http.MethodGet {
+			io.WriteString(w, "<html>Folder index</html>")
+			return
+		}
+		if r.Method == http.MethodPut && r.URL.RawQuery == "" {
+			http.Redirect(w, r, r.URL.EscapedPath()+"?write=1", http.StatusFound)
+			return
+		}
+		dav.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	d := davClient{cfg: webdavConfig{URL: srv.URL + "/alias", User: "me", Password: "dav-pass"}, http: srv.Client()}
+	data := []byte(`{"settings":{}}`)
+	if err := d.upload(t.Context(), data); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.download(t.Context())
+	if err != nil || string(got) != string(data) {
+		t.Fatalf("restore from the canonical folder: %q, %v", got, err)
+	}
+}
+
+func TestWebDAVConnectionRejectsOrdinaryWebPage(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<html>Web login</html>")
+	}))
+	defer srv.Close()
+	a := settingsApp(t, "{}")
+	a.posted = make(chan func(), 1)
+	a.backup.dav.URL = srv.URL
+	a.webdavTest()
+	drain(t, a, func() bool { return a.toast != "" })
+	if !strings.Contains(a.toast, "请填写网盘的 WebDAV 文件夹地址") {
+		t.Fatalf("ordinary website was reported as WebDAV: %s", a.toast)
+	}
+}
+
 func settingsApp(t *testing.T, json string) *app {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "Douyin", "settings.json")
