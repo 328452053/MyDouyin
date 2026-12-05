@@ -1965,6 +1965,9 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				a.setPip(!a.pipOn)
 			}
 
+			if show[hgBarExt] {
+				a.extPlayerButton(c)
+			}
 			if show[hgBarSplit] {
 				a.splitButton(c)
 			}
@@ -2001,6 +2004,7 @@ const (
 	hgBarEpisodes
 	hgBarSplit // 分屏 (#166), before 小窗: the only way to 固定到分屏 from the player page
 	hgBarPip   // 小窗 (#150), before 评论: watched over other work, the stage often narrow
+	hgBarExt   // 外部播放 (#185)
 	hgBarComments
 	hgBarDanmaku
 	hgBarSpeed
@@ -2015,7 +2019,7 @@ const (
 // hgBarWidth is how much of the bar each takes with the gap before it, as
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P; the
 // 弹幕 input as Douyin's barInput).
-var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 49, 36, 49, 76, 49, 34, 73, 270}
+var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 36, 49, 36, 49, 76, 49, 34, 73, 270}
 
 // hgBarBase is what the bar always shows: padding, play, the time, the
 // volume, the two fills, gaps, the least room between.

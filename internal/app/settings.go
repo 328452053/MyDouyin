@@ -53,6 +53,9 @@ type settings struct {
 	HGFeedScope    string        `json:"hgFeedScope,omitempty"`    // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
 	HGFeedEpisodes bool          `json:"hgFeedEpisodes,omitempty"` // 刷剧's wheel and ↑/↓ go to the next episode, not drama
 	HGSourceReader bool          `json:"hgSourceReader,omitempty"` // Media Engine here rejected 红果's HEVC (#52)
+	ExtPlayer      string        `json:"extPlayer,omitempty"`      // 外部播放器's ID, "" for the first found (#185)
+	ExtPlayerPath  string        `json:"extPlayerPath,omitempty"`  // the player program picked by hand
+	ExtPlayerArgs  string        `json:"extPlayerArgs,omitempty"`  // the options it starts with: 超分, 插帧
 	ProxyURL       string        `json:"proxyUrl,omitempty"`       // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion   string        `json:"tiktokRegion,omitempty"`   // e.g. "US", "JP", "GB"
 	Subtitles      *bool         `json:"subtitles,omitempty"`      // nil or true shows WebVTT subtitles on TikTok
@@ -130,6 +133,7 @@ func (s settings) equal(other settings) bool {
 		s.HGFeedScope == other.HGFeedScope &&
 		s.HGFeedEpisodes == other.HGFeedEpisodes &&
 		s.HGSourceReader == other.HGSourceReader &&
+		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
@@ -198,6 +202,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.hgFeedEpisodes = s.HGFeedEpisodes
 	a.hgSourceReader = s.HGSourceReader
+	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
@@ -289,6 +294,9 @@ func (a *app) current() settings {
 		HGFeedScope:    a.hgFeedScope,
 		HGFeedEpisodes: a.hgFeedEpisodes,
 		HGSourceReader: a.hgSourceReader,
+		ExtPlayer:      a.ext.id,
+		ExtPlayerPath:  a.ext.path,
+		ExtPlayerArgs:  a.ext.args,
 		ProxyURL:       a.proxyURL,
 		TikTokRegion:   region,
 		Subtitles:      subs,
@@ -777,6 +785,7 @@ func (a *app) settingsBody(c *ui.Context) {
 				}
 			})
 		})
+		a.extPlayerSettings(c, group, row)
 		group("签名服务", func() {
 			row("地址", "留空使用内置签名", func() {
 				field("hgSignerURL", &a.hgSignerURLBox, &a.hgSignerURL, "https://...", "红果签名服务地址")

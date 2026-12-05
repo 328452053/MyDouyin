@@ -293,6 +293,10 @@ type ExternalPlayer struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Path string `json:"path"`
+	// Args are options the player starts with, ahead of the address, as
+	// mpv's --vf=d3d11vpp=scale=2:scaling-mode=nvidia. A macOS .app opened
+	// with `open -a` takes none.
+	Args []string `json:"args,omitempty"`
 }
 
 // SkipRule stores per-title intro/outro skip durations in seconds.
