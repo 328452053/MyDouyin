@@ -1140,7 +1140,7 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 	}
 	tp.pl = pl
 	tp.errMsg, tp.finished, tp.lineTries = "", false, 0
-	tp.applySpeed(a.playSpeed())
+	tp.applySpeed(a.speedOf(modeTVBox))
 	tp.lastAt, tp.resume = 0, 0
 	tp.startAt, tp.startPending = max(0, resume), !tp.live
 	if !a.tvApplyStart(tp, tp.duration()) && resume > 0 && !tp.live {
@@ -2608,7 +2608,7 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 }
 
 func (a *app) tvSpeedMenu(c *ui.Context, tp *tvPlayer) {
-	sp := a.playSpeed()
+	sp := a.speedOf(modeTVBox)
 	label := "倍速"
 	if math.Abs(sp-1) > 0.01 {
 		label = strconv.FormatFloat(sp, 'f', -1, 64) + "x"
@@ -2624,7 +2624,7 @@ func (a *app) tvSpeedMenu(c *ui.Context, tp *tvPlayer) {
 		for _, s := range rrPlayerSpeeds {
 			if choice(c, strconv.FormatFloat(s, 'f', -1, 64)+"x", math.Abs(s-sp) < 0.01).Clicked() {
 				tp.speedOpen = false
-				a.setSpeed(s)
+				a.setSpeed(modeTVBox, s)
 			}
 		}
 	})

@@ -267,3 +267,75 @@ func shot(t *testing.T, tt *ui.Tester, name string) {
 		t.Fatal(err)
 	}
 }
+
+// #217: each mode keeps its own speed. 红果 at 2x stays at 2x beside 抖音 at
+// 1.5x in 分屏 and across launches; a settings file from before keeps its
+// one speed for every mode.
+func TestEachModeKeepsItsOwnSpeed(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 120 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 120*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-sp", Title: "倍速短剧", EpisodeCount: 1}, []hg.Episode{{ID: "ep-1", Index: 1, Duration: 120 * time.Second}}, 0)
+	waitUntil(t, a, tt, "episode playing", func() bool {
+		return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+	mu.Lock()
+	ep := (*opened)[0].player
+	mu.Unlock()
+	speedOf := func() float64 {
+		ep.mu.Lock()
+		defer ep.mu.Unlock()
+		return ep.speed
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%s: %v; texts %q", label, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	tt.Move(400, 400)
+	tt.Frame()
+	click("倍速：倍速")
+	click("2x")
+	if speedOf() != 2 {
+		t.Fatalf("红果 at 2x plays at %v", speedOf())
+	}
+
+	click("分屏")
+	if a.mode != modeDouyin || a.split.side != modeHongguo || a.playSpeed() != 1 {
+		t.Fatalf("抖音 beside 红果: main %v, side %v, 抖音 at %v", a.mode, a.split.side, a.playSpeed())
+	}
+	a.setSpeed(a.mode, 1.5) // 抖音's own bar
+	if speedOf() != 2 || a.playSpeed() != 1.5 {
+		t.Fatalf("抖音 at 1.5x: 红果 beside plays at %v, 抖音 at %v", speedOf(), a.playSpeed())
+	}
+
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(a.settingsFile)
+	if next.speedOf(modeHongguo) != 2 || next.speedOf(modeDouyin) != 1.5 || next.speedOf(modeBili) != 1 {
+		t.Fatalf("read back: 红果 %v, 抖音 %v, B站 %v", next.speedOf(modeHongguo), next.speedOf(modeDouyin), next.speedOf(modeBili))
+	}
+
+	old := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(old, []byte(`{"playbackSpeed":1.25}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := &app{}
+	before.loadSettings(old)
+	for i := range modeCount {
+		if sp := before.speedOf(appMode(i)); sp != 1.25 {
+			t.Fatalf("a settings file from before #217: %v at %v", appMode(i), sp)
+		}
+	}
+}

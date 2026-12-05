@@ -389,7 +389,6 @@ func newTVTestApp(t *testing.T, svc tvbox.Service) (*app, *ui.Tester, *tvOpened)
 		posted:       make(chan func(), 256),
 		settingsFile: filepath.Join(t.TempDir(), "settings.json"),
 		volume:       1,
-		speed:        1,
 		newTVService: func(tvbox.Config) tvbox.Service { return svc },
 		openTVStream: func(_ context.Context, rawURL string, opts media.StreamOptions, _ bool, vod bool) (players, error) {
 			if strings.Contains(rawURL, "bad") {

@@ -357,9 +357,9 @@ type app struct {
 
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
-	speed          float64     // 1 as recorded
-	speedStep      float64     // 调速步进, one of speedSteps; 0 for the default
-	keys           keyBindings // every action's keys (shortcuts.go); zero for the defaults
+	speeds         [modeCount]float64 // each mode's own speed (#217); 0 plays at 1x
+	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
+	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
 	keyOverrides   map[string]string
 	keyRec         *keyRecording // 快捷键 waiting for a key, nil otherwise
 	speedBits      atomic.Uint64 // speed for the decoders
@@ -1446,10 +1446,11 @@ func (a *app) toggleAlwaysOnTop() {
 // minSpeed and maxSpeed bound the speed; the menus' speeds are presets in it.
 const minSpeed, maxSpeed = 0.25, 4.0
 
-// setSpeed plays every video at s, kept within the bounds to the hundredth,
-// and the ones to come. What is not a speed plays at 1x.
-func (a *app) setSpeed(s float64) {
-	a.speed = clampSpeed(s)
+// setSpeed plays m's videos at s, kept within the bounds to the hundredth,
+// and the ones to come; the other modes keep their own (#217). What is not a
+// speed plays at 1x.
+func (a *app) setSpeed(m appMode, s float64) {
+	a.speeds[m] = clampSpeed(s)
 	a.speedDue = time.Time{}
 	a.applyRate()
 }
@@ -1468,7 +1469,7 @@ const speedSettle = 120 * time.Millisecond
 // keySpeed records the speed a key chose; settleSpeed plays it once the
 // presses stop.
 func (a *app) keySpeed(s float64) {
-	a.speed = clampSpeed(s)
+	a.speeds[a.mode] = clampSpeed(s)
 	a.speedDue = time.Now().Add(speedSettle)
 }
 
@@ -1486,10 +1487,11 @@ func (a *app) settleSpeed(c *ui.Context) {
 	a.applyRate()
 }
 
-// applyRate plays every video at rate(), and the ones to come.
+// applyRate plays every mode's videos at its rateOf, and the ones to come.
+// 抖音 and TikTok share a.pages, which hold the one of them showing.
 func (a *app) applyRate() {
-	r := a.rate()
-	a.speedBits.Store(math.Float64bits(r))
+	a.speedBits.Store(math.Float64bits(a.rate()))
+	r := a.rateOf(onOff(a.mode == modeTikTok, modeTikTok, modeDouyin))
 	for _, p := range a.pages {
 		for _, sl := range p.list {
 			if sl.ap != nil {
@@ -1500,11 +1502,11 @@ func (a *app) applyRate() {
 			}
 		}
 	}
-	a.hgApplySpeed(r)
-	a.biliApplySpeed(r)
-	a.ytApplySpeed(r)
-	a.rrApplySpeed(r)
-	a.tvApplySpeed(r)
+	a.hgApplySpeed(a.rateOf(modeHongguo))
+	a.biliApplySpeed(a.rateOf(modeBili))
+	a.ytApplySpeed(a.rateOf(modeYouTube))
+	a.rrApplySpeed(a.rateOf(modeRenren))
+	a.tvApplySpeed(a.rateOf(modeTVBox))
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {

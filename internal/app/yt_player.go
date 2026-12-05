@@ -950,7 +950,7 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			yp.curFPS = selFPS
 			yp.errMsg = ""
 			yp.finished = false
-			speed := a.speed
+			speed := a.speedOf(modeYouTube)
 			if speed <= 0 {
 				speed = 1
 			}
@@ -1702,7 +1702,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			}
 
 			// Speed button.
-			sp := a.playSpeed()
+			sp := a.speedOf(modeYouTube)
 			sLbl := "倍速"
 			if math.Abs(sp-1) > 0.01 {
 				sLbl = fmt.Sprintf("%gx", sp)
@@ -1812,7 +1812,7 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 		}
 		pop.Children(func() {
 			for _, sp := range speeds {
-				on := math.Abs(a.playSpeed()-sp) < 0.01
+				on := math.Abs(a.speedOf(modeYouTube)-sp) < 0.01
 				lbl := fmt.Sprintf("%gx", sp)
 				btn := ui.ButtonBase(c.Key("ytsp:" + lbl)).Height(28).PaddingX(10).Radius(6).Center().FocusRing(false).Label(lbl)
 				if on {
@@ -1825,7 +1825,7 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 				})
 				if btn.Clicked() {
 					yp.speedOpen = false
-					a.setSpeed(sp)
+					a.setSpeed(modeYouTube, sp)
 				}
 			}
 		})

@@ -610,6 +610,7 @@ func (a *app) switchMode(next appMode) {
 		a.paused = a.cur().paused
 		a.fill()
 	}
+	a.applyRate() // a.pages may now be the other short mode's, at its own speed (#217)
 	if a.split.on {
 		a.setVolume(a.volume, a.muted) // each player to the mute of the pane it is in now
 		a.redrawerMode(next)

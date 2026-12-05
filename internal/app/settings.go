@@ -79,6 +79,10 @@ type settings struct {
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
 	KeyBindings map[string]string `json:"keyBindings,omitempty"`
+
+	// ModeSpeeds are each mode's speed by appMode.String, 1x left out (#217).
+	// nil, as written before, plays every mode at PlaybackSpeed.
+	ModeSpeeds map[string]float64 `json:"modeSpeeds,omitempty"`
 }
 
 func (s settings) equal(other settings) bool {
@@ -126,6 +130,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
 		s.PlaybackSpeed == other.PlaybackSpeed &&
+		maps.Equal(s.ModeSpeeds, other.ModeSpeeds) &&
 		s.SpeedStep == other.SpeedStep &&
 		s.Muted == other.Muted &&
 		s.AutoUpdate == other.AutoUpdate &&
@@ -217,7 +222,15 @@ func (a *app) loadSettings(file string) {
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
 	a.setVolume(s.Volume, s.Muted)
-	a.setSpeed(s.PlaybackSpeed)
+	for i := range modeCount {
+		m := appMode(i)
+		sp := s.ModeSpeeds[m.String()] // 0, read as 1x, for one left out
+		if s.ModeSpeeds == nil {       // kept before #217: one speed for all
+			sp = s.PlaybackSpeed
+		}
+		a.speeds[m] = clampSpeed(sp)
+	}
+	a.applyRate()
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
@@ -300,6 +313,7 @@ func (a *app) current() settings {
 		LiveQuality:    a.liveQuality,
 		Volume:         a.volume,
 		PlaybackSpeed:  a.playSpeed(),
+		ModeSpeeds:     a.modeSpeeds(),
 		SpeedStep:      a.playSpeedStep(),
 		Muted:          a.muted,
 		AutoUpdate:     a.upd.auto,
@@ -605,7 +619,7 @@ func (a *app) settingsBody(c *ui.Context) {
 					a.setLoudnessNorm(on)
 				}
 			})
-			row("全局倍速", "切换及重启后保留，直播除外", func() {
+			row("倍速", modeAbout[a.mode].short+"的倍速；各模式分别记住，重启后保留，直播除外", func() {
 				choices := speeds
 				if sp := a.playSpeed(); !slices.Contains(speeds, sp) { // set by the speed keys
 					i := slices.IndexFunc(speeds, func(p float64) bool { return p < sp })
@@ -619,8 +633,8 @@ func (a *app) settingsBody(c *ui.Context) {
 					labels[i] = fmt.Sprintf("%gx", speed)
 				}
 				label := fmt.Sprintf("%gx", a.playSpeed())
-				if ui.Select(c.Key("playbackSpeed"), &label, labels).Width(120).Label("全局倍速选择").Changed() {
-					a.setSpeed(choices[slices.Index(labels, label)])
+				if ui.Select(c.Key("playbackSpeed"), &label, labels).Width(120).Label("倍速选择").Changed() {
+					a.setSpeed(a.mode, choices[slices.Index(labels, label)])
 				}
 			})
 			row("调速步进", "加速、减速快捷键每按一次变化多少", func() {
@@ -1106,4 +1120,19 @@ func (a *app) settingsBody(c *ui.Context) {
 			diag()
 		})
 	}
+}
+
+// modeSpeeds is each mode's speed as the settings keep it: nil while every
+// mode plays at 1x.
+func (a *app) modeSpeeds() map[string]float64 {
+	var out map[string]float64
+	for i := range modeCount {
+		if sp := a.speedOf(appMode(i)); sp != 1 {
+			if out == nil {
+				out = map[string]float64{}
+			}
+			out[appMode(i).String()] = sp
+		}
+	}
+	return out
 }

@@ -1230,7 +1230,7 @@ func (a *app) rrFinishStreamLoad(
 	if dur := rp.duration(); dur > 2*time.Second && startPos >= dur-time.Second {
 		startPos = 0
 	}
-	speed := a.playSpeed()
+	speed := a.speedOf(modeRenren)
 	rp.applySpeed(speed)
 	if startPos > 0 {
 		rp.seekMedia(startPos)
@@ -1857,12 +1857,12 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 					if overBar || rp.hud.overlayHovered {
 						pt = dmPointer{}
 					}
-					t := rp.at() - time.Duration(float64(late)*a.playSpeed())
+					t := rp.at() - time.Duration(float64(late)*a.speedOf(modeRenren))
 					flying, next := flyDanmakuArea(a, &rp.dm, rp.danmaku, func(d rr.Danmaku) dy.Danmaku {
 						return dy.Danmaku{At: d.At, Text: d.Text}
 					}, t, w, h, pt)
 					if next > 0 {
-						next = time.Duration(float64(next) / a.playSpeed())
+						next = time.Duration(float64(next) / a.speedOf(modeRenren))
 					}
 					return flying, next
 				})
@@ -2260,7 +2260,7 @@ func (a *app) rrQualityMenu(c *ui.Context, r *rrApp, rp *rrPlayer) {
 }
 
 func (a *app) rrSpeedMenu(c *ui.Context, rp *rrPlayer) {
-	sp := a.playSpeed()
+	sp := a.speedOf(modeRenren)
 	label := "倍速"
 	if math.Abs(sp-1) > 0.01 {
 		label = strconv.FormatFloat(sp, 'f', -1, 64) + "x"
@@ -2278,7 +2278,7 @@ func (a *app) rrSpeedMenu(c *ui.Context, rp *rrPlayer) {
 			name := strconv.FormatFloat(s, 'f', -1, 64) + "x"
 			if choice(c, name, math.Abs(s-sp) < 0.01).Clicked() {
 				rp.speedOpen = false
-				a.setSpeed(s)
+				a.setSpeed(modeRenren, s)
 			}
 		}
 	})

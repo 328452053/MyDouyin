@@ -331,7 +331,7 @@ func TestYTHandoffHandsTheStreamItPlays(t *testing.T) {
 			}
 			a := withRoots(&app{
 				pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 128),
-				settingsFile: filepath.Join(t.TempDir(), "settings.json"), volume: 1, speed: 1,
+				settingsFile: filepath.Join(t.TempDir(), "settings.json"), volume: 1,
 				newYTService: func(yt.Config) yt.Service { return svc },
 				prepareYTSABR: func(_ context.Context, _ yt.Service, ws *yt.WatchSession) (string, []byte, error) {
 					return strings.Replace(ws.ServerABRURL, "rawN", "solvedN", 1), []byte("po-token"), nil
