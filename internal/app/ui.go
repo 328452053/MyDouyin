@@ -3263,10 +3263,7 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 		}
 		b := ui.ButtonBase(c.Key(key)).Radius(4).FocusRing(false).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).Label(name)
 		b.Children(func() {
-			t := ui.Text(c, name).FontSize(nameSize).TextColor(onOff(b.Hovered(), pal.strong, pal.muted)).SingleLine()
-			if b.Hovered() {
-				t.Underline()
-			}
+			ui.Text(c, name).FontSize(nameSize).TextColor(onOff(b.Hovered(), pal.strong, pal.muted)).SingleLine()
 		})
 		if b.Clicked() {
 			a.openAuthorHandle(a.cur(), name, id, handle)
@@ -3819,12 +3816,9 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 					a.avatar(c, pal, it.User.Avatar, it.User.Name, 34)
 					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							b := ui.ButtonBase(c.Key("who")).FocusRing(false).Label(it.User.Name).Shrink(1).MinWidth(0)
+							b := ui.ButtonBase(c.Key("who")).FocusRing(false).Cursor(ui.CursorPointer).Label(it.User.Name).Shrink(1).MinWidth(0)
 							b.Children(func() {
-								t := ui.Text(c, it.User.Name).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
-								if b.Hovered() {
-									t.Underline()
-								}
+								ui.Text(c, it.User.Name).FontSize(13).FontWeight(600).TextColor(onOff(b.Hovered(), pal.strong, pal.text)).SingleLine()
 							})
 							if b.Clicked() {
 								a.openAuthorHandle(a.cur(), it.User.Name, it.User.ID, it.User.Handle)
@@ -3839,12 +3833,9 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 							if it.VideoID == "" {
 								return
 							}
-							v := ui.ButtonBase(c.Key("video")).FocusRing(false).Label("查看视频")
+							v := ui.ButtonBase(c.Key("video")).FocusRing(false).Cursor(ui.CursorPointer).Label("查看视频")
 							v.Children(func() {
-								t := ui.Text(c, "查看视频").FontSize(11).TextColor(pal.muted)
-								if v.Hovered() {
-									t.Underline()
-								}
+								ui.Text(c, "查看视频").FontSize(11).TextColor(onOff(v.Hovered(), pal.strong, pal.muted))
 							})
 							if v.Clicked() {
 								a.openVideoByID(it.VideoID, a.c.Video)
