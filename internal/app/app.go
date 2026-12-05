@@ -1315,7 +1315,8 @@ func (a *app) sendBullet(s *slot) {
 }
 
 // setPip opens 小窗, which plays the current video over other windows, or
-// closes it; the main window shows the video's cover meanwhile.
+// closes it; the main window shows the video's cover meanwhile, minimized
+// out of the way as 小窗 opens (#177): leavePip brings it back.
 func (a *app) setPip(on bool) {
 	if on == a.pipOn {
 		return
@@ -1352,9 +1353,26 @@ func (a *app) setPip(on bool) {
 		if a.pip == w { // closed from its own window
 			a.pipVideo.hide()
 			a.pip, a.pipOn = nil, false
+			a.showMain()
 			a.redraw()
 		}
 	})
+	a.win.Minimize()
+}
+
+// leavePip, from 小窗's 回到主窗口 and Escape, plays the video in the main
+// window again, brought back from where setPip minimized it.
+func (a *app) leavePip() {
+	a.setPip(false)
+	a.showMain()
+}
+
+// showMain brings the main window back up, minimized or not.
+func (a *app) showMain() {
+	if a.win != nil {
+		a.win.Restore()
+		a.win.Focus()
+	}
 }
 
 // syncAlwaysOnTop applies the main window's always-on-top state without
@@ -3478,8 +3496,8 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 }
 
 // followVideo does for the video showing what its stage does each frame:
-// where it plays, which keeps a stream's sound with its picture, and in the
-// feed 连播 once it looped. Hongguo's Source Reader and TVBox play their
+// where it plays, which keeps a stream's sound with its picture, in the
+// feed 连播 once it looped, and in 红果 the next episode once one ended. Hongguo's Source Reader and TVBox play their
 // sound apart too.
 func (a *app) followVideo() {
 	follow := func(vp videoPlayer) {
@@ -3491,6 +3509,7 @@ func (a *app) followVideo() {
 	case a.hgPlaying():
 		if hp := a.hg.player; hp != nil {
 			follow(hp.pl.vp)
+			a.hgTick(hp, hp.at(), hp.duration()) // 下一集 as one ends, with 小窗 playing it (#177)
 		}
 	case a.tvPlaying():
 		if tp := a.tv.player; tp != nil {
