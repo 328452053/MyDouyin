@@ -388,6 +388,7 @@ func (a *app) biliLoadLiveStream(lp *biliLivePlayer) {
 				}
 				if perr == nil {
 					pl = p
+					pl.stream = i // the address 外部播放 hands over
 					lastErr = nil
 					break
 				}
@@ -960,7 +961,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 			}
 			fit := a.fitFor(c, lp.pl.vp, bounds.W, biliLiveBarBase, sidePanel(&lp.drawerOpen, 332))
 			show := fitBar(bounds.W-fit.width(), biliLiveBarBase, []float32{
-				biliLiveBarDrawer: 63, biliLiveBarSplit: 38, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarSubtitle: 49, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
+				biliLiveBarDrawer: 63, biliLiveBarSplit: 38, biliLiveBarExt: 38, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarSubtitle: 49, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
 			})
 			bar.Children(func() {
 				if iconButton(c.Key("blive-toggle"), onOff(lp.paused, iconPlay, iconPause), 16, white, onOff(lp.paused, "继续", "暂停")).Clicked() {
@@ -1007,6 +1008,9 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				// Volume slider popover (consistent with VOD player)
 				a.biliLiveVolumeButton(c, lp)
 				a.fitButton(c, "blive-fit", fit)
+				if show[biliLiveBarExt] {
+					a.extPlayerButton(c, "blive-ext", a.biliLiveHandoff)
+				}
 				if show[biliLiveBarSplit] {
 					a.splitButton(c)
 				}
@@ -1084,6 +1088,7 @@ func (a *app) biliLiveSubtitleMenu(c *ui.Context, lp *biliLivePlayer) {
 const (
 	biliLiveBarDrawer = iota
 	biliLiveBarSplit  // 分屏 (#166)
+	biliLiveBarExt    // 外部播放 (#201)
 	biliLiveBarDanmaku
 	biliLiveBarQuality
 	biliLiveBarSubtitle

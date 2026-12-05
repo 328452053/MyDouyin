@@ -652,6 +652,7 @@ func (a *app) settingsBody(c *ui.Context) {
 				}
 			})
 		})
+		a.extPlayerSettings(c, group, row)
 		group("窗口", func() {
 			row("界面大小", "文字和按钮一起放大缩小，也可按 "+zoomKeyName, func() {
 				labels := make([]string, len(uiScales))
@@ -819,7 +820,6 @@ func (a *app) settingsBody(c *ui.Context) {
 				}
 			})
 		})
-		a.extPlayerSettings(c, group, row)
 		group("签名服务", func() {
 			row("地址", "留空使用内置签名", func() {
 				field("hgSignerURL", &a.hgSignerURLBox, &a.hgSignerURL, "https://...", "红果签名服务地址")

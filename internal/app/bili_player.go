@@ -1755,7 +1755,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	fit := a.fitFor(c, bp.pl.vp, w, biliBarBase, sidePanel(&bp.drawerOpen, sideW(winW)))
 	show := fitBar(w-fit.width(), biliBarBase, []float32{
 		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: 61, biliBarDanmaku: 36, biliBarQuality: 82,
-		biliBarSplit: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
+		biliBarSplit: 36, biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
 	})
 	col := ui.Column(c.Key("bili-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -1827,6 +1827,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			a.biliVolumeButton(c, bp)
 			a.fitButton(c, "bili-fit", fit)
 
+			if show[biliBarExt] {
+				a.extPlayerButton(c, "bili-ext", a.biliHandoff)
+			}
 			if show[biliBarSplit] {
 				a.splitButton(c)
 			}
@@ -1852,6 +1855,7 @@ const (
 	biliBarDrawer = iota // the comments and the parts beside, or over, the video
 	biliBarNav           // 上一集 and 下一集
 	biliBarSplit         // 分屏 (#166)
+	biliBarExt           // 外部播放 (#201)
 	biliBarDanmaku
 	biliBarQuality
 	biliBarSpeed

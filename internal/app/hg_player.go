@@ -2087,7 +2087,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			}
 
 			if show[hgBarExt] {
-				a.extPlayerButton(c)
+				a.extPlayerButton(c, "hg-ext", a.hgHandoff)
 			}
 			if show[hgBarSplit] {
 				a.splitButton(c)

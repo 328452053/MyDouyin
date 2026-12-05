@@ -1977,6 +1977,7 @@ const (
 	rrPlayerBarDrawer = iota
 	rrPlayerBarNav
 	rrPlayerBarSplit // 分屏 (#166)
+	rrPlayerBarExt   // 外部播放 (#201)
 	rrPlayerBarDanmaku
 	rrPlayerBarQuality
 	rrPlayerBarSpeed
@@ -2001,6 +2002,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 		rrPlayerBarDanmaku:    onOff(!rp.playingTrailer, float32(36), 0),
 		rrPlayerBarQuality:    onOff(hasQuality && !rp.playingTrailer, float32(82), 0),
 		rrPlayerBarSplit:      36,
+		rrPlayerBarExt:        36,
 		rrPlayerBarSpeed:      49,
 		rrPlayerBarSubtitle:   49,
 		rrPlayerBarDanmakuSet: onOff(!rp.playingTrailer, float32(34), 0),
@@ -2076,6 +2078,9 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 			a.rrVolumeButton(c, rp)
 			a.fitButton(c, "rr-fit", fit)
 
+			if show[rrPlayerBarExt] {
+				a.extPlayerButton(c, "rr-ext", a.rrHandoff)
+			}
 			if show[rrPlayerBarSplit] {
 				a.splitButton(c)
 			}
