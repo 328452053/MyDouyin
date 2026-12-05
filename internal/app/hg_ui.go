@@ -1199,7 +1199,11 @@ func (a *app) hgSeriesGrid(c *ui.Context, h *hgApp, key string, l *hgSeriesList,
 	}
 	w, _ := a.roomSize(c)
 	inner := max(320, w-contentLeft-24-barGutter-16)
-	cols := max(3, int((inner+16)/(180+16)))
+	cardW, gap, rowGap := float32(180), float32(16), float32(22)
+	if a.hgDenseGrid {
+		cardW, gap, rowGap = 120, 10, 14
+	}
+	cols := max(3, int((inner+gap)/(cardW+gap)))
 	nCardRows := 0
 	if len(l.items) > 0 {
 		nCardRows = (len(l.items) + cols - 1) / cols
@@ -1238,7 +1242,7 @@ func (a *app) hgSeriesGrid(c *ui.Context, h *hgApp, key string, l *hgSeriesList,
 			return
 		}
 		start := row * cols
-		ui.Row(c).Padding(0, barGutter+16, 22, 24).Gap(16).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Padding(0, barGutter+16, rowGap, 24).Gap(gap).AlignItems(ui.Start).Children(func() {
 			for j := range cols {
 				idx := start + j
 				if idx < len(l.items) {
@@ -1251,8 +1255,23 @@ func (a *app) hgSeriesGrid(c *ui.Context, h *hgApp, key string, l *hgSeriesList,
 	}).Grow(1).Padding(4, 0, 0, 0)
 }
 
+// showsGrid tells whether the page on screen is a hgSeriesGrid, which the
+// 紧凑排列 button beside the theme one shrinks.
+func (h *hgApp) showsGrid() bool {
+	if p := h.top(); p != nil {
+		return p.kind == hgPageSearch || p.kind == hgPagePerson
+	}
+	switch h.root {
+	case hgRootDiscover, hgRootFilter, hgRootNew:
+		return true
+	}
+	return false
+}
+
 func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
-	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(7).FocusRing(false).Label(s.Title)
+	dense := a.hgDenseGrid
+	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(onOff(dense, float32(5), 7)).FocusRing(false).Label(s.Title)
+	played := false
 	b.Children(func() {
 		cover := ui.Box(c).AspectRatio(3.0/4.0).Radius(10).Clip().Background(pal.well).
 			Border(1, onOff(b.Hovered(), pal.cardHoverBd, pal.cardBorder))
@@ -1262,6 +1281,25 @@ func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
 			}
 			if b.Hovered() {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
+				// Straight into the player, past 详情 (#199): from the first
+				// episode, or where the history left off, as 继续观看 does.
+				if !s.IsUpcoming() {
+					label := "播放第 1 集"
+					if e, ok := hgMergedProgress(h, s.ID); ok && e.EpisodeIndex > 0 {
+						label = fmt.Sprintf("继续第 %d 集", e.EpisodeIndex)
+					}
+					play := ui.ButtonBase(c.Key("hg-quick-play")).Absolute().Top(8).Left(8).Row().Height(26).PaddingX(9).Gap(4).Radius(13).
+						AlignItems(ui.Center).FocusRing(false).Label(label)
+					play.Background(onOff(play.Hovered(), pal.accent, ui.RGBA(0, 0, 0, 0.62)))
+					play.Children(func() {
+						ui.Icon(c, iconPlay).Size(11, 11).TextColor(white)
+						ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
+					})
+					if play.Clicked() {
+						played = true
+						a.hgOpenPlayer(s, nil, 0)
+					}
+				}
 			}
 			badge := s.DisplayStatus()
 			if s.IsUpcoming() && a.hgReserved(s.ID) {
@@ -1281,16 +1319,16 @@ func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
 				})
 			}
 		})
-		title := ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).TextColor(pal.text).MaxLines(2)
+		title := ui.Text(c, s.Title).FontSize(onOff(dense, float32(12.5), 13.5)).FontWeight(600).TextColor(pal.text).MaxLines(onOff(dense, 1, 2))
 		if b.Hovered() {
 			title.TextColor(pal.strong)
 		}
 		sub := hgSeriesSubtitle(s)
-		if sub != "" {
+		if sub != "" && !dense {
 			ui.Text(c, sub).FontSize(11.5).TextColor(pal.faint).SingleLine()
 		}
 	})
-	if b.Clicked() {
+	if b.Clicked() && !played {
 		a.hgOpenDetail(s)
 	}
 	return b

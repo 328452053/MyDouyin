@@ -57,6 +57,7 @@ type settings struct {
 	HGFeedEpisodes bool          `json:"hgFeedEpisodes,omitempty"` // 刷剧's wheel and ↑/↓ go to the next episode, not drama
 	HGNextSeason   *bool         `json:"hgNextSeason,omitempty"`   // nil or true: a season's last episode goes on to the next season's first (#189)
 	HGSourceReader bool          `json:"hgSourceReader,omitempty"` // Media Engine here rejected 红果's HEVC (#52)
+	HGDenseGrid    bool          `json:"hgDenseGrid,omitempty"`    // 红果's series grids show smaller cards, more to a screen (#199)
 	ExtPlayer      string        `json:"extPlayer,omitempty"`      // 外部播放器's ID, "" for the first found (#185)
 	ExtPlayerPath  string        `json:"extPlayerPath,omitempty"`  // the player program picked by hand
 	ExtPlayerArgs  string        `json:"extPlayerArgs,omitempty"`  // the options it starts with: 超分, 插帧
@@ -148,6 +149,7 @@ func (s settings) equal(other settings) bool {
 		s.HGFeedEpisodes == other.HGFeedEpisodes &&
 		eqBoolPtr(s.HGNextSeason, other.HGNextSeason, true) &&
 		s.HGSourceReader == other.HGSourceReader &&
+		s.HGDenseGrid == other.HGDenseGrid &&
 		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
@@ -221,6 +223,7 @@ func (a *app) loadSettings(file string) {
 	a.hgFeedEpisodes = s.HGFeedEpisodes
 	a.hgNextSeasonOff = s.HGNextSeason != nil && !*s.HGNextSeason
 	a.hgSourceReader = s.HGSourceReader
+	a.hgDenseGrid = s.HGDenseGrid
 	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
@@ -334,6 +337,7 @@ func (a *app) current() settings {
 		HGFeedEpisodes: a.hgFeedEpisodes,
 		HGNextSeason:   nextSeason,
 		HGSourceReader: a.hgSourceReader,
+		HGDenseGrid:    a.hgDenseGrid,
 		ExtPlayer:      a.ext.id,
 		ExtPlayerPath:  a.ext.path,
 		ExtPlayerArgs:  a.ext.args,

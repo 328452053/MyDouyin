@@ -902,6 +902,12 @@ func (a *app) topRight(c *ui.Context) {
 		if a.pinButton(c).Clicked() {
 			a.toggleAlwaysOnTop()
 		}
+		if a.mode == modeHongguo && a.hg != nil && a.hg.showsGrid() {
+			// Smaller cards, about twice the dramas to a screen (#199).
+			if iconButton(c.Key("hg-dense"), iconGridDense, 16, onOff(a.hgDenseGrid, pal.strong, pal.muted), onOff(a.hgDenseGrid, "标准排列", "紧凑排列")).Clicked() {
+				a.hgDenseGrid = !a.hgDenseGrid
+			}
+		}
 		if a.isShortVideo() {
 			if !a.isTikTok() {
 				if iconButton(c.Key("dm"), iconChat, 16, onOff(a.dms != nil, pal.strong, pal.muted), onOff(a.dms != nil, "收起私信", "私信")).Clicked() {
