@@ -163,7 +163,7 @@ internal fun Modifier.shortFeedTouchGestures(
             onLongPress = if (sessionId != null) {
                 {
                     boosted = true
-                    pb.setPlaybackSpeed(2f)
+                    pb.boost(true)
                 }
             } else null,
             onPress = {
@@ -172,7 +172,7 @@ internal fun Modifier.shortFeedTouchGestures(
                 } finally {
                     if (boosted) {
                         boosted = false
-                        pb.setPlaybackSpeed(1f)
+                        pb.boost(false)
                     }
                 }
             },

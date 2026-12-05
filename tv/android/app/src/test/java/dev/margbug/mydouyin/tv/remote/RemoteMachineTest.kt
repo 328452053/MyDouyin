@@ -135,7 +135,19 @@ class RemoteMachineTest {
         assertEquals(ShortPhase.SPEED_2X, (d.state as RemoteState.ShortFeed).phase)
         d.up(RIGHT)
         assertEquals(ShortPhase.FEED_PLAYING, (d.state as RemoteState.ShortFeed).phase)
-        assertEquals(listOf(Effect.SetSpeed(2f), Effect.SetSpeed(1f)), d.effects)
+        assertEquals(listOf(Effect.Boost(true), Effect.Boost(false)), d.effects)
+    }
+
+    @Test
+    fun shortFeedPlaybackOptionsHandFocusToThePanelAndCloseOnBackOrPick() {
+        val d = Driver(RemoteState.ShortFeed(RemoteState.BrowseContent)).down(LEFT).intent(UiIntent.OpenPlaybackOptions)
+        assertEquals(ShortPhase.OPTIONS, (d.state as RemoteState.ShortFeed).phase)
+        listOf(UP, DOWN, LEFT, RIGHT, OK).forEach { d.down(it); assertFalse(it.name, d.lastConsumed) }
+        d.down(BACK)
+        assertEquals(ShortPhase.FEED_PLAYING, (d.state as RemoteState.ShortFeed).phase)
+        d.intent(UiIntent.OpenPlaybackOptions).intent(UiIntent.PickedFromList)
+        assertEquals(ShortPhase.FEED_PLAYING, (d.state as RemoteState.ShortFeed).phase)
+        assertTrue(d.effects.isEmpty())
     }
 
     @Test

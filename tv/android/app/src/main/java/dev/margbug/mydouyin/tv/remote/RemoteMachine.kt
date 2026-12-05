@@ -38,7 +38,8 @@ sealed interface LongPhase {
     data object ChannelList : LongPhase
 }
 
-enum class ShortPhase { FEED_PLAYING, SPEED_2X, SIDE_DRAWER, ACTION_DOCK }
+/** [OPTIONS] is the quality and speed picker, opened from the action dock. */
+enum class ShortPhase { FEED_PLAYING, SPEED_2X, SIDE_DRAWER, ACTION_DOCK, OPTIONS }
 
 /** Things the UI tells the machine that are not keys. */
 sealed interface UiIntent {
@@ -51,6 +52,8 @@ sealed interface UiIntent {
     data object PlayShort : UiIntent
     /** An item in the bottom drawer or channel list was chosen. */
     data object PickedFromList : UiIntent
+    /** The vertical feed's 「画质 · 倍速」 button. */
+    data object OpenPlaybackOptions : UiIntent
     data class OpenModal(val kind: ModalKind) : UiIntent
     data object CloseModal : UiIntent
     data object ClosePlayer : UiIntent
@@ -65,7 +68,8 @@ sealed interface Effect {
     data object TogglePlayPause : Effect
     data class SetPlaying(val playing: Boolean) : Effect
     data class SeekBy(val seconds: Int) : Effect
-    data class SetSpeed(val speed: Float) : Effect
+    /** A held 2× starts ([on]) or ends; the picked speed comes back after it. */
+    data class Boost(val on: Boolean) : Effect
     data class FeedStep(val delta: Int) : Effect
     data class VideoStep(val delta: Int) : Effect
     data class ChannelStep(val delta: Int) : Effect
@@ -109,6 +113,8 @@ object RemoteMachine {
             is RemoteState.ShortFeed -> Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
             else -> Transition(state)
         }
+        UiIntent.OpenPlaybackOptions ->
+            (state as? RemoteState.ShortFeed)?.let { Transition(it.copy(phase = ShortPhase.OPTIONS)) } ?: Transition(state)
         is UiIntent.OpenModal -> Transition(RemoteState.Modal(intent.kind, state))
         UiIntent.CloseModal -> (state as? RemoteState.Modal)?.let(::closeModal) ?: Transition(state)
         UiIntent.ClosePlayer -> when (state) {
@@ -205,7 +211,7 @@ object RemoteMachine {
             ShortPhase.FEED_PLAYING -> when {
                 key == RemoteKey.RIGHT && input.phase == KeyPhase.DOWN ->
                     // A held → plays at 2x; a tap (released before the first repeat) opens the side drawer.
-                    if (input.repeat > 0) Transition(state.copy(phase = ShortPhase.SPEED_2X), listOf(Effect.SetSpeed(2f)))
+                    if (input.repeat > 0) Transition(state.copy(phase = ShortPhase.SPEED_2X), listOf(Effect.Boost(true)))
                     else Transition(state)
                 key == RemoteKey.RIGHT && input.phase == KeyPhase.UP -> Transition(state.copy(phase = ShortPhase.SIDE_DRAWER))
                 else -> onDown(state, input) {
@@ -228,12 +234,15 @@ object RemoteMachine {
             }
             ShortPhase.SPEED_2X ->
                 if (key == RemoteKey.RIGHT && input.phase == KeyPhase.UP) {
-                    Transition(state.copy(phase = ShortPhase.FEED_PLAYING), listOf(Effect.SetSpeed(1f)))
+                    Transition(state.copy(phase = ShortPhase.FEED_PLAYING), listOf(Effect.Boost(false)))
                 } else {
                     Transition(state)
                 }
             ShortPhase.SIDE_DRAWER -> onDown(state, input) {
                 if (key == RemoteKey.LEFT || key == RemoteKey.BACK) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else pass(state)
+            }
+            ShortPhase.OPTIONS -> onDown(state, input) {
+                if (key == RemoteKey.BACK || key == RemoteKey.MENU) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else pass(state)
             }
             ShortPhase.ACTION_DOCK -> onDown(state, input) {
                 if (key == RemoteKey.RIGHT || key == RemoteKey.BACK || key == RemoteKey.MENU) {

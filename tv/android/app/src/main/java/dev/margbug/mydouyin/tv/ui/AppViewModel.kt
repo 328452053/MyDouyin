@@ -339,7 +339,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Effect.TogglePlayPause -> playback.togglePlayPause()
             is Effect.SetPlaying -> playback.playWhenReady(effect.playing)
             is Effect.SeekBy -> playback.seekBy(effect.seconds)
-            is Effect.SetSpeed -> playback.setPlaybackSpeed(effect.speed)
+            is Effect.Boost -> playback.boost(effect.on)
             is Effect.FeedStep -> shortStep(effect.delta)
             is Effect.VideoStep -> videoStep(effect.delta)
             is Effect.ChannelStep -> liveStep(effect.delta)
@@ -727,7 +727,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun playQueuedCard() {
         val q = playbackQueue ?: return
         playOrigin = q.current
-        resolve(requestFor(q.current))
+        resolve(queuedRequestFor(q.current))
+    }
+
+    /** A quality picked while playing a queue carries to the next card from the same source. */
+    private fun queuedRequestFor(card: MediaCard): PlayRequest {
+        val now = playback.request
+        return requestFor(card).copy(quality = now?.quality?.takeIf { now.source == card.source }.orEmpty())
     }
 
     /** ↑/↓ in the vertical stage: a drama steps episodes, a feed steps videos. */
@@ -764,7 +770,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun prefetchNext() {
         val q = playbackQueue ?: return
         val next = q.cards.getOrNull(q.index + 1) ?: return
-        val req = requestFor(next)
+        val req = queuedRequestFor(next)
         val key = keyOf(req)
         if (prefetched.containsKey(key)) return
         val c = client ?: return
