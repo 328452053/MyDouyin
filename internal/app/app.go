@@ -328,6 +328,7 @@ type app struct {
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
+	launchPage   string                   // the root 抖音 opens on at launch, a value of launchPages (#257)
 	orbitPicks   *page                    // 引力场's own deduplicated, infinitely refreshable 精选 stream
 	picksIDs     sync.Map                 // video IDs already shown in sidebar 精选 (race-free lookup from orbit pager)
 	orbit        orbitState               // 引力场 state (orbit.go)
@@ -2759,6 +2760,21 @@ func (a *app) setFollowLatest(on bool) {
 	}
 }
 
+// launchPages are the roots 抖音 can open on at launch (#257), 引力场 as
+// before unless the settings pick another.
+var launchPages = []struct{ value, label string }{{"", "引力场"}, {"picks", "精选"}, {"feed", "推荐"}}
+
+// launchRoot is the root 抖音 opens on at launch.
+func (a *app) launchRoot() *page {
+	switch a.launchPage {
+	case "picks":
+		return a.picks
+	case "feed":
+		return a.feed
+	}
+	return a.home
+}
+
 // picksPage is 精选's tab id, which refresh takes from the top again.
 func picksPage(c *dy.Client, title string, id int) *page {
 	return &page{title: title, next: c.Picks(id), grid: true, restart: func() dy.Pager[dy.Video] { return c.Picks(id) }}
@@ -4066,9 +4082,13 @@ func (a *app) startDouyinServices() {
 		return
 	}
 	a.douyinStarted = true
-	if len(a.pages) > 0 && a.isHome(a.cur()) {
+	switch {
+	case len(a.pages) == 0:
+	case a.isHome(a.cur()):
 		a.prefetchOrbitCovers()
 		a.ensureOrbitLoaded()
+	default: // 推荐 as the launch page (#257) loads as the dock would show it
+		a.fill()
 	}
 	a.startLogin()
 	go func() {
@@ -4110,7 +4130,6 @@ func Run() error {
 	a.friends = &page{title: "朋友", next: c.FriendFeed(), grid: true, restart: c.FriendFeed}
 	a.live = &page{title: "直播", next: c.LiveRooms(), grid: true, liveOnly: true, restart: c.LiveRooms, covers: liveCovers}
 	a.drama = picksPage(c, "短剧", 300214) // 精选's 小剧场: Douyin's own 短剧 page comes rendered, with no list to read
-	a.pages = []*page{a.home}
 	a.img = newImages(a.fetchImage, a.post)
 	a.img.failed = a.imageFailed
 	a.img.cacheDir = a.coverCacheDir()
@@ -4142,6 +4161,7 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
+	a.pages = []*page{a.launchRoot()}
 	a.follow.next = a.follow.restart() // in the order the settings keep
 	a.openHubLog()
 	a.setCompanion(a.comp.on)

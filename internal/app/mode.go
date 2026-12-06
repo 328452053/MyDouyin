@@ -1109,4 +1109,18 @@ func (a *app) modeSettings(c *ui.Context, group func(string, func()), row func(s
 			}
 		})
 	})
+	group("启动", func() {
+		row("抖音启动页", "打开 MyDouyin 进入抖音时先显示哪一页，下次启动生效", func() {
+			labels, label := make([]string, len(launchPages)), ""
+			for i, l := range launchPages {
+				labels[i] = l.label
+				if l.value == a.launchPage {
+					label = l.label
+				}
+			}
+			if trSelect(c.Key("startPage"), &label, labels).Width(120).Label(tl("抖音启动页选择")).Changed() {
+				a.launchPage = launchPages[slices.Index(labels, label)].value
+			}
+		})
+	})
 }
