@@ -138,7 +138,7 @@ func (a *app) view(c *ui.Context) {
 	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
 	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open || (a.dl.open || a.lv.modalOpen()) && a.isShortVideo()
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox)
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
@@ -392,9 +392,9 @@ func (a *app) view(c *ui.Context) {
 		}
 		content()
 	})
-	if a.split.search { // 副栏搜索 brought the side's mode here
+	if a.split.search { // 副栏搜索 opened the side's picker
 		a.split.search = false
-		c.Resolve(a.modeSearchBox()).Focus()
+		c.Resolve(a.split.picker.searchBox).Focus()
 	}
 	if a.isShortVideo() && c.Focused(a.searchBox) && !a.isHome(p) {
 		a.searchList(c)

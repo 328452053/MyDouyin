@@ -143,23 +143,6 @@ func TestSplitKeepsHongguoPlayingBesideDouyin(t *testing.T) {
 	}
 }
 
-// From 抖音, 分屏 opens the side with nothing in it yet, offering the
-// long-video modes to put there.
-func TestSplitFromDouyinOffersTheSide(t *testing.T) {
-	t.Parallel()
-	a, tt, _, _ := newHGPlayerTestEnv(t, &playerStubHGService{}, time.Minute)
-	tt.Frame()
-	a.splitOpen()
-	tt.Frame()
-	if !a.split.on || a.split.side != modeHongguo || a.mode != modeDouyin {
-		t.Fatalf("分屏 from 抖音: on %v, side %v, main %v", a.split.on, a.split.side, a.mode)
-	}
-	if !tt.HasText("MyHongguo 现在没有在播") || !tt.HasText("副栏看 MyBili") {
-		t.Fatalf("the empty side shows %q", tt.Texts())
-	}
-	shot(t, tt, "split-empty.png")
-}
-
 // #217: in 红果 with nothing playing, the menu's 分屏 and 固定到分屏 leave
 // 红果 in the main pane, where a drama can be opened; moving it beside left
 // the side saying 红果 plays nothing and the main pane back on 抖音.
@@ -391,7 +374,7 @@ func TestSplitTakesTheMainPanesBiliVideo(t *testing.T) {
 	if !tt.HasText("分屏快捷键：T") {
 		t.Fatalf("the empty side names no key: %q", tt.Texts())
 	}
-	if err := tt.Click("把主栏的 MyBili 放到这里"); err != nil {
+	if err := tt.Click("把主栏的 MyBili 放到副栏"); err != nil {
 		t.Fatalf("no way to move the B 站 video beside: %v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()

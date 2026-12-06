@@ -671,7 +671,7 @@ func (a *app) ytOpenVideoAt(v yt.Video, resume time.Duration) {
 	}
 	a.ytStopPlayer()
 
-	if a.ytTheater && !a.theater && !a.fullScreen() {
+	if a.ytTheater && a.mode == modeYouTube && !a.theater && !a.fullScreen() { // 网页全屏 is the main pane's, not 分屏's side
 		a.theater = true
 	}
 	yp := &ytPlayer{

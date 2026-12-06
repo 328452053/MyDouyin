@@ -25,8 +25,11 @@ type splitState struct {
 	vertical  bool    // 上下 rather than 左右
 	percent   float32 // the main pane's share of the room, 0 for half
 	zoomed    bool    // the side pane fills the window until 退出全屏 or Escape
-	search    bool    // the main pane's search box takes the focus next frame
+	search    bool    // the side picker's search box takes the focus next frame
 	prev      appMode // the mode the main pane showed before a.mode
+	picker    splitPicker
+	seeking   bool    // the side's progress bar is being dragged
+	seekAt    float32 // where along it, 0 to 1
 }
 
 // modeNone is no mode: the side pane before one is put there.
@@ -157,7 +160,7 @@ func (a *app) splitOpen() {
 	if a.split.on {
 		return
 	}
-	a.split.on, a.split.zoomed, a.split.side, a.split.sideMuted = true, false, modeNone, false
+	a.split.on, a.split.zoomed, a.split.side, a.split.sideMuted, a.split.picker.open = true, false, modeNone, false, false
 	if _, playing := a.playback(a.mode); playing {
 		a.splitPin()
 		return
@@ -223,7 +226,7 @@ func (a *app) splitPin() {
 		a.suspendMode(old)
 		leftYT = old == modeYouTube
 	}
-	a.split.side, a.split.sideMuted = pin, a.muted
+	a.split.side, a.split.sideMuted, a.split.picker.open = pin, a.muted, false
 	if leftYT {
 		a.ytWeb.touch()
 	}
@@ -244,7 +247,7 @@ func (a *app) splitSetSide(m appMode) {
 		a.suspendMode(old)
 		leftYT = old == modeYouTube
 	}
-	a.split.side = m
+	a.split.side, a.split.picker.open = m, false
 	if leftYT {
 		a.ytWeb.touch()
 	}
@@ -283,28 +286,16 @@ func (a *app) splitClose() {
 	a.redrawerMode(a.mode) // the window's room again
 }
 
-// splitSearch, 副栏's 搜索, swaps the side's mode into the main pane, whose
-// search box then has the focus.
+// splitSearch, 副栏's 搜索, opens the side's own picker with its search box
+// focused, or closes it again over what the side plays. The main pane stays
+// as it is.
 func (a *app) splitSearch() {
-	a.splitSwap()
-	a.split.search = true
-}
-
-// modeSearchBox is the search box of the mode in the main pane.
-func (a *app) modeSearchBox() ui.Handle {
-	switch {
-	case a.mode == modeHongguo && a.hg != nil:
-		return a.hg.searchBox
-	case a.mode == modeBili && a.bili != nil:
-		return a.bili.searchBox
-	case a.mode == modeYouTube && a.yt != nil:
-		return a.yt.searchBox
-	case a.mode == modeRenren && a.rr != nil:
-		return a.rr.searchBox
-	case a.mode == modeTVBox && a.tv != nil:
-		return a.tv.searchBox
+	p := &a.split.picker
+	if _, playing := a.sidePlayback(); playing && p.open {
+		p.open = false
+		return
 	}
-	return a.searchBox
+	p.open, a.split.search = true, true
 }
 
 // sidePlay is what the side pane shows of its mode's player, read each frame.
@@ -314,7 +305,8 @@ type sidePlay struct {
 	paused, loading  bool
 	at, dur          time.Duration
 	toggle           func()
-	step             func(d int) // nil where the mode has no other episode or part
+	seek             func(time.Duration) // nil for a live stream
+	step             func(d int)         // nil where the mode has no other episode or part
 	canPrev, canNext bool
 	tick             func() // what the mode's own player view does each frame
 }
@@ -356,6 +348,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		return sidePlay{
 			vp: hp.pl.vp, title: title, err: errText(hp.pl.vp, hp.errInfo.Message), paused: hp.paused, loading: hp.loading,
 			at: hp.at(), dur: hp.duration(), toggle: a.hgTogglePlay,
+			seek:    func(t time.Duration) { a.hgSeek(hp, t) },
 			step:    func(d int) { a.hgPlayEpisode(hp.epIdx + d) },
 			canPrev: hp.epIdx > 0, canNext: hp.epIdx+1 < len(hp.episodes),
 			tick: func() { follow(hp.pl.vp); a.hgTick(hp, hp.at(), hp.duration()) },
@@ -382,6 +375,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		return sidePlay{
 			vp: bp.pl.vp, title: bp.video.Title, err: errText(bp.pl.vp, bp.errMsg), paused: bp.paused, loading: bp.loading,
 			at: bp.at(), dur: bp.duration(), toggle: a.biliTogglePlay, step: a.biliStepPart,
+			seek:    func(t time.Duration) { a.biliSeek(bp, t) },
 			canPrev: n > 1 && idx > 0, canNext: n > 1 && idx+1 < n,
 			tick: func() { follow(bp.pl.vp); a.biliTick(bp, bp.at(), bp.duration()) },
 		}, true
@@ -393,6 +387,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		return sidePlay{
 			vp: yp.pl.vp, title: yp.video.Title, err: errText(yp.pl.vp, yp.errMsg), paused: yp.paused, loading: yp.loading,
 			at: yp.at(), dur: yp.duration(), toggle: a.ytTogglePlay,
+			seek: func(t time.Duration) { yp.jump(max(0, t)); a.ytCheckpoint() },
 			tick: func() { follow(yp.pl.vp); a.ytUpdatePlayback(yp, yp.at(), yp.duration()) },
 		}, true
 	case modeRenren:
@@ -405,6 +400,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		return sidePlay{
 			vp: rp.pl.vp, title: rp.detail.Drama.Title, err: errText(rp.pl.vp, rp.errMsg), paused: rp.paused, loading: rp.loading,
 			at: rp.at(), dur: rp.duration(), toggle: a.rrTogglePlay, step: a.rrStepEpisode,
+			seek:    func(t time.Duration) { a.rrSeek(rp, t) },
 			canPrev: episodic && rp.epIdx > 0, canNext: episodic && rp.epIdx+1 < eps,
 			tick: func() { follow(rp.pl.vp); a.rrTick(rp, rp.at(), rp.duration()) },
 		}, true
@@ -414,9 +410,13 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		}
 		tp := a.tv.player
 		eps := len(tp.episodes())
+		var seek func(time.Duration)
+		if !tp.live {
+			seek = func(t time.Duration) { a.tvSeek(tp, t) }
+		}
 		return sidePlay{
 			vp: tp.pl.vp, title: tp.vod.Title, err: errText(tp.pl.vp, tp.errMsg), paused: tp.paused, loading: tp.loading,
-			at: tp.at(), dur: tp.duration(), toggle: a.tvTogglePlay, step: a.tvStepEpisode,
+			at: tp.at(), dur: tp.duration(), toggle: a.tvTogglePlay, step: a.tvStepEpisode, seek: seek,
 			canPrev: !tp.live && tp.epIdx > 0, canNext: !tp.live && tp.epIdx+1 < eps,
 			tick: func() { follow(tp.pl.vp); a.tvTick(tp, tp.at(), tp.duration()) },
 		}, true
@@ -475,6 +475,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 	hasTopBar := a.splitHorizontal() || a.split.zoomed
 	bar := c.TitleBar()
 	topH := max(float32(topBarHeight), bar.Bottom)
+	picking := side != modeNone && (a.split.picker.open || !playing)
 	// A mode dragged out of the menu or the dock goes here (split_drag.go),
 	// the hint over the picture, which would hide it.
 	pane := ui.Column(c.Key("split-side")).Fill().Background(pal.bg)
@@ -483,10 +484,10 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 	if v, ok := ui.Drop[modeDrag](pane); ok {
 		a.dropMode(v.mode)
 	}
-	surface.off = surface.off || over
+	surface.off = surface.off || over || picking
 	pane.Children(func() {
 		if over {
-			defer a.dropHint(c, dragged.mode, onOff(playing && sp.vp != nil, vid, pal), true)
+			defer a.dropHint(c, dragged.mode, onOff(!picking && playing && sp.vp != nil, vid, pal), true)
 		}
 		if hasTopBar {
 			barRight := windowTitleBarRight(c)
@@ -531,12 +532,15 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 		})
 		stage := ui.ButtonBase(c.Key("split-side-stage")).Grow(1).Clip().FocusRing(false).Label(tl("副栏画面"))
 		stageBg := pal.bg
-		if playing && sp.vp != nil {
+		if !picking && playing && sp.vp != nil {
 			stageBg = ui.RGB(0, 0, 0)
 		}
 		stage.Children(func() {
 			surface.background(c, stageBg)
 			switch {
+			case picking:
+				a.sidePicker(c, playing)
+				return
 			case playing && sp.vp != nil:
 				surface.video(c, sp.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
 				if sp.paused && sp.err == "" {
@@ -551,7 +555,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 				ui.Text(c, tl("播放出错："+sp.err)).FontSize(12).TextColor(onOff(playing && sp.vp != nil, white, pal.text)).Absolute().Left(12).Right(12).Bottom(12)
 			}
 		})
-		if stage.Clicked() && sp.toggle != nil && sp.vp != nil {
+		if stage.Clicked() && !picking && sp.toggle != nil && sp.vp != nil {
 			sp.toggle()
 		}
 		if !playing {
@@ -569,7 +573,11 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 					sp.step(1)
 				}
 			}
-			ui.Box(c).Grow(1)
+			if sp.dur > 0 && sp.seek != nil {
+				a.sideSeekBar(c, sp)
+			} else {
+				ui.Box(c).Grow(1)
+			}
 			if sp.dur > 0 {
 				ui.Text(c, tl(clock(sp.at)+" / "+clock(sp.dur))).FontSize(12).TextColor(pal.muted).SingleLine()
 			}
@@ -580,19 +588,15 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 	})
 }
 
-// sideEmpty fills the side pane while its mode plays nothing: how to put
-// something there, and the other long-video modes to show instead.
+// sideEmpty fills the side pane while its player opens, or while no mode is
+// beside: how to put one there, and the long-video modes to show.
 func (a *app) sideEmpty(c *ui.Context, sp sidePlay, playing bool) {
 	ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(12).Padding(20).Children(func() {
-		switch {
-		case playing && (sp.loading || sp.vp == nil):
+		if playing && (sp.loading || sp.vp == nil) {
 			ui.Text(c, tl("正在打开…")).FontSize(13).TextColor(pal.muted)
 			return
-		case a.split.side == modeNone:
-			ui.Text(c, tl("副栏还没有内容")).FontSize(15).FontWeight(600).TextColor(pal.strong)
-		default:
-			ui.Text(c, tl(modeTitle(a.split.side)+" 现在没有在播")).FontSize(15).FontWeight(600).TextColor(pal.strong)
 		}
+		ui.Text(c, tl("副栏还没有内容")).FontSize(15).FontWeight(600).TextColor(pal.strong)
 		// A player page has no mode menu at its top left, so the way there
 		// is the player bar's button, the shortcut, or the button below
 		// while the main pane plays (#288).
@@ -602,19 +606,58 @@ func (a *app) sideEmpty(c *ui.Context, sp sidePlay, playing bool) {
 			ui.Text(c, tl("分屏快捷键："+k)).FontSize(12).TextColor(pal.muted)
 		}
 		if _, mainPlaying := a.playback(a.mode); mainPlaying && sideable(a.mode) {
-			if ui.Button(c.Key("split-pin-main"), tl("把主栏的 "+modeTitle(a.mode)+" 放到这里")).Clicked() {
+			if ui.Button(c.Key("split-pin-main"), tl("把主栏的 "+modeTitle(a.mode)+" 放到副栏")).Clicked() {
 				a.splitPin()
 			}
 		}
-		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
-			for _, m := range []appMode{modeHongguo, modeBili, modeYouTube, modeRenren, modeTVBox} {
-				if m == a.mode || m == a.split.side {
-					continue
-				}
-				if ui.Button(c.Key("split-side:"+m.String()), tl("副栏看 "+modeTitle(m))).Clicked() {
-					a.splitSetSide(m)
-				}
+		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() { a.sideModeButtons(c) })
+	})
+}
+
+// sideSeekBar is the side player's progress: a click or a drag seeks there.
+func (a *app) sideSeekBar(c *ui.Context, sp sidePlay) {
+	bar := ui.Box(c.Key("split-side-seek")).Height(18).Grow(1).Margin(0, 8).Cursor(ui.CursorPointer).Label(tl("副栏进度"))
+	w := bar.Bounds().W
+	frac := func(x float32) float32 {
+		if w <= 0 {
+			return 0
+		}
+		return max(0, min(1, x/w))
+	}
+	bar.HandleInput(func(ev ui.InputEvent) bool {
+		switch {
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+			a.split.seeking, a.split.seekAt = true, frac(ev.X)
+			return true
+		case ev.Kind == ui.InputPointerMove && a.split.seeking:
+			a.split.seekAt = frac(ev.X)
+			return true
+		case ev.Kind == ui.InputPointerUp && a.split.seeking:
+			a.split.seeking = false
+			if !ev.Canceled {
+				sp.seek(time.Duration(float64(sp.dur) * float64(frac(ev.X))))
 			}
-		})
+			return true
+		}
+		return false
+	})
+	f := min(1, float32(sp.at)/float32(sp.dur))
+	if a.split.seeking {
+		f = a.split.seekAt
+	}
+	_, _, over := bar.PointerPosition()
+	hot := over || a.split.seeking
+	accent := pal.accent
+	track := onOff(pal.dark, ui.RGBA(255, 255, 255, 0.25), ui.RGBA(0, 0, 0, 0.16))
+	knob := onOff(pal.dark, white, accent)
+	bar.Draw(func(p *ui.Painter, r ui.Rect) {
+		h := onOff(hot, float32(5), 3)
+		y := r.Y + r.H/2 - h/2
+		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: h}, track, h/2)
+		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * f, H: h}, accent, h/2)
+		if hot {
+			const k = 11
+			p.Fill(ui.Rect{X: r.X + r.W*f - k/2, Y: y + h/2 - k/2, W: k, H: k}, knob, k/2)
+		}
 	})
 }

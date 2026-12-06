@@ -111,7 +111,7 @@ func (a *app) splitSwapIn(m appMode) {
 		a.suspendMode(old)
 		leftYT = old == modeYouTube
 	}
-	a.split.side, a.split.sideMuted = out, a.muted
+	a.split.side, a.split.sideMuted, a.split.picker.open = out, a.muted, false
 	if leftYT {
 		a.ytWeb.touch()
 	}
