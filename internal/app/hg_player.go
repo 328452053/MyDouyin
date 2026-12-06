@@ -1780,8 +1780,8 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	if nativePlayer(hp.pl.vp) && !a.pipOn {
 		box.Background(ui.Color{})
 	}
-	box.HandleInput(func(ev ui.InputEvent) bool { // 刷剧's: elsewhere the wheel turns the sound (videoInput)
-		if !hp.feed || ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
+	box.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
 			return false
 		}
 		if ev.Precise {
@@ -1804,7 +1804,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		if !a.pipOn {
 			input := a.videoInput(a.hgTogglePlay)
 			picture.HandleInput(func(ev ui.InputEvent) bool {
-				return !(hp.feed && ev.Kind == ui.InputScroll) && input(ev)
+				return ev.Kind != ui.InputScroll && input(ev)
 			})
 		}
 
@@ -2368,14 +2368,14 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	b := iconButton(c.Key("hg-volume"), icon, 17, white, "音量")
-	b.HandleInput(func(ev ui.InputEvent) bool {
+	wheel := func(ev ui.InputEvent) bool {
 		d, ok := wheelVolume(ev)
 		if ok {
 			a.nudgeVolume(d)
 		}
 		return ok
-	})
+	}
+	b := iconButton(c.Key("hg-volume"), icon, 17, white, "音量").HandleInput(wheel)
 	if b.Clicked() {
 		hp.volumeOpen = !hp.volumeOpen
 		if hp.volumeOpen {
@@ -2410,7 +2410,7 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 			}
 			a.setVolume(a.volume, !a.muted)
 		}
-	})
+	}).HandleInput(wheel)
 }
 
 func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
