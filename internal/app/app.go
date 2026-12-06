@@ -2071,13 +2071,6 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 	a.followSheet(p.list[i], sh)
 }
 
-// openMix opens v's series, unless p is it already.
-func (a *app) openMix(p *page, v dy.Video) {
-	if title := mixTitle + v.Mix.Name; p.title != title {
-		a.open(&page{title: title, next: a.c.MixVideos(v.Mix.ID), grid: true})
-	}
-}
-
 func (a *app) moreComments(sh *sheet) {
 	if sh == nil || sh.fetching || sh.done {
 		return
