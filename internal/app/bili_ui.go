@@ -18,7 +18,7 @@ const (
 )
 
 // biliPageInset returns balanced left/right margins inside the right-of-dock
-// content canvas, capping watch-page / YouTube width cleanly on ultra-wide monitors.
+// content canvas, capping the live room and YouTube width cleanly on ultra-wide monitors.
 func biliPageInset(winW float32) float32 {
 	avail := winW - contentLeft
 	if avail > biliMaxContentW+40 {
@@ -27,8 +27,9 @@ func biliPageInset(winW float32) float32 {
 	return 16
 }
 
-// biliFeedInset lets MyBili browse feeds breathe across wide desktop monitors
-// (inspired by BewlyCat's full-width grid), capping only on super-ultrawide screens.
+// biliFeedInset lets MyBili browse feeds and the classic watch page breathe
+// across wide desktop monitors (inspired by BewlyCat's full-width grid),
+// capping only on super-ultrawide screens.
 func biliFeedInset(winW float32) float32 {
 	avail := winW - contentLeft
 	if avail > biliFeedMaxW+48 {
@@ -147,11 +148,18 @@ func (a *app) biliView(c *ui.Context) {
 			})
 			return
 		}
-		a.biliDock(c, b, winH)
+		hideDock := !a.theater && a.biliPlaying() && a.biliImmersiveWatch() && !a.commentsBelow
+		if !hideDock {
+			a.biliDock(c, b, winH)
+		}
 		a.topRight(c)
 		ui.Column(c.Key("bili-shell")).Fill().Children(func() {
 			a.biliTopBar(c, b)
-			ui.Column(c.Key("bili-main-body")).Grow(1).MinHeight(0).PaddingStart(contentLeft).Children(func() {
+			bodyPad := float32(contentLeft)
+			if hideDock {
+				bodyPad = 0
+			}
+			ui.Column(c.Key("bili-main-body")).Grow(1).MinHeight(0).PaddingStart(bodyPad).Children(func() {
 				if top := b.top(); top != nil {
 					switch top.kind {
 					case biliPageSearch:
@@ -229,7 +237,15 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 				if iconButton(c.Key("bili-back"), iconBack, 18, pal.muted, "返回").Clicked() {
 					a.biliPop()
 				}
-				if top.kind != biliPagePlayer { // the watch page heads itself with the title
+				if top.kind == biliPagePlayer {
+					if !a.commentsBelow {
+						a.biliWatchLayoutToggle(c)
+					}
+					if a.biliImmersiveWatch() && !a.commentsBelow && b.player != nil && !b.player.drawerOpen {
+						ui.Text(c, tl(biliFirstNonEmpty(b.player.video.Title, b.player.video.BVID))).FontSize(14).FontWeight(600).
+							TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(260)
+					}
+				} else { // non-player sub-pages show their title in the top bar
 					ui.Text(c, tl(top.title)).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
 				}
 			} else {

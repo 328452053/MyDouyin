@@ -2982,4 +2982,11 @@ var enText = map[string]string{
 	"标准网格（4 列）":    "Standard grid (4 columns)",
 	"紧凑视图":         "Compact grid",
 	"紧凑网格（5 列）":    "Compact grid (5 columns)",
+	// bili_player.go & bili_interact.go (classic / immersive watch layout)
+	"经典":   "Classic",
+	"经典布局": "Classic layout",
+	"经典两栏宽屏布局（简介与三连在视频下方）": "Classic two-column wide layout (synopsis & actions below player)",
+	"沉浸":   "Immersive",
+	"沉浸布局": "Immersive layout",
+	"沉浸布局（左侧全高视频与弹幕栏，右侧信息与评论）": "Immersive layout (full-height player and danmaku bar on the left, info & comments on the right)",
 }
