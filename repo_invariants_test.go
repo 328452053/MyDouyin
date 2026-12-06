@@ -18,7 +18,10 @@ import (
 type mygoConfig struct {
 	Out              string   `json:"out"`
 	ResourcesExclude []string `json:"resourcesExclude"`
-	Updates          struct {
+	MacOS            struct {
+		MinimumSystemVersion string `json:"minimumSystemVersion"`
+	} `json:"macos"`
+	Updates struct {
 		URL    string `json:"url"`
 		Deltas int    `json:"deltas"`
 		S3     struct {
@@ -41,6 +44,11 @@ func TestReleaseConfigInvariants(t *testing.T) {
 	}
 	if cfg.Out != "build.noindex" {
 		t.Errorf("mygo.json out = %q, want %q", cfg.Out, "build.noindex")
+	}
+	// Go 1.27 links darwin binaries with minos 13.0; mygo's Info.plist default
+	// is 12.0, which let macOS 12 install an app that cannot launch (#248).
+	if cfg.MacOS.MinimumSystemVersion != "13.0" {
+		t.Errorf("mygo.json macos.minimumSystemVersion = %q, want %q to match the binary's minos", cfg.MacOS.MinimumSystemVersion, "13.0")
 	}
 	if cfg.Updates.Deltas != 1 {
 		t.Errorf("mygo.json updates.deltas = %d, want 1 (avoid fetching many historical full archives)", cfg.Updates.Deltas)
