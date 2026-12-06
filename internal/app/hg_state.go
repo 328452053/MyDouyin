@@ -427,6 +427,7 @@ func (a *app) hgPop() {
 		return
 	}
 	last := a.hg.stack[len(a.hg.stack)-1]
+	leftFeed := last.kind == hgPagePlayer && a.hg.player != nil && a.hg.player.feed
 	if last.kind == hgPagePlayer {
 		a.hgStopPlayer()
 	}
@@ -441,7 +442,11 @@ func (a *app) hgPop() {
 	a.hg.stack[len(a.hg.stack)-1] = nil
 	a.hg.stack = a.hg.stack[:len(a.hg.stack)-1]
 	if a.hg.root == hgRootFeed && len(a.hg.stack) == 0 {
-		a.hg.root = a.hg.feedFrom
+		if leftFeed {
+			a.hg.root = a.hg.feedFrom
+		} else { // back from 看完整 (#251): 刷剧 again on the drama it left
+			a.hgFeedEnsure()
+		}
 	}
 }
 
