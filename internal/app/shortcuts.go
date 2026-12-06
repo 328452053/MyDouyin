@@ -106,7 +106,7 @@ var keyActions = [actCount]keyAction{
 	actSpeedReset:  {"speedReset", scopePlayer, "恢复 1 倍速", key1(ui.KeyBackslash), func(a *app, _ *slot) { a.resetSpeed() }},
 
 	actLike: {"like", scopeDouyin, "点赞", key1(ui.KeyZ), func(a *app, s *slot) {
-		if s.v.Live == nil && !s.liking {
+		if s.v.Live == nil {
 			a.like(s)
 		}
 	}},

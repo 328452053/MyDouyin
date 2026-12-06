@@ -82,6 +82,7 @@ func (a *app) view(c *ui.Context) {
 	if m := a.collectFolders; m != nil && (a.mode != modeDouyin || !p.plays() || a.clear || p.idx >= len(p.list) || p.list[p.idx] != m.slot) {
 		a.collectFolders = nil
 	}
+	a.tickPictureTap(c)
 	if confirm := a.followConfirmation; confirm.slot != nil {
 		if left := confirm.until.Sub(a.clockNow()); left > 0 && a.signedIn && a.mode == modeDouyin && a.shownVideo() == confirm.slot {
 			c.After(left)
@@ -1354,14 +1355,48 @@ type picturePress struct {
 	x, y  float32
 	mouse bool
 	moved bool
+	// second is a press the system counts in a double click with the last
+	// click on the same video: let go where it was pressed, it likes, and
+	// undoes that click's pause when toggled says it was done.
+	second, toggled bool
 }
+
+// pictureTap is the last click on a video's picture. Its pause (or play)
+// waits doubleClickWait for a second click, which makes it a double click,
+// a like, as Douyin's: the video goes on, not paused (#282). A second click
+// later than that, that the system still counts in a double click, undoes
+// the pause instead.
+type pictureTap struct {
+	slot    *slot
+	nav     time.Time
+	at      time.Time
+	pending bool // its pause still waits
+	toggled bool // its pause was done
+}
+
+const doubleClickWait = 250 * time.Millisecond
+
+// likeHeart is where a double click on slot's picture liked it, at, as
+// the picture's box has it.
+type likeHeart struct {
+	slot *slot
+	x, y float32
+	at   time.Time
+}
+
+const likeHeartTime = 500 * time.Millisecond
 
 func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 	if ev.Button != 0 {
 		return false
 	}
 	if ev.Kind == ui.InputPointerDown {
-		a.picturePress = picturePress{page: p, slot: a.shownVideo(), nav: a.lastNav, x: ev.X, y: ev.Y, mouse: ev.Pointer == ui.PointerMouse}
+		s := a.shownVideo()
+		a.picturePress = picturePress{page: p, slot: s, nav: a.lastNav, x: ev.X, y: ev.Y, mouse: ev.Pointer == ui.PointerMouse}
+		if tap := a.pictureTap; ev.Clicks >= 2 && s != nil && tap.slot == s && tap.nav == a.lastNav && ev.Time.Sub(tap.at) < time.Second {
+			a.picturePress.second, a.picturePress.toggled = true, tap.toggled
+			a.pictureTap = pictureTap{}
+		}
 		return true
 	}
 	press := &a.picturePress
@@ -1378,15 +1413,66 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 		started := *press
 		*press = picturePress{}
 		if !ev.Canceled && started.page == p && a.cur() == p && started.slot == a.shownVideo() && started.nav == a.lastNav {
-			if started.mouse && started.slot != nil && dy >= swipeDistance && dy > dx {
+			s := started.slot
+			switch {
+			case started.mouse && s != nil && dy >= swipeDistance && dy > dx:
 				a.stepVideo(p, onOff(ev.Y < started.y, 1, -1), time.Now())
-			} else if !started.mouse || !started.moved && max(dx, dy) < clickSlop {
+			case started.mouse && (started.moved || max(dx, dy) >= clickSlop): // a drag
+			case started.second:
+				if started.toggled {
+					a.toggle()
+				}
+				a.likeOn(s)
+				a.likeHeart = likeHeart{slot: s, x: ev.X, y: ev.Y, at: ev.Time}
+				a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time} // a third press likes too
+			case s == nil || s.v.Live != nil: // nothing a double click likes
 				a.toggle()
+			default:
+				a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time, pending: true}
 			}
 		}
 		return true
 	}
 	return false
+}
+
+// tickPictureTap pauses or plays for the last click on the picture once no
+// second press came, the video still shown as it left it.
+func (a *app) tickPictureTap(c *ui.Context) {
+	tap := &a.pictureTap
+	if !tap.pending {
+		return
+	}
+	if left := tap.at.Add(doubleClickWait).Sub(c.Now()); left > 0 {
+		c.After(left)
+		return
+	}
+	tap.pending = false
+	if tap.slot == a.shownVideo() && tap.nav == a.lastNav {
+		a.toggle()
+		tap.toggled = true
+	}
+}
+
+// drawLikeHeart shows, where a double click liked s, a heart that comes in
+// and goes.
+func (a *app) drawLikeHeart(c *ui.Context, s *slot) {
+	h := a.likeHeart
+	if h.slot != s {
+		return
+	}
+	left := h.at.Add(likeHeartTime).Sub(c.Now())
+	if left <= 0 {
+		a.likeHeart = likeHeart{}
+		return
+	}
+	c.After(left)
+	const size = 88
+	ui.Box(c.Key(fmt.Sprint("like-heart:", h.at.UnixNano()))).Absolute().Left(h.x-size/2).Top(h.y-size/2).Size(size, size).PassThrough().
+		Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{Scale: 0.5}, Exit: &ui.Motion{Scale: 1.3}}).
+		Children(func() {
+			ui.Icon(c, iconHeartFill).Size(size, size).TextColor(vid.accent)
+		})
 }
 
 // The stage takes the wheel. Only its picture takes a press so the controls
@@ -1509,6 +1595,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 			}
 			a.slideIn(c, s, s.v.Poster, a.img, bounds.H)
+			a.drawLikeHeart(c, s)
 			if a.paused && s.opened() {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
 					ui.Icon(c, iconPlay).Size(60, 60).TextColor(white).Opacity(0.85)
@@ -2928,8 +3015,9 @@ func (a *app) volumeButton(c *ui.Context) {
 // rail is the column down the right of the video, as Douyin's: the author,
 // the likes, the comments, the saves, sharing, listening, and more. A like
 // or a save shows at once and goes to Douyin through the app's page, a
-// moment on (some seconds the first time); the button is dimmed till then. On a short stage the column shrinks
-// to fit. It fades with the controls and reports whether the column is hovered.
+// moment on (some seconds the first time); the star is dimmed till then, the
+// heart not (#282). On a short stage the column shrinks to fit. It fades
+// with the controls and reports whether the column is hovered.
 func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, active bool) bool {
 	if alpha <= 0.01 && !active {
 		return false
@@ -3010,9 +3098,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		}
 		shares := count(s.v.Shares)
 		if s.v.Live == nil { // a room has no counts, nor comments the client reads
-			if b := action("like", iconHeartFill, onOff(s.v.Liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(s.v.Liked, vid.accent, white)); s.liking {
-				b.Opacity(0.55)
-			} else if b.Clicked() {
+			if action("like", iconHeartFill, onOff(s.v.Liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(s.v.Liked, vid.accent, white)).Clicked() {
 				a.like(s)
 			}
 			if action("comments", iconComment, "评论", count(s.v.Comments), white).Clicked() {
