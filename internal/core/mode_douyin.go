@@ -134,6 +134,13 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if err != nil {
 		return FeedPage{}, dyErr(err)
 	}
+	if q.Channel == "follow" {
+		// Everyone in 关注 is followed, but Douyin's follow feed leaves follow_status out,
+		// which showed 关注 unset on every video played from it (#267).
+		for i := range vs {
+			vs[i].AuthorFollow = max(vs[i].AuthorFollow, 1)
+		}
+	}
 	skipLive := q.Channel != "live" && m.e.settings.Get().SkipLive
 	return FeedPage{Items: shortCards(m.e, ModeDouyin, m.videos, vs, skipLive), NextCursor: next, HasMore: next != ""}, nil
 }
