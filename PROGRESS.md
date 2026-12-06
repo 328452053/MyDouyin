@@ -1,5 +1,13 @@
 # PROGRESS
 
+## macOS MyBili 2.5× / 3× 的已知局限（2026-12-07，#284）
+
+- **根因**：macOS 上 B 站 DASH 原本经代理转成 HLS（fMP4 分轨，无 I 帧列表）交给 AVPlayer。AVPlayer 对这种 HLS 的 `canPlayFastForward` 为 false，倍速超过 2× 就停（rate 回 0），`poll` 的「停了就重启」每次只往前推一点，画面约每秒 1 张。ffmpeg 自己切的普通 HLS 同样如此，和代理无关。实测：同一片子渐进 MP4、单个分片 MP4 文件在 3× 都是每秒约 90 张不同画面。
+- **改法**：DASH 点播在 macOS 改由 `AVMutableComposition` 拼两条轨，代理把每条轨整个当文件给（`video.mp4` / `audio.mp4`，就是原来的 `serveM4S`，加密轨照旧边读边解）；文件里的 hev1/dvhe 改名成 hvc1/dvh1，否则 AVFoundation 当文件播不出画面（HLS 时接受 hev1）。拼不起来（拿不到轨道）时退回原来的 HLS。
+- **验证到哪一步**：本机（Apple Silicon，macOS 27.2）用 ffmpeg 造的 H.264、HEVC hvc1、HEVC hev1、AV1、E-AC-3、FLAC、10 分钟长片，3× 都是每秒约 90 张不同画面、时钟 3.00×；原生 AVPlayerLayer 路径（不取像素）rate=3、时钟 3.00×。真实 B 站访客 DASH（480P，只给到 avc1）3 个视频：修复前 3× 每秒 0–1.3 张、有一个直接 20 秒无画面；修复后 75–90 张。没用登录账号的 1080P/4K/HDR、杜比视界和真 HEVC/AV1 线上流测过；没在 App 界面里点着看，也没听声音是否跟画面对齐。
+- **同样的限制还在**：YouTube（SABR 转 HLS）、人人、MyTV 等走 AVPlayer HLS 的点播，在 macOS 选 2.5× / 3× 应该也会这样（推断：普通 HLS 对照组同样失败），这次没改。它们不是整文件，要另想办法。
+- **合成要做的**：开播时用已弃用但仍可用的同步 `tracksWithMediaType:` 读轨道，文件头来自代理已缓存的 init+sidx，本机 7–80 ms。响度均衡沿用 HLS 时的做法（不挂 tap）。
+
 ## 4K 超分与插帧的已知局限（2026-12-05，#185）
 
 - **做的是交给外部播放器**：红果播放栏的「外部播放」把这一集经本机代理解密后交给 mpv / PotPlayer / IINA / VLC，从内置播放器停下的地方接着播（`internal/app/ext_player.go`）。设置 → 红果短剧里选播放器、填启动参数，mpv 有三个预设：RTX 超分（`--vf=d3d11vpp=scale=2:scaling-mode=nvidia`，只有 Windows）、Anime4K 着色器、SVP 插帧（`--input-ipc-server`）。Windows 上 SVP 自带的 mpv（`SVP 4\mpv64\mpv.exe`）会单独列出来。
