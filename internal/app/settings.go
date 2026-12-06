@@ -82,6 +82,7 @@ type settings struct {
 	YTTheater      bool          `json:"ytTheater,omitempty"`      // MyYouTube opens videos in 剧场 (#130)
 	AISub          *aisub.Config `json:"aiSub,omitempty"`          // AI 实时字幕用户自填接口配置
 	AISubAuto      bool          `json:"aiSubAuto,omitempty"`      // 无自带字幕时自动启用 AI 字幕
+	Lang           string        `json:"lang,omitempty"`           // 界面语言: "" for Chinese, "en" for English (#228)
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -176,6 +177,7 @@ func (s settings) equal(other settings) bool {
 		s.YTTheater == other.YTTheater &&
 		eqAISub(s.AISub, other.AISub) &&
 		s.AISubAuto == other.AISubAuto &&
+		s.Lang == other.Lang &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -202,6 +204,7 @@ func (a *app) loadSettings(file string) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		a.toast = "设置没读出来：" + err.Error()
 	}
+	setUILang(s.Lang)
 	hgDirect := true
 	if s.HGDirect != nil {
 		hgDirect = *s.HGDirect
@@ -374,6 +377,7 @@ func (a *app) current() settings {
 		YTTheater:      a.ytTheater,
 		AISub:          aiSubCfg,
 		AISubAuto:      a.aiSub.autoEnable,
+		Lang:           uiLang(),
 		KeyBindings:    a.keyOverrides,
 	}
 }
@@ -522,6 +526,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 				ui.Column(c.Key("settings-nav")).Width(172).Padding(22, 12, 22, 12).Gap(2).
 					Background(onOff(pal.dark, pal.raised, pal.bg)).Role(ui.RoleTabList).Children(func() {
 					ui.Text(c, tl("设置")).FontSize(17).FontWeight(700).TextColor(pal.strong).Padding(0, 10, 14, 10)
+					langPicker(c)
 					for i, name := range settingsPageNames {
 						p := settingsPage(i)
 						if p == settingsAccount && a.c == nil && a.mode != modeYouTube && a.mode != modeRenren && a.mode != modeHongguo {
