@@ -832,7 +832,11 @@ func (a *app) windowButtonsInset(c *ui.Context, pad float32) (left, right float3
 		return pad, pad
 	}
 	bar := c.TitleBar()
-	return bar.Left + pad, bar.Right + pad
+	rightInset := bar.Right
+	if a.splitHorizontal() {
+		rightInset = 0
+	}
+	return bar.Left + pad, rightInset + pad
 }
 
 func (a *app) brandMenuLeft() float32 {

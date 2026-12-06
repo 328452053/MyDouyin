@@ -496,14 +496,16 @@ func (a *app) searchField(c *ui.Context) (left, width float32) {
 }
 
 // topLeftMax is the most the top bar's left group (back and the title) takes,
-// so that the search field keeps searchMinW.
+// so that the search field keeps enough width without forcing the fixed-width
+// brand switcher and refresh button to overflow under the search field.
 func (a *app) topLeftMax(c *ui.Context) float32 {
 	w, _ := a.roomSize(c)
 	r := a.topRightX
 	if r <= 0 {
 		r = w - 330
 	}
-	return max(80, r-2*topGap-searchMinW-brandBarLeft())
+	minSearch := min(float32(searchMinW), max(120, r-brandBarLeft()-210))
+	return max(80, r-2*topGap-minSearch-brandBarLeft())
 }
 
 // measured keeps v, a size laid out last frame that the next one lays out
@@ -2342,7 +2344,7 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) ui
 	// below them, so its own close button stays in reach.
 	winW, _ := a.roomSize(c)
 	top := float32(16)
-	if bar := c.TitleBar(); bar.Right > 0 || winW-16-w < bar.Left {
+	if bar := c.TitleBar(); (!a.splitHorizontal() && bar.Right > 0) || winW-16-w < bar.Left {
 		top = max(top, bar.Bottom+8)
 	}
 	box := ui.Row(c.Key(key)).Padding(top, 16, 16, 16).AlignItems(ui.Stretch)
