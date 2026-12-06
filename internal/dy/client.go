@@ -2622,7 +2622,12 @@ func (c *Client) Image(u string) ([]byte, error) {
 // of total (-1 unknown) it has. The CDN refuses a request without the
 // Referer.
 func (c *Client) Download(u, dst string, progress func(done, total int64)) error {
-	req, err := http.NewRequest("GET", u, nil)
+	return c.DownloadContext(context.Background(), u, dst, progress)
+}
+
+// DownloadContext is Download, stopped, its .part removed, once ctx is done.
+func (c *Client) DownloadContext(ctx context.Context, u, dst string, progress func(done, total int64)) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
 		return err
 	}

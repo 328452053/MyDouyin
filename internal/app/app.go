@@ -535,6 +535,7 @@ type app struct {
 	settingsOpen bool         // the settings dialog (settings.go)
 	settingsPage settingsPage // the page of it shown
 	settingsFile string       // where the settings are kept, "" not to keep them
+	dl           dyDownloads  // 抖音 and TikTok's 下载列表 (dy_download.go)
 	saved        settings     // latest settings queued for disk
 	settingsSave settingsWriter
 	backup       backupState // the settings' 备份 page (#189)
@@ -3231,52 +3232,6 @@ func (a *app) prepare(s *slot) {
 	}()
 }
 
-// save downloads the video at the chosen quality to Downloads, through the
-// platform's own client: streaming does not retain a full file. A toast
-// tells how far it is, then what it came to.
-func (a *app) save(s *slot) {
-	if s.v.IsAlbum() {
-		a.savePhotos(s, true)
-		return
-	}
-	dir, err := downloadsDir()
-	if err != nil {
-		s.saved = "下载失败：" + err.Error()
-		return
-	}
-	s.saved = "保存中…"
-	u := videoQuality(s.v, a.quality).URL
-	dst := filepath.Join(dir, fileName("抖音", s.v))
-	download := a.c.Download
-	if a.isTikTok() && a.tt != nil {
-		dst = filepath.Join(dir, fileName("TikTok", s.v))
-		download = a.tt.Download
-	}
-	id := "save:" + dst
-	a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: tl("下载中…"), Timeout: -1})
-	go func() {
-		shown := ""
-		err := download(u, dst, func(done, total int64) {
-			if title := downloadProgress(done, total); title != shown {
-				shown = title
-				a.post(func() {
-					if s.saved == "保存中…" {
-						a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: tl(title), Timeout: -1})
-					}
-				})
-			}
-		})
-		a.post(func() {
-			if err != nil {
-				s.saved = "下载失败：" + err.Error()
-			} else {
-				s.saved = "已存到 下载/" + filepath.Base(dst)
-			}
-			a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: tl(s.saved)})
-		})
-	}()
-}
-
 // downloadProgress is what a download's toast says: the share done, by
 // whole percents so that it changes a hundred times at most, and the size.
 func downloadProgress(done, total int64) string {
@@ -4303,6 +4258,7 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
+	a.loadDyDownloads()
 	a.pages = []*page{a.launchRoot()}
 	a.follow.next = a.follow.restart() // in the order the settings keep
 	a.openHubLog()

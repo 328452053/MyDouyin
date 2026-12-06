@@ -1193,7 +1193,7 @@ func (a *app) dock(c *ui.Context, h float32) {
 		}
 	}
 
-	rows, divs := 1, 1 // 历史 and its divider
+	rows, divs := 2, 1 // 历史, 下载列表 and their divider
 	for _, it := range items {
 		if it.div {
 			divs++
@@ -1206,6 +1206,9 @@ func (a *app) dock(c *ui.Context, h float32) {
 	dock.Children(func() {
 		if dockRow(c, "dock:hist", iconHistory, "历史", a.hubUI.open, pal.strong, look, "") {
 			a.openHubHistory()
+		}
+		if dockRow(c, "dock:downloads", iconDownload, "下载列表", a.dl.open, pal.strong, look, "") {
+			a.dl.open = true
 		}
 		ui.Box(c.Key("div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
