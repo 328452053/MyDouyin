@@ -2357,6 +2357,10 @@ func (a *app) escape() {
 		a.edge = modeDock{}
 		return
 	}
+	if a.split.on && a.split.menu != sideMenuNone { // the side bar's menu, before the side's full screen
+		a.split.menu = sideMenuNone
+		return
+	}
 	if a.split.zoomed {
 		a.split.zoomed = false
 		return

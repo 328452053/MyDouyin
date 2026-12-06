@@ -1814,20 +1814,10 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 			top, height := biliPictureBand(bp.pl.vp, bounds)
 			ui.Box(c.Key("bili-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, "bili-danmaku-layer", !bp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-					if bp.seeking && bp.isSeeking() {
-						return nil, seekPollEvery
-					}
 					if overBar || bp.hud.overlayHovered {
 						pt = dmPointer{}
 					}
-					t := bp.at() - time.Duration(float64(late)*a.speedOf(modeBili))
-					flying, next := flyDanmakuArea(a, &bp.dm, bp.danmaku, func(d bili.Danmaku) dy.Danmaku {
-						return dy.Danmaku{At: d.At, Text: d.Text}
-					}, t, w, h, pt)
-					if next > 0 {
-						next = time.Duration(float64(next) / a.speedOf(modeBili))
-					}
-					return flying, next
+					return a.biliFly(bp, w, h, late, pt)
 				})
 			})
 		}
@@ -2005,9 +1995,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 
 			if show[biliBarDanmaku] && chip(c.Key("bili-dm"), "弹", !a.dmOff).Label(tl(onOff(a.dmOff, "开启弹幕", "关闭弹幕"))).Clicked() {
 				a.dmOff = !a.dmOff
-				if !a.dmOff && !bp.dmLoaded && !bp.dmLoading {
-					a.biliLoadDanmaku(bp, bp.currentCID(), dur)
-				}
+				a.biliEnsureDanmaku(bp)
 			}
 			if show[biliBarDanmakuSet] {
 				a.danmakuSettingsButton(c, "bili-dm-set", &bp.dmSettingsOpen, func() {
@@ -2166,11 +2154,71 @@ func (a *app) biliProgress(c *ui.Context, bp *biliPlayer, at, dur time.Duration)
 	}
 }
 
-func (a *app) biliQualityMenu(c *ui.Context, bp *biliPlayer) {
-	label := bp.pb.QualityLabel
-	if label == "" {
-		label = "720P"
+// biliFly is the bullet comments flying over bp's picture, w×h, for a
+// frame late as danmakuLayer gives it.
+func (a *app) biliFly(bp *biliPlayer, w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+	if bp.seeking && bp.isSeeking() {
+		return nil, seekPollEvery
 	}
+	t := bp.at() - time.Duration(float64(late)*a.speedOf(modeBili))
+	flying, next := flyDanmakuArea(a, &bp.dm, bp.danmaku, func(d bili.Danmaku) dy.Danmaku {
+		return dy.Danmaku{At: d.At, Text: d.Text}
+	}, t, w, h, pt)
+	if next > 0 {
+		next = time.Duration(float64(next) / a.speedOf(modeBili))
+	}
+	return flying, next
+}
+
+// biliEnsureDanmaku loads bp's bullet comments once they are on and not
+// loaded yet.
+func (a *app) biliEnsureDanmaku(bp *biliPlayer) {
+	if !a.dmOff && !bp.dmLoaded && !bp.dmLoading {
+		a.biliLoadDanmaku(bp, bp.currentCID(), bp.duration())
+	}
+}
+
+// qualityLabel is the definition bp plays in, as its bar's chip says it.
+func (bp *biliPlayer) qualityLabel() string {
+	return biliFirstNonEmpty(bp.pb.QualityLabel, "720P")
+}
+
+// qualityOptions is what bp's definition menu offers.
+func (bp *biliPlayer) qualityOptions() []bili.QualityOption {
+	if len(bp.pb.AcceptQualities) == 0 {
+		return []bili.QualityOption{{QN: 64, Label: "高清 720P"}, {QN: 16, Label: "流畅 360P"}}
+	}
+	return bp.pb.AcceptQualities
+}
+
+// biliQualityText is opt as the menu lists it, marked where it asks for a
+// login or 大会员.
+func biliQualityText(opt bili.QualityOption) string {
+	disp := opt.Label
+	if opt.NeedVIP && !strings.Contains(disp, "大会员") {
+		disp += " · 大会员"
+	} else if opt.NeedLogin && !strings.Contains(disp, "登录") {
+		disp += " · 登录"
+	}
+	return disp
+}
+
+// biliPickQuality plays the video in opt, or says what it asks for first.
+func (a *app) biliPickQuality(opt bili.QualityOption) {
+	if opt.NeedLogin && (a.bili == nil || !a.bili.signedIn) {
+		a.toast = "扫码登录后解锁 1080P 高清画质"
+		a.biliOpenLogin()
+		return
+	}
+	if opt.NeedVIP && (a.bili == nil || !a.bili.account.IsVIP()) {
+		a.toast = "该清晰度需 B 站大会员账号"
+		return
+	}
+	a.biliSetQuality(opt.QN, opt.Label)
+}
+
+func (a *app) biliQualityMenu(c *ui.Context, bp *biliPlayer) {
+	label := bp.qualityLabel()
 	btn := chip(c.Key("bili-quality"), label, bp.pb.Quality > 0)
 	btn.Label(tl("清晰度：" + label))
 	if btn.Clicked() {
@@ -2179,30 +2227,11 @@ func (a *app) biliQualityMenu(c *ui.Context, bp *biliPlayer) {
 			bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
 		}
 	}
-	opts := bp.pb.AcceptQualities
-	if len(opts) == 0 {
-		opts = []bili.QualityOption{{QN: 64, Label: "高清 720P"}, {QN: 16, Label: "流畅 360P"}}
-	}
 	barMenu(c, "bili-quality-menu", btn, &bp.qualityOpen, 154, func() {
-		for _, opt := range opts {
-			disp := opt.Label
-			if opt.NeedVIP && !strings.Contains(disp, "大会员") {
-				disp += " · 大会员"
-			} else if opt.NeedLogin && !strings.Contains(disp, "登录") {
-				disp += " · 登录"
-			}
-			if choice(c, disp, opt.QN == bp.pb.Quality).Clicked() {
+		for _, opt := range bp.qualityOptions() {
+			if choice(c, biliQualityText(opt), opt.QN == bp.pb.Quality).Clicked() {
 				bp.qualityOpen = false
-				if opt.NeedLogin && (a.bili == nil || !a.bili.signedIn) {
-					a.toast = "扫码登录后解锁 1080P 高清画质"
-					a.biliOpenLogin()
-					continue
-				}
-				if opt.NeedVIP && (a.bili == nil || !a.bili.account.IsVIP()) {
-					a.toast = "该清晰度需 B 站大会员账号"
-					continue
-				}
-				a.biliSetQuality(opt.QN, opt.Label)
+				a.biliPickQuality(opt)
 			}
 		}
 	})

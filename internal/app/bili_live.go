@@ -592,6 +592,22 @@ func (a *app) biliToggleLivePlay() {
 	}
 }
 
+// biliLiveSetQuality plays the room in opt's definition.
+func (a *app) biliLiveSetQuality(lp *biliLivePlayer, opt bili.LiveQuality) {
+	lp.wantQN = opt.QN
+	a.toast = "直播清晰度：" + opt.Label
+	a.biliLoadLiveStream(lp)
+}
+
+// biliLiveFly is the bullet comments flying over the room's picture, w×h,
+// for a frame late as danmakuLayer gives it.
+func (a *app) biliLiveFly(lp *biliLivePlayer, w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+	t := time.Since(lp.startedAt) - late
+	return flyDanmakuArea(a, &lp.dm, lp.screenDMs, func(d bili.Danmaku) dy.Danmaku {
+		return dy.Danmaku{At: d.At, Text: d.Text}
+	}, t, w, h, pt)
+}
+
 // --- Live Lobby View ---
 
 func (a *app) biliLiveLobbyView(c *ui.Context, b *biliApp) {
@@ -910,10 +926,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				if overBar {
 					pt = dmPointer{}
 				}
-				t := time.Since(lp.startedAt) - late
-				return flyDanmakuArea(a, &lp.dm, lp.screenDMs, func(d bili.Danmaku) dy.Danmaku {
-					return dy.Danmaku{At: d.At, Text: d.Text}
-				}, t, w, h, pt)
+				return a.biliLiveFly(lp, w, h, late, pt)
 			})
 		}
 		if lp.pl.vp != nil && !lp.paused {
@@ -1011,9 +1024,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 						for _, opt := range lp.pb.AcceptQualities {
 							if choice(c, opt.Label, opt.QN == lp.pb.Quality).Clicked() {
 								lp.qualityOpen = false
-								lp.wantQN = opt.QN
-								a.toast = "直播清晰度：" + opt.Label
-								a.biliLoadLiveStream(lp)
+								a.biliLiveSetQuality(lp, opt)
 							}
 						}
 					})

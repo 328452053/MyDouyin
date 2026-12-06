@@ -1854,18 +1854,10 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		if !a.clear && !a.pipOn { // 小窗 flies them meanwhile
 			a.danmakuLayer(c, "hg-danmaku-layer", !hp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-				if hp.seeking && hp.isSeeking() {
-					return nil, seekPollEvery
-				}
 				if overBar || hp.hud.overlayHovered { // the bar and the controls over the comments take the pointer
 					pt = dmPointer{}
 				}
-				at := hp.at() - time.Duration(float64(late)*a.rateOf(modeHongguo))
-				flying, next := flyDanmakuArea(a, &hp.dm, hp.danmaku, func(d hg.Danmaku) dy.Danmaku { return dy.Danmaku{At: d.At, Text: d.Text} }, at, w, h, pt)
-				if next > 0 {
-					next = time.Duration(float64(next) / a.rateOf(modeHongguo))
-				}
-				return flying, next
+				return a.hgFly(hp, w, h, late, pt)
 			})
 		}
 		if hp.pl.vp != nil && !hp.paused {
@@ -2063,11 +2055,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 
 			if show[hgBarDanmaku] && chip(c.Key("hg-danmaku"), "弹", !a.dmOff).Label(tl(onOff(a.dmOff, "开启弹幕", "关闭弹幕"))).Clicked() {
 				a.dmOff = !a.dmOff
-				if !a.dmOff && !hp.dmLoaded && !hp.dmLoading {
-					if ep, ok := hp.currentEpisode(); ok {
-						a.hgLoadDanmaku(hp, ep, at.Milliseconds(), "")
-					}
-				}
+				a.hgEnsureDanmaku(hp)
 			}
 			if show[hgBarDanmakuSet] {
 				a.danmakuSettingsButton(c, "hg-dm-set", &hp.dmSettingsOpen, func() {
@@ -2301,26 +2289,48 @@ func (a *app) hgSubtitleMenu(c *ui.Context, hp *hgPlayer) {
 	})
 }
 
+// hgFly is the bullet comments flying over hp's picture, w×h, for a frame
+// late as danmakuLayer gives it.
+func (a *app) hgFly(hp *hgPlayer, w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+	if hp.seeking && hp.isSeeking() {
+		return nil, seekPollEvery
+	}
+	at := hp.at() - time.Duration(float64(late)*a.rateOf(modeHongguo))
+	flying, next := flyDanmakuArea(a, &hp.dm, hp.danmaku, func(d hg.Danmaku) dy.Danmaku { return dy.Danmaku{At: d.At, Text: d.Text} }, at, w, h, pt)
+	if next > 0 {
+		next = time.Duration(float64(next) / a.rateOf(modeHongguo))
+	}
+	return flying, next
+}
+
+// hgEnsureDanmaku loads hp's bullet comments from where it plays, once they
+// are on and not loaded yet.
+func (a *app) hgEnsureDanmaku(hp *hgPlayer) {
+	if a.dmOff || hp.dmLoaded || hp.dmLoading {
+		return
+	}
+	if ep, ok := hp.currentEpisode(); ok {
+		a.hgLoadDanmaku(hp, ep, hp.at().Milliseconds(), "")
+	}
+}
+
+// qualityShown is the definition hp's menu marks: the one chosen, or 智能
+// where this episode has none of that name.
+func (hp *hgPlayer) qualityShown() string {
+	if hp.quality == "" || hp.quality == "智能" {
+		return "智能"
+	}
+	for _, opt := range hp.qualityOptions() {
+		if strings.EqualFold(opt, hp.quality) {
+			return opt
+		}
+	}
+	return "智能"
+}
+
 func (a *app) hgQualityMenu(c *ui.Context, hp *hgPlayer) {
-	cur := hp.quality
-	if cur == "" {
-		cur = "智能"
-	}
 	opts := hp.qualityOptions()
-	shown := cur
-	if cur != "智能" {
-		found := false
-		for _, opt := range opts {
-			if strings.EqualFold(opt, cur) {
-				shown = opt
-				found = true
-				break
-			}
-		}
-		if !found {
-			shown = "智能"
-		}
-	}
+	shown := hp.qualityShown()
 	b := chip(c.Key("hg-quality"), shown, shown != "智能")
 	b.Label(tl("清晰度：" + shown))
 	if b.Clicked() {

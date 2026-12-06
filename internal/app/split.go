@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/yt"
 )
 
 // 分屏 (#166) shares the window between two modes. The main pane is a.mode
@@ -20,16 +22,32 @@ import (
 // play in the main pane only.
 type splitState struct {
 	on        bool
-	side      appMode // the mode beside the main pane; modeNone while nothing is
+	side      appMode // the mode beside the main pane; modeNone while nothing is. Set with setSide
 	sideMuted bool    // the side pane's 静音; the main pane's is a.muted
-	vertical  bool    // 上下 rather than 左右
-	percent   float32 // the main pane's share of the room, 0 for half
-	zoomed    bool    // the side pane fills the window until 退出全屏 or Escape
-	search    bool    // the side picker's search box takes the focus next frame
-	prev      appMode // the mode the main pane showed before a.mode
-	picker    splitPicker
-	seeking   bool    // the side's progress bar is being dragged
-	seekAt    float32 // where along it, 0 to 1
+	// sideVolume is the side pane's volume, 0 to 1, once sideVolumeSet;
+	// till then the side plays at the window's, a.volume.
+	sideVolume    float64
+	sideVolumeSet bool
+	sideCover     bool    // 去黑边: the side's picture fills its stage, its edges cut, rather than showing whole
+	vertical      bool    // 上下 rather than 左右
+	percent       float32 // the main pane's share of the room, 0 for half
+	zoomed        bool    // the side pane fills the window until 退出全屏 or Escape
+	search        bool    // the side picker's search box takes the focus next frame
+	prev          appMode // the mode the main pane showed before a.mode
+	picker        splitPicker
+	seeking       bool    // the side's progress bar is being dragged
+	seekAt        float32 // where along it, 0 to 1
+
+	menu       sideMenuKind // the side bar's open menu, one at a time (split_controls.go)
+	reveal     bool         // 选集 scrolls to the episode playing as it opens
+	volumeRect ui.Rect      // the side's volume slider as laid out last: one hover target with its button
+	volumeHeld bool         // the side's volume slider is being dragged
+}
+
+// setSide puts m in the side pane. The side bar's menus and its seek drag
+// were for what was there, so they close.
+func (s *splitState) setSide(m appMode) {
+	s.side, s.menu, s.seeking = m, sideMenuNone, false
 }
 
 // modeNone is no mode: the side pane before one is put there.
@@ -89,17 +107,32 @@ func sideable(m appMode) bool {
 	return false
 }
 
-// sound is the gain and the mute m's player plays at: the window's volume,
-// and the mute of the pane m shows in.
+// sound is the gain and the mute m's player plays at: the volume and the
+// mute of the pane m shows in.
 func (a *app) sound(m appMode) (float64, bool) {
-	muted := a.muted
+	volume, muted := a.volume, a.muted
 	if a.split.on && m == a.split.side {
-		muted = a.split.sideMuted
+		volume, muted = a.sideVolume(), a.split.sideMuted
 	}
 	if muted {
 		return 0, true
 	}
-	return a.volume, false
+	return volume, false
+}
+
+// sideVolume is the side pane's volume: its own once set, else the window's.
+func (a *app) sideVolume() float64 {
+	if a.split.sideVolumeSet {
+		return a.split.sideVolume
+	}
+	return a.volume
+}
+
+// setSideVolume sets the side pane's sound, muted or at v from 0 to 1; the
+// main pane's stays as it is.
+func (a *app) setSideVolume(v float64, muted bool) {
+	a.split.sideVolume, a.split.sideVolumeSet, a.split.sideMuted = max(0, min(1, v)), true, muted
+	a.setVolume(a.volume, a.muted) // each player to the sound of its pane
 }
 
 // roomSize is the room the main pane's mode lays out in: the window's, less
@@ -160,7 +193,8 @@ func (a *app) splitOpen() {
 	if a.split.on {
 		return
 	}
-	a.split.on, a.split.zoomed, a.split.side, a.split.sideMuted, a.split.picker.open = true, false, modeNone, false, false
+	a.split.on, a.split.zoomed, a.split.sideMuted, a.split.sideVolumeSet, a.split.picker.open = true, false, false, false, false
+	a.split.setSide(modeNone)
 	if _, playing := a.playback(a.mode); playing {
 		a.splitPin()
 		return
@@ -226,7 +260,8 @@ func (a *app) splitPin() {
 		a.suspendMode(old)
 		leftYT = old == modeYouTube
 	}
-	a.split.side, a.split.sideMuted, a.split.picker.open = pin, a.muted, false
+	a.split.setSide(pin) // as loud as it played in the main pane
+	a.split.sideMuted, a.split.sideVolumeSet, a.split.picker.open = a.muted, false, false
 	if leftYT {
 		a.ytWeb.touch()
 	}
@@ -247,7 +282,8 @@ func (a *app) splitSetSide(m appMode) {
 		a.suspendMode(old)
 		leftYT = old == modeYouTube
 	}
-	a.split.side, a.split.picker.open = m, false
+	a.split.setSide(m)
+	a.split.picker.open = false
 	if leftYT {
 		a.ytWeb.touch()
 	}
@@ -276,7 +312,8 @@ func (a *app) splitClose() {
 	if side != modeNone {
 		a.suspendMode(side) // while it is the side, so its picture goes from the side pane
 	}
-	a.split.on, a.split.zoomed, a.split.side = false, false, modeNone
+	a.split.on, a.split.zoomed = false, false
+	a.split.setSide(modeNone)
 	if side == modeYouTube && a.mode != modeYouTube {
 		a.ytWeb.touch()
 	}
@@ -309,6 +346,16 @@ type sidePlay struct {
 	step             func(d int)         // nil where the mode has no other episode or part
 	canPrev, canNext bool
 	tick             func() // what the mode's own player view does each frame
+
+	live      bool                // a live stream: no seek bar or speed, 直播 for the time
+	quality   string              // the definition or line playing, "" where the mode offers no other
+	qualities func() []sideOption // its menu, built while open
+	episodes  func() []sideOption // the title's episodes or parts, nil where it has one
+	// dmFly is the bullet comments flying over the picture, as danmakuLayer
+	// asks for them; nil where the mode has none. dmLoad loads them once 弹
+	// turns them on; nil where they come by themselves.
+	dmFly  func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration)
+	dmLoad func()
 }
 
 // sidePlayback reads the side mode's player; false while it has none.
@@ -356,7 +403,12 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			seek:    func(t time.Duration) { a.hgSeek(hp, t) },
 			step:    func(d int) { a.hgPlayEpisode(hp.epIdx + d) },
 			canPrev: hp.epIdx > 0, canNext: hp.epIdx+1 < len(hp.episodes),
-			tick: func() { follow(hp.pl.vp); a.hgTick(hp, hp.at(), hp.duration()) },
+			tick:    func() { follow(hp.pl.vp); a.hgTick(hp, hp.at(), hp.duration()) },
+			quality: hp.qualityShown(), qualities: a.hgSideQualities(hp), episodes: a.hgSideEpisodes(hp),
+			dmFly: func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				return a.hgFly(hp, w, h, late, pt)
+			},
+			dmLoad: func() { a.hgEnsureDanmaku(hp) },
 		}, true
 	case modeBili:
 		if a.bili == nil {
@@ -367,6 +419,10 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			return sidePlay{
 				vp: lp.pl.vp, title: lp.room.Title, err: errText(lp.pl.vp, lp.errMsg, ""), paused: lp.paused, loading: lp.loading,
 				toggle: a.biliToggleLivePlay, tick: func() { follow(lp.pl.vp) },
+				live: true, quality: biliFirstNonEmpty(lp.pb.QualityLabel, "画质"), qualities: a.biliLiveSideQualities(lp),
+				dmFly: func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+					return a.biliLiveFly(lp, w, h, late, pt)
+				},
 			}, true
 		}
 		bp := a.bili.player
@@ -383,7 +439,12 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			at:      bp.at(), dur: bp.duration(), toggle: a.biliTogglePlay, step: a.biliStepPart,
 			seek:    func(t time.Duration) { a.biliSeek(bp, t) },
 			canPrev: n > 1 && idx > 0, canNext: n > 1 && idx+1 < n,
-			tick: func() { follow(bp.pl.vp); a.biliTick(bp, bp.at(), bp.duration()) },
+			tick:    func() { follow(bp.pl.vp); a.biliTick(bp, bp.at(), bp.duration()) },
+			quality: bp.qualityLabel(), qualities: a.biliSideQualities(bp), episodes: a.biliSideEpisodes(bp),
+			dmFly: func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				return a.biliFly(bp, w, h, late, pt)
+			},
+			dmLoad: func() { a.biliEnsureDanmaku(bp) },
 		}, true
 	case modeYouTube:
 		if a.yt == nil || a.yt.player == nil {
@@ -393,8 +454,9 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		return sidePlay{
 			vp: yp.pl.vp, title: yp.video.Title, err: errText(yp.pl.vp, yp.errMsg, ""), paused: yp.paused, loading: yp.loading,
 			at: yp.at(), dur: yp.duration(), toggle: a.ytTogglePlay,
-			seek: func(t time.Duration) { yp.jump(max(0, t)); a.ytCheckpoint() },
-			tick: func() { follow(yp.pl.vp); a.ytUpdatePlayback(yp, yp.at(), yp.duration()) },
+			seek:    func(t time.Duration) { yp.jump(max(0, t)); a.ytCheckpoint() },
+			tick:    func() { follow(yp.pl.vp); a.ytUpdatePlayback(yp, yp.at(), yp.duration()) },
+			quality: yt.QualityLabel(yp.curHeight, yp.curFPS), qualities: a.ytSideQualities(yp),
 		}, true
 	case modeRenren:
 		if a.rr == nil || a.rr.player == nil {
@@ -403,14 +465,23 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		rp := a.rr.player
 		eps := len(rp.detail.Episodes)
 		episodic := eps > 1 && !rp.playingTrailer
-		return sidePlay{
+		sp := sidePlay{
 			vp: rp.pl.vp, title: rp.detail.Drama.Title, err: errText(rp.pl.vp, rp.errMsg, rp.detailErr), paused: rp.paused,
 			loading: rp.loading || (rp.detailLoading && rp.pl.vp == nil),
 			at:      rp.at(), dur: rp.duration(), toggle: a.rrTogglePlay, step: a.rrStepEpisode,
 			seek:    func(t time.Duration) { a.rrSeek(rp, t) },
 			canPrev: episodic && rp.epIdx > 0, canNext: episodic && rp.epIdx+1 < eps,
-			tick: func() { follow(rp.pl.vp); a.rrTick(rp, rp.at(), rp.duration()) },
-		}, true
+			tick:    func() { follow(rp.pl.vp); a.rrTick(rp, rp.at(), rp.duration()) },
+			quality: rrPlayerActiveQualityLabel(rp.pb), qualities: a.rrSideQualities(rp),
+			episodes: onOff(episodic, a.rrSideEpisodes(rp), nil),
+		}
+		if !rp.playingTrailer {
+			sp.dmFly = func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				return a.rrFly(rp, w, h, late, pt)
+			}
+			sp.dmLoad = func() { a.rrEnsureDanmaku(rp) }
+		}
+		return sp, true
 	case modeTVBox:
 		if a.tv == nil || a.tv.player == nil {
 			break
@@ -421,13 +492,20 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		if !tp.live {
 			seek = func(t time.Duration) { a.tvSeek(tp, t) }
 		}
-		return sidePlay{
+		sp := sidePlay{
 			vp: tp.pl.vp, title: tp.vod.Title, err: errText(tp.pl.vp, tp.errMsg, tp.detailErr), paused: tp.paused,
 			loading: tp.loading || tp.detailLoading,
 			at:      tp.at(), dur: tp.duration(), toggle: a.tvTogglePlay, step: a.tvStepEpisode, seek: seek,
 			canPrev: !tp.live && tp.epIdx > 0, canNext: !tp.live && tp.epIdx+1 < eps,
 			tick: func() { follow(tp.pl.vp); a.tvTick(tp, tp.at(), tp.duration()) },
-		}, true
+			live: tp.live, episodes: onOff(!tp.live && eps > 1, a.tvSideEpisodes(tp), nil),
+		}
+		if labels, cur := tp.streamLabels(); len(labels) > 0 {
+			sp.quality, sp.qualities = labels[cur], func() []sideOption {
+				return sideOptions(labels, cur, func(i int) { a.tvPickStream(tp, i) })
+			}
+		}
+		return sp, true
 	}
 	return sidePlay{}, false
 }
@@ -520,10 +598,6 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 				if button(iconSearch, "副栏搜索") {
 					a.splitSearch()
 				}
-				if button(onOff(a.split.sideMuted, iconMuted, iconVolume), onOff(a.split.sideMuted, "副栏取消静音", "副栏静音")) {
-					a.split.sideMuted = !a.split.sideMuted
-					a.setVolume(a.volume, a.muted)
-				}
 				if button(iconShuffle, "交换主副栏") {
 					a.splitSwap()
 				}
@@ -550,7 +624,8 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 				a.sidePicker(c, playing)
 				return
 			case playing && sp.vp != nil:
-				surface.video(c, sp.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
+				surface.video(c, sp.vp, a.split.sideCover, ui.Element{}, 0).Fill().Fit(onOff(a.split.sideCover, ui.Cover, ui.Contain))
+				a.sideDanmaku(c, sp, stage.Bounds())
 				if sp.paused && sp.err == "" {
 					ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
 						ui.Icon(c, iconPlay).Size(48, 48).TextColor(white).Opacity(0.85)
@@ -569,27 +644,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 		if !playing {
 			return
 		}
-		ui.Row(c.Key("split-side-controls")).Height(40).PaddingX(10).Gap(4).AlignItems(ui.Center).Background(pal.raised).Children(func() {
-			if button(onOff(sp.paused, iconPlay, iconPause), onOff(sp.paused, "副栏播放", "副栏暂停")) && sp.toggle != nil {
-				sp.toggle()
-			}
-			if sp.step != nil {
-				if iconButton(c, iconBack, 16, pal.text, "副栏上一集").Disabled(!sp.canPrev).Clicked() {
-					sp.step(-1)
-				}
-				if iconButton(c, iconNext, 16, pal.text, "副栏下一集").Disabled(!sp.canNext).Clicked() {
-					sp.step(1)
-				}
-			}
-			if sp.dur > 0 && sp.seek != nil {
-				a.sideSeekBar(c, sp)
-			} else {
-				ui.Box(c).Grow(1)
-			}
-			if sp.dur > 0 {
-				ui.Text(c, tl(clock(sp.at)+" / "+clock(sp.dur))).FontSize(12).TextColor(pal.muted).SingleLine()
-			}
-		})
+		a.sideControls(c, sp, sideW)
 		if !sp.paused {
 			c.After(250 * time.Millisecond) // the time, and the side's tick while the main pane rests
 		}
@@ -627,53 +682,5 @@ func (a *app) sideEmpty(c *ui.Context, sp sidePlay, playing bool) {
 			}
 		}
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() { a.sideModeButtons(c) })
-	})
-}
-
-// sideSeekBar is the side player's progress: a click or a drag seeks there.
-func (a *app) sideSeekBar(c *ui.Context, sp sidePlay) {
-	bar := ui.Box(c.Key("split-side-seek")).Height(18).Grow(1).Margin(0, 8).Cursor(ui.CursorPointer).Label(tl("副栏进度"))
-	w := bar.Bounds().W
-	frac := func(x float32) float32 {
-		if w <= 0 {
-			return 0
-		}
-		return max(0, min(1, x/w))
-	}
-	bar.HandleInput(func(ev ui.InputEvent) bool {
-		switch {
-		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
-			a.split.seeking, a.split.seekAt = true, frac(ev.X)
-			return true
-		case ev.Kind == ui.InputPointerMove && a.split.seeking:
-			a.split.seekAt = frac(ev.X)
-			return true
-		case ev.Kind == ui.InputPointerUp && a.split.seeking:
-			a.split.seeking = false
-			if !ev.Canceled {
-				sp.seek(time.Duration(float64(sp.dur) * float64(frac(ev.X))))
-			}
-			return true
-		}
-		return false
-	})
-	f := min(1, float32(sp.at)/float32(sp.dur))
-	if a.split.seeking {
-		f = a.split.seekAt
-	}
-	_, _, over := bar.PointerPosition()
-	hot := over || a.split.seeking
-	accent := pal.accent
-	track := onOff(pal.dark, ui.RGBA(255, 255, 255, 0.25), ui.RGBA(0, 0, 0, 0.16))
-	knob := onOff(pal.dark, white, accent)
-	bar.Draw(func(p *ui.Painter, r ui.Rect) {
-		h := onOff(hot, float32(5), 3)
-		y := r.Y + r.H/2 - h/2
-		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: h}, track, h/2)
-		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * f, H: h}, accent, h/2)
-		if hot {
-			const k = 11
-			p.Fill(ui.Rect{X: r.X + r.W*f - k/2, Y: y + h/2 - k/2, W: k, H: k}, knob, k/2)
-		}
 	})
 }

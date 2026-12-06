@@ -80,7 +80,8 @@ func (a *app) dropMode(m appMode) {
 	switch act {
 	case dropBeside:
 		if !a.split.on { // splitOpen would choose the side itself
-			a.split.on, a.split.zoomed, a.split.side, a.split.sideMuted = true, false, modeNone, false
+			a.split.on, a.split.zoomed, a.split.sideMuted, a.split.sideVolumeSet = true, false, false, false
+			a.split.setSide(modeNone)
 		}
 		a.splitSetSide(m)
 	case dropPin:
@@ -104,14 +105,16 @@ func (a *app) splitSwapIn(m appMode) {
 	}
 	out := a.mode
 	if !a.split.on {
-		a.split.on, a.split.zoomed, a.split.side = true, false, modeNone
+		a.split.on, a.split.zoomed = true, false
+		a.split.setSide(modeNone)
 	}
 	leftYT := false
 	if old := a.split.side; old != modeNone {
 		a.suspendMode(old)
 		leftYT = old == modeYouTube
 	}
-	a.split.side, a.split.sideMuted, a.split.picker.open = out, a.muted, false
+	a.split.setSide(out) // as loud as it played in the main pane
+	a.split.sideMuted, a.split.sideVolumeSet, a.split.picker.open = a.muted, false, false
 	if leftYT {
 		a.ytWeb.touch()
 	}

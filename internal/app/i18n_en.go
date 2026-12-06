@@ -1466,6 +1466,16 @@ var enText = map[string]string{
 	"副栏进度":         "Side pane progress",
 	"分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏": "Split view: open it, pin the long video playing in the main pane, or else exit split view",
 	"副栏看 %s": "Watch %s in side pane",
+	// split_controls.go
+	"副栏开启弹幕":   "Turn on side pane danmaku",
+	"副栏关闭弹幕":   "Turn off side pane danmaku",
+	"副栏去黑边":    "Remove side pane black bars",
+	"副栏恢复原比例":  "Restore side pane aspect ratio",
+	"副栏倍速：%s":  "Side pane speed: %s",
+	"副栏清晰度：%s": "Side pane quality: %s",
+	"副栏选集":     "Side pane episodes",
+	"选集（%d）":   "Episodes (%d)",
+	"副栏音量大小":   "Side pane volume level",
 	// split_drag.go
 	"%s 已在副栏":                    "%s is already in the side pane",
 	"%s 已在主栏":                    "%s is already in the main pane",
