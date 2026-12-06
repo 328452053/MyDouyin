@@ -1191,6 +1191,9 @@ func (a *app) dock(c *ui.Context, h float32) {
 		if a.drama != nil {
 			items = append(items, dockItem{key: "drama", icon: iconDrama, label: "短剧", page: a.drama})
 		}
+		if a.lv.page != nil { // the videos of folders here (#273)
+			items = append(items, dockItem{key: "div2", div: true}, dockItem{key: "local", icon: iconFolder, label: "本地", page: a.lv.page})
+		}
 	}
 
 	rows, divs := 2, 1 // 历史, 下载列表 and their divider

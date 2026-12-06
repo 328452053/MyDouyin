@@ -331,6 +331,8 @@ func (a *app) view(c *ui.Context) {
 						switch {
 						case p == a.picks:
 							a.tabsRow(c)
+						case p == a.lv.page:
+							a.localHeader(c)
 						case p == a.follow || p == a.ttFollow:
 							a.followsRow(c)
 						case a.isMine(p):
@@ -347,9 +349,12 @@ func (a *app) view(c *ui.Context) {
 							a.belowSplit(c, "comments-below", 240, func() { a.stage(c, p) }, func() { a.commentPanel(c, a.sheet, w-contentLeft-16) })
 							return
 						}
-						if p.plays() {
+						switch {
+						case p.plays():
 							a.stage(c, p)
-						} else {
+						case p == a.lv.page:
+							a.localGrid(c, p)
+						default:
 							a.grid(c, p)
 						}
 						switch {
@@ -1718,6 +1723,9 @@ func (s *slot) clearDanmaku() {
 // the fade keeps it readable over a bright frame. It fades with the controls
 // and reports whether an interactive button inside it is hovered.
 func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active bool) bool {
+	if isLocalVideo(s.v) {
+		return a.localCaption(c, s, alpha, active)
+	}
 	if alpha <= 0.01 && !active {
 		return false
 	}
@@ -1823,6 +1831,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		return
 	}
 	live := s.v.Live != nil
+	local := isLocalVideo(s.v) // a file here: no bullet comments, definitions or 稍后再看
 	canSkipLive := live && len(a.pages) > 0 && !a.cur().isLiveOnly()
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
 	ordered := len(a.pages) > 0 && a.cur().ordered()
@@ -1879,7 +1888,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					shown = time.Duration(float64(of) * float64(a.dragAt))
 				}
 				ui.Text(c, tl(clock(shown)+" / "+clock(of))).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 2).SingleLine()
-				if !a.isTikTok() {
+				if !a.isTikTok() && !local {
 					if show[barDanmaku] && chip(c.Key("danmaku"), "弹幕", !a.dmOff).Clicked() {
 						a.dmOff = !a.dmOff
 					}
@@ -1909,14 +1918,14 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if show[barClear] && toggleChip(c.Key("clear"), "清屏", a.clear).Clicked() {
 				a.setClear(!a.clear)
 			}
-			if show[barQuality] && (!live || len(s.v.Qualities) > 0) {
+			if show[barQuality] && !local && (!live || len(s.v.Qualities) > 0) {
 				a.qualityMenu(c, s)
 			}
 			a.subtitleMenu(c, s)
 			if !live && show[barSpeed] {
 				a.speedMenu(c)
 			}
-			if !live && show[barLater] && !a.isTikTok() { // 稍后再看 is Douyin's own
+			if !live && show[barLater] && !a.isTikTok() && !local { // 稍后再看 is Douyin's own
 				on := a.later[s.v.ID]
 				b := iconButton(c.Key("later"), onOff(on, iconLaterOn, iconLater), 17, onOff(on, vid.accent, white), onOff(on, "移出稍后再看", "稍后再看"))
 				if a.laterBusy[s.v.ID] {
@@ -2921,7 +2930,9 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 	if height > 0 && height < 680 {
 		icon, gap = 28, 8
 	}
-	shadow := ui.RGBA(0, 0, 0, 0.45)
+	if isLocalVideo(s.v) {
+		return a.localRail(c, s, icon, gap, alpha, active)
+	}
 	col := ui.Column(c.Key("rail")).Absolute().Right(14).Bottom(64).Gap(gap).AlignItems(ui.Center).Opacity(alpha)
 	if !active {
 		col.PassThrough()
@@ -2986,24 +2997,8 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 				a.toggleFollow(s.v.AuthorID, s.v.AuthorUID, s.v.Author, s.v.AuthorFollow)
 			}
 		})
-		under := func(text string) {
-			ui.Text(c, tl(text)).FontSize(14).FontWeight(600).TextColor(ui.RGBA(255, 255, 255, 0.9)).TextShadow(0, 1, 3, shadow).SingleLine()
-		}
-		// action is a button of the rail: its icon in a circle, and its count
-		// under it, which a press on takes too, as Douyin's.
 		action := func(key string, ic *ui.SVG, label, text string, color ui.Color) ui.Element {
-			b := ui.ButtonBase(c.Key(key)).Column().Gap(2).AlignItems(ui.Center).Label(tl(label)).TextColor(color).FocusRing(false)
-			bg := ui.Transparent
-			if b.Hovered() {
-				bg = ui.RGBA(128, 128, 128, 0.2)
-			}
-			bg = b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})
-			return b.Children(func() {
-				ui.Box(c).Size(icon+16, icon+16).Center().Radius(999).Background(bg).Children(func() { pressedIcon(c, b, ic, icon) })
-				if text != "" {
-					under(text)
-				}
-			})
+			return railAction(c, key, ic, icon, label, text, color)
 		}
 		shares := count(s.v.Shares)
 		if s.v.Live == nil { // a room has no counts, nor comments the client reads
@@ -3059,6 +3054,23 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		a.moreMenu(c, more, s)
 	})
 	return col.Hovered()
+}
+
+// railAction is a button of the rail: its icon in a circle, and its count
+// under it, which a press on takes too, as Douyin's.
+func railAction(c *ui.Context, key string, ic *ui.SVG, icon float32, label, text string, color ui.Color) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Column().Gap(2).AlignItems(ui.Center).Label(tl(label)).TextColor(color).FocusRing(false)
+	bg := ui.Transparent
+	if b.Hovered() {
+		bg = ui.RGBA(128, 128, 128, 0.2)
+	}
+	bg = b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})
+	return b.Children(func() {
+		ui.Box(c).Size(icon+16, icon+16).Center().Radius(999).Background(bg).Children(func() { pressedIcon(c, b, ic, icon) })
+		if text != "" {
+			ui.Text(c, tl(text)).FontSize(14).FontWeight(600).TextColor(ui.RGBA(255, 255, 255, 0.9)).TextShadow(0, 1, 3, ui.RGBA(0, 0, 0, 0.45)).SingleLine()
+		}
+	})
 }
 
 // sharePanel opens beside the rail's 分享, as Douyin's: a search, the

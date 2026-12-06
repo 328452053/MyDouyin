@@ -682,6 +682,9 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 		case actRotateVideo, actResetRotation:
 			active = a.videoRotation.player != nil
 		}
+		if s != nil && isLocalVideo(s.v) && (in == scopeDouyin || in == scopeDouyinOnly) {
+			active = localKeys[id]
+		}
 		if run == nil || !active {
 			continue
 		}

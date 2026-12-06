@@ -536,6 +536,7 @@ type app struct {
 	settingsPage settingsPage // the page of it shown
 	settingsFile string       // where the settings are kept, "" not to keep them
 	dl           dyDownloads  // 抖音 and TikTok's 下载列表 (dy_download.go)
+	lv           localVideos  // 抖音's 本地, the videos of folders here (dy_local.go)
 	saved        settings     // latest settings queued for disk
 	settingsSave settingsWriter
 	backup       backupState // the settings' 备份 page (#189)
@@ -848,12 +849,20 @@ func (a *app) showTab(id int) {
 // like likes s's video, or takes the like back: at once on screen, then on
 // Douyin, the screen put back if Douyin did not take it.
 func (a *app) like(s *slot) {
+	if isLocalVideo(s.v) {
+		a.toggleLocal(s, false)
+		return
+	}
 	a.write(s, &s.liking, &s.v.Liked, &s.v.Likes, a.setLiked, "点赞")
 }
 
 // collect saves s's video (收藏), or takes it out, as like does; save is
 // keeping its file in Downloads.
 func (a *app) collect(s *slot) {
+	if isLocalVideo(s.v) {
+		a.toggleLocal(s, true)
+		return
+	}
 	if a.setSaved == nil {
 		return
 	}
@@ -1752,7 +1761,7 @@ func (a *app) loadDanmaku(s *slot, at time.Duration) {
 	if !s.dmLoading { // Skip windows missed while hidden, keeping comments still in flight.
 		s.dmTo = max(s.dmTo, max(0, at-flightDur)/(32*time.Second)*(32*time.Second))
 	}
-	if a.dmOff || a.c == nil || s.dmLoading || s.dmTo >= s.v.Duration || at+5*time.Second < s.dmTo {
+	if a.dmOff || a.c == nil || s.dmLoading || isLocalVideo(s.v) || s.dmTo >= s.v.Duration || at+5*time.Second < s.dmTo {
 		return
 	}
 	s.dmLoading = true
@@ -3869,10 +3878,11 @@ func (a *app) watch(s *slot, at time.Duration) bool {
 		s.seeking, s.lastAt = false, at
 		return false
 	}
-	if at >= time.Second {
+	local := isLocalVideo(s.v) // counted here, nothing of it told Douyin
+	if at >= time.Second && !local {
 		a.prefetchComments(s)
 	}
-	if !s.reported && at >= watchedAfter {
+	if !s.reported && at >= watchedAfter && !local {
 		s.reported = true
 		a.markWatched(s.v)
 	}
@@ -3881,6 +3891,9 @@ func (a *app) watch(s *slot, at time.Duration) bool {
 		s.clearDanmaku()
 		s.dmTo, s.dmLoading = 0, false
 		s.dmGen++
+	}
+	if local {
+		a.watchLocal(s, at, looped)
 	}
 	s.lastAt = at
 	return looped && a.autoNext
@@ -4259,6 +4272,7 @@ func Run() error {
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
 	a.loadDyDownloads()
+	a.loadLocalVideos()
 	a.pages = []*page{a.launchRoot()}
 	a.follow.next = a.follow.restart() // in the order the settings keep
 	a.openHubLog()

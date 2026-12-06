@@ -721,6 +721,9 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 		})
 		a.extPlayerSettings(c, group, row)
+		if a.mode == modeDouyin {
+			a.localSettings(c, group, row)
+		}
 		group("窗口", func() {
 			row("界面大小", "文字和按钮一起放大缩小，也可按 "+zoomKeyName, func() {
 				labels := make([]string, len(uiScales))
