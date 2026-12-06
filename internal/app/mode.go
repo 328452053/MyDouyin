@@ -955,15 +955,20 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 				a.brandMenuOpen = false
 				a.splitOpen()
 			}
-			return
+		} else {
+			if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏") {
+				a.brandMenuOpen = false
+				a.splitPin()
+			}
+			if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏") {
+				a.brandMenuOpen = false
+				a.splitClose()
+			}
 		}
-		if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏") {
+		// 退出 (#261): the frameless window has no close button of its own.
+		if action("quit", iconLogout, "退出 MyDouyin", "关闭窗口并退出程序") {
 			a.brandMenuOpen = false
-			a.splitPin()
-		}
-		if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏") {
-			a.brandMenuOpen = false
-			a.splitClose()
+			a.quit()
 		}
 	})
 }

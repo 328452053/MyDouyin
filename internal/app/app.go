@@ -453,8 +453,12 @@ type app struct {
 	// sendDanmaku and setLater write to Douyin; a test puts its own.
 	sendDanmaku func(id string, at time.Duration, text string) error
 	setLater    func(id string, on bool) error
-	dragging    bool    // the progress pressed, being dragged
-	dragAt      float32 // where along it, 0 to 1
+	// quit closes every window, the main one saving the settings as it
+	// closes, and ends the app: the tray's 退出 and the brand menu's (#261).
+	// A test puts its own.
+	quit     func()
+	dragging bool    // the progress pressed, being dragged
+	dragAt   float32 // where along it, 0 to 1
 
 	commentsBelow bool    // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
 	commentsH     float32 // their height there; 0 until first laid out
@@ -4181,6 +4185,7 @@ func Run() error {
 		a.applyThemeSource()
 		stopReleases := a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+		a.quit = mygo.App.Quit
 		a.applyBossKey()
 		if runtime.GOOS == "windows" {
 			offLock := mygo.Power.OnLockScreen(a.pauseOnScreenLock)
