@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -399,5 +400,75 @@ func TestReverseAutoNextInAuthorWorks(t *testing.T) {
 	ends(feed)
 	if feed.idx != 1 {
 		t.Fatalf("倒序连播 turned a feed around: playing %d, want 1", feed.idx)
+	}
+}
+
+// #220: 切走窗口时, chosen in 设置 and kept, pauses what plays as the app is
+// left and plays it on as it comes back, leaving what the user paused
+// paused; 自动小窗播放 plays it on in 小窗, which coming back closes, and
+// with 小窗 open nothing more happens.
+func TestLeavingTheAppPausesOrOpensPip(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "settings.json")
+	p := stub("推荐", 2)
+	a := withRoots(&app{pages: []*page{p}})
+	a.loadSettings(file)
+	tt := newTester(a)
+	a.openSettings(settingsPlay)
+	tt.Frame()
+	page, _ := tt.Find("调速步进")
+	for i := 0; ; i++ {
+		err := tt.Click("切走窗口时选择")
+		if err == nil {
+			break
+		}
+		if i == 15 {
+			t.Fatal(err)
+		}
+		tt.Wheel(page.X, page.Y, 0, 120)
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.Frame()
+	if err := tt.Click("自动暂停"); err != nil {
+		t.Fatalf("自动暂停: %v; %q", err, tt.Texts())
+	}
+	tt.Frame()
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(file)
+	if a.blurAction != blurPause || next.blurAction != blurPause {
+		t.Fatalf("自动暂停 chosen %q, read back %q", a.blurAction, next.blurAction)
+	}
+
+	a.leftApp()
+	if !a.paused {
+		t.Fatal("left the app, the video plays on")
+	}
+	a.cameBack()
+	if a.paused {
+		t.Fatal("came back, the video stays paused")
+	}
+	a.toggle() // the user pauses it
+	a.leftApp()
+	a.cameBack()
+	if !a.paused {
+		t.Fatal("came back, the video the user paused plays")
+	}
+
+	a.toggle()
+	a.blurAction = blurPip
+	a.leftApp()
+	if !a.pipOn {
+		t.Fatal("left the app, 小窗 did not open")
+	}
+	a.blurAction = blurPause
+	a.leftApp() // 小窗's own going: nothing more
+	if a.paused {
+		t.Fatal("with 小窗 open, leaving paused it")
+	}
+	a.cameBack()
+	if a.pipOn || a.paused {
+		t.Fatalf("came back: 小窗 %v, paused %v", a.pipOn, a.paused)
 	}
 }

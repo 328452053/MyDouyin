@@ -3,6 +3,7 @@ package app
 import (
 	_ "embed"
 	"log"
+	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -26,6 +27,15 @@ func (a *app) keepInTray() bool {
 // pausePlayback pauses the player showing, if it plays, and returns what
 // plays it on again; nil when nothing played.
 func (a *app) pausePlayback() func() {
+	toggle := a.playToggle()
+	if toggle != nil {
+		toggle()
+	}
+	return toggle
+}
+
+// playToggle is what pauses the player showing, nil while none plays.
+func (a *app) playToggle() func() {
 	var toggle func()
 	switch {
 	case a.isShortVideo():
@@ -57,10 +67,59 @@ func (a *app) pausePlayback() func() {
 			toggle = a.tvTogglePlay
 		}
 	}
-	if toggle != nil {
-		toggle()
-	}
 	return toggle
+}
+
+// What leaving the app for another's window does to what plays, as
+// 切走窗口时 chooses (#220): nothing, a pause, or 小窗.
+const (
+	blurKeep  = ""
+	blurPause = "pause"
+	blurPip   = "pip"
+)
+
+var blurActions = []struct{ value, label string }{{blurKeep, "不处理"}, {blurPause, "自动暂停"}, {blurPip, "自动小窗播放"}}
+
+// blurSettle is how long after the main window loses the keyboard the app
+// looks whether it is still the active one: a window or a menu of its own
+// that took the keyboard is not leaving it.
+const blurSettle = 150 * time.Millisecond
+
+// leftApp runs as the user goes to another app (#220): with 自动暂停 it
+// pauses what plays, with 自动小窗播放 it plays it on in 小窗, where
+// there is one. 小窗 open already, 老板键 and a quit are left alone.
+func (a *app) leftApp() {
+	if a.pipOn || a.bossHidden || a.quitting {
+		return
+	}
+	switch a.blurAction {
+	case blurPause:
+		if a.blurResume == nil && (!a.isShortVideo() || a.cur().plays()) {
+			a.blurResume = a.pausePlayback()
+		}
+	case blurPip:
+		pip := a.isShortVideo() && a.cur().plays() || a.hgPlaying() // what 小窗 plays
+		if pip && a.playToggle() != nil {
+			a.setPip(true)
+			a.blurPip = a.pipOn
+		}
+	}
+}
+
+// cameBack undoes leftApp as the main window has the keyboard again: what
+// it paused plays on, unless it plays already, and the 小窗 it opened
+// closes, the video back in the main window. What the user paused stays.
+func (a *app) cameBack() {
+	if resume := a.blurResume; resume != nil {
+		a.blurResume = nil
+		if a.playToggle() == nil {
+			resume()
+		}
+	}
+	if a.blurPip {
+		a.blurPip = false
+		a.setPip(false)
+	}
 }
 
 func (a *app) pauseOnScreenLock() {

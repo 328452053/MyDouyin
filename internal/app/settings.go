@@ -70,6 +70,7 @@ type settings struct {
 	SubtitleSize   float32       `json:"subtitleSize,omitempty"`   // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough     float64       `json:"seeThrough,omitempty"`     // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	CloseToTray    bool          `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
+	BlurAction     string        `json:"blurAction,omitempty"`     // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays   bool          `json:"keepOverlays,omitempty"`   // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	CommentsBelow  bool          `json:"commentsBelow,omitempty"`  // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
 	CommentsHeight float32       `json:"commentsHeight,omitempty"` // their height there, as the divider left it; 0 for the default
@@ -163,6 +164,7 @@ func (s settings) equal(other settings) bool {
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
+		s.BlurAction == other.BlurAction &&
 		s.KeepOverlays == other.KeepOverlays &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
@@ -252,6 +254,9 @@ func (a *app) loadSettings(file string) {
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
+	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
+		a.blurAction = s.BlurAction
+	}
 	a.keepOverlay = s.KeepOverlays
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.dockLabels = s.DockLabels
@@ -357,6 +362,7 @@ func (a *app) current() settings {
 		SubtitleSize:   a.subSize,
 		SeeThrough:     a.seeThrough,
 		CloseToTray:    a.closeToTray,
+		BlurAction:     a.blurAction,
 		KeepOverlays:   a.keepOverlay,
 		CommentsBelow:  a.commentsBelow,
 		CommentsHeight: a.commentsH,
@@ -722,6 +728,18 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 			row("关闭窗口时缩到托盘", "视频会先暂停；点托盘图标重新打开，右键托盘图标退出", func() {
 				ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label("关闭窗口时缩到托盘")
+			})
+			row("切走窗口时", "切到别的程序时暂停或转到小窗，切回来接着播；小窗只有抖音、TikTok 和红果有", func() {
+				labels, label := make([]string, len(blurActions)), ""
+				for i, b := range blurActions {
+					labels[i] = b.label
+					if b.value == a.blurAction {
+						label = b.label
+					}
+				}
+				if ui.Select(c.Key("blurAction"), &label, labels).Width(140).Label("切走窗口时选择").Changed() {
+					a.blurAction, a.blurResume, a.blurPip = blurActions[slices.Index(labels, label)].value, nil, false
+				}
 			})
 		})
 		group("客厅电视", func() { a.companionRows(c, row) })
