@@ -92,6 +92,7 @@ type biliLivePlayer struct {
 	dmSettingsOpen bool
 	drawerOpen     bool
 	drawerInit     bool
+	drawerFull     theaterDrawer
 
 	following  bool
 	followBusy bool
@@ -742,9 +743,10 @@ func (a *app) biliLivePlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 	}
 	winW, _ := a.roomSize(c)
 	if !lp.drawerInit {
-		lp.drawerOpen = winW >= biliDrawerDefaultMinW
+		lp.drawerOpen = lp.drawerFull.start(a.theater, winW >= biliDrawerDefaultMinW)
 		lp.drawerInit = true
 	}
+	lp.drawerFull.follow(a.theater, &lp.drawerOpen)
 
 	if a.theater {
 		row := ui.Row(c.Key("bili-live-row")).Grow(1).AlignItems(ui.Stretch)

@@ -187,6 +187,7 @@ type rrPlayer struct {
 	drawerOpen bool
 	drawerW    float32
 	drawerInit bool
+	drawerFull theaterDrawer
 	drawerTab  int
 	descOpen   bool
 	footScroll ui.ScrollState
@@ -1553,9 +1554,10 @@ func (a *app) rrPlayerView(c *ui.Context, r *rrApp, pg *rrPage) {
 
 	winW, winH := a.roomSize(c)
 	if !rp.drawerInit {
-		rp.drawerOpen = winW >= rrPlayerDrawerDefaultMinW
+		rp.drawerOpen = rp.drawerFull.start(a.theater, winW >= rrPlayerDrawerDefaultMinW)
 		rp.drawerInit = true
 	}
+	rp.drawerFull.follow(a.theater, &rp.drawerOpen)
 
 	if a.theater {
 		ui.Row(c.Key("rr-player-row")).Grow(1).AlignItems(ui.Stretch).Children(func() {

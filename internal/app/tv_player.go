@@ -118,6 +118,7 @@ type tvPlayer struct {
 
 	drawerOpen   bool
 	drawerInit   bool
+	drawerFull   theaterDrawer
 	drawerTab    int
 	epList       ui.ListState
 	detailScroll ui.ScrollState
@@ -1702,9 +1703,10 @@ func (a *app) tvPlayerView(c *ui.Context, t *tvApp) {
 	}
 	winW, _ := a.roomSize(c)
 	if !tp.drawerInit {
-		tp.drawerOpen = winW >= rrPlayerDrawerDefaultMinW
+		tp.drawerOpen = tp.drawerFull.start(a.theater, winW >= rrPlayerDrawerDefaultMinW)
 		tp.drawerInit = true
 	}
+	tp.drawerFull.follow(a.theater, &tp.drawerOpen)
 	if a.theater {
 		ui.Row(c.Key("tv-player-row")).Grow(1).AlignItems(ui.Stretch).Children(func() {
 			a.tvStage(c, t, tp)

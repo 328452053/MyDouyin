@@ -89,6 +89,7 @@ type hgPlayer struct {
 	epGroup    int
 	drawerOpen bool
 	drawerInit bool
+	drawerFull theaterDrawer
 	drawerTab  int // 0 = 选集, 1 = 评论, 2 = 弹幕
 	commentTab int // 0 = 本集评论, 1 = 剧评
 
@@ -1749,9 +1750,10 @@ func (a *app) hgPlayerView(c *ui.Context, h *hgApp, p *hgPage) {
 	}
 	if !hp.drawerInit {
 		winW, _ := a.roomSize(c)
-		hp.drawerOpen = winW >= hgDrawerDefaultMinW
+		hp.drawerOpen = hp.drawerFull.start(a.theater, winW >= hgDrawerDefaultMinW)
 		hp.drawerInit = true
 	}
+	hp.drawerFull.follow(a.theater, &hp.drawerOpen)
 
 	row := ui.Row(c.Key("hg-player-row")).Grow(1).AlignItems(ui.Stretch)
 	if !a.theater {

@@ -187,6 +187,7 @@ type biliPlayer struct {
 	drawerOpen bool
 	drawerW    float32 // the side panel's width as last drawn, which sizes its covers
 	drawerInit bool
+	drawerFull theaterDrawer
 	drawerTab  int
 	descOpen   bool
 	footScroll ui.ScrollState // under the stage, where a long 简介 opened scrolls
@@ -1511,9 +1512,10 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 	}
 	winW, winH := a.roomSize(c)
 	if !bp.drawerInit {
-		bp.drawerOpen = winW >= biliDrawerDefaultMinW
+		bp.drawerOpen = bp.drawerFull.start(a.theater, winW >= biliDrawerDefaultMinW)
 		bp.drawerInit = true
 	}
+	bp.drawerFull.follow(a.theater, &bp.drawerOpen)
 
 	below := a.commentsBelow && bp.drawerOpen // 评论区位置 下方: the panel under the video (#207)
 	if a.theater && below {

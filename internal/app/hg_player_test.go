@@ -2197,7 +2197,9 @@ func TestHGTheaterFitWindow(t *testing.T) {
 			tt.Frame()
 			waitUntil(t, a, tt, "player ready", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading })
 			hp := a.hg.player
-			hp.drawerOpen, hp.drawerInit, hp.paused, a.theater = tc.drawer, true, true, true
+			hp.paused, a.theater = true, true
+			tt.Frame() // 网页全屏 puts the episodes away (#285): opened again, as 选集 does
+			hp.drawerOpen, hp.drawerInit = tc.drawer, true
 			a.uiScale = tc.zoom // 界面大小, which the view zooms by
 			tt.SetSize(tc.w, tc.h)
 			tt.Frame()
