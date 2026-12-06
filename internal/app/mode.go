@@ -907,7 +907,7 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 				subtitle = "在副栏播放 · 点这里换到主栏"
 			}
 			b := ui.ButtonBase(c.Key("mode:"+m.String())).Row().Padding(9, 10).Gap(10).Radius(10).
-				AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 " + modeTitle(m)))
+				AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 " + modeTitle(m))).Drag(modeDrag{mode: m})
 			switch {
 			case b.Hovered():
 				b.Background(pal.hover)
@@ -932,6 +932,9 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			})
 			if b.Clicked() {
 				a.switchMode(m)
+			}
+			if b.Dragging() { // the menu and its backdrop go, for the drop targets under them
+				a.brandMenuOpen = false
 			}
 		}
 		ui.Box(c).Height(1).Margin(2, 6).Background(pal.hairline)
@@ -1069,7 +1072,8 @@ func (a *app) dockItem(c *ui.Context, m appMode) {
 		name, about = name+"·副", "在副栏播放 · 点这里换到主栏"
 	}
 	b := ui.ButtonBase(c.Key("dock:" + m.String())).Column().Width(60).PaddingY(7).Gap(4).Radius(10).
-		AlignItems(ui.Center).Label(tl("切换到 " + modeTitle(m))).Tooltip(tl(modeTitle(m) + " · " + about + "（" + modeKeyName(m) + "）"))
+		AlignItems(ui.Center).Label(tl("切换到 " + modeTitle(m))).Tooltip(tl(modeTitle(m) + " · " + about + "（" + modeKeyName(m) + "）")).
+		Drag(modeDrag{mode: m})
 	switch {
 	case b.Hovered():
 		b.Background(pal.hover)
@@ -1083,6 +1087,9 @@ func (a *app) dockItem(c *ui.Context, m appMode) {
 	if b.Clicked() {
 		a.edge = modeDock{}
 		a.switchMode(m)
+	}
+	if b.Dragging() {
+		a.edge = modeDock{}
 	}
 }
 

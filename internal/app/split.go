@@ -475,7 +475,19 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 	hasTopBar := a.splitHorizontal() || a.split.zoomed
 	bar := c.TitleBar()
 	topH := max(float32(topBarHeight), bar.Bottom)
-	ui.Column(c.Key("split-side")).Fill().Background(pal.bg).Children(func() {
+	// A mode dragged out of the menu or the dock goes here (split_drag.go),
+	// the hint over the picture, which would hide it.
+	pane := ui.Column(c.Key("split-side")).Fill().Background(pal.bg)
+	dragged, over := ui.DragOver[modeDrag](pane)
+	a.dragTrack.see(dragged, over)
+	if v, ok := ui.Drop[modeDrag](pane); ok {
+		a.dropMode(v.mode)
+	}
+	surface.off = surface.off || over
+	pane.Children(func() {
+		if over {
+			defer a.dropHint(c, dragged.mode, onOff(playing && sp.vp != nil, vid, pal), true)
+		}
 		if hasTopBar {
 			barRight := windowTitleBarRight(c)
 			padLeft := float32(12)

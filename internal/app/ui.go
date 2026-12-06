@@ -109,6 +109,9 @@ func (a *app) view(c *ui.Context) {
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
+	if a.dragTrack.on && !a.split.on { // the drop zone goes over the picture, which would hide it
+		a.mainVideo.off = true
+	}
 	a.syncClip() // as the slideshow moved on, or the mode changed
 	a.syncAwake()
 	t.Accent, t.AccentText = pal.accent, white
@@ -197,6 +200,7 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { a.stepZoom(-1) })
 	c.OnWindowShortcut(ui.Cmd, ui.Key0, func() { a.stepZoom(0) })
 	root := ui.Box(c).Fill()
+	a.dragTrack.watch(root)
 	shortVideoBlocked := modalOpen || textFocused
 	if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
 		// 播放/暂停 works wherever the focus is, as in MySpotify: on the box
@@ -410,6 +414,10 @@ func (a *app) view(c *ui.Context) {
 	a.brandMenu(c, a.brandMenuLeft())
 	px, _, over := root.PointerPosition()
 	a.edgeDock(c, px, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen)
+	a.modeDropZone(c)
+	if a.dragTrack.settle() {
+		c.Invalidate()
+	}
 	a.settingsDialog(c)
 	a.updateDialog(c)
 	a.picViewerDialog(c) // comment pictures, of whichever mode

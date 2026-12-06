@@ -551,9 +551,10 @@ type app struct {
 
 	mode          appMode
 	brandMenuOpen bool
-	modes         modeLayout // their order and the ones hidden from the lists (#197)
-	edge          modeDock   // the mode switcher out of the window's left edge
-	dockOff       bool       // 边缘浮窗 off: the left edge brings no dock out
+	modes         modeLayout    // their order and the ones hidden from the lists (#197)
+	edge          modeDock      // the mode switcher out of the window's left edge
+	dockOff       bool          // 边缘浮窗 off: the left edge brings no dock out
+	dragTrack     modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
 	hg            *hgApp
 	bili          *biliApp
 	yt            *ytApp

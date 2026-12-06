@@ -1465,6 +1465,18 @@ var enText = map[string]string{
 	"把主栏的 %s 放到这里": "Move %s from the main pane here",
 	"分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏": "Split view: open it, pin the long video playing in the main pane, or else exit split view",
 	"副栏看 %s": "Watch %s in side pane",
+	// split_drag.go
+	"%s 已在副栏":                    "%s is already in the side pane",
+	"%s 已在主栏":                    "%s is already in the main pane",
+	"把主栏在播的 %s 挪到副栏":             "Move %s playing in the main pane to the side pane",
+	"%s 现在没有在播：先在主栏打开视频":         "%s isn't playing anything now. Open a video in the main pane first",
+	"副栏换成 %s":                    "Show %s in the side pane",
+	"%s 放副栏，主栏不变":                "%s goes in the side pane; the main pane stays as it is",
+	"%s 放主栏，%s 移入副栏":             "%s goes in the main pane; %s moves to the side pane",
+	"抖音与 TikTok 共用短视频引擎，暂不能同时分屏": "Douyin and TikTok share one short-video engine and can't be split side by side",
+	"分屏放置区":                      "Split view drop zone",
+	"拖到这里开启分屏 · %s":              "Drop here for split view · %s",
+	"放到副栏 · %s":                  "Put in side pane · %s",
 	// stream.go
 	"正在缓冲": "Buffering",
 	// subtitles.go
