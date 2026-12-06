@@ -3452,3 +3452,25 @@ func TestVolumeHoverSlider(t *testing.T) {
 		t.Fatalf("pressing the speaker did not mute: %v", err)
 	}
 }
+
+// 小窗 takes the picture's shape (#252): a portrait live room or video gets a
+// portrait window, a landscape one a landscape window, its longer side kept
+// as the user left it and never under the least.
+func TestPipFit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		cw, ch, vw, vh int
+		w, h           int
+	}{
+		{"portrait live in the first 小窗", 480, 270, 1080, 1920, 270, 480},
+		{"landscape after portrait", 270, 480, 1920, 1080, 480, 270},
+		{"a 小窗 made bigger stays so", 800, 450, 720, 1280, 450, 800},
+		{"a very wide picture keeps the least height", 240, 135, 2560, 800, 240, 135},
+		{"a tiny 小窗 grows to the least", 100, 100, 1080, 1920, 135, 240},
+	} {
+		if w, h := pipFit(tc.cw, tc.ch, tc.vw, tc.vh); w != tc.w || h != tc.h {
+			t.Errorf("%s: %d×%d for %d×%d in %d×%d; want %d×%d", tc.name, w, h, tc.vw, tc.vh, tc.cw, tc.ch, tc.w, tc.h)
+		}
+	}
+}

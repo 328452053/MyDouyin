@@ -2099,6 +2099,7 @@ func (a *app) pipView(c *ui.Context) {
 		switch {
 		case hp != nil:
 			a.pipVideo.video(c, hp.pl.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
+			a.fitPip(hp.pl.vp.Size())
 			paused, title = hp.paused, hp.series.Title
 			if _, ok := hp.currentEpisode(); ok {
 				title += fmt.Sprintf(" · 第%d集", hp.episodeNumber(hp.epIdx))
@@ -2132,6 +2133,9 @@ func (a *app) pipView(c *ui.Context) {
 		default:
 			a.pipVideo.video(c, s.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
 			a.switchStream(s)
+			if s.vp != nil {
+				a.fitPip(s.vp.Size())
+			}
 			title = "@" + s.v.Author
 			if s.v.Live == nil {
 				at, of := s.at(), s.v.Duration
