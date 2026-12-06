@@ -805,16 +805,19 @@ private fun ShortInfo(s: PlaySession?, fallbackAuthor: String, fallbackTitle: St
 private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
     val isTv = LocalIsTv.current
     val first = remember { FocusRequester() }
+    val panel = remember { FocusRequester() }
     val listModifier = if (isTv) Modifier.focusRestorer(first) else Modifier
     val focusManager = LocalFocusManager.current
     // ← walks left through the episode grid; only with nothing left of the focus does it close the drawer (#222).
     // A held ← stops at the edge instead of closing.
+    // While comments load, fail or are empty there is nothing to focus: the panel takes focus itself, else every
+    // key but Back went nowhere (#267).
     val leftEdgeCloses = if (isTv) {
         Modifier.onKeyEvent { e ->
             if (e.key != Key.DirectionLeft || e.type != KeyEventType.KeyDown) return@onKeyEvent false
             if (!focusManager.moveFocus(FocusDirection.Left) && e.nativeKeyEvent.repeatCount == 0) vm.intent(UiIntent.LeftDrawerEdge)
             true
-        }
+        }.focusRequester(panel).focusable()
     } else {
         Modifier
     }
@@ -865,7 +868,7 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
     }
     if (isTv) LaunchedEffect(vm.comments is Load.Ready, s.sessionId) {
         withFrameNanos { }
-        runCatching { first.requestFocus() }
+        if (!first.requestFocus(FocusDirection.Enter)) panel.requestFocus()
     }
 }
 
