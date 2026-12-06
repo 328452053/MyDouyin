@@ -2223,3 +2223,46 @@ func TestBiliLogsStreamAddressThatFailed(t *testing.T) {
 		t.Fatalf("app.log names the address that played:\n%s", got)
 	}
 }
+
+// A failed hot search waits for a root re-click instead of restarting every
+// frame.
+func TestBiliHotSearchFailureWaitsForRetry(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	calls := 0
+	svc := &stubBiliService{
+		hotSearchFn: func(context.Context) ([]bili.HotWord, error) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			return nil, errors.New("network down")
+		},
+	}
+	hotCalls := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls
+	}
+	a, tt, _ := newBiliTestApp(t, svc)
+	a.switchMode(modeBili)
+	pump := func() {
+		for range 20 {
+			select {
+			case fn := <-a.posted:
+				fn()
+			case <-time.After(10 * time.Millisecond):
+			}
+			tt.Frame()
+		}
+	}
+
+	pump()
+	if got := hotCalls(); got != 1 {
+		t.Fatalf("hot search calls after a failure = %d, want 1", got)
+	}
+	a.biliSelectRoot(a.bili.root)
+	pump()
+	if got := hotCalls(); got != 2 {
+		t.Fatalf("hot search calls after a root re-click = %d, want 2", got)
+	}
+}
