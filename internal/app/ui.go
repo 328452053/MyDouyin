@@ -3055,38 +3055,27 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 			if !canFollow {
 				return
 			}
+			// Followed, the badge goes once its confirmation has shown, as
+			// Douyin's: a press on the avatar never unfollows (#282). The
+			// author's page and TA的作品 still do.
 			busy := a.followBusy[s.v.AuthorID]
 			followed := a.followStatus(s.v.AuthorID, s.v.AuthorFollow) > 0
-			isTT := a.isTikTok()
 			const badge = float32(22)
 			left := (avatarSize - badge) / 2
 			badgeBG, badgeBorder := ui.RGBA(34, 38, 48, 0.94), ui.RGBA(255, 255, 255, 0.75)
-			if followed && !busy && a.followConfirmation.slot == s {
-				ui.Box(c.Key("follow-confirmed")).Absolute().Left(left).Bottom(0).Size(badge, badge).Radius(badge/2).
-					Center().PassThrough().Role(ui.RoleStatus).Label(tl("关注成功")).Background(badgeBG).Border(1.5, badgeBorder).Children(func() {
-					ui.Icon(c, iconCheck).Size(12, 12).TextColor(white)
-				})
-				return
-			}
-			unfollow := followed && (isTT || !busy)
-			label := onOff(unfollow, "取消关注作者", "关注作者")
-			fb := ui.ButtonBase(c.Key("follow:"+s.v.AuthorID)).Absolute().
-				Left(left).Bottom(0).Size(badge, badge).Radius(badge / 2).Center().FocusRing(false).Label(tl(label))
-			if unfollow && !isTT && !author.Hovered() && !ab.FocusVisible() && !fb.FocusVisible() {
-				fb.Hidden(true)
-				return
-			}
-			ic := iconPlus
-			if unfollow {
-				ic = onOff(isTT, iconCheck, iconMinus)
-				fb.Background(badgeBG).Border(1.5, badgeBorder)
-				if !isTT {
-					fb.Tooltip(tl(label))
+			if followed && !busy {
+				if a.followConfirmation.slot == s {
+					ui.Box(c.Key("follow-confirmed")).Absolute().Left(left).Bottom(0).Size(badge, badge).Radius(badge/2).
+						Center().PassThrough().Role(ui.RoleStatus).Label(tl("关注成功")).Background(badgeBG).Border(1.5, badgeBorder).Children(func() {
+						ui.Icon(c, iconCheck).Size(12, 12).TextColor(white)
+					})
 				}
-			} else {
-				fb.Background(vid.accent).Border(1.5, white)
+				return
 			}
-			fb.Children(func() { ui.Icon(c, ic).Size(12, 12).TextColor(white) })
+			fb := ui.ButtonBase(c.Key("follow:"+s.v.AuthorID)).Absolute().
+				Left(left).Bottom(0).Size(badge, badge).Radius(badge/2).Center().FocusRing(false).Label(tl("关注作者")).
+				Background(vid.accent).Border(1.5, white)
+			fb.Children(func() { ui.Icon(c, iconPlus).Size(12, 12).TextColor(white) })
 			if busy {
 				fb.Opacity(0.55)
 			} else if fb.Clicked() {

@@ -1959,7 +1959,6 @@ var enText = map[string]string{
 	"去黑边":            "Remove black bars",
 	"作者主页":           "Creator profile",
 	"关注成功":           "Followed",
-	"取消关注作者":         "Unfollow creator",
 	"关注作者":           "Follow creator",
 	"分享":             "Share",
 	"分享：复制链接":        "Share: copy link",
