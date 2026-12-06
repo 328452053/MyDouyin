@@ -369,6 +369,7 @@ type app struct {
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	reverseNext    bool          // 倒序连播: in an author's works or a 合集, 连播 goes up the list (#229)
+	followLatest   bool          // 关注 sorted 最新: the newest videos first, not Douyin's order (#227)
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
 	skipAds        bool          // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
 	loudnessNorm   bool          // 音量均衡: level every stream's loudness
@@ -2676,6 +2677,35 @@ func (a *app) open(p *page) {
 	a.fill()
 }
 
+// followHold is how many videos 关注 sorted 最新 reads ahead of those it
+// shows, two or three of Douyin's pages, for those it gives out of order.
+const followHold = 12
+
+// followPage is 关注, its videos from feed: in Douyin's order, or the newest
+// first while it is sorted 最新 (#227).
+func (a *app) followPage(feed func() dy.Pager[dy.Video]) *page {
+	p := &page{title: "关注", grid: true}
+	p.restart = func() dy.Pager[dy.Video] {
+		if a.followLatest {
+			return dy.NewestFirst(feed(), followHold)
+		}
+		return feed()
+	}
+	p.next = p.restart()
+	return p
+}
+
+// setFollowLatest sorts 关注 最新 or as Douyin does, loading it anew.
+func (a *app) setFollowLatest(on bool) {
+	if a.followLatest == on {
+		return
+	}
+	a.followLatest = on
+	if a.follow != nil && a.follow.restart != nil {
+		a.refresh(a.follow)
+	}
+}
+
 // picksPage is 精选's tab id, which refresh takes from the top again.
 func picksPage(c *dy.Client, title string, id int) *page {
 	return &page{title: title, next: c.Picks(id), grid: true, restart: func() dy.Pager[dy.Video] { return c.Picks(id) }}
@@ -4023,7 +4053,7 @@ func Run() error {
 	a.orbitPicks = a.orbitPicksPage(c)
 	a.orbit = orbitState{source: orbitPicks}
 	a.loadOrbitCache()
-	a.follow = &page{title: "关注", next: c.FollowFeed(), grid: true, restart: c.FollowFeed}
+	a.follow = a.followPage(c.FollowFeed)
 	a.friends = &page{title: "朋友", next: c.FriendFeed(), grid: true, restart: c.FriendFeed}
 	a.live = &page{title: "直播", next: c.LiveRooms(), grid: true, liveOnly: true, restart: c.LiveRooms, covers: liveCovers}
 	a.drama = picksPage(c, "短剧", 300214) // 精选's 小剧场: Douyin's own 短剧 page comes rendered, with no list to read
@@ -4059,6 +4089,7 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
+	a.follow.next = a.follow.restart() // in the order the settings keep
 	a.openHubLog()
 	a.setCompanion(a.comp.on)
 	os.RemoveAll(a.dir) // leftovers of a crashed run
