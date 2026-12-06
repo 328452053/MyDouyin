@@ -88,6 +88,61 @@ func TestCommentsBelowTheVideo(t *testing.T) {
 	}
 }
 
+// #226: beside the video, dragging the comments' left edge widens them and
+// narrows the video; the width is kept, and a double click puts back the
+// one that follows the window.
+func TestCommentsWidthBesideTheVideo(t *testing.T) {
+	t.Parallel()
+	p := stub("推荐", 3)
+	a := withRoots(&app{pages: []*page{p}, settingsFile: t.TempDir() + "/settings.json"})
+	tt := newTester(a)
+	a.sheet = &sheet{done: true, v: p.list[0].v, items: []dy.Comment{{ID: "a", Author: "网友", Text: "第一条评论"}}}
+	settle := func() {
+		tt.Frame()
+		tt.Advance(videoSheetMotion.Duration)
+		tt.Advance(videoSheetMotion.Duration)
+	}
+	settle()
+	panelX := func() float32 {
+		t.Helper()
+		edge, ok := tt.Access("评论区宽度分隔条")
+		if !ok {
+			t.Fatalf("no edge to drag beside the video: %q", tt.Texts())
+		}
+		return edge.Bounds.X
+	}
+	x0 := panelX()
+	if got := 1100 - 16 - x0; got != sideW(1100) {
+		t.Fatalf("the comments open %v wide, want sideW's %v", got, sideW(1100))
+	}
+	tt.Press(x0+4, 300)
+	tt.Move(x0-60, 300)
+	tt.Move(x0-120, 300)
+	tt.Release(x0-120, 300)
+	settle()
+	shot(t, tt, "comments-wide.png")
+	if got := 1100 - 16 - panelX(); got < sideW(1100)+100 || a.commentsW != got {
+		t.Fatalf("dragged 120 px left: comments %v wide, kept %v", got, a.commentsW)
+	}
+	if close, _ := tt.Find("关闭评论"); close.X+close.W > 1100-16+1 {
+		t.Fatalf("the wider comments run past the page's edge: %+v", close)
+	}
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(a.settingsFile)
+	if next.commentsW != a.commentsW {
+		t.Fatalf("read back width %v, want %v", next.commentsW, a.commentsW)
+	}
+
+	x := panelX() + 4
+	tt.ClickAt(x, 300)
+	tt.ClickAt(x, 300)
+	settle()
+	if a.commentsW != 0 || 1100-16-panelX() != sideW(1100) {
+		t.Fatalf("double click: kept %v, %v wide", a.commentsW, 1100-16-panelX())
+	}
+}
+
 // B 站's panel, its comments among its tabs, opens under the video too.
 func TestBiliPanelBelowTheVideo(t *testing.T) {
 	t.Parallel()

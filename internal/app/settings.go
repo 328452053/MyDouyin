@@ -71,6 +71,7 @@ type settings struct {
 	KeepOverlays   bool          `json:"keepOverlays,omitempty"`   // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	CommentsBelow  bool          `json:"commentsBelow,omitempty"`  // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
 	CommentsHeight float32       `json:"commentsHeight,omitempty"` // their height there, as the divider left it; 0 for the default
+	CommentsWidth  float32       `json:"commentsWidth,omitempty"`  // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
 	DockLabels     bool          `json:"dockLabels,omitempty"`     // 侧栏显示文字: each dock entry's name under its icon (#151)
 	Companion      bool          `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32       `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
@@ -161,6 +162,7 @@ func (s settings) equal(other settings) bool {
 		s.KeepOverlays == other.KeepOverlays &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
+		s.CommentsWidth == other.CommentsWidth &&
 		s.DockLabels == other.DockLabels &&
 		s.Companion == other.Companion &&
 		s.UIScale == other.UIScale &&
@@ -246,7 +248,7 @@ func (a *app) loadSettings(file string) {
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
 	a.keepOverlay = s.KeepOverlays
-	a.commentsBelow, a.commentsH = s.CommentsBelow, max(0, s.CommentsHeight)
+	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.dockLabels = s.DockLabels
 	a.comp.on = s.Companion // started once the hub's log is open (Run)
 	if slices.Contains(uiScales, s.UIScale) {
@@ -351,6 +353,7 @@ func (a *app) current() settings {
 		KeepOverlays:   a.keepOverlay,
 		CommentsBelow:  a.commentsBelow,
 		CommentsHeight: a.commentsH,
+		CommentsWidth:  a.commentsW,
 		DockLabels:     a.dockLabels,
 		Companion:      a.comp.on,
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),

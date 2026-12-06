@@ -438,6 +438,7 @@ type app struct {
 
 	commentsBelow bool    // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
 	commentsH     float32 // their height there; 0 until first laid out
+	commentsW     float32 // 抖音's comments' width beside the video, as the divider left it; 0 for sideW's (#226)
 
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 
