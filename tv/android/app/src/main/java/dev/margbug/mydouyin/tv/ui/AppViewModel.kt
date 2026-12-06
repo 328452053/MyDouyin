@@ -35,6 +35,7 @@ import dev.margbug.mydouyin.tv.core.LiveGroup
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
+import dev.margbug.mydouyin.tv.core.NativeCrash
 import dev.margbug.mydouyin.tv.core.NativeReverseBridge
 import dev.margbug.mydouyin.tv.core.PairRequest
 import dev.margbug.mydouyin.tv.core.PlayRequest
@@ -252,8 +253,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         val app = getApplication<Application>()
         // Starting again would only crash again: show why, and start on 重试.
-        val crash = CoreRuntime.previousCrash(CoreRuntime.dataDir(app), CoreRuntime.deviceLine(app))
-        if (crash != null) core = CoreUi.Crashed(crash) else startCore()
+        val dataDir = CoreRuntime.dataDir(app)
+        val device = CoreRuntime.deviceLine(app)
+        val crash = CoreRuntime.previousCrash(dataDir, device, nativeLines = null)
+        if (crash == null) {
+            startCore()
+        } else {
+            core = CoreUi.Crashed(crash)
+            viewModelScope.launch {
+                val native = NativeCrash.readCrashBuffer()
+                if (core is CoreUi.Crashed) CoreRuntime.previousCrash(dataDir, device, native)?.let { core = CoreUi.Crashed(it) }
+            }
+        }
     }
 
     fun startCore() {
