@@ -2974,4 +2974,12 @@ var enText = map[string]string{
 	"时尚美妆":         "Fashion",
 	"娱乐":           "Showbiz",
 	"分类":           "Genres",
+	// bili_ui.go (wide browse layout & grid density)
+	"添加到稍后再看":      "Add to Watch later",
+	"大卡视图":         "Large cards",
+	"宽屏大卡（默认 3 列）": "Large wide cards (3 columns default)",
+	"标准视图":         "Standard grid",
+	"标准网格（4 列）":    "Standard grid (4 columns)",
+	"紧凑视图":         "Compact grid",
+	"紧凑网格（5 列）":    "Compact grid (5 columns)",
 }
