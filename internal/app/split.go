@@ -123,10 +123,38 @@ func (a *app) splitOpen() {
 	a.splitSetSide(side)
 }
 
+// splitKey is 分屏's shortcut (#288): it opens 分屏, moves what the main
+// pane plays beside it as 固定到分屏 does, and closes 分屏 when the main
+// pane plays nothing to move.
+func (a *app) splitKey() {
+	_, playing := a.playback(a.mode)
+	switch {
+	case !a.split.on:
+		a.splitOpen()
+	case sideable(a.mode) && playing:
+		a.splitPin()
+	default:
+		a.splitClose()
+	}
+}
+
+// splitKeyName is 分屏's shortcut as a label shows it, "" while it has none.
+func (a *app) splitKeyName() string {
+	if k := a.bound(actSplit); len(k.combos) > 0 {
+		return k.name
+	}
+	return ""
+}
+
 // splitButton is the long-video player bars' 分屏: this player goes beside
 // the main pane and plays on there.
 func (a *app) splitButton(c *ui.Context) {
-	if iconButton(c.Key("split"), iconLayers, 16, white, onOff(a.split.on, "固定到分屏", "分屏")).Clicked() {
+	label := onOff(a.split.on, "固定到分屏", "分屏")
+	keys := a.splitKeyName()
+	if keys != "" {
+		keys = "  " + keys
+	}
+	if iconButton(c.Key("split"), iconLayers, 16, white, label).Tooltip(fmt.Sprintf("%s%s", tl(label), keys)).Clicked() {
 		if a.split.on {
 			a.splitPin()
 		} else {
@@ -491,8 +519,19 @@ func (a *app) sideEmpty(c *ui.Context, sp sidePlay, playing bool) {
 		default:
 			ui.Text(c, tl(modeTitle(a.split.side)+" 现在没有在播")).FontSize(15).FontWeight(600).TextColor(white)
 		}
-		ui.Text(c, tl("在主栏打开红果、B站、YouTube、人人或影视的视频，点左上角菜单里的「固定到分屏」放到这里")).
+		// A player page has no mode menu at its top left, so the way there
+		// is the player bar's button, the shortcut, or the button below
+		// while the main pane plays (#288).
+		ui.Text(c, tl("在主栏打开红果、B站、YouTube、人人或影视的视频，点播放栏里的「固定到分屏」放到这里")).
 			FontSize(12).TextColor(vid.muted).TextAlign(ui.Center)
+		if k := a.splitKeyName(); k != "" {
+			ui.Text(c, tl("分屏快捷键："+k)).FontSize(12).TextColor(vid.muted)
+		}
+		if _, mainPlaying := a.playback(a.mode); mainPlaying && sideable(a.mode) {
+			if ui.Button(c.Key("split-pin-main"), tl("把主栏的 "+modeTitle(a.mode)+" 放到这里")).Clicked() {
+				a.splitPin()
+			}
+		}
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
 			for _, m := range []appMode{modeHongguo, modeBili, modeYouTube, modeRenren, modeTVBox} {
 				if m == a.mode || m == a.split.side {

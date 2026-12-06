@@ -371,3 +371,45 @@ func TestSplitYouTubeWebViewIdleTimeout(t *testing.T) {
 		t.Fatalf("after splitSetSide idleTimeout = %v, want %v", got, ytWebIdleAway)
 	}
 }
+
+// #288: with 红果 beside and a B 站 video playing in the main pane, as the
+// report's screenshot has it, the player page has no mode menu at its top
+// left. The empty side pane offers to take the video and names 分屏's key,
+// which moves it beside, and closes 分屏 once the main pane plays nothing.
+func TestSplitTakesTheMainPanesBiliVideo(t *testing.T) {
+	t.Parallel()
+	a, tt := newBiliPlayingApp(t, &stubBiliService{})
+	a.switchMode(modeDouyin)
+	a.splitOpen()
+	a.splitSetSide(modeHongguo)
+	a.switchMode(modeBili)
+	tt.Frame()
+	if !a.split.on || a.split.side != modeHongguo || a.mode != modeBili || !a.biliPlaying() {
+		t.Fatalf("setup: on %v, side %v, main %v, B 站 playing %v", a.split.on, a.split.side, a.mode, a.biliPlaying())
+	}
+	shot(t, tt, "split-bili-main.png")
+	if !tt.HasText("分屏快捷键：T") {
+		t.Fatalf("the empty side names no key: %q", tt.Texts())
+	}
+	if err := tt.Click("把主栏的 MyBili 放到这里"); err != nil {
+		t.Fatalf("no way to move the B 站 video beside: %v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if a.split.side != modeBili || a.mode == modeBili {
+		t.Fatalf("after the button: side %v, main %v", a.split.side, a.mode)
+	}
+
+	a.splitClose()
+	a.switchMode(modeBili)
+	tt.Frame()
+	tt.Key(0, ui.KeyT)
+	tt.Frame()
+	if !a.split.on || a.split.side != modeBili || a.mode == modeBili {
+		t.Fatalf("T with B 站 playing: on %v, side %v, main %v", a.split.on, a.split.side, a.mode)
+	}
+	tt.Key(0, ui.KeyT)
+	tt.Frame()
+	if a.split.on {
+		t.Fatalf("T with nothing to move should close 分屏: side %v, main %v", a.split.side, a.mode)
+	}
+}

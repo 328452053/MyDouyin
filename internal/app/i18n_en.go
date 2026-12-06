@@ -1460,7 +1460,10 @@ var enText = map[string]string{
 	"正在打开…":     "Opening…",
 	"副栏还没有内容":   "Side pane is empty",
 	"%s 现在没有在播": "%s isn't playing anything now",
-	"在主栏打开红果、B站、YouTube、人人或影视的视频，点左上角菜单里的「固定到分屏」放到这里": "Open a Hongguo, Bilibili, YouTube, Renren or Movies & TV video in the main pane, then choose \"Pin to split view\" in the top-left menu to put it here",
+	"在主栏打开红果、B站、YouTube、人人或影视的视频，点播放栏里的「固定到分屏」放到这里": "Open a Hongguo, Bilibili, YouTube, Renren or Movies & TV video in the main pane, then click \"Pin to split view\" in its player bar to put it here",
+	"分屏快捷键：%s":     "Split view shortcut: %s",
+	"把主栏的 %s 放到这里": "Move %s from the main pane here",
+	"分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏": "Split view: open it, pin the long video playing in the main pane, or else exit split view",
 	"副栏看 %s": "Watch %s in side pane",
 	// stream.go
 	"正在缓冲": "Buffering",

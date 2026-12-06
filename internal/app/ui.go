@@ -151,6 +151,13 @@ func (a *app) view(c *ui.Context) {
 				}
 			})
 		}
+		for _, k := range a.bound(actSplit).combos { // 分屏 (#288)
+			c.OnShortcut(k.mods, k.key, func() {
+				if !c.ShortcutRepeated() {
+					a.splitKey()
+				}
+			})
+		}
 		if a.hgPlaying() && a.hg.player != nil {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}

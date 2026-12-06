@@ -932,7 +932,8 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 		}
 		ui.Box(c).Height(1).Margin(2, 6).Background(pal.hairline)
 		// 分屏 (#166): what plays in a long-video mode goes beside the main pane.
-		action := func(key string, icon *ui.SVG, title, sub string) bool {
+		// keys is the shortcut that does the same, shown at its right (#288).
+		action := func(key string, icon *ui.SVG, title, sub, keys string) bool {
 			b := ui.ButtonBase(c.Key(key)).Row().Padding(8, 10).Gap(10).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tl(title))
 			if b.Hovered() {
 				b.Background(pal.hover)
@@ -943,30 +944,40 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 					ui.Text(c, tl(title)).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
 					ui.Text(c, tl(sub)).FontSize(11.5).TextColor(pal.muted).SingleLine()
 				})
+				if keys != "" {
+					ui.Text(c, tl(keys)).FontSize(11).TextColor(pal.faint).SingleLine()
+				}
 			})
 			return b.Clicked()
 		}
+		_, playing := a.playback(a.mode)
+		splitKey, pinKey, closeKey := a.splitKeyName(), "", ""
+		if sideable(a.mode) && playing { // what splitKey does now
+			pinKey = splitKey
+		} else {
+			closeKey = splitKey
+		}
 		if !a.split.on {
 			sub := "副栏接着播上次的长视频，主栏照常用"
-			if _, playing := a.playback(a.mode); playing {
+			if playing {
 				sub = "这里在播的挪到副栏，主栏回到上一个模式"
 			}
-			if action("split-open", iconLayers, "分屏", sub) {
+			if action("split-open", iconLayers, "分屏", sub, splitKey) {
 				a.brandMenuOpen = false
 				a.splitOpen()
 			}
 		} else {
-			if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏") {
+			if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏", pinKey) {
 				a.brandMenuOpen = false
 				a.splitPin()
 			}
-			if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏") {
+			if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏", closeKey) {
 				a.brandMenuOpen = false
 				a.splitClose()
 			}
 		}
 		// 退出 (#261): the frameless window has no close button of its own.
-		if action("quit", iconLogout, "退出 MyDouyin", "关闭窗口并退出程序") {
+		if action("quit", iconLogout, "退出 MyDouyin", "关闭窗口并退出程序", "") {
 			a.brandMenuOpen = false
 			a.quit()
 		}
