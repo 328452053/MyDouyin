@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"io"
+	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,6 +61,9 @@ func (f *fakeDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Write(b)
+	case http.MethodDelete:
+		delete(f.files, r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
@@ -112,6 +117,65 @@ func TestWebDAVConnectionRejectsOrdinaryWebPage(t *testing.T) {
 	drain(t, a, func() bool { return a.toast != "" })
 	if !strings.Contains(a.toast, "请填写网盘的 WebDAV 文件夹地址") {
 		t.Fatalf("ordinary website was reported as WebDAV: %s", a.toast)
+	}
+}
+
+// jianguoyunRoot answers as 坚果云 does: its account root /dav/ lists, but a
+// file put there is 404 ObjectNotFound; only folders go in it (#214).
+func jianguoyunRoot(dav *fakeDAV) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && path.Dir(r.URL.Path) == "/dav" {
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `<d:error xmlns:d="DAV:" xmlns:s="http://ns.jianguoyun.com"><s:exception>ObjectNotFound</s:exception></d:error>`)
+			return
+		}
+		dav.ServeHTTP(w, r)
+	})
+}
+
+// 坚果云's own address, its account root, backs up into a folder of it.
+func TestWebDAVJianguoyunRootBacksUpIntoAFolder(t *testing.T) {
+	t.Parallel()
+	dav := &fakeDAV{dirs: map[string]bool{"/dav/": true}, files: map[string][]byte{}}
+	srv := httptest.NewServer(jianguoyunRoot(dav))
+	defer srv.Close()
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	d := davClient{cfg: webdavConfig{URL: "http://dav.jianguoyun.com/dav/", User: "me", Password: "dav-pass"}, http: &http.Client{Transport: tr}}
+	if err := d.check(t.Context()); err != nil {
+		t.Fatalf("测试连接: %v", err)
+	}
+	data := []byte(`{"settings":{}}`)
+	if err := d.upload(t.Context(), data); err != nil {
+		t.Fatalf("上传: %v", err)
+	}
+	got, err := d.download(t.Context())
+	if err != nil || string(got) != string(data) {
+		t.Fatalf("恢复: %q, %v", got, err)
+	}
+	dav.mu.Lock()
+	defer dav.mu.Unlock()
+	if _, ok := dav.files["/dav/MyDouyin/"+webdavBackupName]; !ok || len(dav.files) != 1 {
+		t.Fatalf("files on the server: %v", slices.Collect(maps.Keys(dav.files)))
+	}
+}
+
+// 测试连接 writes, so a folder that takes no file fails the test, not the
+// upload after it.
+func TestWebDAVConnectionTestFindsAReadOnlyFolder(t *testing.T) {
+	t.Parallel()
+	dav := &fakeDAV{dirs: map[string]bool{"/dav/": true}, files: map[string][]byte{}}
+	srv := httptest.NewServer(jianguoyunRoot(dav))
+	defer srv.Close()
+	a := settingsApp(t, "{}")
+	a.posted = make(chan func(), 1)
+	a.backup.dav = webdavConfig{URL: srv.URL + "/dav/", User: "me", Password: "dav-pass"}
+	a.webdavTest()
+	drain(t, a, func() bool { return a.toast != "" })
+	if !strings.Contains(a.toast, "放不进文件") {
+		t.Fatalf("a folder that takes no file passed the test: %s", a.toast)
 	}
 }
 

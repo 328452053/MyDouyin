@@ -30,6 +30,7 @@ const (
 	settingsBackupFormat  = "mydouyin-settings"
 	settingsBackupVersion = 1
 	webdavBackupName      = "mydouyin-settings.json"
+	webdavProbeName       = "mydouyin-test.json" // 测试连接 puts it and takes it away
 	webdavTimeout         = 30 * time.Second
 )
 
@@ -189,6 +190,11 @@ func (d davClient) folder() (*url.URL, error) {
 			u.RawPath += "/"
 		}
 	}
+	// 坚果云's address is its account root, which lists folders but takes
+	// no file: a PUT there is 404 ObjectNotFound (#214).
+	if strings.EqualFold(u.Hostname(), "dav.jianguoyun.com") && u.EscapedPath() == "/dav/" {
+		u.Path, u.RawPath = "/dav/MyDouyin/", ""
+	}
 	return u, nil
 }
 
@@ -313,12 +319,8 @@ func (d davClient) collection(ctx context.Context, create bool) (*url.URL, error
 	return nil, davError("建文件夹", resp.StatusCode)
 }
 
-func (d davClient) upload(ctx context.Context, data []byte) error {
-	dir, err := d.collection(ctx, true)
-	if err != nil {
-		return err
-	}
-	resp, err := d.do(ctx, http.MethodPut, dir.JoinPath(webdavBackupName), data, http.Header{"Content-Type": {"application/json"}})
+func (d davClient) put(ctx context.Context, u *url.URL, data []byte) error {
+	resp, err := d.do(ctx, http.MethodPut, u, data, http.Header{"Content-Type": {"application/json"}})
 	if err != nil {
 		return err
 	}
@@ -326,8 +328,35 @@ func (d davClient) upload(ctx context.Context, data []byte) error {
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 		return nil
+	case http.StatusNotFound: // the folder is there: it is one that takes no file
+		return errors.New("WebDAV 这个文件夹放不进文件，请填它下面的子文件夹，如 …/MyDouyin/")
 	}
 	return davError("上传", resp.StatusCode)
+}
+
+// check is 测试连接: the folder answers as WebDAV and takes a file, so an
+// upload goes where the test went.
+func (d davClient) check(ctx context.Context) error {
+	dir, err := d.collection(ctx, true)
+	if err != nil {
+		return err
+	}
+	probe := dir.JoinPath(webdavProbeName)
+	if err := d.put(ctx, probe, []byte("{}")); err != nil {
+		return err
+	}
+	if resp, err := d.do(ctx, http.MethodDelete, probe, nil, nil); err == nil {
+		resp.Body.Close()
+	}
+	return nil
+}
+
+func (d davClient) upload(ctx context.Context, data []byte) error {
+	dir, err := d.collection(ctx, true)
+	if err != nil {
+		return err
+	}
+	return d.put(ctx, dir.JoinPath(webdavBackupName), data)
 }
 
 func (d davClient) download(ctx context.Context) ([]byte, error) {
@@ -456,8 +485,7 @@ func (a *app) webdavRun(work func(context.Context, davClient) ([]byte, error), d
 
 func (a *app) webdavTest() {
 	a.webdavRun(func(ctx context.Context, d davClient) ([]byte, error) {
-		_, err := d.collection(ctx, true)
-		return nil, err
+		return nil, d.check(ctx)
 	}, func(_ []byte, err error) {
 		a.toast = "WebDAV 连接正常"
 		if err != nil {
