@@ -537,13 +537,24 @@ func (p *cursorPages[T]) page(ctx context.Context, key, cursor string, start fun
 		items, err := slot.next()
 		got <- answer{items, err}
 	})
+	// A pager stays where it was when a fetch fails, so its cursor goes back for the
+	// next try: dropping it answered every retry 列表已过期 and the list never grew (#267).
+	keep := func() {
+		if cursor != "" {
+			p.mu.Lock()
+			p.m[cursor] = slot
+			p.mu.Unlock()
+		}
+	}
 	var a answer
 	select {
 	case a = <-got:
 	case <-ctx.Done():
+		keep()
 		return nil, "", ctx.Err()
 	}
 	if a.err != nil {
+		keep()
 		return nil, "", a.err
 	}
 	if len(a.items) == 0 {

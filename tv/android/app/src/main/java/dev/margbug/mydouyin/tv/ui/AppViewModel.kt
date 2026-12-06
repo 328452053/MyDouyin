@@ -771,17 +771,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun stepQueue(delta: Int) {
-        val q = playbackQueue?.step(delta)
-        if (q == null) {
-            showToast(if (delta > 0) "没有更多了" else "已经是第一个")
-            return
+        val now = playbackQueue ?: return
+        val q = now.step(delta)
+        if (q != null) {
+            playbackQueue = q
+            playQueuedCard()
         }
-        playbackQueue = q
-        playQueuedCard()
-        val key = q.feedKey
-        if (key != null && q.index >= q.cards.size - 3) {
+        // Near the end, and at it too: a page that brought nothing playable (图文 are left out) or had not come
+        // yet left ↓ only saying 没有更多了, with the list stuck at a card or two (#267).
+        val at = q ?: now
+        val key = at.feedKey
+        if (key != null && (q != null || delta > 0) && at.index >= at.cards.size - 3) {
             val (m, ch) = key.split('/', limit = 2)
             Mode.fromId(m)?.let { loadMore(it, ch) }
+        }
+        if (q == null) {
+            val more = delta > 0 && key != null && feeds[key]?.load?.valueOrNull?.hasMore == true
+            showToast(if (delta < 0) "已经是第一个" else if (more) "正在加载更多…" else "没有更多了")
         }
     }
 
