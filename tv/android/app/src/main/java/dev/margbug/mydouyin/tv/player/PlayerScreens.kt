@@ -44,7 +44,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -129,8 +128,15 @@ internal fun fittedVideoSize(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): D
 @Composable
 fun PlayerSurface(pb: PlaybackController, modifier: Modifier = Modifier) {
     val player = pb.player
-    AndroidView(factory = { SurfaceView(it) }, modifier = modifier, update = { view -> player?.setVideoSurfaceView(view) })
-    DisposableEffect(player) { onDispose { runCatching { player?.clearVideoSurface() } } }
+    AndroidView(
+        factory = { SurfaceView(it) },
+        modifier = modifier,
+        // The short feed moves the stage when a video's orientation differs from the last one's, which makes a
+        // new SurfaceView and attaches it before this one is released: clearing whatever surface the player holds
+        // dropped the new one and left the video black with sound (#265). Clear only this view's.
+        onRelease = { view -> runCatching { player?.clearVideoSurfaceView(view) } },
+        update = { view -> player?.setVideoSurfaceView(view) },
+    )
 }
 
 /** Canvas danmaku in the top [TvSettings.danmakuArea] of the video; only draw invalidates per frame. */
