@@ -133,8 +133,8 @@ func (a *app) view(c *ui.Context) {
 		(c.Focused(a.rr.searchBox) || c.Focused(a.rr.mobileBox) || c.Focused(a.rr.smsCodeBox))
 	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open || a.dl.open && a.isShortVideo()
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open || (a.dl.open || a.lv.modalOpen()) && a.isShortVideo()
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
@@ -409,6 +409,7 @@ func (a *app) view(c *ui.Context) {
 		a.commentGroupDialog(c)
 		a.relationsDialog(c)
 		a.downloadsDialog(c)
+		a.localDialogs(c)
 		if a.liveChat != nil && a.liveChat.gifts.open && p.idx < len(p.list) {
 			a.liveGiftDialog(c, a.liveChat, p.list[p.idx].v.Author)
 		}
@@ -1466,7 +1467,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
 		pinned := (!a.clear && a.keepOverlay) || a.paused || a.dragging || a.listen || a.pipOn ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.moreOpen || a.shareOpen ||
-			a.collectFolders != nil && a.collectFolders.open ||
+			a.collectFolders != nil && a.collectFolders.open || a.lv.catOpen ||
 			c.Focused(a.dmBox) || overBar || overOverlay
 		wantControls, hideIn := a.stageHUD.want(s, now, px, py, over, pinned, a.clear)
 		if hideIn > 0 {

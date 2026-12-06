@@ -29,9 +29,11 @@ import (
 )
 
 // 本地 (#273) is the videos of folders on this computer, flicked through as
-// 抖音's are, and shown as cards. What each file played, 喜欢 and 收藏 is
-// kept in local-videos.json beside the settings, by its path; the list puts
-// the least played first, those played as often in a new order each time.
+// 抖音's are, and shown as cards. What each file played, 喜欢, 收藏 and the
+// 分类 the user put it in is kept in local-videos.json beside the settings,
+// by its path; the list puts the least played first, those played as often
+// in a new order each time. A video the user does not want goes to the
+// system's trash, never deleted for good.
 
 // A local video's dy.Video has its path as ID after localIDPrefix, and its
 // file as PlayURL. It has no author: nothing of it goes to Douyin.
@@ -51,17 +53,21 @@ var localVideoExts = map[string]bool{
 // localStat is what is kept of one file. A file with nothing to keep has
 // no entry.
 type localStat struct {
-	Plays int  `json:"plays,omitempty"`
-	Liked bool `json:"liked,omitempty"`
-	Saved bool `json:"saved,omitempty"`
+	Plays      int      `json:"plays,omitempty"`
+	Liked      bool     `json:"liked,omitempty"`
+	Saved      bool     `json:"saved,omitempty"`
+	Categories []string `json:"categories,omitempty"` // of localStore.Categories, in its order
 }
 
-func (s localStat) empty() bool { return s == localStat{} }
+func (s localStat) empty() bool {
+	return s.Plays == 0 && !s.Liked && !s.Saved && len(s.Categories) == 0
+}
 
 // localStore is local-videos.json.
 type localStore struct {
-	Folders []string             `json:"folders,omitempty"`
-	Videos  map[string]localStat `json:"videos,omitempty"` // by the file's path
+	Folders    []string             `json:"folders,omitempty"`
+	Categories []string             `json:"categories,omitempty"` // the user's own, in the order they show
+	Videos     map[string]localStat `json:"videos,omitempty"`     // by the file's path
 }
 
 // localShelf is which of the videos 本地 shows: all, or those liked or saved.
@@ -75,16 +81,20 @@ const (
 
 var localShelfNames = [...]string{"全部", "喜欢", "收藏"}
 
-// localFilter is what 本地 lists, its cards and the flicking through them.
+// localFilter is what 本地 lists, its cards and the flicking through them:
+// a shelf, or with category set, the videos put in it.
 type localFilter struct {
-	shelf localShelf
+	shelf    localShelf
+	category string
 }
 
 func (f localFilter) keeps(st localStat) bool {
-	switch f.shelf {
-	case localLiked:
+	switch {
+	case f.category != "":
+		return slices.Contains(st.Categories, f.category)
+	case f.shelf == localLiked:
 		return st.Liked
-	case localSaved:
+	case f.shelf == localSaved:
 		return st.Saved
 	}
 	return true
@@ -99,7 +109,22 @@ type localVideos struct {
 	counted *slot // whose play was counted last: another plays before it counts again
 	picking bool  // the folder dialog is open
 	files   localFileServer
+
+	trash    func(path string) error // to the system's trash; nil for mygo.Shell.TrashItem
+	confirm  *slot                   // the video asked to go to the trash, until confirmed
+	trashing bool                    // a file on its way there
+
+	catOpen    bool      // the rail's 分类 menu
+	catName    string    // the new category typed there
+	catBox     ui.Handle // its field
+	manageOpen bool      // 管理分类
+	drafts     []string  // its fields, a category's new name by its place
+	newName    string    // its field for a new one
 }
+
+// modalOpen reports whether a dialog of 本地 is over the window, which the
+// player's keys stay out of.
+func (l *localVideos) modalOpen() bool { return l.confirm != nil || l.manageOpen }
 
 // loadLocalVideos reads local-videos.json and makes 本地's page.
 func (a *app) loadLocalVideos() {
@@ -176,6 +201,7 @@ func (a *app) localPager() dy.Pager[dy.Video] {
 func cloneLocalStats(m map[string]localStat) map[string]localStat {
 	out := make(map[string]localStat, len(m))
 	for k, v := range m {
+		v.Categories = slices.Clone(v.Categories)
 		out[k] = v
 	}
 	return out
@@ -283,7 +309,155 @@ func (a *app) toggleLocal(s *slot, save bool) {
 
 // localKeys are the 抖音 keys that work over a local video: the rest ask
 // Douyin about it.
-var localKeys = map[keyActionID]bool{actLike: true, actCollect: true, actAutoNext: true}
+var localKeys = map[keyActionID]bool{actLike: true, actCollect: true, actAutoNext: true, actLocalCategory: true, actLocalTrash: true}
+
+// cleanCategory is name as a category is named, or "" where it cannot
+// be one: empty, or another's name.
+func (l *localVideos) cleanCategory(name, except string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || name != except && slices.Contains(l.store.Categories, name) {
+		return ""
+	}
+	return name
+}
+
+// addLocalCategory makes a category; false where name cannot be one.
+func (a *app) addLocalCategory(name string) bool {
+	l := &a.lv
+	if name = l.cleanCategory(name, ""); name == "" {
+		return false
+	}
+	l.store.Categories = append(l.store.Categories, name)
+	l.save()
+	return true
+}
+
+// renameLocalCategory names category old name, in every video put in it
+// and in what 本地 shows.
+func (a *app) renameLocalCategory(old, name string) bool {
+	l := &a.lv
+	i := slices.Index(l.store.Categories, old)
+	if name = l.cleanCategory(name, old); i < 0 || name == "" {
+		return false
+	}
+	l.store.Categories[i] = name
+	for path, st := range l.store.Videos {
+		if j := slices.Index(st.Categories, old); j >= 0 {
+			st.Categories = slices.Clone(st.Categories)
+			st.Categories[j] = name
+			l.store.Videos[path] = st
+		}
+	}
+	if l.filter.category == old {
+		l.filter.category = name // the same videos
+	}
+	l.save()
+	return true
+}
+
+// deleteLocalCategory takes category name away, and every video out of it.
+func (a *app) deleteLocalCategory(name string) {
+	l := &a.lv
+	l.store.Categories = slices.DeleteFunc(l.store.Categories, func(c string) bool { return c == name })
+	for path, st := range l.store.Videos {
+		if slices.Contains(st.Categories, name) {
+			st.Categories = slices.DeleteFunc(slices.Clone(st.Categories), func(c string) bool { return c == name })
+			if st.empty() {
+				delete(l.store.Videos, path)
+			} else {
+				l.store.Videos[path] = st
+			}
+		}
+	}
+	l.save()
+	if l.filter.category == name {
+		a.setLocalFilter(localFilter{})
+	}
+}
+
+// toggleLocalCategory puts s's video in category name, or takes it out.
+func (a *app) toggleLocalCategory(s *slot, name string) {
+	l := &a.lv
+	path := localVideoPath(s.v)
+	st := l.store.Videos[path]
+	if slices.Contains(st.Categories, name) {
+		st.Categories = slices.DeleteFunc(slices.Clone(st.Categories), func(c string) bool { return c == name })
+	} else { // in the order the categories show
+		st.Categories = slices.DeleteFunc(slices.Clone(l.store.Categories), func(c string) bool {
+			return c != name && !slices.Contains(st.Categories, c)
+		})
+	}
+	l.put(path, st)
+}
+
+// askTrashLocal asks to move s's file to the trash; asked already, pressed
+// again, it moves it.
+func (a *app) askTrashLocal(s *slot) {
+	l := &a.lv
+	if l.confirm == s {
+		a.trashLocal(s)
+		return
+	}
+	if !l.trashing {
+		l.confirm = s
+	}
+}
+
+// trashLocal moves s's file to the system's trash, through mygo, which on
+// Windows refuses a file the recycle bin cannot take rather than delete it
+// for good. Its player lets go of the file first: Windows does not move a
+// file open. Moved, the video leaves the list and the next one plays.
+func (a *app) trashLocal(s *slot) {
+	l := &a.lv
+	l.confirm = nil
+	if l.trashing {
+		return
+	}
+	p, path := l.page, localVideoPath(s.v)
+	trash := l.trash
+	if trash == nil {
+		trash = mygo.Shell.TrashItem
+	}
+	l.trashing = true
+	a.release(s)
+	go func() {
+		err := trash(path)
+		for try := 0; err != nil && runtime.GOOS == "windows" && try < 3; try++ { // the decoder may hold it a moment on
+			time.Sleep(250 * time.Millisecond)
+			err = trash(path)
+		}
+		a.post(func() {
+			l.trashing = false
+			if err != nil {
+				log.Printf("local: trash %s: %v", path, err)
+				a.toast = fmt.Sprintf("没能移入回收站：%s", err)
+				if runtime.GOOS == "darwin" {
+					a.toast = fmt.Sprintf("没能移入废纸篓：%s", err)
+				}
+				a.fill()
+				return
+			}
+			if i := slices.Index(p.list, s); i >= 0 {
+				p.list = slices.Delete(p.list, i, i+1)
+				if i < p.idx || p.idx >= len(p.list) && p.idx > 0 {
+					p.idx--
+				}
+				if len(p.list) == 0 {
+					p.playing = false
+				}
+			}
+			if l.counted == s {
+				l.counted = nil
+			}
+			if _, ok := l.store.Videos[path]; ok {
+				delete(l.store.Videos, path)
+				l.save()
+			}
+			a.toast = onOff(runtime.GOOS == "darwin", "已移入废纸篓", "已移入回收站")
+			a.fill()
+		})
+	}()
+}
 
 func (a *app) setLocalFilter(f localFilter) {
 	if a.lv.filter == f {
@@ -347,15 +521,28 @@ func (a *app) reloadLocal() {
 func (a *app) localHeader(c *ui.Context) {
 	l := &a.lv
 	p := l.page
-	ui.Row(c.Key("local-head")).Height(40+barGutter).Padding(0, barGutter+16, barGutter, 24).Gap(22).AlignItems(ui.Center).Children(func() {
-		for i, name := range localShelfNames {
-			f := localFilter{shelf: localShelf(i)}
-			if localTab(c, "local-shelf-"+name, name, l.filter == f) {
-				a.setLocalFilter(f)
+	ui.Row(c.Key("local-head")).Height(40+barGutter).Padding(0, barGutter+16, barGutter, 24).Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.ScrollHorizontal(c.Key("local-tabs")).Grow(1).Shrink(1).MinWidth(0).Gap(22).AlignItems(ui.Center).Children(func() {
+			for i, name := range localShelfNames {
+				f := localFilter{shelf: localShelf(i)}
+				if localTab(c, "local-shelf-"+name, name, l.filter == f) {
+					a.setLocalFilter(f)
+				}
 			}
-		}
-		ui.Box(c).Grow(1)
+			if len(l.store.Categories) > 0 {
+				ui.Box(c).Width(1).Height(16).Background(pal.hairline)
+			}
+			for _, name := range l.store.Categories {
+				f := localFilter{category: name}
+				if localTab(c, "local-cat-"+name, name, l.filter == f) {
+					a.setLocalFilter(f)
+				}
+			}
+		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c.Key("local-manage"), tl("管理分类")).Clicked() {
+				l.manageOpen = true
+			}
 			if len(p.list) > 0 && ui.Button(c.Key("local-play"), tl("开始刷播")).Clicked() {
 				a.play(p, 0)
 			}
@@ -401,6 +588,8 @@ func (a *app) localGrid(c *ui.Context, p *page) {
 			text = "正在读取文件夹…"
 		case p.msg != "":
 			text = p.msg
+		case l.filter.category != "":
+			text = fmt.Sprintf("这个分类里还没有视频，刷视频时按 %s 加进来", a.bound(actLocalCategory).name)
 		case l.filter.shelf == localLiked:
 			text = "还没有喜欢的本地视频"
 		case l.filter.shelf == localSaved:
@@ -483,6 +672,9 @@ func (a *app) localCard(c *ui.Context, p *page, i int, s *slot) ui.Element {
 			})
 		})
 		ui.Text(c, tl(s.v.Desc)).FontSize(14).TextColor(onOff(b.Hovered(), pal.strong, pal.text)).MaxLines(2)
+		if len(st.Categories) > 0 {
+			dir += " · " + strings.Join(st.Categories, "、")
+		}
 		ui.Text(c, tl(dir)).FontSize(12).TextColor(pal.faint).SingleLine()
 	})
 	if b.Clicked() {
@@ -504,20 +696,31 @@ func (a *app) localCaption(c *ui.Context, s *slot, alpha float32, active bool) b
 		col.PassThrough()
 	}
 	shadow := ui.RGBA(0, 0, 0, 0.4)
+	st := a.lv.store.Videos[path]
 	col.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconFolder).Size(15, 15).TextColor(white)
 			ui.Text(c, tl(filepath.Base(filepath.Dir(path)))).FontSize(16).FontWeight(700).TextColor(white).TextShadow(0, 1, 2, shadow).SingleLine().Shrink(1).MinWidth(0)
-			ui.Text(c, tl(fmt.Sprintf("· 播放 %d 次", a.lv.store.Videos[path].Plays))).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.6))
+			ui.Text(c, tl(fmt.Sprintf("· 播放 %d 次", st.Plays))).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.6))
 		})
+		if len(st.Categories) > 0 {
+			ui.Row(c).Gap(6).Children(func() {
+				for _, name := range st.Categories {
+					ui.Row(c.Key("cat:" + name)).Height(22).PaddingX(8).Radius(6).AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
+						ui.Text(c, tl(name)).FontSize(12).FontWeight(500).TextColor(white).SingleLine()
+					})
+				}
+			})
+		}
 		ui.Text(c, tl(s.v.Desc)).FontSize(14).TextColor(ui.RGBA(255, 255, 255, 0.88)).MaxLines(2).TextShadow(0, 1, 2, shadow).Selectable()
 	})
 	return col.Hovered()
 }
 
-// localRail is the rail beside a local video: 喜欢 and 收藏 kept here, and
-// back to the cards.
+// localRail is the rail beside a local video: 喜欢, 收藏 and 分类 kept here,
+// moving its file to the trash, and back to the cards.
 func (a *app) localRail(c *ui.Context, s *slot, icon, gap, alpha float32, active bool) bool {
+	l := &a.lv
 	col := ui.Column(c.Key("rail")).Absolute().Right(14).Bottom(64).Gap(gap).AlignItems(ui.Center).Opacity(alpha)
 	if !active {
 		col.PassThrough()
@@ -529,11 +732,175 @@ func (a *app) localRail(c *ui.Context, s *slot, icon, gap, alpha float32, active
 		if railAction(c, "collects", iconStar, icon, onOff(s.v.Saved, "取消收藏", "收藏"), "收藏", onOff(s.v.Saved, starColor, white)).Clicked() {
 			a.toggleLocal(s, true)
 		}
+		in := len(l.store.Videos[localVideoPath(s.v)].Categories) > 0
+		cat := railAction(c, "local-category", iconTag, icon, "设置分类", "分类", onOff(in || l.catOpen, vid.accent, white))
+		if cat.Clicked() {
+			l.catOpen = !l.catOpen
+		}
+		a.localCategoryMenu(c, cat, s)
+		if railAction(c, "local-trash", iconTrash, icon, onOff(runtime.GOOS == "darwin", "移入废纸篓", "移入回收站"), "删除", white).Clicked() {
+			a.askTrashLocal(s)
+		}
 		if railAction(c, "local-overview", iconGrid, icon, "全部视频", "总览", white).Clicked() {
 			a.back()
 		}
 	})
 	return col.Hovered()
+}
+
+var (
+	iconTag   = strokeIcon(`<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.2"/>`)
+	iconTrash = strokeIcon(`<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>`)
+)
+
+// localCategoryMenu is beside the rail's 分类: each category, ticked where
+// s's video is in it, the first nine also by their digit; and a field to
+// make one with the video in it. It stays open from one video to the next,
+// so that a list is sorted flicking through it.
+func (a *app) localCategoryMenu(c *ui.Context, anchor ui.Element, s *slot) {
+	l := &a.lv
+	if !l.catOpen {
+		return
+	}
+	in := l.store.Videos[localVideoPath(s.v)].Categories
+	if !c.Focused(l.catBox) {
+		for i, name := range l.store.Categories[:min(9, len(l.store.Categories))] {
+			c.OnShortcut(0, ui.Key1+ui.Key(i), func() { a.toggleLocalCategory(s, name) })
+		}
+	}
+	ui.PopoverBase(c.Key("local-categories"), anchor, &l.catOpen, func(panel ui.Element) {
+		panel.AttachTo(anchor, ui.AnchorCenter, ui.AnchorRight).Margin(0, 34, 0, 0).
+			Width(260).Padding(12).Gap(6).Radius(12).Background(vid.popover).
+			Border(1, vid.hairline).Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.35)).
+			Role(ui.RoleDialog).Label(tl("设置分类"))
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, tl("放进分类")).Grow(1).FontSize(14).FontWeight(600).TextColor(vid.text)
+			if menuItem(c, iconSettings, "管理").Clicked() {
+				l.catOpen, l.manageOpen = false, true
+			}
+		})
+		if len(l.store.Categories) == 0 {
+			ui.Text(c, tl("还没有分类，在下面新建一个")).FontSize(12.5).TextColor(vid.muted)
+		}
+		for i, name := range l.store.Categories {
+			checked := slices.Contains(in, name)
+			row := ui.CheckboxBase(c.Key("local-cat:"+name), &checked).Label(tl(name)).Height(34).PaddingX(8).Gap(8).Radius(7).AlignItems(ui.Center)
+			row.Background(onOff(row.Hovered() || row.FocusVisible(), vid.press, vid.raised)).Children(func() {
+				ui.Text(c, tl(onOff(i < 9, fmt.Sprint(i+1), ""))).FontSize(11.5).FontWeight(600).TextColor(vid.muted).Width(12)
+				ui.Text(c, tl(name)).FontSize(13).TextColor(vid.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+				ink := onOff(checked, vid.accent, vid.muted)
+				ui.Box(c).Size(17, 17).Radius(4).Center().Border(1, ink).Background(onOff(checked, ink, ui.Transparent)).Children(func() {
+					if checked {
+						ui.Icon(c, iconCheck).Size(12, 12).TextColor(white)
+					}
+				})
+			})
+			if row.Changed() {
+				a.toggleLocalCategory(s, name)
+			}
+		}
+		ui.Row(c).Height(32).PaddingX(8).Radius(7).AlignItems(ui.Center).Background(vid.raised).Children(func() {
+			in := ui.TextInputBase(c.Key("local-cat-new"), &l.catName).Bind(&l.catBox).Grow(1).FontSize(13).
+				Placeholder(tl("新建分类，回车放进去")).Label(tl("新建分类"))
+			if in.Submitted() {
+				if name := l.cleanCategory(l.catName, ""); name != "" && a.addLocalCategory(name) {
+					a.toggleLocalCategory(s, name)
+					l.catName = ""
+					anchor.Focus() // the digits and ↑/↓ go on sorting
+				} else {
+					a.toast = "分类名不能为空，也不能和已有的重复"
+				}
+			}
+		})
+	})
+}
+
+// localDialogs are 本地's: asking before a file goes to the trash, and
+// 管理分类.
+func (a *app) localDialogs(c *ui.Context) {
+	l := &a.lv
+	w, h := c.Size()
+	if s := l.confirm; s != nil {
+		open := true
+		title := onOff(runtime.GOOS == "darwin", "把这个视频移入废纸篓？", "把这个视频移入回收站？")
+		ui.DialogBase(c.Key("local-trash"), &open, func(back, panel ui.Element) {
+			back.Background(ui.RGBA(0, 0, 0, 0.5))
+			panel.Width(min(440, w-32)).Radius(16).Padding(20).Gap(10).Background(pal.popover).Label(tl(title))
+			ui.Text(c, tl(title)).FontSize(17).FontWeight(700).TextColor(pal.strong)
+			ui.Text(c, tl(filepath.Base(localVideoPath(s.v)))).FontSize(13.5).TextColor(pal.text).MaxLines(3)
+			ui.Text(c, tl(onOff(runtime.GOOS == "darwin", "可以在废纸篓里恢复。再按一次删除快捷键也会移入。", "可以在回收站里恢复。再按一次删除快捷键也会移入。"))).FontSize(12.5).TextColor(pal.muted)
+			ui.Row(c).Gap(8).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
+				if ui.Button(c.Key("local-trash-cancel"), tl("取消")).Clicked() {
+					l.confirm = nil
+				}
+				if ui.Button(c.Key("local-trash-ok"), tl(onOff(runtime.GOOS == "darwin", "移入废纸篓", "移入回收站"))).Clicked() {
+					a.trashLocal(s)
+				}
+			})
+			for _, k := range a.bound(actLocalTrash).combos {
+				c.OnShortcut(k.mods, k.key, func() { a.trashLocal(s) })
+			}
+		})
+		if !open {
+			l.confirm = nil
+		}
+	}
+	if !l.manageOpen {
+		l.drafts = nil
+		return
+	}
+	if len(l.drafts) != len(l.store.Categories) {
+		l.drafts = slices.Clone(l.store.Categories)
+	}
+	counts := map[string]int{}
+	for _, st := range l.store.Videos {
+		for _, name := range st.Categories {
+			counts[name]++
+		}
+	}
+	ui.DialogBase(c.Key("local-manage"), &l.manageOpen, func(back, panel ui.Element) {
+		back.Background(ui.RGBA(0, 0, 0, 0.5))
+		panel.Width(min(480, w-32)).MaxHeight(h - 32).Radius(16).Padding(20).Gap(10).Background(pal.popover).Label(tl("管理分类"))
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tl("管理分类")).FontSize(17).FontWeight(700).TextColor(pal.strong).Grow(1)
+			if iconButton(c.Key("local-manage-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
+				l.manageOpen = false
+			}
+		})
+		if len(l.store.Categories) == 0 {
+			ui.Text(c, tl("还没有分类")).FontSize(13).TextColor(pal.muted)
+		}
+		field := func(key string, text *string, placeholder string) ui.Element {
+			return ui.TextInput(c.Key(key), text).Grow(1).Height(32).Placeholder(tl(placeholder)).Label(tl(placeholder))
+		}
+		ui.Scroll(c.Key("local-manage-list")).Shrink(1).MinHeight(0).Gap(8).Children(func() {
+			for i, name := range l.store.Categories {
+				ui.Row(c.Key(fmt.Sprint("cat", i))).Gap(8).AlignItems(ui.Center).Children(func() {
+					in := field("local-rename", &l.drafts[i], "分类名称")
+					ui.Text(c, tl(fmt.Sprintf("%d 个视频", counts[name]))).FontSize(12).TextColor(pal.faint).Width(64)
+					rename := ui.Button(c.Key("local-rename-ok"), tl("改名")).Disabled(l.drafts[i] == name).Clicked()
+					if (rename || in.Submitted()) && l.drafts[i] != name && !a.renameLocalCategory(name, l.drafts[i]) {
+						a.toast = "分类名不能为空，也不能和已有的重复"
+						l.drafts[i] = name
+					}
+					if ui.Button(c.Key("local-delete"), tl("删除")).Label(tl("删除分类「" + name + "」")).Clicked() {
+						a.deleteLocalCategory(name)
+						l.drafts = nil
+					}
+				})
+			}
+		})
+		ui.Row(c.Key("local-new")).Gap(8).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
+			in := field("local-new-name", &l.newName, "新分类名称")
+			if ui.Button(c.Key("local-new-ok"), tl("新建")).Clicked() || in.Submitted() {
+				if a.addLocalCategory(l.newName) {
+					l.newName, l.drafts = "", nil
+				} else {
+					a.toast = "分类名不能为空，也不能和已有的重复"
+				}
+			}
+		})
+	})
 }
 
 // localSettings is 本地's folders, in 设置 → 播放.
