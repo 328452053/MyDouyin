@@ -7,15 +7,18 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
 type mygoConfig struct {
-	Out     string `json:"out"`
-	Updates struct {
+	Out              string   `json:"out"`
+	ResourcesExclude []string `json:"resourcesExclude"`
+	Updates          struct {
 		URL    string `json:"url"`
 		Deltas int    `json:"deltas"`
 		S3     struct {
@@ -315,5 +318,32 @@ func TestNoCommittedAgentSkillTooling(t *testing.T) {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("forbidden local agent tooling artifact in repo: %s", p)
 		}
+	}
+}
+
+// The app embeds its icons (internal/app/logo.go) and mygo reads the app
+// icon straight from resources/icon.png, so none of resources/ ships: on
+// Windows and Linux it would land next to the executable (#264).
+func TestDesignIconsExcludedFromAppResources(t *testing.T) {
+	raw, err := os.ReadFile("mygo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg mygoConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir("resources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") || slices.ContainsFunc(cfg.ResourcesExclude, func(p string) bool {
+			ok, _ := path.Match(p, e.Name())
+			return ok
+		}) {
+			continue
+		}
+		t.Errorf("resources/%s would ship next to MyDouyin.exe: exclude it in mygo.json, or change this test if the app reads it at run time", e.Name())
 	}
 }
