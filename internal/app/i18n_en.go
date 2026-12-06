@@ -1459,6 +1459,7 @@ var enText = map[string]string{
 	"副栏下一集":   "Side pane next episode",
 	"正在打开…":   "Opening…",
 	"副栏还没有内容": "Side pane is empty",
+	"重新选片":    "Pick another",
 	"在主栏打开红果、B站、YouTube、人人或影视的视频，点播放栏里的「固定到分屏」放到这里": "Open a Hongguo, Bilibili, YouTube, Renren or Movies & TV video in the main pane, then click \"Pin to split view\" in its player bar to put it here",
 	"分屏快捷键：%s":     "Split view shortcut: %s",
 	"把主栏的 %s 放到副栏": "Move %s from the main pane to the side pane",

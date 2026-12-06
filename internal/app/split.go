@@ -326,12 +326,17 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			s.update()
 		}
 	}
-	errText := func(vp videoPlayer, msg string) string {
+	// errText is the mode's error, its player's, or, while it has no player,
+	// why its video's detail did not load.
+	errText := func(vp videoPlayer, msg, detailErr string) string {
 		if msg != "" {
 			return msg
 		}
 		if vp != nil && vp.Err() != nil {
 			return vp.Err().Error()
+		}
+		if vp == nil {
+			return detailErr
 		}
 		return ""
 	}
@@ -346,7 +351,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			title += fmt.Sprintf(" · 第%d集", hp.episodeNumber(hp.epIdx))
 		}
 		return sidePlay{
-			vp: hp.pl.vp, title: title, err: errText(hp.pl.vp, hp.errInfo.Message), paused: hp.paused, loading: hp.loading,
+			vp: hp.pl.vp, title: title, err: errText(hp.pl.vp, hp.errInfo.Message, ""), paused: hp.paused, loading: hp.loading,
 			at: hp.at(), dur: hp.duration(), toggle: a.hgTogglePlay,
 			seek:    func(t time.Duration) { a.hgSeek(hp, t) },
 			step:    func(d int) { a.hgPlayEpisode(hp.epIdx + d) },
@@ -360,7 +365,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		if top := a.bili.top(); top != nil && top.kind == biliPageLive && a.bili.live != nil {
 			lp := a.bili.live
 			return sidePlay{
-				vp: lp.pl.vp, title: lp.room.Title, err: errText(lp.pl.vp, lp.errMsg), paused: lp.paused, loading: lp.loading,
+				vp: lp.pl.vp, title: lp.room.Title, err: errText(lp.pl.vp, lp.errMsg, ""), paused: lp.paused, loading: lp.loading,
 				toggle: a.biliToggleLivePlay, tick: func() { follow(lp.pl.vp) },
 			}, true
 		}
@@ -373,8 +378,9 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			idx, n = bp.pgcEpIdx, len(bp.pgc.Episodes)
 		}
 		return sidePlay{
-			vp: bp.pl.vp, title: bp.video.Title, err: errText(bp.pl.vp, bp.errMsg), paused: bp.paused, loading: bp.loading,
-			at: bp.at(), dur: bp.duration(), toggle: a.biliTogglePlay, step: a.biliStepPart,
+			vp: bp.pl.vp, title: bp.video.Title, err: errText(bp.pl.vp, bp.errMsg, bp.detailErr), paused: bp.paused,
+			loading: bp.loading || (bp.detailLoading && bp.pl.vp == nil),
+			at:      bp.at(), dur: bp.duration(), toggle: a.biliTogglePlay, step: a.biliStepPart,
 			seek:    func(t time.Duration) { a.biliSeek(bp, t) },
 			canPrev: n > 1 && idx > 0, canNext: n > 1 && idx+1 < n,
 			tick: func() { follow(bp.pl.vp); a.biliTick(bp, bp.at(), bp.duration()) },
@@ -385,7 +391,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		}
 		yp := a.yt.player
 		return sidePlay{
-			vp: yp.pl.vp, title: yp.video.Title, err: errText(yp.pl.vp, yp.errMsg), paused: yp.paused, loading: yp.loading,
+			vp: yp.pl.vp, title: yp.video.Title, err: errText(yp.pl.vp, yp.errMsg, ""), paused: yp.paused, loading: yp.loading,
 			at: yp.at(), dur: yp.duration(), toggle: a.ytTogglePlay,
 			seek: func(t time.Duration) { yp.jump(max(0, t)); a.ytCheckpoint() },
 			tick: func() { follow(yp.pl.vp); a.ytUpdatePlayback(yp, yp.at(), yp.duration()) },
@@ -398,8 +404,9 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		eps := len(rp.detail.Episodes)
 		episodic := eps > 1 && !rp.playingTrailer
 		return sidePlay{
-			vp: rp.pl.vp, title: rp.detail.Drama.Title, err: errText(rp.pl.vp, rp.errMsg), paused: rp.paused, loading: rp.loading,
-			at: rp.at(), dur: rp.duration(), toggle: a.rrTogglePlay, step: a.rrStepEpisode,
+			vp: rp.pl.vp, title: rp.detail.Drama.Title, err: errText(rp.pl.vp, rp.errMsg, rp.detailErr), paused: rp.paused,
+			loading: rp.loading || (rp.detailLoading && rp.pl.vp == nil),
+			at:      rp.at(), dur: rp.duration(), toggle: a.rrTogglePlay, step: a.rrStepEpisode,
 			seek:    func(t time.Duration) { a.rrSeek(rp, t) },
 			canPrev: episodic && rp.epIdx > 0, canNext: episodic && rp.epIdx+1 < eps,
 			tick: func() { follow(rp.pl.vp); a.rrTick(rp, rp.at(), rp.duration()) },
@@ -415,8 +422,9 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			seek = func(t time.Duration) { a.tvSeek(tp, t) }
 		}
 		return sidePlay{
-			vp: tp.pl.vp, title: tp.vod.Title, err: errText(tp.pl.vp, tp.errMsg), paused: tp.paused, loading: tp.loading,
-			at: tp.at(), dur: tp.duration(), toggle: a.tvTogglePlay, step: a.tvStepEpisode, seek: seek,
+			vp: tp.pl.vp, title: tp.vod.Title, err: errText(tp.pl.vp, tp.errMsg, tp.detailErr), paused: tp.paused,
+			loading: tp.loading || tp.detailLoading,
+			at:      tp.at(), dur: tp.duration(), toggle: a.tvTogglePlay, step: a.tvStepEpisode, seek: seek,
 			canPrev: !tp.live && tp.epIdx > 0, canNext: !tp.live && tp.epIdx+1 < eps,
 			tick: func() { follow(tp.pl.vp); a.tvTick(tp, tp.at(), tp.duration()) },
 		}, true
@@ -551,8 +559,8 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 			default:
 				a.sideEmpty(c, sp, playing)
 			}
-			if sp.err != "" {
-				ui.Text(c, tl("播放出错："+sp.err)).FontSize(12).TextColor(onOff(playing && sp.vp != nil, white, pal.text)).Absolute().Left(12).Right(12).Bottom(12)
+			if sp.err != "" && sp.vp != nil { // without a picture, sideEmpty shows it centred
+				ui.Text(c, tl("播放出错："+sp.err)).FontSize(12).TextColor(white).Absolute().Left(12).Right(12).Bottom(12)
 			}
 		})
 		if stage.Clicked() && !picking && sp.toggle != nil && sp.vp != nil {
@@ -588,10 +596,18 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 	})
 }
 
-// sideEmpty fills the side pane while its player opens, or while no mode is
-// beside: how to put one there, and the long-video modes to show.
+// sideEmpty fills the side pane while its player opens, why it did not open
+// with a way to pick another, or while no mode is beside: how to put one
+// there, and the long-video modes to show.
 func (a *app) sideEmpty(c *ui.Context, sp sidePlay, playing bool) {
 	ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(12).Padding(20).Children(func() {
+		if playing && sp.err != "" && sp.vp == nil {
+			ui.Text(c, tl("播放出错："+sp.err)).FontSize(13).TextColor(pal.text).TextAlign(ui.Center).MaxLines(4)
+			if ui.Button(c.Key("split-side-repick"), tl("重新选片")).Clicked() {
+				a.split.picker.open = true
+			}
+			return
+		}
 		if playing && (sp.loading || sp.vp == nil) {
 			ui.Text(c, tl("正在打开…")).FontSize(13).TextColor(pal.muted)
 			return

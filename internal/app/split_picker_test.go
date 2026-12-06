@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/bili"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 )
@@ -144,6 +146,33 @@ func TestSplitSearchTogglesThePickerOverPlayback(t *testing.T) {
 	}
 	if a.mode != modeDouyin || a.split.side != modeHongguo || ep.closed || !ep.Playing() || dyCanceled() {
 		t.Fatalf("after the picker: main %v, side %v, side closed %v, playing %v, 抖音 let go %v", a.mode, a.split.side, ep.closed, ep.Playing(), dyCanceled())
+	}
+}
+
+// A 番剧 that does not open beside (B站 says -404) shows why there and offers
+// 重新选片, which opens the side's picker, where it used to say 正在打开… forever.
+func TestSplitSideShowsWhyItDidNotOpen(t *testing.T) {
+	t.Parallel()
+	const why = "该视频或剧集不存在，或暂未开放观看"
+	svc := &stubBiliService{pgcDetailFn: func(context.Context, int64, int64) (bili.PGCSeason, error) {
+		return bili.PGCSeason{}, errors.New(why)
+	}}
+	a, tt, _ := newBiliTestApp(t, svc)
+	tt.Frame()
+	a.splitOpen()
+	a.splitSetSide(modeBili)
+	tt.Frame()
+	a.splitPlay(hub.Item{Source: hub.Bili, ID: "ss1905711884", Ref: 785544, Title: "凡人修仙传"})
+	waitUntil(t, a, tt, "the season's error beside", func() bool {
+		return a.bili.player != nil && a.bili.player.detailErr != ""
+	})
+	tt.Frame()
+	if a.mode != modeDouyin || a.split.side != modeBili || tt.HasText("正在打开…") || !tt.HasText("播放出错："+why) {
+		t.Fatalf("the side after a failed open: main %v, side %v, texts %q", a.mode, a.split.side, tt.Texts())
+	}
+	click(t, tt, "重新选片")
+	if !tt.HasText("副栏搜索框") {
+		t.Fatalf("重新选片 left the picker shut: %q", tt.Texts())
 	}
 }
 
