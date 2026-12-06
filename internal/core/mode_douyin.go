@@ -216,7 +216,7 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		s.Danmaku = DanmakuInfo{Supported: true, Mode: "live", WSEndpoint: "/api/v1/danmaku/ws?source=douyin&roomId=" + rid}
 		return s, nil
 	}
-	if err := playVOD(ctx, scope, &s, v, req.Quality, media.StreamOptions{Headers: dyVideoHeaders}); err != nil {
+	if err := playVOD(ctx, scope, &s, v, req.Quality, m.e.settings.Get().PreferredQuality, media.StreamOptions{Headers: dyVideoHeaders}); err != nil {
 		return PlaySession{}, dyErr(err)
 	}
 	s.Danmaku = DanmakuInfo{Supported: true, Mode: "vod", Endpoint: "/api/v1/danmaku?source=douyin&id=" + v.ID}
@@ -724,18 +724,48 @@ func streamType(u string) string {
 	return "progressive"
 }
 
-// playVOD exposes v's file, in the definition quality names (Douyin's 智能
-// pick otherwise).
-func playVOD(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video, quality string, opts media.StreamOptions) error {
-	u := v.PlayURL
-	s.Qualities = append(s.Qualities, Quality{ID: "", Label: "智能", Active: true})
-	for _, q := range v.Qualities {
-		active := quality != "" && q.Name == quality && q.URL != ""
-		if active {
-			u = q.URL
-			s.Qualities[0].Active = false
+// smartQuality is the ID of Douyin's own pick, which has no name. A request
+// names it to play that pick over Settings.PreferredQuality.
+const smartQuality = "智能"
+
+// qualityRank orders the definitions internal/dy and internal/tiktok name a
+// video's qualities in; the names are also Settings.PreferredQuality's values.
+var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
+
+// vodQuality is the definition v plays in for want: the one named, else the
+// finest below it (1080P for 4K where v has none), else ok is false and v
+// plays in Douyin's pick. The desktop picks the same way (internal/app
+// videoQuality).
+func vodQuality(v dy.Video, want string) (q dy.Quality, ok bool) {
+	for _, c := range v.Qualities {
+		if c.Name == want && c.URL != "" {
+			return c, true
 		}
-		s.Qualities = append(s.Qualities, Quality{ID: q.Name, Label: q.Name, Active: active})
+	}
+	limit := qualityRank[want]
+	for _, c := range v.Qualities {
+		if r := qualityRank[c.Name]; c.URL != "" && r > 0 && r <= limit && r > qualityRank[q.Name] {
+			q, ok = c, true
+		}
+	}
+	return q, ok
+}
+
+// playVOD exposes v's file in the definition quality names, or preferred
+// (Settings.PreferredQuality) when the request names none; Douyin's 智能
+// pick otherwise. A live room never comes here: it keeps its own qualities.
+func playVOD(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video, quality, preferred string, opts media.StreamOptions) error {
+	if quality == "" {
+		quality = preferred
+	}
+	pick, ok := vodQuality(v, quality)
+	u := v.PlayURL
+	if ok {
+		u = pick.URL
+	}
+	s.Qualities = append(s.Qualities, Quality{ID: smartQuality, Label: smartQuality, Active: !ok})
+	for _, q := range v.Qualities {
+		s.Qualities = append(s.Qualities, Quality{ID: q.Name, Label: q.Name, Active: ok && q.Name == pick.Name})
 	}
 	if u == "" {
 		return ErrUnsupported("这个作品没有可播放的视频")
