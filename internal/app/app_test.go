@@ -1850,8 +1850,9 @@ func waitFor(t *testing.T, a *app, tt *ui.Tester, ok func() bool) {
 // 分享 opens a panel of whom Douyin's share panel offers, not everyone
 // followed (#53), which its search narrows, typing a space without pausing;
 // opening it loads the video's page, where sharing goes, ahead (#134); a 分享
-// sends the video to one, showing 发送中… then 已分享; one that fails goes
-// back to 分享 and says why.
+// sends the video to one, showing 发送中… at once, which a second press does
+// not send again, then 已分享 once it went; one that fails goes back to 分享
+// and says why, to be tried again (#282).
 func TestSharePanel(t *testing.T) {
 	t.Parallel()
 	p := stub("推荐", 1)
@@ -1900,9 +1901,10 @@ func TestSharePanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("发送中…") {
+	if !tt.HasText("发送中…") || tt.HasText("已分享") {
 		t.Fatalf("sending shows %q", tt.Texts())
 	}
+	tt.Click("分享给乙 丙") // pressed again while it goes: disabled
 	answer <- nil
 	waitFor(t, a, tt, func() bool { return tt.HasText("已分享") })
 	a.shareQuery = ""
@@ -1915,6 +1917,14 @@ func TestSharePanel(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("没分享给甲：对方没回复，只能发一条") || len(sent) != 2 || sent[0] != "42 乙 丙" || sent[1] != "42 甲" {
 		t.Fatalf("after a refusal: %q, sent %q", tt.Texts(), sent)
+	}
+	if err := tt.Click("分享给甲"); err != nil {
+		t.Fatalf("a refused share cannot be tried again: %v", err)
+	}
+	answer <- nil
+	waitFor(t, a, tt, func() bool { return a.shared["42|a"] == "done" })
+	if len(sent) != 3 || sent[2] != "42 甲" {
+		t.Fatalf("tried again: sent %q", sent)
 	}
 }
 
