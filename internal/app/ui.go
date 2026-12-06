@@ -1812,7 +1812,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	live := s.v.Live != nil
 	canSkipLive := live && len(a.pages) > 0 && !a.cur().isLiveOnly()
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
-	show := barFit(w-fit.width(), live, canSkipLive)
+	ordered := len(a.pages) > 0 && a.cur().ordered()
+	show := barFit(w-fit.width(), live, canSkipLive, ordered)
 	var of time.Duration
 	if s.ap != nil {
 		of = s.ap.Duration()
@@ -1885,6 +1886,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					a.autoNext = !a.autoNext
 				}
 			}
+			if show[barReverse] && toggleChip(c.Key("reverse"), "倒序", a.reverseNext).Clicked() {
+				a.reverseNext = !a.reverseNext
+			}
 			if canSkipLive && show[barSkipLive] && chip(c.Key("skip-live"), "跳过直播", false).Clicked() {
 				a.setSkipLive(true)
 				a.toast = "已开启跳过直播，可在「设置 → 播放」关闭"
@@ -1937,6 +1941,7 @@ const (
 	barDanmaku
 	barClear
 	barNext
+	barReverse // 倒序连播, in an ordered page alone (#229)
 	barPip
 	barLater
 	barDanmakuSet
@@ -1946,16 +1951,19 @@ const (
 
 // barWidth is how much of the bar each takes with the gap before it, as laid
 // out (measured 2026-11-24, the definition's widest, 1080P).
-var barWidth = [barItems]float32{76, 51, 72, 51, 75, 75, 39, 39, 36, 270}
+var barWidth = [barItems]float32{76, 51, 72, 51, 75, 75, 75, 39, 39, 36, 270}
 
 // barFit is which items a bar w wide shows: as many as fit, in barItem's
 // order, so that a narrower video, as with the comments open beside it,
 // drops the least needed first rather than pushing 全屏 out of sight. A
 // live stream's bar has its own few, and none of the rest; before the bar
-// is laid out (w 0) all show.
-func barFit(w float32, live, canSkipLive bool) (show [barItems]bool) {
+// is laid out (w 0) all show. 倒序 shows in an ordered page alone.
+func barFit(w float32, live, canSkipLive, ordered bool) (show [barItems]bool) {
 	room := w - barBase(live)
 	for it := range barItems {
+		if it == barReverse && (live || !ordered) {
+			continue
+		}
 		if live {
 			if it != barQuality && it != barClear && it != barPip && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
 				continue

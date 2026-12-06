@@ -334,3 +334,70 @@ func TestMinimizedFeedMovesOnAsVideoLoops(t *testing.T) {
 		t.Fatalf("playing video %d, want the next one", p.idx)
 	}
 }
+
+// #229: 倒序连播 goes up an author's works as each video ends, stops at the
+// first, and leaves a feed going down; its chip shows by 连播 in the author's
+// page alone and is kept.
+func TestReverseAutoNextInAuthorWorks(t *testing.T) {
+	t.Parallel()
+	works := stub("@作者", 3)
+	works.authorID, works.idx = "au", 1
+	a := withRoots(&app{pages: []*page{works}, autoNext: true, reverseNext: true, posted: make(chan func(), 8), settingsFile: t.TempDir() + "/settings.json"})
+	ends := func(p *page) {
+		t.Helper()
+		s := p.list[p.idx]
+		if s.vp == nil {
+			ready(t, s)
+			vp := s.vp
+			t.Cleanup(func() { vp.Close() })
+		}
+		s.resume = 9 * time.Second
+		a.followVideo()
+		s.resume = 200 * time.Millisecond
+		a.followVideo()
+		select {
+		case advance := <-a.posted:
+			advance()
+		default:
+			t.Fatal("the video looped and 连播 did not move")
+		}
+	}
+	ends(works)
+	if works.idx != 0 {
+		t.Fatalf("倒序连播 from work 1 went to %d, want 0", works.idx)
+	}
+	ends(works)
+	if works.idx != 0 || a.toast == "" {
+		t.Fatalf("at the first work: playing %d, toast %q", works.idx, a.toast)
+	}
+	a.toast = ""
+
+	tt := newTester(a)
+	tt.Frame()
+	if err := tt.Click("倒序"); err != nil {
+		t.Fatalf("no 倒序 chip in the author's works: %v; %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if a.reverseNext {
+		t.Fatal("the 倒序 chip did not turn it off")
+	}
+	tt.Click("倒序")
+	tt.Frame()
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(a.settingsFile)
+	if !next.reverseNext {
+		t.Fatal("倒序连播 not kept")
+	}
+
+	feed := stub("推荐", 2)
+	a.pages = []*page{feed}
+	tt.Frame()
+	if _, ok := tt.Access("倒序"); ok {
+		t.Fatal("a feed shows the 倒序 chip")
+	}
+	ends(feed)
+	if feed.idx != 1 {
+		t.Fatalf("倒序连播 turned a feed around: playing %d, want 1", feed.idx)
+	}
+}

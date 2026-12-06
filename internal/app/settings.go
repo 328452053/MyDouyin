@@ -26,6 +26,7 @@ import (
 // the login's cookies.
 type settings struct {
 	AutoNext       bool          `json:"autoNext"`
+	ReverseNext    bool          `json:"reverseNext,omitempty"` // 倒序连播 in an author's works or a 合集 (#229)
 	SkipLive       bool          `json:"skipLive,omitempty"`
 	SkipAds        bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
 	LoudnessNorm   bool          `json:"loudnessNorm,omitempty"` // 音量均衡
@@ -118,6 +119,7 @@ func (s settings) equal(other settings) bool {
 		return va == vb
 	}
 	return s.AutoNext == other.AutoNext &&
+		s.ReverseNext == other.ReverseNext &&
 		s.SkipLive == other.SkipLive &&
 		s.SkipAds == other.SkipAds &&
 		s.LoudnessNorm == other.LoudnessNorm &&
@@ -201,6 +203,7 @@ func (a *app) loadSettings(file string) {
 		hgDirect = *s.HGDirect
 	}
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
+	a.reverseNext = s.ReverseNext
 	a.setSkipLive(s.SkipLive)
 	a.setSkipAds(s.SkipAds)
 	a.setDanmakuStyle(danmakuStyle{
@@ -307,6 +310,7 @@ func (a *app) current() settings {
 	modeOrder, hiddenModes := a.modes.names()
 	return settings{
 		AutoNext:       a.autoNext,
+		ReverseNext:    a.reverseNext,
 		SkipLive:       a.skipLive,
 		SkipAds:        a.skipAds,
 		LoudnessNorm:   a.loudnessNorm,
