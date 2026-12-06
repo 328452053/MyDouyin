@@ -72,6 +72,7 @@ type settings struct {
 	CloseToTray    bool          `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
 	BlurAction     string        `json:"blurAction,omitempty"`     // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays   bool          `json:"keepOverlays,omitempty"`   // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
+	ClearScreen    bool          `json:"clearScreen,omitempty"`    // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
 	CommentsBelow  bool          `json:"commentsBelow,omitempty"`  // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
 	CommentsHeight float32       `json:"commentsHeight,omitempty"` // their height there, as the divider left it; 0 for the default
 	CommentsWidth  float32       `json:"commentsWidth,omitempty"`  // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
@@ -167,6 +168,7 @@ func (s settings) equal(other settings) bool {
 		s.CloseToTray == other.CloseToTray &&
 		s.BlurAction == other.BlurAction &&
 		s.KeepOverlays == other.KeepOverlays &&
+		s.ClearScreen == other.ClearScreen &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
@@ -261,6 +263,7 @@ func (a *app) loadSettings(file string) {
 		a.blurAction = s.BlurAction
 	}
 	a.keepOverlay = s.KeepOverlays
+	a.setClear(s.ClearScreen)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.dockLabels = s.DockLabels
 	a.comp.on = s.Companion // started once the hub's log is open (Run)
@@ -367,6 +370,7 @@ func (a *app) current() settings {
 		CloseToTray:    a.closeToTray,
 		BlurAction:     a.blurAction,
 		KeepOverlays:   a.keepOverlay,
+		ClearScreen:    a.clear,
 		CommentsBelow:  a.commentsBelow,
 		CommentsHeight: a.commentsH,
 		CommentsWidth:  a.commentsW,
@@ -701,6 +705,12 @@ func (a *app) settingsBody(c *ui.Context) {
 			row("清晰度", "智能：按网速自动选择", func() {
 				if trSelect(c.Key("quality"), &q, qualityChoices).Width(120).Label(tl("清晰度")).Changed() {
 					a.setQuality(q)
+				}
+			})
+			row("清屏模式", "只显示视频画面，隐藏标题、右侧按钮和弹幕，切视频时不弹出播放条；也可按 J 切换", func() {
+				on := a.clear
+				if ui.Switch(c.Key("clearScreen"), &on).Label(tl("清屏模式开关")).Changed() {
+					a.setClear(on)
 				}
 			})
 		})

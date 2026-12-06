@@ -2069,7 +2069,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 			ui.Box(c).Grow(1)
 
 			if show[rrPlayerBarClear] && toggleChip(c.Key("rr-clear"), "清屏", a.clear).Clicked() {
-				a.clear = !a.clear
+				a.setClear(!a.clear)
 			}
 			if show[rrPlayerBarSubtitle] {
 				a.rrSubtitleMenu(c, rp)

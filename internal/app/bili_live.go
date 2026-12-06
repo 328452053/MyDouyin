@@ -985,7 +985,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				}
 				ui.Box(c).Grow(1)
 				if show[biliLiveBarClear] && toggleChip(c.Key("blive-clear"), "清屏", a.clear).Clicked() {
-					a.clear = !a.clear
+					a.setClear(!a.clear)
 				}
 				if show[biliLiveBarSubtitle] {
 					a.biliLiveSubtitleMenu(c, lp)
