@@ -199,12 +199,7 @@ func (a *app) dyClient(platform string) (dyClient, error) {
 		if c == nil {
 			return dyClient{}, errors.New("TikTok 还没打开，切到 TikTok 后再重试")
 		}
-		// TikTok's client takes no context: a job cancelled goes on to the
-		// end, and runDownload removes what it saved.
-		download := func(_ context.Context, u, dst string, progress func(done, total int64)) error {
-			return c.Download(u, dst, progress)
-		}
-		return dyClient{c.Video, download, c.Image}, nil
+		return dyClient{c.Video, c.DownloadContext, c.Image}, nil
 	}
 	if a.c == nil {
 		return dyClient{}, errors.New("抖音还没准备好")
