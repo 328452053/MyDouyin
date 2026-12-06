@@ -329,8 +329,9 @@ func TestHGPlayerEncryptedStreamDecryptKeyAndStart(t *testing.T) {
 	if !bytes.Equal(rec.opts.DecryptKey, wantKey) {
 		t.Fatalf("DecryptKey = %x, want %x", rec.opts.DecryptKey, wantKey)
 	}
-	if rec.opts.SplitMP4Audio || rec.opts.SplitAudio {
-		t.Fatalf("encrypted single file asks for split sound: %+v", rec.opts)
+	// Most episodes are encrypted single MP4s: they split too (#223).
+	if !rec.opts.SplitMP4Audio || rec.opts.SplitAudio {
+		t.Fatalf("encrypted single file SplitMP4Audio = %v, SplitAudio = %v; want the MP4 split (#223)", rec.opts.SplitMP4Audio, rec.opts.SplitAudio)
 	}
 	if !rec.player.Playing() {
 		t.Fatal("expected encrypted episode player to be playing")

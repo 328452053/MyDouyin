@@ -144,7 +144,7 @@
 
 - **红果 DASH（独立音轨，主力路径）已拆**：MF 播 `video-only.m3u8`（只有画面的 fMP4），声音走 `audio.ts?from=i`（音轨解密后按 sidx 子段封成只含 AAC 的 MPEG-TS），由和 MyTV 同一个 `splitDecoder` 解码、mygo/audio 保调变速。原合轨 `stream.m3u8` 不变：开播时画面或首帧声音任一打不开就直接播合轨；播放中声音解码失败、输出设备出错或画面报错，`restoreNative` 从当前位置换回合轨，只试一次。
 - **未加密的红果单文件 MP4** 打开了 `SplitMP4Audio`，复用抖音的 MP4 拆轨：只有 URL 扩展名是 `.mp4`、`moov` 在前、一条视频一条 AAC 的才会拆，其余照旧合轨。真实红果单文件的 URL 形态没核对过。
-- **加密的单文件 CENC fMP4（无独立音轨）没拆**：音画在同一个分片里，要拆得先按 `moof` 分轨重封，代价和风险都大，仍由 MF 合轨播放，倍速会变调。走 Source Reader 兜底播放的流本来就是独立音轨保调。
+- **加密单文件 CENC MP4 也拆了（2026-12-07，v0.2.88 后的复测）**：上面「主力是 DASH」的判断是错的。2026-12-07 用 App 自己的 `ResolvePlayback` 抽了 23 部剧、46 集（每部第 1 集和中间一集），全部是加密单文件 MP4（`cenc-aes-ctr`，没有 `dynamic_audio_list`），没有一集走到 DASH，所以 v0.2.88 上所有剧倍速仍然变调。抽 8 部看解密后的结构，全都是 `moov` 在前的渐进式 MP4（不是 fMP4），一条 hvc1 视频加一条 AAC-LC 立体声，单段 elst，现有 MP4 拆轨能直接接受。现在 CENC 路由的 `mp4Split` 从 `cencPlan.serve` 读解密后的字节（`cencPlan.openRange`），文件头在 `newCENCPlan` 已缓存的前缀里，不多发请求；HEVC Level 降级和 `stream.mp4` 走的是同一段代码。真实 3 集在 Mac 上核对过：代理给的 `audio-source.mp4` 解出的 PCM 和 `ffmpeg -decryption_key` 解原文件的 md5 一致，`video-only.mp4` 只剩 hevc 一条流、逐帧 md5 一致。分片的 CENC fMP4 和 Source Reader 兜底仍不走这条拆轨（后者本来就是 mygo/audio 保调）。**没在 Windows 上听过**，复跑步骤同下。
 - **音画对齐靠时间线推算，没在 Windows 实测**：`audio.ts` 的起点按音轨 sidx 的最早呈现时间减去 elst 偏移算（和合轨时两条轨用的时间线相同），假定 MF 报出的画面位置就是这条时间线。MSI 本次离线（SSH 超时），没在 Windows 上听过声音、测过音画差，也没测切速停顿。只验证了代理输出（单测）、Windows amd64/arm64 测试程序交叉编译和 `go vet`。
 - **复跑步骤**：MSI 上设 `MYDOUYIN_VIDEO_DIAG=1` 打开红果任意一集，日志不应出现 `DASH split video open` / `DASH split audio`；切 2× 听音调，拖进度、暂停、静音、调音量、切集各试一次；让输出设备出错（比如拔掉正在用的 USB 耳机，未验证这样能触发 `audio.Err`）时，应出现 `split sound failed, restoring native playback` 并继续出声。
 
