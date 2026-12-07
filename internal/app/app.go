@@ -544,10 +544,12 @@ type app struct {
 	settingsExtAdvOpen  bool         // collapsible 外部播放器高级选项 panel
 	settingsCompOpen    bool         // collapsible 客厅电视伴侣 panel
 	settingsDAVOpen     bool         // collapsible WebDAV 云同步 panel
-	settingsFile        string       // where the settings are kept, "" not to keep them
-	dl                  dyDownloads  // 抖音 and TikTok's 下载列表 (dy_download.go)
-	lv                  localVideos  // 抖音's 本地, the videos of folders here (dy_local.go)
-	saved               settings     // latest settings queued for disk
+	settingsSponsorOpen bool         // collapsible B 站空降助手 panel (#278)
+	sponsor             sponsorSettings
+	settingsFile        string      // where the settings are kept, "" not to keep them
+	dl                  dyDownloads // 抖音 and TikTok's 下载列表 (dy_download.go)
+	lv                  localVideos // 抖音's 本地, the videos of folders here (dy_local.go)
+	saved               settings    // latest settings queued for disk
 	settingsSave        settingsWriter
 	backup              backupState // the settings' 备份 page (#189)
 

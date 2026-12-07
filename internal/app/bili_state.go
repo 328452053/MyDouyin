@@ -178,6 +178,8 @@ type biliApp struct {
 	cfg bili.Config
 	img *images
 
+	sponsor *bili.SponsorClient // 空降助手's, made when first asked (#278)
+
 	root  biliRootKind
 	stack []*biliPage
 

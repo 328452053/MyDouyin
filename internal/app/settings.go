@@ -89,6 +89,12 @@ type settings struct {
 	BiliGridDensity string `json:"biliGridDensity,omitempty"` // MyBili feed card density: "", "medium", or "compact"
 	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
 
+	// 空降助手 (#278): off with no server until the user fills one in, and
+	// each category's policy where not its default.
+	BiliSponsor       bool              `json:"biliSponsor,omitempty"`
+	BiliSponsorServer string            `json:"biliSponsorServer,omitempty"`
+	BiliSponsorPolicy map[string]string `json:"biliSponsorPolicy,omitempty"`
+
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
 	KeyBindings map[string]string `json:"keyBindings,omitempty"`
@@ -187,6 +193,9 @@ func (s settings) equal(other settings) bool {
 		s.Lang == other.Lang &&
 		s.BiliGridDensity == other.BiliGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
+		s.BiliSponsor == other.BiliSponsor &&
+		s.BiliSponsorServer == other.BiliSponsorServer &&
+		maps.Equal(s.BiliSponsorPolicy, other.BiliSponsorPolicy) &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -292,6 +301,7 @@ func (a *app) loadSettings(file string) {
 	a.aiSub.autoEnable = s.AISubAuto
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
+	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -399,6 +409,10 @@ func (a *app) current() settings {
 
 		BiliGridDensity: normalizeBiliGridDensity(a.biliGridDensity),
 		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
+
+		BiliSponsor:       a.sponsor.on,
+		BiliSponsorServer: strings.TrimSpace(a.sponsor.server),
+		BiliSponsorPolicy: cloneSponsorPolicy(a.sponsor.policy),
 	}
 }
 
@@ -946,6 +960,10 @@ func (a *app) settingsBody(c *ui.Context) {
 				if ui.Switch(c.Key("hgNextSeason"), &nextSeason).Label(tl("自动连播下一季开关")).Changed() {
 					a.hgNextSeasonOff = !nextSeason
 				}
+			})
+			sponsorPill := onOff(a.sponsor.ready(), "已开启", "未开启")
+			disclosure("sponsor", "B 站空降助手", "按社区标注跳过广告、片头片尾，兼容 SponsorBlock 协议", sponsorPill, a.sponsor.ready(), &a.settingsSponsorOpen, func() {
+				a.sponsorRows(c, row, seg)
 			})
 			row("YouTube 默认画质", "每条视频从该档起播，无该档时取不超过它的最高画质", func() {
 				labels := make([]string, len(ytQualities))

@@ -259,6 +259,8 @@ type biliPlayer struct {
 	// Cloud watch history reporting
 	lastReportWall time.Time
 	lastReportSec  int64
+
+	sponsor biliSponsor // 空降助手 (#278)
 }
 
 func (bp *biliPlayer) hasCollection() bool {
@@ -462,6 +464,7 @@ func (bp *biliPlayer) applyVolume(gain float64, muted bool) {
 	if bp == nil {
 		return
 	}
+	muted = muted || bp.sponsor.muted // a jumpscare's, never the user's own
 	if bp.pl.live != nil {
 		bp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		bp.pl.live.SetMuted(muted)
@@ -824,6 +827,7 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 	} else if bp.video.BVID == "" {
 		return
 	}
+	a.biliLoadSponsor(bp)
 	if bp.cancel != nil {
 		bp.cancel()
 		bp.cancel = nil
@@ -1139,6 +1143,7 @@ func (a *app) biliSeek(bp *biliPlayer, target time.Duration) {
 	}
 	bp.jump(target)
 	bp.dm = dmField{}
+	bp.sponsor.seekedTo(target)
 }
 
 func (a *app) biliSeekRelative(delta time.Duration) {
@@ -1327,45 +1332,55 @@ func (a *app) biliTick(bp *biliPlayer, at, dur time.Duration) {
 	if bp.paused || bp.finished {
 		return
 	}
+	if a.biliSponsorTick(bp, at, dur) {
+		return
+	}
 	if bp.ended(at, dur) {
-		bp.finished = true
-		donePos := dur
-		if donePos <= 0 {
-			donePos = at
-		}
-		bp.lastAt = donePos
-		bp.resume = donePos
-		a.biliReportProgress(bp, donePos, true)
-		if bp.pgc != nil && bp.pgcEpIdx+1 < len(bp.pgc.Episodes) {
-			nextIdx := bp.pgcEpIdx + 1
-			a.post(func() {
-				if a.bili == b && b.player == bp && bp.pgcEpIdx+1 == nextIdx {
-					a.biliPlayPGCEpisode(nextIdx)
-				}
-			})
-		} else if bp.partIdx+1 < len(bp.detail.Pages) {
-			nextIdx := bp.partIdx + 1
-			a.post(func() {
-				if a.bili == b && b.player == bp && bp.partIdx+1 == nextIdx {
-					a.biliPlayPart(nextIdx)
-				}
-			})
-		} else if idx := bp.seasonEpIndex(); idx >= 0 && idx+1 < len(bp.detail.Season.Episodes) {
-			nextEp := bp.detail.Season.Episodes[idx+1]
-			a.post(func() {
-				if a.bili == b && b.player == bp && bp.seasonEpIndex() == idx {
-					a.biliPlaySeasonEpisode(nextEp)
-				}
-			})
-		} else {
-			bp.paused = true
-			bp.pauseMedia()
-		}
+		a.biliFinish(bp, at, dur)
 		return
 	}
 	bp.lastAt = at
 	bp.resume = at
 	a.biliReportProgress(bp, at, false)
+}
+
+// biliFinish ends the part at dur: the next part, episode or 合集 video
+// plays, or the last pauses.
+func (a *app) biliFinish(bp *biliPlayer, at, dur time.Duration) {
+	b := a.bili
+	bp.finished = true
+	donePos := dur
+	if donePos <= 0 {
+		donePos = at
+	}
+	bp.lastAt = donePos
+	bp.resume = donePos
+	a.biliReportProgress(bp, donePos, true)
+	if bp.pgc != nil && bp.pgcEpIdx+1 < len(bp.pgc.Episodes) {
+		nextIdx := bp.pgcEpIdx + 1
+		a.post(func() {
+			if a.bili == b && b.player == bp && bp.pgcEpIdx+1 == nextIdx {
+				a.biliPlayPGCEpisode(nextIdx)
+			}
+		})
+	} else if bp.partIdx+1 < len(bp.detail.Pages) {
+		nextIdx := bp.partIdx + 1
+		a.post(func() {
+			if a.bili == b && b.player == bp && bp.partIdx+1 == nextIdx {
+				a.biliPlayPart(nextIdx)
+			}
+		})
+	} else if idx := bp.seasonEpIndex(); idx >= 0 && idx+1 < len(bp.detail.Season.Episodes) {
+		nextEp := bp.detail.Season.Episodes[idx+1]
+		a.post(func() {
+			if a.bili == b && b.player == bp && bp.seasonEpIndex() == idx {
+				a.biliPlaySeasonEpisode(nextEp)
+			}
+		})
+	} else {
+		bp.paused = true
+		bp.pauseMedia()
+	}
 }
 
 func (a *app) biliTryFallbackDASH(bp *biliPlayer) {
@@ -1599,6 +1614,7 @@ func (a *app) biliWatchHeader(c *ui.Context, bp *biliPlayer) {
 					ui.Text(c, fmt.Sprintf("P%d %s", pg.Index, pg.Part)).FontSize(11.5).FontWeight(500).TextColor(pal.muted).SingleLine().MaxWidth(220)
 				})
 			}
+			a.biliSponsorBadges(c, bp)
 		})
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 			if bp.pgc != nil {
@@ -1784,7 +1800,8 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, rotationVODBottom))
 		overOverlay := over && !a.clear && bp.hud.overlayHovered
 		pinned := bp.paused || bp.dragging || bp.loading || bp.errMsg != "" ||
-			bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.favOpen || overBar || overOverlay
+			bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.favOpen || overBar || overOverlay ||
+			bp.sponsor.menuOpen || bp.sponsor.hovered
 		wantControls, hideIn := bp.hud.want(bp.stageKey(), now, px, py, over, pinned)
 		if hideIn > 0 {
 			c.After(hideIn)
@@ -1842,6 +1859,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 
 		a.biliStageStatusOverlay(c, bp)
 		a.stageIndicator(c)
+		a.biliSponsorOverlay(c, bp, at, wantControls)
 		subBottom := onOff(wantControls, float32(78), 28)
 		hasNative := bp.activeSubIdx >= 0 && len(bp.subCues) > 0
 		if !a.syncAndDrawAISubtitle(c, "bili", bp.aiSubSource(), at, bp.paused, hasNative, subBottom, bounds.H) {
@@ -2000,6 +2018,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	show := fitBar(w-fit.width(), biliBarBase, []float32{
 		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: onOff(a.theater, float32(61), 0), biliBarDanmaku: 36, biliBarQuality: 82,
 		biliBarSplit: 36, biliBarPip: 36, biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
+		biliBarSponsor: onOff(strings.TrimSpace(a.sponsor.server) != "", float32(49), 0),
 	})
 	col := ui.Column(c.Key("bili-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2053,6 +2072,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			if show[biliBarClear] && toggleChip(c.Key("bili-clear"), "清屏", a.clear).Clicked() {
 				a.setClear(!a.clear)
 			}
+			if show[biliBarSponsor] && strings.TrimSpace(a.sponsor.server) != "" {
+				a.biliSponsorMenu(c, bp)
+			}
 			if show[biliBarSubtitle] {
 				a.biliSubtitleMenu(c, bp)
 			}
@@ -2104,6 +2126,7 @@ const (
 	biliBarSubtitle
 	biliBarDanmakuSet
 	biliBarClear
+	biliBarSponsor // 空降 (#278), once a server is set
 )
 
 // biliBarBase is what the bar always shows, the time as long as an hour's
@@ -2152,6 +2175,7 @@ func (a *app) biliProgress(c *ui.Context, bp *biliPlayer, at, dur time.Duration)
 		pointer = bp.dragAt
 	}
 	accent := pal.accent
+	marks := a.biliSponsorMarks(bp, dur)
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
 		f := f
 		if bp.pl.vp != nil && !bp.dragging && dur > 0 {
@@ -2171,6 +2195,7 @@ func (a *app) biliProgress(c *ui.Context, bp *biliPlayer, at, dur time.Duration)
 			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * pointer, H: h}, ui.RGBA(255, 255, 255, 0.5), h/2)
 		}
 		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * f, H: h}, accent, h/2)
+		drawSponsorMarks(p, r, y, h, marks)
 		if dur > 0 && len(bp.chapters) > 0 {
 			for _, ch := range bp.chapters {
 				if ch.From <= 0 || ch.From >= dur {
@@ -2192,6 +2217,11 @@ func (a *app) biliProgress(c *ui.Context, bp *biliPlayer, at, dur time.Duration)
 			tipW := float32(60)
 			if ch, ok := bili.ActiveChapter(bp.chapters, hoverAt); ok && ch.Title != "" {
 				tipText = tipText + " · " + ch.Title
+			}
+			if name := sponsorMarkAt(marks, pointer, w); name != "" {
+				tipText = tipText + " · " + tl(name)
+			}
+			if tipText != biliClock(hoverAt) {
 				tipW = min(max(120, float32(len([]rune(tipText))*10+24)), min(280, w))
 			}
 			x := max(0, min(w-tipW, w*pointer-tipW/2))
