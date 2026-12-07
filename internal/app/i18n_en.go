@@ -3319,7 +3319,7 @@ var enText = map[string]string{
 	"当前环境不支持内置网页视图，请切换至粘贴 Cookie 登录":            "Embedded web view is unavailable here; switch to Paste Cookie to sign in",
 	"需要应用窗口才能打开内置网页视图":                          "An application window is required to open the embedded web view",
 	"正在准备番茄小说官网登录页…":                            "Preparing Fanqie Novel web sign-in page…",
-	"请在官网页面扫码或登录，完成后将自动导入或点击下方按钮":               "Scan the QR code or sign in on the page; credentials import automatically or via the button below",
+	"请在官网页面扫码或登录，完成后将自动导入或点击右侧按钮":               "Scan the QR code or sign in on the page; credentials import automatically or via the button on the right",
 	"检测到登录凭证，正在验证…":                             "Session cookies detected; verifying…",
 	"保存登录凭证失败":                                  "Couldn't save sign-in credentials",
 	"请在官网完成登录（当前 Cookie 尚未通过校验）":                "Please finish signing in on the site (current cookies aren't verified yet)",
