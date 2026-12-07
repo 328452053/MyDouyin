@@ -545,6 +545,27 @@ func TestPlayURLAutoCapsSDRAndBuildsFallbacks(t *testing.T) {
 	if pbHDR.Quality != 125 || pbHDR.DASH.Video.Codecs != "hvc1.2.4.L153.90" || len(pbHDR.FallbackDASH) == 0 {
 		t.Fatalf("expected explicit 125 HDR + fallbacks, got qn=%d fb=%d", pbHDR.Quality, len(pbHDR.FallbackDASH))
 	}
+
+	// An SDR-only player (Windows) neither lists HDR nor plays it, even when asked.
+	sdr := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), SDROnly: true})
+	sdr.SetSession(Session{SESSDATA: "s", BiliJCT: "j", Account: Account{MID: 77, VIPType: 2}})
+	pbSDR, err := sdr.PGCPlayURL(context.Background(), 733316, 1022370693, 125)
+	if err != nil {
+		t.Fatalf("SDROnly PGCPlayURL(125): %v", err)
+	}
+	if pbSDR.Quality != 120 {
+		t.Fatalf("SDROnly: want 4K 120 in place of HDR, got qn=%d", pbSDR.Quality)
+	}
+	for _, q := range pbSDR.AcceptQualities {
+		if q.QN == 125 {
+			t.Fatalf("SDROnly still offers HDR: %+v", pbSDR.AcceptQualities)
+		}
+	}
+	for _, fb := range pbSDR.FallbackDASH {
+		if fb.Video.ID == 125 {
+			t.Fatalf("SDROnly falls back to HDR: %+v", fb.Video)
+		}
+	}
 }
 
 // Dolby (E-AC-3 / Atmos) and Hi-Res FLAC are parsed and chosen where the

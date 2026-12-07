@@ -894,6 +894,9 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 						pb.Quality = cand.Video.ID
 						pb.QualityLabel = bili.QualityLabel(cand.Video.ID)
 						pb.URL = cand.Video.URLs[0]
+						// With the "dash: video … transfer=" line before it, app.log
+						// tells whether a dark picture was an HDR (PQ) tier.
+						log.Printf("bilibili: %s plays qn=%d %s", bvid, cand.Video.ID, cand.Video.Codecs)
 						lastErr = nil
 						break
 					}
