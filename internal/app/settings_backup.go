@@ -51,6 +51,9 @@ func (s *settings) keepLocal(from settings) {
 	s.Mode = from.Mode
 	s.HGSignerToken = from.HGSignerToken
 	s.HGSourceReader = from.HGSourceReader
+	s.FQSidecarURL = from.FQSidecarURL
+	s.FQSidecarAllowRemote = from.FQSidecarAllowRemote
+	s.FQSidecarChapterPath = from.FQSidecarChapterPath
 	s.ExtPlayerPath = from.ExtPlayerPath
 	s.ProxyURL = from.ProxyURL
 	s.Companion = from.Companion
