@@ -2056,6 +2056,8 @@ var enText = map[string]string{
 	"返回私信列表":         "Back to messages",
 	"关闭私信":           "Close messages",
 	"没有私信":           "No messages",
+	"↑ 回到最新作品":       "↑ Back to newest",
+	"TA的作品里没找到正在播放的视频":     "The video playing is not among their videos",
 	"只读，不会标为已读；回复请用抖音 App": "Read-only, won't mark as read. Reply in the Douyin app",
 	"分享 @%s 的评论":           "Share @%s's comment",
 	"来自图文":                 "From a photo post",

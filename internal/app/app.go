@@ -1913,13 +1913,19 @@ type sheetFeed struct {
 	busy        bool
 	done        bool
 	msg         string
-	startCursor int64 // the episodes skipped: a series opened at a late one starts near it
+	startCursor int64 // where it begins, 0 its start: 合集's episodes skipped, a late one opened; TA的作品's publish time in ms, 正在播放 jumped (jumpWorks)
 	page        *page
 
 	// TA的作品's: its author, asked for once and filled in when Douyin
 	// answers (loadAuthorProfile), and where the grid is scrolled to.
 	profile *dy.User
 	list    ui.ListState
+
+	// TA的作品's 正在播放 pressed: the video playing is looked for until it
+	// shows (locatePlaying), and how many pages that has fetched.
+	seeking   bool
+	seekPages int
+	recenter  int // the row to centre again once the page after it loads, or 0
 }
 
 // feed is the videos of tab t, made empty the first time.
@@ -2203,9 +2209,9 @@ func (a *app) feedPager(sh *sheet, t sheetTab, start int64) dy.Pager[dy.Video] {
 		return a.c.MixVideosFrom(sh.v.Mix.ID, start)
 	case sheetTabAuthor:
 		if sh.v.AuthorID == a.me.ID {
-			return a.c.MyPosts(sh.v.AuthorID)
+			return a.c.MyPostsFrom(sh.v.AuthorID, start)
 		}
-		return a.c.Posts(sh.v.AuthorID)
+		return a.c.PostsFrom(sh.v.AuthorID, start)
 	case sheetTabRelated:
 		return a.c.Related(sh.v.ID)
 	}
