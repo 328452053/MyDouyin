@@ -1625,6 +1625,35 @@ func TestYTDefaultTheaterOpensWithoutSidePanel(t *testing.T) {
 	}
 }
 
+// 清屏, kept from another mode or the settings, leaves MyYouTube's play bar
+// to the pointer as the other players do: 剧场 hides the Dock and the top
+// bar, so without it nothing shows and nothing leads out (#318).
+func TestYTClearScreenKeepsBarOnHover(t *testing.T) {
+	t.Parallel()
+	for _, theater := range []bool{false, true} {
+		a, tt, _ := ytPlayerHarness(t, filepath.Join(t.TempDir(), "settings.json"), nil, nil)
+		a.ytTheater = theater
+		a.setClear(true)
+		ytOpenAndWait(t, a, tt, "first")
+		tt.Advance(10 * time.Second)
+		tt.Frame()
+		if _, ok := tt.Find("进度"); ok {
+			t.Fatalf("theater %v: 清屏 should start with the bar hidden", theater)
+		}
+		tt.Move(500, 400)
+		tt.Frame()
+		tt.Move(520, 410)
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		for _, want := range []string{"进度", "倍速", onOff(theater, "退出剧场", "剧场")} {
+			if _, ok := tt.Find(want); !ok {
+				t.Fatalf("theater %v: moving the pointer in 清屏 should show %q, texts %q", theater, want, tt.Texts())
+			}
+		}
+	}
+}
+
 // While YouTube holds a video back for its declined pre-roll ad, the cover
 // counts the wait down rather than standing still (#129).
 func TestYTPreRollWaitCountsDown(t *testing.T) {

@@ -1580,9 +1580,10 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			ui.Box(c.Key("yt-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
 		}
 
-		// Bottom playback HUD + Popovers.
-		if alpha > 0.01 && !a.clear {
-			if a.theater {
+		// Bottom playback HUD + Popovers. 清屏 hides the title, not the bar the
+		// pointer brings back, as in the other players (#318).
+		if alpha > 0.01 {
+			if a.theater && !a.clear {
 				padL, padR := a.windowButtonsInset(c, 12)
 				top := ui.Row(c.Key("yt-theater-top")).Absolute().Top(12).Left(padL).Right(padR).Gap(8).AlignItems(ui.Center).
 					Opacity(alpha).ZIndex(16)
