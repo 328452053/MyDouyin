@@ -431,6 +431,59 @@ func TestProgressGoesToHistoryAndDeleteHidesIt(t *testing.T) {
 	}
 }
 
+func TestHistoryFiltersUnknownHubSources(t *testing.T) {
+	c := startCore(t, Config{})
+	now := time.Now()
+	c.env.hub.RecordBatch([]hub.Item{
+		{Source: hub.Source("fanqie"), ID: "7001", Title: "番茄小说", WatchedAt: now},
+		{Source: hub.Douyin, ID: "7300000000000000001", Title: "抖音视频", WatchedAt: now.Add(-time.Minute)},
+	})
+	for _, path := range []string{"/api/v1/hub/history", "/api/v1/hub/history?limit=1"} {
+		var h struct{ Items []MediaCard }
+		if st := call(t, c, "GET", path, nil, &h); st != http.StatusOK {
+			t.Fatalf("%s: status %d", path, st)
+		}
+		if len(h.Items) != 1 || h.Items[0].Source != ModeDouyin || h.Items[0].ID != "7300000000000000001" {
+			t.Fatalf("%s: items = %+v, want only douyin item", path, h.Items)
+		}
+	}
+}
+
+func BenchmarkMergedHistory(b *testing.B) {
+	c, err := Start(b.TempDir(), b.TempDir(), Config{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(c.Stop)
+	const total = 1000
+	base := time.Now()
+	items := make([]hub.Item, total)
+	for i := range items {
+		src := hubSource(modes[i%len(modes)])
+		if i%4 == 0 {
+			src = hub.Source("fanqie")
+		}
+		items[i] = hub.Item{
+			Source:    src,
+			ID:        fmt.Sprintf("item-%d", i),
+			Title:     fmt.Sprintf("title-%d", i),
+			WatchedAt: base.Add(-time.Duration(i) * time.Second),
+		}
+	}
+	c.env.hub.RecordBatch(items)
+	if err := c.env.hub.Flush(); err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	b.ResetTimer()
+	for b.Loop() {
+		got := c.mergedHistory(ctx)
+		if len(got) == 0 {
+			b.Fatal("empty mergedHistory")
+		}
+	}
+}
+
 // TestCompanionPairSyncAndHandoff pairs the core with a real desktop
 // companion server: the pairing brings the desktop's sessions, settings and
 // history over, and the TV plays the episode named by the desktop's handoff.
