@@ -1219,6 +1219,17 @@ func TestMapFilterRowsLeadsWithNoChoice(t *testing.T) {
 	}
 }
 
+// Series detail carries the 追剧 count the player shows beside 追剧 (#337).
+func TestMapSeriesDetailFollowCount(t *testing.T) {
+	got := mapSeriesDetail(&model.Series{
+		SeriesSummary: model.SeriesSummary{ID: "7512797350914444313", Title: "十八岁太奶奶驾到", EpisodeCount: 90},
+		FollowCount:   13032345,
+	})
+	if got.FollowCount != 13032345 {
+		t.Fatalf("FollowCount = %d, want 13032345", got.FollowCount)
+	}
+}
+
 func TestMapSeriesDetailRelatedNovel(t *testing.T) {
 	t.Run("populated novel prefers Novel.BookID and trims fields", func(t *testing.T) {
 		got := mapSeriesDetail(&model.Series{

@@ -570,7 +570,9 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 		preURL  string
 		preWarm *media.WarmVideo
 	)
+	needCount := series.FollowCount <= 0
 	if top := h.top(); top != nil && top.kind == hgPageDetail && top.seriesID == series.ID {
+		needCount = needCount && top.loading // a loaded detail page already asked
 		if len(top.seasons) > 0 {
 			seasons = slices.Clone(top.seasons)
 		}
@@ -619,6 +621,9 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 	if len(hp.seasons) == 0 && series.ID != "" {
 		a.hgFetchPlayerSeasons(hp)
 	}
+	if needCount {
+		a.hgFetchPlayerFollowCount(hp)
+	}
 	if len(hp.episodes) == 0 {
 		if hp.series.IsUpcoming() {
 			hp.listLoaded = true
@@ -647,6 +652,34 @@ func (a *app) hgFetchPlayerSeasons(hp *hgPlayer) {
 			}
 			if err == nil && len(seasons) > 0 {
 				hp.seasons = seasons
+			}
+		})
+	}()
+}
+
+// hgFetchPlayerFollowCount gets the 追剧 count the stage's bar shows for a
+// drama the player opened without one (刷剧, a card, another season): only
+// series detail carries it (#337).
+func (a *app) hgFetchPlayerFollowCount(hp *hgPlayer) {
+	h := a.hg
+	if h == nil || h.svc == nil || hp == nil || hp.series.ID == "" || hp.series.FollowCount > 0 {
+		return
+	}
+	id, svc := hp.series.ID, h.svc
+	if e := h.detailCache[id]; e != nil && time.Since(e.savedAt) < hgDetailCacheTTL {
+		hp.series.FollowCount = e.series.FollowCount
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
+		s, err := svc.GetSeries(ctx, id)
+		cancel()
+		if err != nil || s.FollowCount <= 0 {
+			return
+		}
+		a.post(func() {
+			if a.hg == h && h.player == hp && hp.series.ID == id {
+				hp.series.FollowCount = s.FollowCount
 			}
 		})
 	}()
@@ -893,6 +926,7 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool) {
 		top.epIdx = 0
 	}
 	a.hgFetchPlayerEpisodes(hp)
+	a.hgFetchPlayerFollowCount(hp)
 }
 
 // hgNextSeason is the season after the one playing (seriesID) in the
@@ -1976,9 +2010,18 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 			if fb.Clicked() {
 				a.hgToggleFavorite(hp.series)
 			}
+			hgFollowCount(c, hp.series.FollowCount, 12, ui.RGBA(255, 255, 255, 0.78))
 		}
 	})
 	return hovered
+}
+
+// hgFollowCount is how many people 追剧 the drama, beside its 追剧 button as
+// 红果 shows it by the heart; nothing when unknown (#337).
+func hgFollowCount(c *ui.Context, n int64, size float32, col ui.Color) {
+	if n > 0 {
+		ui.Text(c, tl(biliCount(n))).FontSize(size).FontWeight(600).TextColor(col).SingleLine().Shrink(0)
+	}
 }
 
 func (a *app) hgStageStatusOverlay(c *ui.Context, hp *hgPlayer) {

@@ -1051,6 +1051,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 					if favBtn.Clicked() {
 						a.hgToggleFavorite(p.series)
 					}
+					hgFollowCount(c, p.series.FollowCount, 13.5, pal.muted)
 
 					if rn := s.RelatedNovel; rn != nil && strings.TrimSpace(rn.BookID) != "" {
 						bookID := strings.TrimSpace(rn.BookID)

@@ -1501,6 +1501,9 @@ func mergeHGSeries(base, detail hg.Series) hg.Series {
 	if detail.EpisodeCount > 0 {
 		out.EpisodeCount = detail.EpisodeCount
 	}
+	if detail.FollowCount > 0 {
+		out.FollowCount = detail.FollowCount
+	}
 	if out.IsUpcoming() {
 		out.Finished = false
 	} else if detail.Finished {
