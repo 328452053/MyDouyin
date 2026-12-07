@@ -5,9 +5,11 @@ package fq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +54,7 @@ type Service struct {
 	limiter      *HostLimiter
 	web          *webClient
 	ohg          *OHGCatalog
+	app          *appClient
 	store        *Store
 	cache        *DiskCache
 	auth         *AuthManager
@@ -109,6 +112,22 @@ func NewService(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	var app *appClient
+	if !cfg.DisableAppChannel {
+		var profilePath string
+		if cfg.Dir != "" {
+			profilePath = filepath.Join(cfg.Dir, "fanqie-app-device.json")
+		}
+		app = newAppClient(appClientOptions{
+			APIOrigin:      cfg.AppAPIOrigin,
+			RegisterOrigin: cfg.AppRegisterOrigin,
+			ProfilePath:    profilePath,
+			Limiter:        limiter,
+			HTTPClient:     hc,
+			Now:            now,
+		})
+	}
+
 	var ohg *OHGCatalog
 	if !cfg.DisableOHG {
 		ohg, err = NewOHGCatalog(OHGOptions{
@@ -130,6 +149,7 @@ func NewService(cfg Config) (*Service, error) {
 		limiter:      limiter,
 		web:          newWebClient(cfg.WebBaseURL, cfg.SearchBaseURL, hc, customHC, limiter, auth, ua, now),
 		ohg:          ohg,
+		app:          app,
 		store:        store,
 		cache:        cache,
 		auth:         auth,
@@ -425,7 +445,7 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 			}
 		}
 		if ch == nil {
-			ch, err = s.web.Chapter(ctx, bookID, itemID)
+			ch, err = s.chapterBuiltin(ctx, bookID, itemID)
 		}
 	} else {
 		src, ok := s.sourceStore.Get(srcID)
@@ -442,6 +462,29 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 	if cacheBookID != "" && !ch.Locked && len(ch.Paragraphs) > 0 {
 		_ = s.cache.PutChapter(srcID, cacheBookID, itemID, ch)
 	}
+	return ch, nil
+}
+
+// chapterBuiltin reads a built-in chapter. The anonymous app channel is tried
+// first because the web pages lock free chapters behind an app-QR wall; the
+// web channel (with the user's login cookies) is the fallback for failures and
+// for paid chapters the anonymous device cannot read.
+func (s *Service) chapterBuiltin(ctx context.Context, bookID, itemID string) (*ChapterContent, error) {
+	if s.app == nil {
+		return s.web.Chapter(ctx, bookID, itemID)
+	}
+	ch, appErr := s.app.Chapter(ctx, bookID, itemID)
+	if appErr == nil && !ch.Locked {
+		return ch, nil
+	}
+	webCh, webErr := s.web.Chapter(ctx, bookID, itemID)
+	if webErr == nil {
+		return webCh, nil
+	}
+	if appErr != nil {
+		return nil, errors.Join(appErr, webErr)
+	}
+	// app 读出但锁定、web 失败：把 app 的试读/锁定结果给上层展示。
 	return ch, nil
 }
 
