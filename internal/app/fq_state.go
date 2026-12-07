@@ -43,15 +43,15 @@ const (
 
 var fqPaperThemes = []struct{ value, label string }{
 	{"follow", "跟随"},
-	{"paper", "白纸"},
-	{"sepia", "护眼黄"},
-	{"green", "豆沙绿"},
+	{"paper", "素纸"},
+	{"sepia", "羊皮"},
+	{"green", "护眼"},
 	{"night", "夜间"},
 }
 
 var fqPageModes = []struct{ value, label string }{
 	{"scroll", "滚动"},
-	{"paged", "分页"},
+	{"paged", "翻页"},
 }
 
 var fqCachePresetsMB = []int{0, 50, 100, 200, 500, 1024, 2048}

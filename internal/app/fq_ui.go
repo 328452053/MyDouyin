@@ -925,13 +925,15 @@ func (a *app) fqDetailHero(c *ui.Context, f *fqApp, d *fqDetailState, sum fq.Boo
 					}
 					if utf8.RuneCountInString(abs) > 120 {
 						toggleLbl := onOff(d.abstractOpen, "收起简介", "展开简介")
-						tb := ui.ButtonBase(c.Key("fq-abs-toggle")).FocusRing(false).Label(tl(toggleLbl))
-						tb.Children(func() {
-							ui.Text(c, tl(toggleLbl)).FontSize(12).FontWeight(500).TextColor(pal.accent)
+						ui.Row(c).Children(func() {
+							tb := ui.ButtonBase(c.Key("fq-abs-toggle")).FocusRing(false).Label(tl(toggleLbl))
+							tb.Children(func() {
+								ui.Text(c, tl(toggleLbl)).FontSize(12).FontWeight(500).TextColor(pal.accent)
+							})
+							if tb.Clicked() {
+								d.abstractOpen = !d.abstractOpen
+							}
 						})
-						if tb.Clicked() {
-							d.abstractOpen = !d.abstractOpen
-						}
 					}
 				} else if d.loading {
 					ui.Text(c, tl("正在加载书籍信息…")).FontSize(12.5).TextColor(pal.faint)
