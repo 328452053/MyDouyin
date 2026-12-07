@@ -1,5 +1,12 @@
 # PROGRESS
 
+## Windows 红果拖进度条无效（#310）、切回前台画面卡（#313）没复现（2026-12-07）
+
+- **测了什么**：MSI（Windows 11 22621，Intel Arc + RTX 4070 Laptop）上：① 窗口里用 Media Engine 播 ffmpeg 造的 CENC 加密 MP4、真实红果一集（1080P hvc1，本机放和直连红果 CDN 两种），走 #223 的 MP4 拆轨，拖到 20 s / 40%、+5 s、−10 s、2 倍速，0.1 s 内落到目标，`split sound to` 跟着走；② 编出本仓库的真 App（单独的 APPDATA，复制 Mac 上的红果设备与会话），打开真实剧集，走 `hgSeek` 和 V/方向键同一条 `seekBy`，开着 AI 字幕自动启用，都正常；③ 同进程开一个更大的窗口盖住播放窗口并抢走焦点 10 s，再切回，帧率约 58/s 不掉、画面位置一直走。
+- **差在哪**：两位报告者都是 Windows 11 26300（26H2），MSI 是 22621；#258 也是 26300，报告者说开系统代理时 MF 连本地回环地址都受代理支配。#310 的报告者同时配了 AI 字幕（#314）。这几项在 MSI 上都没法照搬，没有找到代码里的根因，没改播放逻辑。
+- **加了什么**：Media Engine 把一次拖动吞掉（1.5 s 后画面还在原处）时，app.log 记一行 `player: a seek to … had not landed after 1.5 s: the picture at …, MP4 split / segment split / the sound with the picture`。等数据时 MF 会直接报目标位置，这种情况不记（那是转圈，不是「没反应」）。正常拖动和卡数据的拖动在 MSI 上都核对过不会误记；真正被吞的拖动在 MSI 上造不出来，这一行没有实际触发过。
+- **要报告者给的**：升级后复现一次，贴「复制诊断信息」里的这一行；再试关掉系统代理是否就好；和 v0.2.89（#223 拆轨之前）对比一下进度条。
+
 ## 红果短剧下载的已知局限（2026-12-07，#315）
 
 - **做法**：红果的集作为「下载列表」里的第三种任务（`platformHongguo`，`internal/app/hg_download.go`），和抖音/TikTok 共用取消、重试、在文件夹中显示、清除记录和 `douyin-downloads.json`。每次下载都重新 `ResolvePlayback`（地址会过期），经 `media.ExposeProxy` 拿到和外部播放同一份解密后的流（加密单文件 MP4 解密并做 HEVC Level 修正；DASH 合成分片 MP4），写 `.part`，收全后改名；失败或取消删 `.part`。只有账号本来能播的集拿得到地址，没有绕过任何付费或鉴权。

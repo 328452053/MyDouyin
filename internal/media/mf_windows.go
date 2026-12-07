@@ -388,6 +388,11 @@ func (l *Live) Sync() {
 			diff = -diff
 		}
 		if diff < 1500*time.Millisecond || now.Sub(l.seekSince) > 1500*time.Millisecond {
+			if diff >= 1500*time.Millisecond {
+				// A seek the picture never followed reads as a bar that does
+				// nothing (#310): app.log tells it apart from one that landed.
+				log.Printf("player: a seek to %v had not landed after 1.5 s: the picture at %v, %s", l.seekTarget.Round(time.Millisecond), pos.Round(time.Millisecond), l.playsAs())
+			}
 			l.seeking = false
 		}
 	}
