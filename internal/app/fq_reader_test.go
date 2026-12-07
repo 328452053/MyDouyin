@@ -200,13 +200,13 @@ func TestFQReaderLockedChaptersNoToastError(t *testing.T) {
 		t.Fatalf("paid chapter card should not display sidecar/sources button: %q", tt.Texts())
 	}
 
-	// Clicking 登录网页账号 calls fqOpenAuthDialog -> opens settings channels tab.
+	// Clicking 登录网页账号 opens the Fanqie web account login modal.
 	if err := tt.Click("登录网页账号"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.settingsOpen || a.settingsPage != settingsChannels {
-		t.Fatalf("expected 登录网页账号 to open settings channels tab, got open=%v page=%v", a.settingsOpen, a.settingsPage)
+	if !a.fqModalOpen() || !a.fq.authUI.authOpen {
+		t.Fatalf("expected 登录网页账号 to open Fanqie auth modal, got modal=%v authOpen=%v", a.fqModalOpen(), a.fq.authUI.authOpen)
 	}
 }
 
