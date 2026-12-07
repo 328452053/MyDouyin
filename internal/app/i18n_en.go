@@ -607,6 +607,13 @@ var enText = map[string]string{
 	"解除配对":                     "Unpair",
 	"解除配对失败：%s":                "Unpair failed: %s",
 	"已解除「%s」的配对":               "Unpaired \"%s\"",
+	"没有放行 Windows 防火墙：%s":      "Windows Firewall was not opened: %s",
+	"正在请求放行 Windows 防火墙":       "Asking Windows Firewall to allow the companion",
+	"在弹出的「用户账户控制」窗口里点「是」":     "Click \"Yes\" in the User Account Control window",
+	"Windows 防火墙没有放行客厅伴侣":      "Windows Firewall blocks the living-room companion",
+	"电视会找不到这台电脑；点「放行」，再在弹出的窗口里点「是」": "TVs can't find this computer. Click \"Allow\", then \"Yes\" in the window that opens",
+	"放行":        "Allow",
+	"没有获得管理员授权": "Administrator permission was not given",
 	// danmaku.go
 	"小":      "Small",
 	"标准":     "Standard",
