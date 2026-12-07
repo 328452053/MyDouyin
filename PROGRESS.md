@@ -1,5 +1,12 @@
 # PROGRESS
 
+## 红果短剧下载的已知局限（2026-12-07，#315）
+
+- **做法**：红果的集作为「下载列表」里的第三种任务（`platformHongguo`，`internal/app/hg_download.go`），和抖音/TikTok 共用取消、重试、在文件夹中显示、清除记录和 `douyin-downloads.json`。每次下载都重新 `ResolvePlayback`（地址会过期），经 `media.ExposeProxy` 拿到和外部播放同一份解密后的流（加密单文件 MP4 解密并做 HEVC Level 修正；DASH 合成分片 MP4），写 `.part`，收全后改名；失败或取消删 `.part`。只有账号本来能播的集拿得到地址，没有绕过任何付费或鉴权。
+- **入口**：播放栏「下载这一集」图标（排在最后，栏窄时最先让位）、红果播放页的 V 键、选集抽屉「下载全部」（逐集排队，显示「下载中 X/N · 取消」，跳过已在「下载」里的集）、红果侧栏「下载列表」。文件在 `下载/<剧名>/第001集.mp4`，剧名去掉 Windows/macOS 不允许的字符、结尾的点和空格、设备名，最长 80 字。
+- **验证到哪一步**：单测覆盖文件名、跳过已下载、取消不留文件、短包不落盘，以及用 ffmpeg 造的 CENC 加密 MP4 经真实代理下载后画面、声音解码 md5 和明文一致（Mac 和 MSI Windows 都跑过）。真实红果一集（1080P，hvc1+AAC，7.3 MB）在 Mac 上经 `hgSaveEpisode` 下载，解码 md5 和 `ffmpeg -decryption_key` 解原文件一致。界面只在 headless 渲染里看过浅色主题，没在真窗口里点过，也没看深色主题。
+- **没做的**：没有断点续传，中断后从头下；清晰度用当时播放的那档，重启后从列表重试按「智能」；同名的两部剧会进同一个文件夹，集号相同的会被当成已下载跳过；DASH（独立音轨）路径没用真实红果流下载过（抽样里没遇到 DASH）。
+
 ## Windows Source Reader 打开回环地址的已知局限（2026-12-07，#314）
 
 - **改了什么**：MyDouyin 自己用 Source Reader 打开本地代理地址的地方（AI 实时字幕取音频、红果/抖音 MP4 拆轨的声音、DASH 拆轨的 `audio.ts`）以前走 `MFCreateSourceReaderFromURL`，按浏览器代理设置联网；mygo 的 Media Engine 从 `eeb28452` 起对回环地址不走代理，这几处没有。现在回环地址经 `IMFSourceResolver::CreateObjectFromURL` 打开，属性里放一个 `MFNET_PROXYSETTING_NONE` 的代理定位器工厂（`internal/media/mf_loopback_windows.go`）。AI 字幕打不开音频时不再一律报「无法解码此音轨」，只有 MF 读到了却不支持的格式才这么说，连不上报「无法读取当前视频的音频…」，HRESULT 记进 app.log。
