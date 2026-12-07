@@ -1982,7 +1982,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	}
 	col.Children(func() {
 		if !live {
-			a.progress(c, s, at, of)
+			a.progress(c, s, at, of, true)
 		}
 		ui.Row(c).Height(44).PaddingX(10).Gap(6).AlignItems(ui.Center).Children(func() {
 			icon, label := iconPause, "暂停"
@@ -2337,7 +2337,7 @@ func (a *app) pipView(c *ui.Context) {
 				if s.ap != nil && s.ap.Duration() > 0 {
 					of = s.ap.Duration()
 				}
-				progress = func() { a.progress(c, s, at, of) }
+				progress = func() { a.progress(c, s, at, of, false) }
 				a.loadDanmaku(s, at) // as the stage does, which a minimized window builds none of
 				fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
 					at := s.at() - time.Duration(float64(late)*a.rate())
@@ -2864,8 +2864,12 @@ const progressFPS = 30
 // progress is the line of how far the video played, over the bar, as
 // Douyin's: inset as the bar's buttons are, thicker under the pointer with a
 // knob, the stretch up to the pointer lighter and the time there above it.
-// A press or a drag moves the video there, at its release.
-func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration) {
+// A press or a drag moves the video there, at its release. A video with
+// 章节 (chapter_list) has a white dot where each starts, as Douyin's app,
+// and the time above the pointer names the chapter there; one with frames
+// (big_thumbs) shows the frame there above it, where frames: not in the
+// picture-in-picture window, which may be lower than the frame.
+func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration, frames bool) {
 	bar := ui.Box(c.Key("progress")).Height(18).Margin(0, 12).Cursor(ui.CursorPointer).Label(tl("进度"))
 	w := bar.Bounds().W
 	frac := func(x float32) float32 {
@@ -2926,6 +2930,19 @@ func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration) {
 			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * pointer, H: h}, ui.RGBA(255, 255, 255, 0.5), h/2)
 		}
 		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * f, H: h}, white, h/2)
+		// The chapters' dots: white, a dark ring keeping them seen on the
+		// played (white) stretch; none at 0, where the line begins anyway.
+		if of > 0 {
+			d := h + 2
+			for _, ch := range s.v.Chapters {
+				if ch.At <= 0 || ch.At >= of {
+					continue
+				}
+				cx := r.X + r.W*float32(ch.At)/float32(of)
+				p.Fill(ui.Rect{X: cx - d/2 - 1, Y: y + h/2 - d/2 - 1, W: d + 2, H: d + 2}, ui.RGBA(0, 0, 0, 0.35), d/2+1)
+				p.Fill(ui.Rect{X: cx - d/2, Y: y + h/2 - d/2, W: d, H: d}, white, d/2)
+			}
+		}
 		if hot {
 			const k = 13
 			p.Fill(ui.Rect{X: r.X + r.W*f - k/2, Y: y + h/2 - k/2, W: k, H: k}, white, k/2)
@@ -2933,11 +2950,41 @@ func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration) {
 	})
 	if hot && of > 0 && w > 0 {
 		bar.Children(func() {
-			const tipW = 56
+			t := time.Duration(float64(of) * float64(pointer))
+			text, tipW := clock(t), float32(56)
+			if ch, ok := s.v.ChapterAt(t); ok {
+				text += " · " + ch.Title
+				tipW = min(max(90, float32(len([]rune(text))*11+20)), min(280, w))
+			}
 			x := max(0, min(w-tipW, w*pointer-tipW/2))
-			ui.Box(c.Key("tip")).Absolute().Bottom(20).Left(x).Width(tipW).Height(22).Radius(6).Center().
+			if url, fx, fy, fw, fh, ok := s.v.Thumbs.At(t); ok && frames {
+				// The sheet asked for at its whole size (680×1200 read), which
+				// decoding never scales, so the frame's box is in its pixels;
+				// a sheet cut short of the frame, as a last one may be, shows none.
+				sheet := s.v.Thumbs
+				bmp := a.img.getSized(url, max(sheet.Cols*sheet.W, sheet.Rows*sheet.H))
+				if bmp != nil {
+					if bw, bh := bmp.Size(); fx+fw > bw || fy+fh > bh {
+						bmp = nil
+					}
+				}
+				if bmp != nil {
+					src := ui.Rect{X: float32(fx), Y: float32(fy), W: float32(fw), H: float32(fh)}
+					th := float32(128)
+					tw := th * float32(fw) / float32(fh)
+					if tw > 200 { // a landscape video's frames
+						tw, th = 200, 200*float32(fh)/float32(fw)
+					}
+					tx := max(0, min(w-tw, w*pointer-tw/2))
+					ui.Box(c.Key("thumb")).Absolute().Bottom(46).Left(tx).Width(tw).Height(th).Radius(6).Clip().
+						Border(1, ui.RGBA(255, 255, 255, 0.6)).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+						p.ImageRegion(bmp, src, r, ui.ImageOptions{})
+					})
+				}
+			}
+			ui.Box(c.Key("tip")).Absolute().Bottom(20).Left(x).Width(tipW).Height(22).PaddingX(8).Radius(6).Center().
 				Background(ui.RGBA(0, 0, 0, 0.72)).PassThrough().Children(func() {
-				ui.Text(c, tl(clock(time.Duration(float64(of)*float64(pointer))))).FontSize(11.5).FontWeight(600).TextColor(white)
+				ui.Text(c, tl(text)).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
 			})
 		})
 	}

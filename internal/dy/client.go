@@ -123,7 +123,55 @@ type Video struct {
 
 	Mentions []Mention // the @某人 in Desc that Douyin names, each with their sec_uid
 
+	Chapters []Chapter // the 章节 Douyin marks on the progress bar, by time; nil for most videos
+	Thumbs   *Thumbs   // the frames shown over the progress bar where the pointer is, if Douyin gave them
+
 	Loudness media.LoudnessMeta // the integrated loudness and peak the service measured, if it gave them
+}
+
+// Chapter is one 章节 of a video, as chapter_list gives it: where it starts
+// and its title, the white dots on Douyin's progress bar.
+type Chapter struct {
+	At    time.Duration
+	Title string
+}
+
+// Thumbs is video.big_thumbs: small frames of the video every Interval,
+// laid out Cols×Rows to a sheet, the sheets at URLs in order. Read on
+// 2026-12-07: a 5:57 video had 119 frames of 136×240 every 3.003 s on 5
+// sheets of 5×5.
+type Thumbs struct {
+	URLs       []string
+	N          int // frames in all
+	Cols, Rows int // frames across and down a sheet
+	W, H       int // a frame's pixels
+	Interval   time.Duration
+}
+
+// At is where the frame for t is: the sheet's address and the frame's
+// box in it, in the sheet's pixels. ok is false where there is none.
+func (t *Thumbs) At(d time.Duration) (url string, x, y, w, h int, ok bool) {
+	if t == nil || t.N <= 0 || t.Cols <= 0 || t.Rows <= 0 || t.Interval <= 0 || t.W <= 0 || t.H <= 0 {
+		return "", 0, 0, 0, 0, false
+	}
+	i := min(max(int(d/t.Interval), 0), t.N-1)
+	per := t.Cols * t.Rows
+	sheet := i / per
+	if sheet >= len(t.URLs) || t.URLs[sheet] == "" {
+		return "", 0, 0, 0, 0, false
+	}
+	k := i % per
+	return t.URLs[sheet], k % t.Cols * t.W, k / t.Cols * t.H, t.W, t.H, true
+}
+
+// ChapterAt is the chapter playing at t: the last one starting at or before
+// it. ok is false before the first one, or when v has none.
+func (v Video) ChapterAt(t time.Duration) (Chapter, bool) {
+	i := sort.Search(len(v.Chapters), func(i int) bool { return v.Chapters[i].At > t })
+	if i == 0 {
+		return Chapter{}, false
+	}
+	return v.Chapters[i-1], true
 }
 
 // Mention covers a byte range in Video.Desc and identifies the tagged account.
@@ -1095,6 +1143,16 @@ type aweme struct {
 			Format string
 			Addr   addr `json:"play_addr"`
 		} `json:"bit_rate"`
+		Thumbs []struct {
+			N        int      `json:"img_num"`
+			URL      string   `json:"img_url"`
+			URLs     []string `json:"img_urls"` // one a sheet
+			Cols     int      `json:"img_x_len"`
+			Rows     int      `json:"img_y_len"`
+			W        int      `json:"img_x_size"`
+			H        int      `json:"img_y_size"`
+			Interval float64  `json:"interval"` // s
+		} `json:"big_thumbs"`
 	}
 	Mix *struct {
 		ID     string `json:"mix_id"`
@@ -1119,6 +1177,47 @@ type aweme struct {
 	} `json:"suggest_words"`
 
 	Extra []commentExtra `json:"text_extra"` // the #话题 and @某人 spans of Desc, as a comment's
+
+	ChapterList []struct {
+		Desc      string `json:"desc"`
+		Timestamp int64  `json:"timestamp"` // ms from the start
+	} `json:"chapter_list"` // null on a video without chapters (2026-12-07)
+}
+
+// maxThumbSheet is the most pixels a side of a big_thumbs sheet may have;
+// Douyin's are 680×1200 (2026-12-07).
+const maxThumbSheet = 4096
+
+// thumbs is a's big_thumbs, nil if it has none or they make no sense.
+func (a aweme) thumbs() *Thumbs {
+	if len(a.Video.Thumbs) == 0 {
+		return nil
+	}
+	b := a.Video.Thumbs[0]
+	urls := b.URLs
+	if len(urls) == 0 && b.URL != "" {
+		urls = []string{b.URL}
+	}
+	t := &Thumbs{URLs: urls, N: b.N, Cols: b.Cols, Rows: b.Rows, W: b.W, H: b.H,
+		Interval: time.Duration(b.Interval * float64(time.Second))}
+	// A sheet is decoded whole for its frames: one past maxThumbSheet a side
+	// is not a sprite sheet worth its pixels.
+	if _, _, _, _, _, ok := t.At(0); !ok || b.Cols*b.W > maxThumbSheet || b.Rows*b.H > maxThumbSheet {
+		return nil
+	}
+	return t
+}
+
+// chapters is a's chapter_list in order of time, the untitled left out.
+func (a aweme) chapters() []Chapter {
+	var out []Chapter
+	for _, c := range a.ChapterList {
+		if t := strings.TrimSpace(c.Desc); t != "" && c.Timestamp >= 0 {
+			out = append(out, Chapter{At: time.Duration(c.Timestamp) * time.Millisecond, Title: t})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
+	return out
 }
 
 // commentSearchPrompt is the word suggested atop the comments (scene
@@ -1206,7 +1305,7 @@ func videos(list []aweme) []Video {
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
 			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(),
-			Mentions: a.mentions()}
+			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: a.thumbs()}
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
 			v.Album, v.W, v.H = album, first.W, first.H
