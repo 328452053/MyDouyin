@@ -150,7 +150,7 @@ func (c *Core) pathMode(r *http.Request) (Mode, adapter, error) {
 
 func (c *Core) health(*http.Request) (any, error) {
 	return map[string]any{
-		"ok": true, "version": version, "remoteWebUrl": c.info.RemoteWebURL,
+		"ok": true, "version": version, "remoteWebUrl": c.remoteWebURL(),
 		"companionOnline": c.env.companion() != nil,
 	}, nil
 }

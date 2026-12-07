@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -230,13 +231,52 @@ func TestPickLANIP(t *testing.T) {
 	}
 }
 
+// Android denies apps net.Interfaces (#306); the ioctl listing must name the
+// same interfaces and IPv4 addresses where both work.
+func TestIfconfListsWhatNetInterfacesDoes(t *testing.T) {
+	got, err := ifconfIfaces()
+	if errors.Is(err, errors.ErrUnsupported) {
+		t.Skip("Linux and Android only")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	all, _ := net.Interfaces()
+	for _, iface := range all {
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
+				want[fmt.Sprintf("%s %s up=%v", iface.Name, n.IP, iface.Flags&net.FlagUp != 0)] = true
+			}
+		}
+	}
+	for _, iface := range got {
+		for _, a := range iface.addrs {
+			line := fmt.Sprintf("%s %s up=%v", iface.name, a.(*net.IPNet).IP, iface.flags&net.FlagUp != 0)
+			if !want[line] {
+				t.Errorf("ifconf %q not in net.Interfaces %v", line, want)
+			}
+			delete(want, line)
+		}
+	}
+	for line := range want {
+		t.Errorf("net.Interfaces %q missing from ifconf", line)
+	}
+}
+
 func TestPhoneRemotePushesEventsToTheTV(t *testing.T) {
-	c := startCore(t, Config{EnableRemoteWeb: true})
+	c := startCore(t, Config{EnableRemoteWeb: true, DeviceName: "客厅电视"})
 	remote := c.Info().RemoteWebURL
 	if !strings.Contains(remote, "/remote?k=") {
 		t.Fatalf("remoteWebUrl = %q", remote)
 	}
-	// The QR code's URL serves the page; a guess does not.
+	var health struct{ RemoteWebURL string }
+	if call(t, c, "GET", "/api/v1/health", nil, &health); health.RemoteWebURL != remote {
+		t.Fatalf("health remoteWebUrl = %q, want %q", health.RemoteWebURL, remote)
+	}
+	events := dialWS(t, c, "/api/v1/events")
+	// The QR code's URL serves the page, and the TV hears a phone opened it; a guess does not.
 	resp, err := http.Get(remote)
 	if err != nil {
 		t.Fatal(err)
@@ -246,12 +286,14 @@ func TestPhoneRemotePushesEventsToTheTV(t *testing.T) {
 	if resp.StatusCode != 200 || !bytes.Contains(page, []byte("MyDouyin 手机助手")) || len(page) > 30<<10 {
 		t.Fatalf("page: %d, %d bytes", resp.StatusCode, len(page))
 	}
+	if p := readEvent(t, events, EvToast); p["message"] != "手机已连接扫码助手" {
+		t.Fatalf("toast on scan = %v", p)
+	}
 	base, key, _ := strings.Cut(remote, "/remote?k=")
 	if resp, _ := http.Get(base + "/remote?k=wrong"); resp.StatusCode != 403 {
 		t.Fatalf("wrong key = %d", resp.StatusCode)
 	}
-	events := dialWS(t, c, "/api/v1/events")
-	push := func(path string, body any) int {
+	send := func(path, key string, body any) *http.Response {
 		b, _ := json.Marshal(body)
 		req, _ := http.NewRequest("POST", base+"/remote/api/"+path, bytes.NewReader(b))
 		req.Header.Set("X-Remote-Key", key)
@@ -259,8 +301,23 @@ func TestPhoneRemotePushesEventsToTheTV(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		return resp
+	}
+	push := func(path string, body any) int {
+		resp := send(path, key, body)
 		resp.Body.Close()
 		return resp.StatusCode
+	}
+	// The page's connection line: the TV's name, or 403 for an old QR code.
+	ping := send("ping", key, struct{}{})
+	var pong struct{ Name string }
+	json.NewDecoder(ping.Body).Decode(&pong)
+	ping.Body.Close()
+	if ping.StatusCode != 200 || pong.Name != "客厅电视" {
+		t.Fatalf("ping = %d %+v", ping.StatusCode, pong)
+	}
+	if stale := send("ping", "old", struct{}{}); stale.StatusCode != 403 {
+		t.Fatalf("ping with an old key = %d", stale.StatusCode)
 	}
 	push("search", map[string]string{"query": "三体", "mode": "bili"})
 	if p := readEvent(t, events, EvRemoteSearch); p["query"] != "三体" || p["mode"] != "bili" {

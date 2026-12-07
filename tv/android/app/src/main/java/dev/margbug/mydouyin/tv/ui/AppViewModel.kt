@@ -169,6 +169,12 @@ data class ToastUi(val message: String, val level: ToastLevel, val id: Long)
 
 data class DiskUi(val sourceId: String, val sourceName: String, val path: List<String> = listOf("/"), val entries: Load<List<DiskEntry>> = Load.Loading)
 
+/** A phone can open the remote's QR code only when it names the TV's LAN address, not loopback (#306). */
+internal fun phoneCanReach(remoteWebUrl: String): Boolean {
+    val host = remoteWebUrl.substringAfter("://", "").substringBefore('/').substringBeforeLast(':')
+    return host.isNotEmpty() && host != "127.0.0.1" && host != "localhost"
+}
+
 /** Error code of MyTV calls made before any subscription is added (HTTP 409). */
 const val NEED_SOURCE = "need_source"
 
@@ -310,7 +316,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     selectMode(startupMode(lastModeId, settings.defaultMode, modes))
                     refreshHistory()
                     launch { refreshCompanion() }
-                    launch { runCatching { c.health() }.onSuccess { if (it.remoteWebUrl.isNotEmpty()) remoteWebUrl = it.remoteWebUrl } }
+                    refreshRemoteUrl()
                 }
             }
         }
@@ -1124,7 +1130,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openPhoneRemote() = intent(UiIntent.OpenModal(ModalKind.PHONE_REMOTE))
+    fun openPhoneRemote() {
+        intent(UiIntent.OpenModal(ModalKind.PHONE_REMOTE))
+        refreshRemoteUrl()
+    }
+
+    /** The core finds the TV's LAN address again: Wi-Fi may have come up or changed since it started (#306). */
+    fun refreshRemoteUrl() {
+        val c = client ?: return
+        viewModelScope.launch { runCatching { c.health() }.onSuccess { if (it.remoteWebUrl.isNotEmpty()) remoteWebUrl = it.remoteWebUrl } }
+    }
     fun closeModal() = intent(UiIntent.CloseModal)
 
     // ---------------------------------------------------------------- companion
