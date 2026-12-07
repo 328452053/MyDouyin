@@ -58,7 +58,7 @@ type stubBiliService struct {
 	postCommentFn   func(ctx context.Context, aid, rootRPID, parentRPID int64, message string) (bili.Comment, error)
 	likeCommentFn   func(ctx context.Context, aid, rpid int64, like bool) error
 	sendDanmakuFn   func(ctx context.Context, aid, cid int64, at time.Duration, text string, color uint32, mode int) (int64, error)
-	reportProgFn    func(ctx context.Context, aid, cid int64, progress time.Duration) error
+	reportProgFn    func(ctx context.Context, w bili.WatchProgress) error
 
 	// Phase 3 hooks
 	dynamicFn       func(ctx context.Context, q bili.DynamicQuery) (bili.DynamicPage, error)
@@ -81,6 +81,7 @@ type stubBiliService struct {
 	sendLiveDMFn    func(ctx context.Context, roomID int64, msg string) error
 	pgcIndexFn      func(ctx context.Context, seasonType int, page int) ([]bili.PGCSeason, bool, error)
 	pgcDetailFn     func(ctx context.Context, seasonID, epID int64) (bili.PGCSeason, error)
+	pgcStatusFn     func(ctx context.Context, seasonID int64) (bili.PGCUserStatus, error)
 	pgcPlayURLFn    func(ctx context.Context, epID, cid int64, qn int) (bili.Playback, error)
 
 	recommendFresh []int
@@ -435,12 +436,12 @@ func (s *stubBiliService) SendDanmaku(ctx context.Context, aid, cid int64, at ti
 	return 1, nil
 }
 
-func (s *stubBiliService) ReportProgress(ctx context.Context, aid, cid int64, progress time.Duration) error {
+func (s *stubBiliService) ReportProgress(ctx context.Context, w bili.WatchProgress) error {
 	s.mu.Lock()
 	fn := s.reportProgFn
 	s.mu.Unlock()
 	if fn != nil {
-		return fn(ctx, aid, cid, progress)
+		return fn(ctx, w)
 	}
 	return nil
 }
@@ -650,6 +651,16 @@ func (s *stubBiliService) PGCSeasonDetail(ctx context.Context, seasonID, epID in
 		return fn(ctx, seasonID, epID)
 	}
 	return bili.PGCSeason{SeasonID: seasonID}, nil
+}
+
+func (s *stubBiliService) PGCUserStatus(ctx context.Context, seasonID int64) (bili.PGCUserStatus, error) {
+	s.mu.Lock()
+	fn := s.pgcStatusFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, seasonID)
+	}
+	return bili.PGCUserStatus{}, nil
 }
 
 func (s *stubBiliService) PGCPlayURL(ctx context.Context, epID, cid int64, qn int) (bili.Playback, error) {

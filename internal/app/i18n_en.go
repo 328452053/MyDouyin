@@ -3508,4 +3508,9 @@ var enText = map[string]string{
 	"还没有书签":        "No bookmarks yet",
 	"点击上方按钮保存当前段落": "Use the button above to save the current paragraph",
 	"删除书签":         "Delete bookmark",
+
+	// 番剧断点续播 (#302)
+	"已为您定位到上次播放 %s %s": "Picked up where you left off: %s %s",
+	"已为您定位到上次播放 %s":    "Picked up where you left off: %s",
+	"从头播放":             "Play from start",
 }

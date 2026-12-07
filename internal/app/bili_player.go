@@ -155,6 +155,14 @@ type biliPlayer struct {
 	pgcWantEPID int64
 	pgcEpIdx    int
 	partsList   ui.ListState
+	// A season opened by itself, from a card or a search (#302), picks up
+	// where it was left, once its detail and B站's word on it (pgcStatus,
+	// when signed in) are both in.
+	pgcAuto     bool
+	pgcStatus   bili.PGCUserStatus
+	pgcStatusIn bool
+	pgcStarted  bool
+	pgcHint     biliPGCHint
 
 	detailLoading bool
 	detailLoaded  bool
@@ -1882,6 +1890,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		a.biliStageStatusOverlay(c, bp)
 		a.stageIndicator(c)
 		a.biliSponsorOverlay(c, bp, at, wantControls)
+		a.biliPGCHintOverlay(c, bp, wantControls)
 		subBottom := onOff(wantControls, float32(78), 28)
 		hasNative := bp.activeSubIdx >= 0 && len(bp.subCues) > 0
 		if !a.syncAndDrawAISubtitle(c, "bili", bp.aiSubSource(), at, bp.paused, hasNative, subBottom, bounds.H) {

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/hub"
 )
 
 type biliPGCList struct {
@@ -121,7 +122,8 @@ func (a *app) biliLoadPGCIndex(seasonType int, reset bool) {
 
 // biliOpenPGC opens a Bangumi / Guochuang / Documentary / Movie season inside
 // the unified 16:9 MyBili player with full episode list, DASH playback, danmaku,
-// subtitles, and comments.
+// subtitles, and comments. A season named without an episode picks up where
+// it was last left (#302); an episode named plays as asked.
 func (a *app) biliOpenPGC(seasonID, epID int64, title, cover string) {
 	a.biliOpenPGCAt(seasonID, epID, title, cover, 0)
 }
@@ -148,6 +150,7 @@ func (a *app) biliOpenPGCAt(seasonID, epID int64, title, cover string, resume ti
 		comments:      newBiliCommentFeed(0),
 		pgcSeasonID:   seasonID,
 		pgcWantEPID:   epID,
+		pgcAuto:       epID <= 0 && resume <= 0,
 		detailLoading: true,
 	}
 	p := &biliPage{
@@ -172,7 +175,12 @@ func (a *app) biliLoadPGCDetail(bp *biliPlayer) {
 	bp.detailGen++
 	bp.detailLoading = true
 	bp.detailErr = ""
+	bp.pgcStarted = false
+	bp.pgcStatusIn = !b.signedIn // nothing to ask B站 for
 	gen, sid, eid, svc := bp.detailGen, bp.pgcSeasonID, bp.pgcWantEPID, b.svc
+	if b.signedIn && sid > 0 {
+		a.biliLoadPGCStatus(bp, sid)
+	}
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
@@ -201,18 +209,191 @@ func (a *app) biliLoadPGCDetail(bp *biliPlayer) {
 				bp.errMsg = "该番剧暂无可播放正片"
 				return
 			}
-			epIdx := 0
-			if eid > 0 {
-				for i, ep := range season.Episodes {
-					if ep.EPID == eid {
-						epIdx = i
-						break
-					}
-				}
+			if !bp.pgcStatusIn && sid <= 0 && season.SeasonID > 0 {
+				a.biliLoadPGCStatus(bp, season.SeasonID) // opened by an episode: its season is known now
 			}
-			a.biliPlayPGCEpisodeAt(epIdx, bp.resume)
+			a.biliStartPGC(bp)
 		})
 	}()
+}
+
+// biliPGCStatusTimeout bounds how long a season opened by itself waits for
+// B站 to say where it was left before it plays from what this machine knows.
+const biliPGCStatusTimeout = 4 * time.Second
+
+// biliLoadPGCStatus asks B站 what it keeps of the viewer and the season:
+// where they stopped, and whether they follow it.
+func (a *app) biliLoadPGCStatus(bp *biliPlayer, sid int64) {
+	b := a.bili
+	gen, svc := bp.detailGen, b.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), biliPGCStatusTimeout)
+		st, err := svc.PGCUserStatus(ctx, sid)
+		cancel()
+		a.post(func() {
+			if a.bili != b || b.player != bp || bp.detailGen != gen {
+				return
+			}
+			bp.pgcStatusIn = true
+			if err == nil {
+				bp.pgcStatus = st
+			}
+			a.biliStartPGC(bp)
+		})
+	}()
+}
+
+// biliStartPGC plays the season's first episode once its detail is in: the
+// one asked for, or, for a season opened by itself, once B站 has answered,
+// where it was last left.
+func (a *app) biliStartPGC(bp *biliPlayer) {
+	if bp.pgcStarted || bp.pgc == nil || len(bp.pgc.Episodes) == 0 || (bp.pgcAuto && !bp.pgcStatusIn) {
+		return
+	}
+	bp.pgcStarted = true
+	idx, at := 0, bp.resume
+	switch {
+	case bp.pgcWantEPID > 0:
+		for i, ep := range bp.pgc.Episodes {
+			if ep.EPID == bp.pgcWantEPID {
+				idx = i
+				break
+			}
+		}
+	case bp.pgcAuto:
+		var local *hub.Item
+		if it, ok := a.hub.Get(hub.Bili, biliSeasonID(bp.pgc.SeasonID)); ok {
+			local = &it
+		}
+		var cloud *bili.PGCUserStatus
+		if bp.pgcStatus.LastEPID > 0 {
+			cloud = &bp.pgcStatus
+		}
+		if spot, ok := pgcResumeAt(bp.pgc.Episodes, local, cloud); ok {
+			idx, at = spot.idx, spot.at
+			bp.pgcHint = biliPGCHint{idx: idx, at: at, pending: true}
+		}
+	}
+	a.biliPlayPGCEpisodeAt(idx, at)
+}
+
+// pgcWatchedMargin is how near its end an episode counts as watched through,
+// so that picking up never lands on its last seconds.
+const pgcWatchedMargin = 5 * time.Second
+
+// pgcSpot is an episode of a season and a place in it.
+type pgcSpot struct {
+	idx int
+	at  time.Duration
+}
+
+// pgcResumeAt is where a season picks up, from the last place this machine
+// (local, the hub's timeline) and B站 (cloud) saw it played. Neither says
+// when for both, so the later episode stands, as a season is watched
+// forward; within one episode the further place, as hub.Merge keeps it. An
+// episode watched through (or within pgcWatchedMargin of its end) moves on
+// to the start of the next, or, the last, to its own start. ok is false
+// when there is nothing to pick up: the season starts from its beginning.
+func pgcResumeAt(eps []bili.PGCEpisode, local *hub.Item, cloud *bili.PGCUserStatus) (pgcSpot, bool) {
+	find := func(epid int64) int {
+		for i, ep := range eps {
+			if epid > 0 && ep.EPID == epid {
+				return i
+			}
+		}
+		return -1
+	}
+	best := pgcSpot{idx: -1}
+	consider := func(s pgcSpot) {
+		switch {
+		case s.idx < 0:
+		case s.idx > best.idx:
+			best = s
+		case s.idx == best.idx && best.at >= 0 && (s.at < 0 || s.at > best.at):
+			best.at = s.at // negative, watched through, is furthest
+		}
+	}
+	if local != nil {
+		idx := find(local.Ref)
+		if idx < 0 && local.Ref == 0 && local.Episode > 0 && local.Episode <= len(eps) {
+			idx = local.Episode - 1
+		}
+		at := local.Progress
+		if local.Duration > 0 && at >= local.Duration-pgcWatchedMargin {
+			at = -1
+		}
+		consider(pgcSpot{idx, at})
+	}
+	if cloud != nil {
+		consider(pgcSpot{find(cloud.LastEPID), cloud.LastTime})
+	}
+	if best.idx < 0 {
+		return pgcSpot{}, false
+	}
+	if d := eps[best.idx].Duration; best.at < 0 || (d > 0 && best.at >= d-pgcWatchedMargin) {
+		best.at = 0
+		if best.idx+1 < len(eps) {
+			best.idx++
+		}
+	}
+	return best, best.idx > 0 || best.at > 0
+}
+
+// biliPGCHint is 已为您定位到上次播放, said over the stage for biliPGCHintFor
+// once the episode a season picked up at shows, with 从头播放 beside it.
+type biliPGCHint struct {
+	idx     int
+	at      time.Duration
+	pending bool // not shown yet: waits for the picture
+	until   time.Time
+}
+
+const biliPGCHintFor = 6 * time.Second
+
+// biliPGCHintOverlay says where the season picked up, at the stage's lower
+// left, across from 空降助手's prompts.
+func (a *app) biliPGCHintOverlay(c *ui.Context, bp *biliPlayer, controls bool) {
+	h := &bp.pgcHint
+	if bp.pgc == nil || h.idx != bp.pgcEpIdx || h.idx >= len(bp.pgc.Episodes) || (!h.pending && h.until.IsZero()) || a.pipOn {
+		return
+	}
+	now := time.Now()
+	if h.pending {
+		if !videoPictureReady(bp.pl.vp) {
+			return
+		}
+		h.pending, h.until = false, now.Add(biliPGCHintFor)
+	}
+	if !h.until.After(now) {
+		*h = biliPGCHint{}
+		return
+	}
+	c.After(h.until.Sub(now))
+	ui.Row(c.Key("bili-pgc-resume")).Absolute().Left(16).Bottom(onOff(controls, rotationVODBottom+rotationButtonSize+10, 24)).
+		Height(32).PaddingStart(12).Gap(4).Radius(8).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.7)).Children(func() {
+		ui.Text(c, tl(pgcHintText(bp.pgc.Episodes[h.idx], h.at))).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine()
+		if biliStagePill(c, "bili-pgc-from-start", "从头播放", true) {
+			a.biliPGCFromStart(bp)
+		}
+	})
+}
+
+func pgcHintText(ep bili.PGCEpisode, at time.Duration) string {
+	where := biliFirstNonEmpty(pgcEpisodeNo(ep), strings.TrimSpace(ep.LongTitle), fmt.Sprintf("EP%d", ep.EPID))
+	if at > 0 {
+		return fmt.Sprintf("已为您定位到上次播放 %s %s", where, biliClock(at))
+	}
+	return fmt.Sprintf("已为您定位到上次播放 %s", where)
+}
+
+// biliPGCFromStart is 从头播放: the episode picked up at, from its start.
+func (a *app) biliPGCFromStart(bp *biliPlayer) {
+	bp.pgcHint = biliPGCHint{}
+	if bp.pl.vp != nil {
+		a.biliSeek(bp, 0)
+		return
+	}
+	a.biliPlayPGCEpisodeAt(bp.pgcEpIdx, 0)
 }
 
 func (a *app) biliPlayPGCEpisode(idx int) {
@@ -229,7 +410,12 @@ func (a *app) biliPlayPGCEpisodeAt(idx int, resume time.Duration) {
 	if idx < 0 || idx >= len(eps) {
 		return
 	}
-	a.biliReportProgress(bp, bp.currentPos(), true)
+	if bp.pl.vp != nil { // before the first episode plays there is no place to keep
+		a.biliReportProgress(bp, bp.currentPos(), true)
+	}
+	if idx != bp.pgcHint.idx {
+		bp.pgcHint = biliPGCHint{}
+	}
 	bp.releasePlayer()
 	bp.pgcEpIdx = idx
 	if idx > 0 {
@@ -425,13 +611,19 @@ func (a *app) biliPGCCard(c *ui.Context, b *biliApp, s bili.PGCSeason) ui.Elemen
 	return card
 }
 
-func pgcEpisodeLabel(ep bili.PGCEpisode) string {
+// pgcEpisodeNo is the episode's number as B站 shows it, 第3话, or its
+// title when it has no number (正片, SP).
+func pgcEpisodeNo(ep bili.PGCEpisode) string {
 	t := strings.TrimSpace(ep.Title)
-	lt := strings.TrimSpace(ep.LongTitle)
-	prefix := t
 	if isNumericEpTitle(t) {
-		prefix = "第" + t + "话"
+		return "第" + t + "话"
 	}
+	return t
+}
+
+func pgcEpisodeLabel(ep bili.PGCEpisode) string {
+	lt := strings.TrimSpace(ep.LongTitle)
+	prefix := pgcEpisodeNo(ep)
 	if prefix != "" && lt != "" && prefix != lt {
 		return prefix + "  " + lt
 	}

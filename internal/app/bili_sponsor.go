@@ -373,14 +373,7 @@ func (a *app) biliSponsorOverlay(c *ui.Context, bp *biliPlayer, at time.Duration
 	if !undo && offer == nil && poi == nil {
 		return
 	}
-	pill := func(key, label string, accent bool) bool {
-		b := ui.ButtonBase(c.Key(key)).Row().Height(32).PaddingX(12).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(tl(label))
-		b.Background(onOff(b.Hovered(), ui.RGBA(0, 0, 0, 0.86), ui.RGBA(0, 0, 0, 0.7))).Border(1, onOff(accent, pal.accent.Alpha(0.7), ui.RGBA(255, 255, 255, 0.16)))
-		b.Children(func() {
-			ui.Text(c, tl(label)).FontSize(12.5).FontWeight(600).TextColor(onOff(accent && b.Hovered(), pal.accent, white)).SingleLine()
-		})
-		return b.Clicked()
-	}
+	pill := func(key, label string, accent bool) bool { return biliStagePill(c, key, label, accent) }
 	col := ui.Column(c.Key("bili-sponsor-pop")).Absolute().Right(16).Bottom(onOff(controls, rotationVODBottom+rotationButtonSize+10, 24)).Gap(8).AlignItems(ui.End)
 	col.Children(func() {
 		if undo {
@@ -408,6 +401,17 @@ func (a *app) biliSponsorOverlay(c *ui.Context, bp *biliPlayer, at time.Duration
 		}
 	})
 	sp.hovered = col.Hovered()
+}
+
+// biliStagePill is a button the stage's prompts offer over the picture, dark
+// in either theme; accent rings it in pink.
+func biliStagePill(c *ui.Context, key, label string, accent bool) bool {
+	b := ui.ButtonBase(c.Key(key)).Row().Height(32).PaddingX(12).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(tl(label))
+	b.Background(onOff(b.Hovered(), ui.RGBA(0, 0, 0, 0.86), ui.RGBA(0, 0, 0, 0.7))).Border(1, onOff(accent, pal.accent.Alpha(0.7), ui.RGBA(255, 255, 255, 0.16)))
+	b.Children(func() {
+		ui.Text(c, tl(label)).FontSize(12.5).FontWeight(600).TextColor(onOff(accent && b.Hovered(), pal.accent, white)).SingleLine()
+	})
+	return b.Clicked()
 }
 
 // biliSponsorMarks are the colors the progress bar shows: a stretch from..to

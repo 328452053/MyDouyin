@@ -57,6 +57,7 @@ func (c *Client) PGCIndex(ctx context.Context, seasonType int, page int) ([]PGCS
 			Badge:     strings.TrimSpace(it.Badge),
 			IndexShow: strings.TrimSpace(it.IndexShow),
 			Score:     strings.TrimSpace(string(it.Score)),
+			Kind:      seasonType,
 		})
 	}
 	return out, payload.HasNext == 1 && len(out) > 0, nil
@@ -92,6 +93,7 @@ func (c *Client) SearchPGC(ctx context.Context, keyword string, page int) ([]PGC
 				Cover          string    `json:"cover"`
 				IndexShow      string    `json:"index_show"`
 				SeasonTypeName string    `json:"season_type_name"`
+				SeasonType     flexInt64 `json:"season_type"`
 				Areas          string    `json:"areas"`
 				Desc           string    `json:"desc"`
 				MediaScore     *struct {
@@ -118,6 +120,7 @@ func (c *Client) SearchPGC(ctx context.Context, keyword string, page int) ([]PGC
 				Cover:      NormalizeImageURL(r.Cover),
 				IndexShow:  strings.TrimSpace(r.IndexShow),
 				SeasonType: strings.TrimSpace(r.SeasonTypeName),
+				Kind:       int(r.SeasonType),
 				Areas:      strings.TrimSpace(r.Areas),
 				Evaluate:   strings.TrimSpace(r.Desc),
 				Score:      score,
@@ -204,6 +207,7 @@ func (c *Client) PGCSeasonDetail(ctx context.Context, seasonID, epID int64) (PGC
 	var res struct {
 		SeasonID flexInt64 `json:"season_id"`
 		MediaID  flexInt64 `json:"media_id"`
+		Type     flexInt64 `json:"type"`
 		Title    string    `json:"title"`
 		Cover    string    `json:"cover"`
 		Evaluate string    `json:"evaluate"`
@@ -244,6 +248,7 @@ func (c *Client) PGCSeasonDetail(ctx context.Context, seasonID, epID int64) (PGC
 		Evaluate:  strings.TrimSpace(res.Evaluate),
 		Score:     score,
 		Areas:     strings.Join(areaNames, " / "),
+		Kind:      int(res.Type),
 	}
 	rawEps := res.Episodes
 	if len(rawEps) == 0 {
@@ -272,6 +277,44 @@ func (c *Client) PGCSeasonDetail(ctx context.Context, seasonID, epID int64) (PGC
 		})
 	}
 	return season, nil
+}
+
+// PGCUserStatus reads what Bilibili keeps of the signed-in viewer and a
+// season (/pgc/view/web/season/user/status): whether they follow it, and the
+// episode and second they last stopped at.
+func (c *Client) PGCUserStatus(ctx context.Context, seasonID int64) (PGCUserStatus, error) {
+	if seasonID <= 0 {
+		return PGCUserStatus{}, errors.New("bili: missing season_id")
+	}
+	if err := c.requireLogin(); err != nil {
+		return PGCUserStatus{}, err
+	}
+	var env struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Result  struct {
+			Follow   flexInt64       `json:"follow"`
+			Progress json.RawMessage `json:"progress"` // absent for a season never played
+		} `json:"result"`
+	}
+	params := map[string]string{"season_id": strconv.FormatInt(seasonID, 10)}
+	ref := "https://www.bilibili.com/bangumi/play/ss" + strconv.FormatInt(seasonID, 10)
+	if err := c.doRawJSON(ctx, c.baseURL+"/pgc/view/web/season/user/status", params, ref, c.cookieHeader(ctx), &env); err != nil {
+		return PGCUserStatus{}, err
+	}
+	if env.Code != 0 {
+		return PGCUserStatus{}, &apiError{Code: env.Code, Message: env.Message}
+	}
+	st := PGCUserStatus{Follow: env.Result.Follow == 1}
+	var p struct {
+		LastEPID flexInt64 `json:"last_ep_id"`
+		LastTime flexInt64 `json:"last_time"` // seconds; -1 watched through
+	}
+	if json.Unmarshal(env.Result.Progress, &p) == nil && p.LastEPID > 0 {
+		st.LastEPID = int64(p.LastEPID)
+		st.LastTime = time.Duration(int64(p.LastTime)) * time.Second
+	}
+	return st, nil
 }
 
 // PGCPlayURL resolves playable DASH or durl media streams for a Bangumi / PGC

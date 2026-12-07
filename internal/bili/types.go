@@ -627,7 +627,30 @@ type PGCSeason struct {
 	Evaluate   string
 	Areas      string
 	SeasonType string
-	Episodes   []PGCEpisode
+	// Kind is Bilibili's season_type, as PGCCategories numbers it (1 番剧,
+	// 2 电影, 3 纪录片, 4 国创, 5 电视剧, 7 综艺); 0 when the source left it out.
+	Kind     int
+	Episodes []PGCEpisode
+}
+
+// PGCUserStatus is what Bilibili keeps of the signed-in viewer and one
+// season: whether they follow it, and where they last stopped.
+type PGCUserStatus struct {
+	Follow   bool
+	LastEPID int64
+	// LastTime is how far into LastEPID playback got; negative when that
+	// episode was watched through.
+	LastTime time.Duration
+}
+
+// WatchProgress is one report of how far a video played. SeasonID and EPID
+// name a Bangumi episode, whose progress Bilibili keeps on its season.
+type WatchProgress struct {
+	AID, CID       int64
+	SeasonID, EPID int64
+	Kind           int // the season's season_type, for a Bangumi episode
+	Progress       time.Duration
+	Duration       time.Duration
 }
 
 // Service defines the Bilibili operations consumed by the UI layer.
@@ -675,7 +698,7 @@ type Service interface {
 	PostComment(ctx context.Context, aid, rootRPID, parentRPID int64, message string) (Comment, error)
 	LikeComment(ctx context.Context, aid, rpid int64, like bool) error
 	SendDanmaku(ctx context.Context, aid, cid int64, at time.Duration, text string, color uint32, mode int) (int64, error)
-	ReportProgress(ctx context.Context, aid, cid int64, progress time.Duration) error
+	ReportProgress(ctx context.Context, w WatchProgress) error
 
 	// Phase 3: Dynamic, Library, UP Space, Multi-Search, Live, and PGC
 	DynamicVideos(ctx context.Context, q DynamicQuery) (DynamicPage, error)
@@ -698,6 +721,7 @@ type Service interface {
 	SendLiveDanmaku(ctx context.Context, roomID int64, msg string) error
 	PGCIndex(ctx context.Context, seasonType int, page int) ([]PGCSeason, bool, error)
 	PGCSeasonDetail(ctx context.Context, seasonID, epID int64) (PGCSeason, error)
+	PGCUserStatus(ctx context.Context, seasonID int64) (PGCUserStatus, error)
 	PGCPlayURL(ctx context.Context, epID, cid int64, qn int) (Playback, error)
 }
 
