@@ -3304,4 +3304,9 @@ var enText = map[string]string{
 	"自动保存最近阅读的小说与章节位置":         "Automatically save recent novels and chapter progress",
 	"记录阅读历史开关":                 "Record reading history switch",
 	"%s 仅支持在主栏使用，暂不能与 %s 同时分屏": "%s only works in the main pane and can't split with %s",
+	// MyFanqie hub & hg link
+	"第 %d 章": "Chapter %d",
+	"阅读原著":   "Read original",
+	"搜改编短剧":  "Find short dramas",
+	"搜改编漫剧":  "Find comic dramas",
 }
