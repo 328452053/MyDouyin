@@ -82,6 +82,8 @@ type stubBiliService struct {
 	pgcIndexFn      func(ctx context.Context, seasonType int, page int) ([]bili.PGCSeason, bool, error)
 	pgcDetailFn     func(ctx context.Context, seasonID, epID int64) (bili.PGCSeason, error)
 	pgcStatusFn     func(ctx context.Context, seasonID int64) (bili.PGCUserStatus, error)
+	pgcFollowsFn    func(ctx context.Context, list, page int) ([]bili.PGCSeason, bool, error)
+	followPGCFn     func(ctx context.Context, seasonID int64, follow bool) error
 	pgcPlayURLFn    func(ctx context.Context, epID, cid int64, qn int) (bili.Playback, error)
 
 	recommendFresh []int
@@ -661,6 +663,26 @@ func (s *stubBiliService) PGCUserStatus(ctx context.Context, seasonID int64) (bi
 		return fn(ctx, seasonID)
 	}
 	return bili.PGCUserStatus{}, nil
+}
+
+func (s *stubBiliService) PGCFollows(ctx context.Context, list, page int) ([]bili.PGCSeason, bool, error) {
+	s.mu.Lock()
+	fn := s.pgcFollowsFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, list, page)
+	}
+	return nil, false, nil
+}
+
+func (s *stubBiliService) FollowPGC(ctx context.Context, seasonID int64, follow bool) error {
+	s.mu.Lock()
+	fn := s.followPGCFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, seasonID, follow)
+	}
+	return nil
 }
 
 func (s *stubBiliService) PGCPlayURL(ctx context.Context, epID, cid int64, qn int) (bili.Playback, error) {

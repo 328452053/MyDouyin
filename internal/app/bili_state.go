@@ -200,9 +200,12 @@ type biliApp struct {
 	rankRID   int
 	rankLists map[int]*biliVideoList
 
-	// Bangumi / PGC index (season_type -> list)
-	pgcType  int
-	pgcLists map[int]*biliPGCList
+	// Bangumi / PGC index (season_type -> list), or biliPGCMine: 我的追番,
+	// its 追番 or 追剧 (pgcFollowList) list showing (#301)
+	pgcType       int
+	pgcLists      map[int]*biliPGCList
+	pgcFollowList int
+	pgcFollows    map[int]*biliPGCList
 
 	// Live lobby & active live room controller
 	liveLobby *biliLiveList
@@ -247,17 +250,18 @@ type biliApp struct {
 
 func newBiliApp(cfg bili.Config) *biliApp {
 	return &biliApp{
-		cfg:          cfg,
-		root:         biliRootHome,
-		homeLists:    map[int]*biliVideoList{},
-		dynamic:      &biliDynamicState{seen: map[string]bool{}, hasMore: true},
-		popular:      newBiliVideoList(),
-		rankLists:    map[int]*biliVideoList{},
-		pgcType:      1,
-		pgcLists:     map[int]*biliPGCList{},
-		liveLobby:    newBiliLiveList(),
-		mine:         newBiliMineState(),
-		suggestDelay: biliSuggestDelay,
+		cfg:           cfg,
+		root:          biliRootHome,
+		homeLists:     map[int]*biliVideoList{},
+		dynamic:       &biliDynamicState{seen: map[string]bool{}, hasMore: true},
+		popular:       newBiliVideoList(),
+		rankLists:     map[int]*biliVideoList{},
+		pgcType:       1,
+		pgcLists:      map[int]*biliPGCList{},
+		pgcFollowList: bili.PGCFollowAnime,
+		liveLobby:     newBiliLiveList(),
+		mine:          newBiliMineState(),
+		suggestDelay:  biliSuggestDelay,
 	}
 }
 
@@ -342,9 +346,8 @@ func (a *app) biliEnsureActiveLoaded() {
 			a.biliLoadRank(b.rankRID)
 		}
 	case biliRootPGC:
-		l := b.pgcList(max(1, b.pgcType))
-		if !l.loaded && !l.loading && l.err == "" {
-			a.biliLoadPGCIndex(max(1, b.pgcType), false)
+		if l := b.pgcActiveList(); !l.loaded && !l.loading && l.err == "" {
+			a.biliLoadPGCActive(false)
 		}
 	case biliRootLive:
 		if b.liveLobby != nil && !b.liveLobby.loaded && !b.liveLobby.loading && b.liveLobby.err == "" {
@@ -381,7 +384,7 @@ func (a *app) biliSelectRoot(root biliRootKind) {
 		case biliRootRank:
 			a.biliLoadRank(b.rankRID)
 		case biliRootPGC:
-			a.biliLoadPGCIndex(max(1, b.pgcType), true)
+			a.biliLoadPGCActive(true)
 		case biliRootLive:
 			a.biliLoadLiveLobby(true)
 		case biliRootMine:

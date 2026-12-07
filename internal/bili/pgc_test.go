@@ -107,3 +107,58 @@ func TestPGCUserStatus(t *testing.T) {
 		t.Error("signed out: want an error, not a request")
 	}
 }
+
+// 追番 and 追剧 come a page of 30 at a time for the signed-in viewer, each
+// with its update state and where they got to.
+func TestPGCFollows(t *testing.T) {
+	t.Parallel()
+	c, req := pgcTestServer(t, map[string]string{"/x/space/bangumi/follow/list": `{"code":0,"data":{"list":[
+		{"season_id":28546,"media_id":28222624,"season_type":2,"season_type_name":"电影","title":"测试电影","cover":"http://i0.hdslb.com/bfs/bangumi/a.png",
+		 "badge":"会员专享","new_ep":{"index_show":"全1话"},"rating":{"score":9.5},"areas":[{"name":"日本"}],"progress":"看到第1话 5:44"},
+		{"season_id":0,"title":"坏条目"}],"pn":1,"ps":30,"total":31}}`})
+	got, more, err := c.PGCFollows(context.Background(), PGCFollowShows, 1)
+	if err != nil || !more || len(got) != 1 {
+		t.Fatalf("PGCFollows = %+v, more=%v, err=%v", got, more, err)
+	}
+	want := PGCSeason{SeasonID: 28546, MediaID: 28222624, Title: "测试电影", Cover: "https://i0.hdslb.com/bfs/bangumi/a.png", Badge: "会员专享",
+		IndexShow: "全1话", Score: "9.5", Areas: "日本", SeasonType: "电影", Kind: 2, Progress: "看到第1话 5:44"}
+	if g := got[0]; g.SeasonID != want.SeasonID || g.Title != want.Title || g.Cover != want.Cover || g.Badge != want.Badge || g.IndexShow != want.IndexShow ||
+		g.Score != want.Score || g.Areas != want.Areas || g.Kind != want.Kind || g.Progress != want.Progress {
+		t.Fatalf("PGCFollows[0] = %+v, want %+v", g, want)
+	}
+	if q := req("/x/space/bangumi/follow/list"); q.Get("vmid") != "77" || q.Get("type") != "2" || q.Get("pn") != "1" || q.Get("ps") != "30" {
+		t.Fatalf("query = %v", q)
+	}
+	if _, more, _ := c.PGCFollows(context.Background(), PGCFollowShows, 2); more {
+		t.Fatal("page 2 of 31: want no more")
+	}
+	if PGCFollowListOf(4) != PGCFollowAnime || PGCFollowListOf(5) != PGCFollowShows || PGCFollowListOf(0) != PGCFollowAnime {
+		t.Fatal("PGCFollowListOf put a season in the wrong list")
+	}
+}
+
+func TestFollowPGC(t *testing.T) {
+	t.Parallel()
+	ok := `{"code":0,"message":"success","result":{"toast":"自己追的番就要好好看完哟^o^"}}`
+	c, req := pgcTestServer(t, map[string]string{"/pgc/web/follow/add": ok, "/pgc/web/follow/del": ok})
+	if err := c.FollowPGC(context.Background(), 41410, true); err != nil {
+		t.Fatal(err)
+	}
+	if f := req("/pgc/web/follow/add"); f.Get("season_id") != "41410" || f.Get("csrf") != "CSRF1" {
+		t.Fatalf("follow/add form = %v", f)
+	}
+	if err := c.FollowPGC(context.Background(), 41410, false); err != nil {
+		t.Fatal(err)
+	}
+	if f := req("/pgc/web/follow/del"); f.Get("season_id") != "41410" || f.Get("csrf") != "CSRF1" {
+		t.Fatalf("follow/del form = %v", f)
+	}
+
+	bad, _ := pgcTestServer(t, map[string]string{"/pgc/web/follow/add": `{"code":-111,"message":"csrf 校验失败"}`})
+	if err := bad.FollowPGC(context.Background(), 1, true); err == nil {
+		t.Fatal("csrf refused: want an error")
+	}
+	if err := New(Config{BaseURL: "http://127.0.0.1:1"}).FollowPGC(context.Background(), 1, true); err == nil {
+		t.Fatal("signed out: want an error, not a request")
+	}
+}

@@ -667,6 +667,9 @@ func (a *app) biliMineView(c *ui.Context, b *biliApp) {
 				m.tab = biliMineTabWatchLater
 				a.biliEnsureMineLoaded()
 			}
+			if a.biliUnderlineTab(c, "bmine-pgc", "我的追番", false) { // lives on 番剧, which it opens (#301)
+				a.biliOpenPGCFollows()
+			}
 			ui.Spacer(c)
 			rb := ui.ButtonBase(c.Key("bili-mine-refresh")).Height(30).PaddingX(12).Gap(5).Radius(6).
 				AlignItems(ui.Center).FocusRing(false).Label(tl("刷新"))

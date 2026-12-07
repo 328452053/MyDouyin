@@ -3513,4 +3513,20 @@ var enText = map[string]string{
 	"已为您定位到上次播放 %s %s": "Picked up where you left off: %s %s",
 	"已为您定位到上次播放 %s":    "Picked up where you left off: %s",
 	"从头播放":             "Play from start",
+
+	// 追番 / 追剧 (#301)
+	"我的追番": "My follows",
+	"追番":   "Anime",
+	"+ 追番": "+ Follow",
+	"已追番":  "Following",
+	"+ 追剧": "+ My shows",
+	"追番成功，可在「我的追番」找到": "Followed. Find it under \"My follows\"",
+	"追剧成功，可在「我的追番」找到": "Added. Find it under \"My follows\"",
+	"已取消追番":     "Unfollowed",
+	"追番操作失败：%s": "Follow failed: %s",
+	"看到第%s话 %s": "At episode %s, %s",
+	"登录后查看我的追番": "Sign in to see what you follow",
+	"扫码登录后，这里列出你在 B 站追的番剧和影视，点开接着上次看": "Scan to sign in, and the anime and shows you follow on Bilibili show up here. Open one to pick up where you left off",
+	"还没有追番，在番剧播放页点「+ 追番」就会出现在这里":      "Nothing followed yet. Tap \"+ Follow\" on an anime's page and it shows up here",
+	"还没有追剧，在影视播放页点「+ 追剧」就会出现在这里":      "No shows yet. Tap \"+ My shows\" on a show's page and it shows up here",
 }

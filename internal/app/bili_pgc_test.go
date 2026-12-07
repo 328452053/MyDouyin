@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -192,5 +194,151 @@ func TestBiliPGCSignedOutResumesFromLocal(t *testing.T) {
 	})
 	if bp := a.bili.player; bp.pgcEpIdx != 1 || bp.pgcHint.at != 7*time.Minute {
 		t.Fatalf("pgcEpIdx = %d hint = %+v, want 1 at 7:00", bp.pgcEpIdx, bp.pgcHint)
+	}
+}
+
+// 我的追番 sits on the 番剧 page: 追番 and 追剧 a tap apart, each card saying
+// where it was left (B站's word, else this machine's), and a click opens the
+// season to pick up there (#301).
+func TestBiliPGCFollowsTab(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	failNext := true
+	svc := &stubBiliService{loggedIn: true}
+	svc.pgcFollowsFn = func(_ context.Context, list, page int) ([]bili.PGCSeason, bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if list == bili.PGCFollowShows {
+			return []bili.PGCSeason{{SeasonID: 900, Title: "追的电视剧", Kind: 5, IndexShow: "全40集"}}, false, nil
+		}
+		if failNext {
+			failNext = false
+			return nil, false, errors.New("网络开小差了")
+		}
+		return []bili.PGCSeason{
+			{SeasonID: 47836, Title: "测试番剧", Kind: 1, IndexShow: "更新至第3话", Badge: "会员专享", Progress: "看到第1话 5:44"},
+			{SeasonID: 47837, Title: "本机看过的番", Kind: 1, IndexShow: "全12话"},
+		}, false, nil
+	}
+	a, tt, _ := newPGCResumeApp(t, svc)
+	a.hub.Record(hub.Item{Source: hub.Bili, ID: "ss47837", Ref: 5002, Episode: 2, Progress: 5 * time.Minute})
+
+	a.biliSelectRoot(biliRootPGC)
+	tt.Frame()
+	if err := tt.Click("我的追番"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, a, tt, "failure shown with 重试", func() bool { return tt.HasText("网络开小差了") && tt.HasText("重试") })
+	if err := tt.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, a, tt, "追番 listed", func() bool { return tt.HasText("测试番剧") })
+	for _, s := range []string{"看到第1话 5:44", "看到第2话 05:00", "更新至第3话", "会员专享"} {
+		if !tt.HasText(s) {
+			t.Errorf("card text %q missing", s)
+		}
+	}
+	if got := english("看到第1话 5:44"); got != "At episode 1, 5:44" {
+		t.Errorf("English progress = %q", got)
+	}
+
+	if err := tt.Click("追剧"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, a, tt, "追剧 listed", func() bool { return tt.HasText("追的电视剧") })
+	if tt.HasText("测试番剧") {
+		t.Fatal("追番 still shown under 追剧")
+	}
+
+	if err := tt.Click("追的电视剧"); err != nil {
+		t.Fatal(err)
+	}
+	if bp := a.bili.player; bp == nil || bp.pgcSeasonID != 900 || !bp.pgcAuto {
+		t.Fatalf("card opened %+v, want season 900 picking up where left", bp)
+	}
+}
+
+// Signed out, 我的追番 asks to sign in instead of listing anything; 我的 has
+// a way in.
+func TestBiliPGCFollowsSignedOut(t *testing.T) {
+	t.Parallel()
+	svc := &stubBiliService{}
+	svc.pgcFollowsFn = func(context.Context, int, int) ([]bili.PGCSeason, bool, error) {
+		t.Error("asked for follows while signed out")
+		return nil, false, nil
+	}
+	a, tt, _ := newPGCResumeApp(t, svc)
+	a.biliOpenPGCFollows()
+	tt.Frame()
+	if a.bili.root != biliRootPGC || a.bili.pgcType != biliPGCMine || !tt.HasText("登录后查看我的追番") {
+		t.Fatalf("root=%v pgcType=%d, login card shown=%v", a.bili.root, a.bili.pgcType, tt.HasText("登录后查看我的追番"))
+	}
+}
+
+// The season page's 追番 shows what B站 said, turns at once, goes back when
+// B站 says no, and asks to sign in when signed out.
+func TestBiliPGCFollowButton(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var calls []bool
+	var fail error
+	svc := &stubBiliService{loggedIn: true}
+	svc.pgcStatusFn = func(context.Context, int64) (bili.PGCUserStatus, error) { return bili.PGCUserStatus{}, nil }
+	svc.followPGCFn = func(_ context.Context, sid int64, follow bool) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if sid != 47836 {
+			t.Errorf("followed season %d", sid)
+		}
+		calls = append(calls, follow)
+		return fail
+	}
+	a, tt, _ := newPGCResumeApp(t, svc)
+	a.biliOpenPGC(47836, 0, "测试番剧", "")
+	waitUntil(t, a, tt, "season playing", func() bool { return a.bili.player != nil && a.bili.player.pl.vp != nil })
+	bp := a.bili.player
+	bp.drawerOpen = true
+	a.bili.pgcFollowsOf(bili.PGCFollowAnime).loaded = true // 我的追番 seen before
+	waitUntil(t, a, tt, "+ 追番 shown", func() bool { return tt.HasText("+ 追番") })
+
+	if err := tt.Click("+ 追番"); err != nil {
+		t.Fatal(err)
+	}
+	if !bp.pgcStatus.Follow || !bp.pgcFollowBusy {
+		t.Fatal("did not turn at once")
+	}
+	waitUntil(t, a, tt, "已追番", func() bool { return !bp.pgcFollowBusy && tt.HasText("已追番") })
+	if a.bili.pgcFollowsOf(bili.PGCFollowAnime).loaded {
+		t.Fatal("我的追番 not reloaded after following")
+	}
+
+	mu.Lock()
+	fail = errors.New("csrf 校验失败")
+	mu.Unlock()
+	if err := tt.Click("已追番"); err != nil {
+		t.Fatal(err)
+	}
+	sawFail := false
+	waitUntil(t, a, tt, "rolled back with a failure toast", func() bool {
+		sawFail = sawFail || strings.Contains(a.toast, "追番操作失败") || tt.HasText("追番操作失败：csrf 校验失败")
+		return sawFail && !bp.pgcFollowBusy && tt.HasText("已追番")
+	})
+	if !bp.pgcStatus.Follow {
+		t.Fatal("not back to followed after B站 said no")
+	}
+	mu.Lock()
+	if len(calls) != 2 || !calls[0] || calls[1] {
+		t.Fatalf("calls = %v, want follow then unfollow", calls)
+	}
+	mu.Unlock()
+
+	if pgcFollowLabel(5, false) != "+ 追剧" || pgcFollowLabel(2, true) != "已追剧" || pgcFollowLabel(4, false) != "+ 追番" {
+		t.Fatal("a film or show should say 追剧, 国创 追番")
+	}
+
+	a.bili.signedIn = false
+	a.biliToggleFollowPGC(bp)
+	if !a.bili.loginOpen || len(calls) != 2 {
+		t.Fatalf("signed out: loginOpen=%v calls=%v", a.bili.loginOpen, calls)
 	}
 }

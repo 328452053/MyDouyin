@@ -631,6 +631,9 @@ type PGCSeason struct {
 	// 2 电影, 3 纪录片, 4 国创, 5 电视剧, 7 综艺); 0 when the source left it out.
 	Kind     int
 	Episodes []PGCEpisode
+	// Progress is where the viewer got to, as B站's follow list says it
+	// (看到第3话 10:00); empty elsewhere.
+	Progress string
 }
 
 // PGCUserStatus is what Bilibili keeps of the signed-in viewer and one
@@ -722,6 +725,8 @@ type Service interface {
 	PGCIndex(ctx context.Context, seasonType int, page int) ([]PGCSeason, bool, error)
 	PGCSeasonDetail(ctx context.Context, seasonID, epID int64) (PGCSeason, error)
 	PGCUserStatus(ctx context.Context, seasonID int64) (PGCUserStatus, error)
+	PGCFollows(ctx context.Context, list, page int) ([]PGCSeason, bool, error)
+	FollowPGC(ctx context.Context, seasonID int64, follow bool) error
 	PGCPlayURL(ctx context.Context, epID, cid int64, qn int) (Playback, error)
 }
 

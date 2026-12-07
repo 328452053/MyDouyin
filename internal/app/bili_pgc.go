@@ -73,10 +73,210 @@ func (a *app) biliSelectPGCType(seasonType int) {
 		return
 	}
 	b.pgcType = seasonType
-	l := b.pgcList(seasonType)
-	if !l.loaded && !l.loading {
-		a.biliLoadPGCIndex(seasonType, false)
+	if l := b.pgcActiveList(); !l.loaded && !l.loading {
+		a.biliLoadPGCActive(false)
 	}
+}
+
+// biliPGCMine is pgcType for 我的追番, the PGC page's tab of the seasons the
+// viewer follows on B站 (#301).
+const biliPGCMine = -1
+
+func (b *biliApp) pgcFollowsOf(list int) *biliPGCList {
+	if b.pgcFollows == nil {
+		b.pgcFollows = map[int]*biliPGCList{}
+	}
+	l := b.pgcFollows[list]
+	if l == nil {
+		l = newBiliPGCList()
+		b.pgcFollows[list] = l
+	}
+	return l
+}
+
+// pgcActiveList is the list the PGC page shows: a catalog's, or under
+// 我的追番 the follow list picked.
+func (b *biliApp) pgcActiveList() *biliPGCList {
+	if b.pgcType == biliPGCMine {
+		return b.pgcFollowsOf(b.pgcFollowList)
+	}
+	return b.pgcList(max(1, b.pgcType))
+}
+
+func (a *app) biliLoadPGCActive(reset bool) {
+	if b := a.bili; b != nil && b.pgcType == biliPGCMine {
+		a.biliLoadPGCFollows(b.pgcFollowList, reset)
+		return
+	}
+	if b := a.bili; b != nil {
+		a.biliLoadPGCIndex(max(1, b.pgcType), reset)
+	}
+}
+
+// biliOpenPGCFollows opens 我的追番 from elsewhere, as 我的 does.
+func (a *app) biliOpenPGCFollows() {
+	b := a.ensureBili()
+	if b == nil {
+		return
+	}
+	b.pgcType = biliPGCMine
+	a.biliSelectRoot(biliRootPGC)
+}
+
+// biliLoadPGCFollows loads the next page of the viewer's 追番 or 追剧, each
+// season's 看到 from B站, or else from this machine's timeline.
+func (a *app) biliLoadPGCFollows(list int, reset bool) {
+	b := a.bili
+	if b == nil || b.svc == nil || !b.signedIn {
+		return
+	}
+	l := b.pgcFollowsOf(list)
+	if reset {
+		l.reset()
+	}
+	if l.loading || (!reset && l.loaded && !l.hasMore) {
+		return
+	}
+	l.loading = true
+	l.err = ""
+	gen, reqPage, svc := l.gen, max(1, l.page), b.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
+		items, hasMore, err := svc.PGCFollows(ctx, list, reqPage)
+		cancel()
+		a.post(func() {
+			if a.bili != b || l.gen != gen {
+				return
+			}
+			l.loading = false
+			if err != nil {
+				l.err = err.Error()
+				return
+			}
+			for i := range items {
+				if items[i].Progress == "" {
+					items[i].Progress = a.pgcLocalProgress(items[i].SeasonID)
+				}
+			}
+			l.loaded = true
+			l.appendUnique(items)
+			l.page = reqPage + 1
+			l.hasMore = hasMore
+		})
+	}()
+}
+
+// pgcLocalProgress is where this machine last saw the season played, as
+// B站's follow list words it; empty when it never did.
+func (a *app) pgcLocalProgress(season int64) string {
+	it, ok := a.hub.Get(hub.Bili, biliSeasonID(season))
+	if !ok || it.Episode <= 0 || it.Progress <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("看到第%s话 %s", fmt.Sprint(it.Episode), biliClock(it.Progress))
+}
+
+// biliPGCFollowsBody is 我的追番: 追番 and 追剧 one tap apart, each a poster
+// grid that opens a season where it was left.
+func (a *app) biliPGCFollowsBody(c *ui.Context, b *biliApp, inset float32) {
+	if !b.signedIn {
+		a.biliLoginRequiredCard(c, "pgc-follows", "登录后查看我的追番", "扫码登录后，这里列出你在 B 站追的番剧和影视，点开接着上次看")
+		return
+	}
+	ui.Row(c.Key("bili-pgc-follow-lists")).Padding(12, inset+barGutter, 0, inset).Gap(8).AlignItems(ui.Center).Children(func() {
+		for _, k := range []struct {
+			list int
+			name string
+		}{{bili.PGCFollowAnime, "追番"}, {bili.PGCFollowShows, "追剧"}} {
+			on := b.pgcFollowList == k.list
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("bpgcf:%d", k.list))).Height(28).PaddingX(14).Radius(14).Center().
+				FocusRing(false).AccessSelected(on).Label(tl(k.name))
+			btn.Background(onOff(on, pal.accent.Alpha(0.14), onOff(btn.Hovered(), pal.pillHoverBg, pal.pillBg))).
+				Border(1, onOff(on, pal.accent.Alpha(0.5), pal.pillBorder))
+			btn.Children(func() {
+				ui.Text(c, tl(k.name)).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(onOff(on, pal.accent, pal.text)).SingleLine()
+			})
+			if btn.Clicked() && !on {
+				a.biliSelectPGCFollowList(k.list)
+			}
+		}
+	})
+	list := b.pgcFollowList
+	l := b.pgcFollowsOf(list)
+	empty := onOff(list == bili.PGCFollowAnime, "还没有追番，在番剧播放页点「+ 追番」就会出现在这里", "还没有追剧，在影视播放页点「+ 追剧」就会出现在这里")
+	a.biliPGCGrid(c, b, fmt.Sprintf("pgcf:%d", list), l, empty, func() {
+		a.biliLoadPGCFollows(list, false)
+	}, func() {
+		a.biliLoadPGCFollows(list, true)
+	})
+}
+
+func (a *app) biliSelectPGCFollowList(list int) {
+	b := a.bili
+	b.pgcFollowList = list
+	if l := b.pgcFollowsOf(list); !l.loaded && !l.loading {
+		a.biliLoadPGCFollows(list, false)
+	}
+}
+
+// pgcFollowLabel is the season page's 追番 button, 追剧 for a film or a show.
+func pgcFollowLabel(kind int, following bool) string {
+	if bili.PGCFollowListOf(kind) == bili.PGCFollowAnime {
+		return onOff(following, "已追番", "+ 追番")
+	}
+	return onOff(following, "已追剧", "+ 追剧")
+}
+
+// biliPGCFollowButton follows the season playing, once B站 has said whether
+// it already is.
+func (a *app) biliPGCFollowButton(c *ui.Context, bp *biliPlayer) {
+	if bp == nil || bp.pgc == nil || bp.pgc.SeasonID <= 0 || !bp.pgcStatusIn {
+		return
+	}
+	if followPill(c, "bili-pgc-follow", pgcFollowLabel(bp.pgc.Kind, bp.pgcStatus.Follow), bp.pgcStatus.Follow, bp.pgcFollowBusy) {
+		a.biliToggleFollowPGC(bp)
+	}
+}
+
+// biliToggleFollowPGC follows or unfollows the season playing at once, and
+// takes it back if B站 says no. Done, 我的追番 loads afresh.
+func (a *app) biliToggleFollowPGC(bp *biliPlayer) {
+	if !a.biliRequireLogin("请先扫码登录 B 站账号") || bp == nil || bp.pgc == nil || bp.pgc.SeasonID <= 0 || bp.pgcFollowBusy {
+		return
+	}
+	b := a.bili
+	target := !bp.pgcStatus.Follow
+	bp.pgcStatus.Follow, bp.pgcFollowBusy = target, true
+	sid, svc := bp.pgc.SeasonID, b.svc
+	anime := bili.PGCFollowListOf(bp.pgc.Kind) == bili.PGCFollowAnime
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
+		err := svc.FollowPGC(ctx, sid, target)
+		cancel()
+		a.post(func() {
+			if a.bili != b {
+				return
+			}
+			if b.player == bp {
+				bp.pgcFollowBusy = false
+				if err != nil {
+					bp.pgcStatus.Follow = !target
+				}
+			}
+			switch {
+			case err != nil:
+				a.toast = fmt.Sprintf(onOff(anime, "追番操作失败：%s", "追剧操作失败：%s"), err.Error())
+				return
+			case target:
+				a.toast = onOff(anime, "追番成功，可在「我的追番」找到", "追剧成功，可在「我的追番」找到")
+			default:
+				a.toast = onOff(anime, "已取消追番", "已取消追剧")
+			}
+			for _, l := range b.pgcFollows {
+				l.reset()
+			}
+		})
+	}()
 }
 
 func (a *app) biliLoadPGCIndex(seasonType int, reset bool) {
@@ -485,7 +685,7 @@ func (a *app) biliPlayPGCEpisodeAt(idx int, resume time.Duration) {
 }
 
 func (a *app) biliPGCView(c *ui.Context, b *biliApp) {
-	if b.pgcType <= 0 {
+	if b.pgcType == 0 {
 		b.pgcType = 1
 	}
 	winW, _ := a.roomSize(c)
@@ -498,10 +698,17 @@ func (a *app) biliPGCView(c *ui.Context, b *biliApp) {
 				}
 			}
 			ui.Spacer(c)
+			if a.biliUnderlineTab(c, "bpgc:mine", "我的追番", b.pgcType == biliPGCMine) {
+				a.biliSelectPGCType(biliPGCMine)
+			}
 			ui.Text(c, tl("番剧影视索引")).FontSize(12).TextColor(pal.faint).SingleLine()
 		})
 		ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 	})
+	if b.pgcType == biliPGCMine {
+		a.biliPGCFollowsBody(c, b, inset)
+		return
+	}
 
 	l := b.pgcList(b.pgcType)
 	a.biliPGCGrid(c, b, fmt.Sprintf("pgc:%d", b.pgcType), l, "暂无番剧影视内容", func() {
@@ -601,7 +808,9 @@ func (a *app) biliPGCCard(c *ui.Context, b *biliApp, s bili.PGCSeason) ui.Elemen
 		})
 		ui.Text(c, tl(s.Title)).FontSize(14).FontWeight(500).
 			TextColor(onOff(card.Hovered(), pal.accent, pal.strong)).MaxLines(2)
-		if sub := biliFirstNonEmpty(s.SeasonType, s.Areas); sub != "" {
+		if s.Progress != "" { // 我的追番: where it was left, which a click picks up at
+			ui.Text(c, tl(s.Progress)).FontSize(12).TextColor(pal.accent.Alpha(0.85)).SingleLine()
+		} else if sub := biliFirstNonEmpty(s.SeasonType, s.Areas); sub != "" {
 			ui.Text(c, tl(sub)).FontSize(12).TextColor(pal.faint).SingleLine()
 		}
 	})
