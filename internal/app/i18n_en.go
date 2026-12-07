@@ -3444,6 +3444,8 @@ var enText = map[string]string{
 	"已导出书架备份":                                   "Bookshelf backup exported",
 	"导入书架备份":                                    "Import bookshelf backup",
 	"导入书架失败：%s":                                 "Couldn't import bookshelf: %s",
+	"文件太大（上限 %d MiB）。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入": "File too large (limit %d MiB). This only imports bookshelf backups made with Export, not novel text. Import book sources from Sources in the top bar",
+	"这不是书架备份。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入":          "This isn't a bookshelf backup. This only imports bookshelf backups made with Export, not novel text. Import book sources from Sources in the top bar",
 	"番茄小说网页账号":                                  "Fanqie Novel Web Account",
 	"系统钥匙串不可用，登录凭证暂无法持久保存":                      "System keychain unavailable; sign-in credentials can't be saved persistently",
 	"已保存网页凭证":                                   "Web credentials saved",
