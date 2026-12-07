@@ -686,6 +686,11 @@ func (a *app) biliLoadDetail(bp *biliPlayer) {
 			}
 			bp.detailLoaded = true
 			bp.detail = detail
+			// The header carries the notice too, but theater and immersive
+			// layouts have no header: say it once on the video as well.
+			if note := biliPaywallNotice(detail); note != "" {
+				a.toast = note
+			}
 			if bp.video.CID > 0 {
 				for i, pg := range detail.Pages {
 					if pg.CID == bp.video.CID {
@@ -1383,6 +1388,9 @@ func (a *app) biliTick(bp *biliPlayer, at, dur time.Duration) {
 func (a *app) biliFinish(bp *biliPlayer, at, dur time.Duration) {
 	b := a.bili
 	bp.finished = true
+	if biliPreviewCut(bp, at, dur) {
+		a.toast = "试看结束：" + biliPaywallNotice(bp.detail)
+	}
 	donePos := dur
 	if donePos <= 0 {
 		donePos = at
@@ -1634,6 +1642,40 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 	})
 }
 
+// biliPaywallNotice is what the watch page says about a video this account
+// may watch only in part (#317), "" when it may watch all of it.
+func biliPaywallNotice(d bili.VideoDetail) string {
+	switch d.PayBadge {
+	case "":
+		return ""
+	case "充电专属":
+		switch {
+		case d.UpowerPlay:
+			return ""
+		case d.UpowerPreview:
+			return "充电专属视频：未给 UP 主充电只能试看前一部分，试看完会停止播放"
+		}
+		return "充电专属视频：给 UP 主充电后才能观看"
+	case "付费合集":
+		return "付费合集：未购买可能只能试看一部分"
+	}
+	return "付费视频：未购买可能只能试看一部分"
+}
+
+// biliPreviewCut reports a paid video's stream ending well before the
+// length its page gives the part: the preview is over, not the video.
+func biliPreviewCut(bp *biliPlayer, at, dur time.Duration) bool {
+	if biliPaywallNotice(bp.detail) == "" {
+		return false
+	}
+	want := bp.detail.Duration
+	if pg, ok := bp.currentPart(); ok && pg.Duration > 0 {
+		want = pg.Duration
+	}
+	end := max(at, dur)
+	return want > 0 && end > 0 && end < want-10*time.Second
+}
+
 func (a *app) biliWatchHeader(c *ui.Context, bp *biliPlayer) {
 	ui.Column(c.Key("bili-watch-head")).Padding(0, 2, 10, 2).Gap(5).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1649,7 +1691,11 @@ func (a *app) biliWatchHeader(c *ui.Context, bp *biliPlayer) {
 				})
 			}
 			a.biliSponsorBadges(c, bp)
+			biliPayBadge(c, bp.detail.PayBadge)
 		})
+		if note := biliPaywallNotice(bp.detail); note != "" {
+			ui.Text(c, tl(note)).FontSize(12.5).FontWeight(500).TextColor(ui.Hex("#fb7299")).MaxLines(2)
+		}
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 			if bp.pgc != nil {
 				if bp.pgc.Score != "" {
@@ -3033,6 +3079,7 @@ func (a *app) biliRelatedDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 		v := bp.related[row]
 		if a.biliSideRow(c, b, bp, "brel:"+v.BVID, v.Title, v.Cover, v.Duration, false, func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				biliPayBadge(c, v.PayBadge)
 				biliUPBadge(c)
 				ui.Text(c, tl(v.Owner.Name)).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
 			})
