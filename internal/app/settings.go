@@ -1179,7 +1179,7 @@ func (a *app) settingsBody(c *ui.Context) {
 							a.keyRec = nil
 						}
 						if r.other == actNone {
-							pill(rec, "按下新的快捷键，Esc 取消，⌫ 清除", pal.accent)
+							pill(rec, "按下新的快捷键或鼠标侧键，Esc 取消，⌫ 清除", pal.accent)
 							return
 						}
 						rec.Children(func() {
