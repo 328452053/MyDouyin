@@ -1492,6 +1492,8 @@ var enText = map[string]string{
 	"在副栏播放":          "Playing in the side pane",
 	"主栏在播 · 点这里放到副栏": "Playing in the main pane · click to move it here",
 	"主栏在用":           "In the main pane",
+	"在副栏阅读":          "Reading in the side pane",
+	"主栏在读 · 点这里放到副栏": "Reading in the main pane · click to move it here",
 	// split_controls.go
 	"副栏开启弹幕":   "Turn on side pane danmaku",
 	"副栏关闭弹幕":   "Turn off side pane danmaku",
