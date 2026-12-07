@@ -1,5 +1,10 @@
 # PROGRESS
 
+## Windows Source Reader 打开回环地址的已知局限（2026-12-07，#314）
+
+- **改了什么**：MyDouyin 自己用 Source Reader 打开本地代理地址的地方（AI 实时字幕取音频、红果/抖音 MP4 拆轨的声音、DASH 拆轨的 `audio.ts`）以前走 `MFCreateSourceReaderFromURL`，按浏览器代理设置联网；mygo 的 Media Engine 从 `eeb28452` 起对回环地址不走代理，这几处没有。现在回环地址经 `IMFSourceResolver::CreateObjectFromURL` 打开，属性里放一个 `MFNET_PROXYSETTING_NONE` 的代理定位器工厂（`internal/media/mf_loopback_windows.go`）。AI 字幕打不开音频时不再一律报「无法解码此音轨」，只有 MF 读到了却不支持的格式才这么说，连不上报「无法读取当前视频的音频…」，HRESULT 记进 app.log。
+- **验证到哪一步**：MSI（Windows 11 22621）上新路径确实调用了工厂；字幕相关测试、Source Reader 测试全过；红果真实一集在窗口里拆轨播放、拖动、±5/10 秒都正常。新单测在原代码上红（连不上被报成「无法解码此音轨」）、新代码上绿。**22621 本来就不对 127.x 走代理**，连手动指定一个不存在的代理都照样能读，所以「系统代理导致 Source Reader 读不到」在这台机器上复现不了，是按 #258 和 MS 文档（HTTP 默认用浏览器代理）推断的。#258 的报告者在 26300 上说 mygo 的同类修复对 Media Engine 没生效，这次的修复在 26300 上管不管用也没验证，要等 #314 报告者升级后看 app.log 里的 `AI subtitles:` 行。
+
 ## macOS MyBili 2.5× / 3× 的已知局限（2026-12-07，#284）
 
 - **根因**：macOS 上 B 站 DASH 原本经代理转成 HLS（fMP4 分轨，无 I 帧列表）交给 AVPlayer。AVPlayer 对这种 HLS 的 `canPlayFastForward` 为 false，倍速超过 2× 就停（rate 回 0），`poll` 的「停了就重启」每次只往前推一点，画面约每秒 1 张。ffmpeg 自己切的普通 HLS 同样如此，和代理无关。实测：同一片子渐进 MP4、单个分片 MP4 文件在 3× 都是每秒约 90 张不同画面。
