@@ -551,7 +551,12 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 	surface := &a.splitVideo
 	surface.begin(a.win)
 	defer surface.end()
-	surface.off = a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.hubUI.open || a.picViewer.open || a.loginOpen
+	// The side's picture sits above the window's web views: a main-pane dialog
+	// with one (a login, YouTube's verification) would show the video in its
+	// place (#339). Each modal check is false unless its mode is the main one.
+	surface.off = a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.hubUI.open || a.picViewer.open || a.loginOpen ||
+		a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() ||
+		a.mode == modeYouTube && a.yt != nil && a.yt.verify != nil
 	side := a.split.side
 	button := func(icon *ui.SVG, label string) bool {
 		return iconButton(c, icon, 16, pal.text, label).Tooltip(tl(label)).Clicked()
@@ -574,6 +579,9 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 		a.dropMode(v.mode)
 	}
 	surface.off = surface.off || over || picking
+	if !surface.off && nativePlayer(sp.vp) { // the picture shows through the hole surface.background leaves (#338)
+		pane.Background(ui.Color{})
+	}
 	pane.Children(func() {
 		if over {
 			defer a.dropHint(c, dragged.mode, onOff(!picking && playing && sp.vp != nil, vid, pal), true)
