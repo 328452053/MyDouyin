@@ -3137,6 +3137,8 @@ var enText = map[string]string{
 	"翻译模型名":      "Translation model",
 	"去广告、TMDB 和安卓源引擎都在「设置 → 频道与账号」": "Ad removal, TMDB, and the Android source engine are in \"Settings → Channels & Accounts\"",
 
+	"正在准备 2 倍以上倍速…": "Getting ready to play above 2×…",
+
 	// bili_sponsor.go: 空降助手 (#278)
 	"手动":        "Manual",
 	"仅标色":       "Mark only",
