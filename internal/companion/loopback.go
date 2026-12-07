@@ -167,6 +167,7 @@ func (s *Server) loopback(w http.ResponseWriter, r *http.Request, device string)
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", host
 			pr.Out.URL.Path, pr.Out.URL.RawPath = path, rawPath
 			pr.Out.Host = host
+			pr.Out.Header.Set("Accept-Encoding", "identity")
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			s.grantFrom(device, resp, true)

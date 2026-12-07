@@ -572,6 +572,7 @@ func (s *Server) engine(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.Path = strings.TrimRight(target.Path, "/") + rest
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = target.Host
+			pr.Out.Header.Set("Accept-Encoding", "identity")
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			s.grantFrom(device, resp, false)
