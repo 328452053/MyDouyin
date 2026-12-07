@@ -1582,11 +1582,9 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 	}
 	bp.drawerFull.follow(a.theater, &bp.drawerOpen)
 
-	below := a.commentsBelow && bp.drawerOpen // 评论区位置 下方: the panel under the video (#207)
+	below := a.commentsBelow && bp.drawerOpen // 互动面板位置 下方: the panel under the video (#207)
 	if a.theater && below {
-		a.belowSplit(c, "bili-theater-below", theaterMinH, func() { a.biliStage(c, b, bp, false) }, func() {
-			ui.Row(c).Fill().Padding(0, 16, 16, 16).AlignItems(ui.Stretch).Children(func() { a.biliDrawer(c, b, bp, winW-32, false) })
-		})
+		a.theaterBelow(c, "bili-theater-below", func() { a.biliStage(c, b, bp, false) }, func() { a.biliDrawer(c, b, bp, winW-32, false) })
 		return
 	}
 	if a.theater {
@@ -2112,7 +2110,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	}
 	hasPrev, hasNext, hasMulti := bp.episodeNav()
 	winW, _ := a.roomSize(c)
-	fit := a.fitFor(c, bp.pl.vp, w, biliBarBase, sidePanel(&bp.drawerOpen, sideW(winW)))
+	fit := a.fitFor(c, bp.pl.vp, w, biliBarBase, a.drawerPanel(&bp.drawerOpen, sideW(winW)))
 	// 收起栏 / 展开栏 only in 网页全屏 and 全屏, as YouTube's (#296): elsewhere the
 	// panel's × closes it and the bar under the video opens it again.
 	show := fitBar(w-fit.width(), biliBarBase, []float32{
@@ -2644,12 +2642,7 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 	if !immersive && bp.drawerTab == biliDrawerTabDetail {
 		bp.drawerTab = biliDrawerTabComments
 	}
-	drawer := ui.Column(c.Key("bili-drawer")).MinHeight(0).Radius(12).Clip()
-	if a.commentsBelow { // under the video, filling its pane (belowSplit)
-		drawer.Grow(1).MinWidth(0)
-	} else {
-		drawer.Width(sideW)
-	}
+	drawer := a.panelWidth(ui.Column(c.Key("bili-drawer")).MinHeight(0).Radius(12).Clip(), sideW)
 	drawer.Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		if !immersive {
 			a.biliClassicDrawerHead(c, b, bp)

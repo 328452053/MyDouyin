@@ -75,7 +75,7 @@ type settings struct {
 	BlurAction     string        `json:"blurAction,omitempty"`     // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays   bool          `json:"keepOverlays,omitempty"`   // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	ClearScreen    bool          `json:"clearScreen,omitempty"`    // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
-	CommentsBelow  bool          `json:"commentsBelow,omitempty"`  // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
+	CommentsBelow  bool          `json:"commentsBelow,omitempty"`  // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight float32       `json:"commentsHeight,omitempty"` // their height there, as the divider left it; 0 for the default
 	CommentsWidth  float32       `json:"commentsWidth,omitempty"`  // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
 	DockLabels     bool          `json:"dockLabels,omitempty"`     // 侧栏显示文字: each dock entry's name under its icon (#151)
@@ -882,9 +882,9 @@ func (a *app) settingsBody(c *ui.Context) {
 					a.keepOverlay = !on
 				}
 			})
-			row("评论区位置", "抖音与 B 站评论展开位置，下方支持拖动调高", func() {
+			row("互动面板位置", "评论区和直播互动展开的位置，下方支持拖动调高", func() {
 				cur := onOff(a.commentsBelow, "下方", "右侧")
-				seg("commentsBelow", "评论区位置选择", cur, []string{"右侧", "下方"}, func(v string) {
+				seg("commentsBelow", "互动面板位置选择", cur, []string{"右侧", "下方"}, func(v string) {
 					a.commentsBelow = v == "下方"
 				})
 			})

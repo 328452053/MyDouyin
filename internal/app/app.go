@@ -465,7 +465,7 @@ type app struct {
 	dragging bool    // the progress pressed, being dragged
 	dragAt   float32 // where along it, 0 to 1
 
-	commentsBelow bool    // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
+	commentsBelow bool    // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	commentsH     float32 // their height there; 0 until first laid out
 	commentsW     float32 // 抖音's comments' width beside the video, as the divider left it; 0 for sideW's (#226)
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -105,6 +106,7 @@ type hgPlayer struct {
 	picking   bool // the 选集 key opened the drawer: the arrows move pick, Enter plays it (pickingEpisodes)
 	pick      int
 	pickMoved bool // pick moved since the drawer last showed it
+	pickCols  int  // episodes in a row of 选集's grid as last laid out: wider under the video (#325)
 
 	listLoading bool
 	listLoaded  bool
@@ -1363,8 +1365,8 @@ const (
 	hgDrawerPadX   = 14
 	hgEpisodeCellW = 50
 	hgEpisodeGap   = 8
-	// hgPickCols is how many episodes a row of 选集's grid holds, which ↑
-	// and ↓ move the pick by.
+	// hgPickCols is how many episodes a row of 选集's grid holds beside the
+	// video, which ↑ and ↓ move the pick by until the grid is laid out.
 	hgPickCols = (hgDrawerWidth - 2*hgDrawerPadX + hgEpisodeGap) / (hgEpisodeCellW + hgEpisodeGap)
 )
 
@@ -1384,7 +1386,8 @@ func (a *app) hgPickerKeys(c *ui.Context) {
 	if !hp.pickingEpisodes() {
 		return
 	}
-	for key, d := range map[ui.Key]int{ui.KeyLeft: -1, ui.KeyRight: 1, ui.KeyUp: -hgPickCols, ui.KeyDown: hgPickCols} {
+	cols := cmp.Or(hp.pickCols, hgPickCols)
+	for key, d := range map[ui.Key]int{ui.KeyLeft: -1, ui.KeyRight: 1, ui.KeyUp: -cols, ui.KeyDown: cols} {
 		c.OnShortcut(0, key, func() { hp.movePick(d) })
 	}
 	c.OnShortcut(0, ui.KeyEnter, func() {
@@ -1764,6 +1767,17 @@ func (a *app) hgPlayerView(c *ui.Context, h *hgApp, p *hgPage) {
 	}
 	hp.drawerFull.follow(a.theater, &hp.drawerOpen)
 
+	if a.commentsBelow && hp.drawerOpen { // 互动面板位置 下方: the panel under the video (#325)
+		stage, panel := func() { a.hgStage(c, h, hp) }, func() { a.hgEpisodeDrawer(c, h, hp) }
+		if a.theater {
+			a.theaterBelow(c, "hg-theater-below", stage, panel)
+			return
+		}
+		ui.Column(c.Key("hg-player-below")).Grow(1).MinHeight(0).Padding(0, 16, 16, 0).Children(func() {
+			a.belowSplit(c, "hg-below", 240, stage, panel)
+		})
+		return
+	}
 	row := ui.Row(c.Key("hg-player-row")).Grow(1).AlignItems(ui.Stretch)
 	if !a.theater {
 		row.Padding(0, 16, 16, 0).Gap(16)
@@ -2023,7 +2037,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 	if alpha <= 0.01 && !active {
 		return
 	}
-	fit := a.fitFor(c, hp.pl.vp, w, hgBarBase, sidePanel(&hp.drawerOpen, hgDrawerWidth))
+	fit := a.fitFor(c, hp.pl.vp, w, hgBarBase, a.drawerPanel(&hp.drawerOpen, hgDrawerWidth))
 	show := hgBarFit(w - fit.width())
 	col := ui.Column(c.Key("hg-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2449,7 +2463,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	}
 	fav = hgIsFavorited(h, hp.series.ID)
 
-	ui.Column(c.Key("hg-drawer")).Width(hgDrawerWidth).Radius(12).Clip().Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
+	a.panelWidth(ui.Column(c.Key("hg-drawer")), hgDrawerWidth).Radius(12).Clip().Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		// Series header
 		ui.Column(c.Key("hg-drawer-head")).Padding(14, 14, 10, 16).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -2615,7 +2629,11 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			start := hp.epGroup * hgEpisodeGroupSize
 			end := min(len(hp.episodes), start+hgEpisodeGroupSize)
 			picking := hp.pickingEpisodes()
-			ui.Row(c.Key(fmt.Sprintf("hg-drawer-grid:%d", hp.epGroup))).Wrap().Gap(hgEpisodeGap).Children(func() {
+			grid := ui.Row(c.Key(fmt.Sprintf("hg-drawer-grid:%d", hp.epGroup))).Wrap().Gap(hgEpisodeGap)
+			if w := grid.Bounds().W; w > 0 {
+				hp.pickCols = max(1, int((w+hgEpisodeGap)/(hgEpisodeCellW+hgEpisodeGap)))
+			}
+			grid.Children(func() {
 				for i := start; i < end; i++ {
 					ep := hp.episodes[i]
 					num := hp.episodeNumber(i)
