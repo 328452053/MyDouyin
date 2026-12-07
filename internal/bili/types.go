@@ -238,6 +238,9 @@ type Video struct {
 	Desc       string
 	TName      string
 	RcmdReason string
+	// Link is the page of a 关注动态 post that is no video (图文), opened in
+	// the browser; "" for a video, which plays.
+	Link string
 }
 
 // Page is one part (分P) of a multi-part Bilibili video.
@@ -441,6 +444,22 @@ type HotWord struct {
 }
 
 // --- Phase 3 Types: Dynamic, Library, Space, Live, and PGC ---
+
+// DynamicQuery picks a page of 关注动态: from Offset on, every post that
+// makes a card (All, 综合) or videos only (视频), of one followed uploader
+// when MID is set.
+type DynamicQuery struct {
+	Offset string
+	All    bool
+	MID    int64
+}
+
+// DynamicUp is a followed uploader of 动态's side panel; Updated when they
+// posted since the user last looked.
+type DynamicUp struct {
+	Author
+	Updated bool
+}
 
 // DynamicPage is a cursor-paginated page of followed uploaders' video updates.
 type DynamicPage struct {
@@ -659,7 +678,8 @@ type Service interface {
 	ReportProgress(ctx context.Context, aid, cid int64, progress time.Duration) error
 
 	// Phase 3: Dynamic, Library, UP Space, Multi-Search, Live, and PGC
-	DynamicVideos(ctx context.Context, offset string) (DynamicPage, error)
+	DynamicVideos(ctx context.Context, q DynamicQuery) (DynamicPage, error)
+	DynamicUps(ctx context.Context) ([]DynamicUp, error)
 	History(ctx context.Context, cursor HistoryCursor) (HistoryPage, error)
 	FavResources(ctx context.Context, folderID int64, page int) ([]Video, bool, error)
 	WatchLater(ctx context.Context) ([]Video, error)

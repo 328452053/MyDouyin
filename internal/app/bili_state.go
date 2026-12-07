@@ -75,6 +75,9 @@ type biliVideoList struct {
 	err     string
 	list    ui.ListState
 	gen     int
+
+	framed bool    // cards in bordered boxes, stats in pills (动态)
+	side   float32 // the width a panel beside the grid takes from it
 }
 
 func newBiliVideoList() *biliVideoList {

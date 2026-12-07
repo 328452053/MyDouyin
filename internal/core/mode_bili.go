@@ -125,7 +125,7 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		if !svc.LoggedIn() {
 			return FeedPage{}, ErrNeedLogin("登录哔哩哔哩后查看动态")
 		}
-		dp, derr := svc.DynamicVideos(ctx, q.Cursor)
+		dp, derr := svc.DynamicVideos(ctx, bili.DynamicQuery{Offset: q.Cursor})
 		if derr != nil {
 			return FeedPage{}, derr
 		}

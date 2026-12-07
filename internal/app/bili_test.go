@@ -61,7 +61,8 @@ type stubBiliService struct {
 	reportProgFn    func(ctx context.Context, aid, cid int64, progress time.Duration) error
 
 	// Phase 3 hooks
-	dynamicFn       func(ctx context.Context, offset string) (bili.DynamicPage, error)
+	dynamicFn       func(ctx context.Context, q bili.DynamicQuery) (bili.DynamicPage, error)
+	dynamicUpsFn    func(ctx context.Context) ([]bili.DynamicUp, error)
 	historyFn       func(ctx context.Context, cursor bili.HistoryCursor) (bili.HistoryPage, error)
 	favResourcesFn  func(ctx context.Context, folderID int64, page int) ([]bili.Video, bool, error)
 	watchLaterFn    func(ctx context.Context) ([]bili.Video, error)
@@ -444,14 +445,24 @@ func (s *stubBiliService) ReportProgress(ctx context.Context, aid, cid int64, pr
 	return nil
 }
 
-func (s *stubBiliService) DynamicVideos(ctx context.Context, offset string) (bili.DynamicPage, error) {
+func (s *stubBiliService) DynamicVideos(ctx context.Context, q bili.DynamicQuery) (bili.DynamicPage, error) {
 	s.mu.Lock()
 	fn := s.dynamicFn
 	s.mu.Unlock()
 	if fn != nil {
-		return fn(ctx, offset)
+		return fn(ctx, q)
 	}
 	return bili.DynamicPage{}, nil
+}
+
+func (s *stubBiliService) DynamicUps(ctx context.Context) ([]bili.DynamicUp, error) {
+	s.mu.Lock()
+	fn := s.dynamicUpsFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return nil, nil
 }
 
 func (s *stubBiliService) History(ctx context.Context, cursor bili.HistoryCursor) (bili.HistoryPage, error) {
@@ -1267,7 +1278,7 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 		loggedIn: true,
 		account:  bili.Account{MID: 77, Name: "小明", Level: 6, VIPType: 2},
 	}
-	svc.dynamicFn = func(context.Context, string) (bili.DynamicPage, error) {
+	svc.dynamicFn = func(context.Context, bili.DynamicQuery) (bili.DynamicPage, error) {
 		return bili.DynamicPage{Items: []bili.Video{{BVID: "BV1dyn000001", CID: 11, Title: "动态新片", Owner: bili.Author{MID: 99, Name: "影视飓风"}}}}, nil
 	}
 	svc.historyFn = func(context.Context, bili.HistoryCursor) (bili.HistoryPage, error) {
