@@ -31,10 +31,11 @@ func FirewallAllowed(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	out, err := runPowerShell(ctx, fmt.Sprintf(`$exe = %s
+$rule = %s
 $rules = @(Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' })
 if ($rules | Where-Object { $_.Action -eq 'Block' }) { 'blocked' }
-elseif ($rules | Where-Object { $_.Action -eq 'Allow' -and $_.DisplayName -eq %s }) { 'allowed' }
-else { 'missing' }`, psQuote(exe), psQuote(firewallRule)))
+elseif ($rules | Where-Object { $_.Action -eq 'Allow' -and ($_.DisplayName -eq $rule -or $_.Profile -eq 'Any') }) { 'allowed' }
+else { 'missing' }`, psUTF8(exe), psUTF8(firewallRule)))
 	if err != nil {
 		return false, err
 	}
@@ -61,15 +62,17 @@ func AllowFirewall(ctx context.Context) error {
 	admin := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 try {
   $exe = %s
+  $rule = %s
   Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' } | Remove-NetFirewallRule
-  Get-NetFirewallRule -DisplayName %s -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-  New-NetFirewallRule -DisplayName %s -Direction Inbound -Action Allow -Program $exe -Profile Any -RemoteAddress LocalSubnet | Out-Null
+  Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  New-NetFirewallRule -DisplayName $rule -Direction Inbound -Action Allow -Program $exe -Profile Any -RemoteAddress LocalSubnet | Out-Null
   exit 0
-} catch { exit 1 }`, psQuote(exe), psQuote(firewallRule), psQuote(firewallRule))
+} catch { exit 1 }`, psUTF8(exe), psUTF8(firewallRule))
 	out, err := runPowerShell(ctx, fmt.Sprintf(`try {
-  $p = Start-Process -FilePath %s -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','%s'
+  $ps = %s
+  $p = Start-Process -FilePath $ps -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','%s'
   'exit ' + $p.ExitCode
-} catch { 'declined' }`, psQuote(powerShellPath()), encodePowerShell(admin)))
+} catch { 'declined' }`, psUTF8(powerShellPath()), encodePowerShell(admin)))
 	if err != nil {
 		return err
 	}
@@ -83,7 +86,11 @@ try {
 }
 
 func powerShellPath() string {
-	return filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 }
 
 // runPowerShell runs script with no window and returns the last line it
@@ -103,9 +110,10 @@ func runPowerShell(ctx context.Context, script string) (string, error) {
 	return "", errors.New("companion: PowerShell printed nothing")
 }
 
-// psQuote is s as a single-quoted PowerShell string.
-func psQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+// psUTF8 decodes s from base64 inside PowerShell so Unicode smart quotes or
+// unusual executable path characters cannot break literal quoting.
+func psUTF8(s string) string {
+	return "[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('" + base64.StdEncoding.EncodeToString([]byte(s)) + "'))"
 }
 
 func encodePowerShell(script string) string {
