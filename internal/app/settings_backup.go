@@ -131,9 +131,29 @@ func (a *app) restoreSettings(b []byte) (backupFile, error) {
 // kept in a file of its own, readable by this user only, and never in
 // settings.json, so no backup carries it.
 type webdavConfig struct {
-	URL      string `json:"url"` // the folder, as https://dav.jianguoyun.com/dav/MyDouyin/
+	URL string `json:"url"` // the folder, as https://dav.jianguoyun.com/dav/MyDouyin/
+	// Dir is a folder under URL, as home or mydouyin/office, so each
+	// computer can keep its own backup (#292); "" backs up into URL itself.
+	Dir      string `json:"dir,omitempty"`
 	User     string `json:"user"`
 	Password string `json:"password"`
+}
+
+// davDirSegments splits a typed folder into its levels: slashes either way,
+// spare and leading or trailing ones dropped. It refuses .., which would
+// climb out of the address.
+func davDirSegments(dir string) ([]string, error) {
+	var segs []string
+	for _, s := range strings.FieldsFunc(strings.TrimSpace(dir), func(r rune) bool { return r == '/' || r == '\\' }) {
+		switch s = strings.TrimSpace(s); s {
+		case "", ".":
+		case "..":
+			return nil, errors.New("WebDAV 目录里不能有 ..")
+		default:
+			segs = append(segs, s)
+		}
+	}
+	return segs, nil
 }
 
 func webdavFile(settingsFile string) string {
@@ -175,14 +195,19 @@ type davClient struct {
 	http *http.Client
 }
 
-func (d davClient) folder() (*url.URL, error) {
+// folder is the address's folder and the levels of Dir under it.
+func (d davClient) folder() (*url.URL, []string, error) {
 	raw := strings.TrimSpace(d.cfg.URL)
 	if raw == "" {
-		return nil, errors.New("先填 WebDAV 地址")
+		return nil, nil, errors.New("先填 WebDAV 地址")
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("WebDAV 地址要以 http:// 或 https:// 开头")
+		return nil, nil, errors.New("WebDAV 地址要以 http:// 或 https:// 开头")
+	}
+	segs, err := davDirSegments(d.cfg.Dir)
+	if err != nil {
+		return nil, nil, err
 	}
 	if !strings.HasSuffix(u.EscapedPath(), "/") {
 		u.Path += "/"
@@ -191,11 +216,12 @@ func (d davClient) folder() (*url.URL, error) {
 		}
 	}
 	// 坚果云's address is its account root, which lists folders but takes
-	// no file: a PUT there is 404 ObjectNotFound (#214).
-	if strings.EqualFold(u.Hostname(), "dav.jianguoyun.com") && u.EscapedPath() == "/dav/" {
+	// no file: a PUT there is 404 ObjectNotFound (#214). A Dir names the
+	// folder itself.
+	if len(segs) == 0 && strings.EqualFold(u.Hostname(), "dav.jianguoyun.com") && u.EscapedPath() == "/dav/" {
 		u.Path, u.RawPath = "/dav/MyDouyin/", ""
 	}
-	return u, nil
+	return u, segs, nil
 }
 
 func (d davClient) do(ctx context.Context, method string, u *url.URL, body []byte, header http.Header) (*http.Response, error) {
@@ -290,11 +316,25 @@ func (d davClient) probeFolder(ctx context.Context, dir *url.URL) (*url.URL, boo
 	}
 }
 
+// collection is the folder backups go in: the address's, then each level of
+// Dir under where the one above it answered, made when create and missing.
 func (d davClient) collection(ctx context.Context, create bool) (*url.URL, error) {
-	dir, err := d.folder()
+	dir, segs, err := d.folder()
 	if err != nil {
 		return nil, err
 	}
+	if dir, err = d.level(ctx, dir, create); err != nil {
+		return nil, err
+	}
+	for _, s := range segs {
+		if dir, err = d.level(ctx, dir.JoinPath(s+"/"), create); err != nil {
+			return nil, err
+		}
+	}
+	return dir, nil
+}
+
+func (d davClient) level(ctx context.Context, dir *url.URL, create bool) (*url.URL, error) {
 	dir, exists, err := d.probeFolder(ctx, dir)
 	if err != nil || exists {
 		return dir, err
@@ -386,9 +426,9 @@ func (d davClient) download(ctx context.Context) ([]byte, error) {
 // backupState is the settings' 备份 page: the WebDAV fields being edited,
 // and the action running.
 type backupState struct {
-	dav, saved               webdavConfig
-	urlBox, userBox, passBox ui.Handle
-	busy                     string // the key of the action running; "" for none
+	dav, saved                       webdavConfig
+	urlBox, dirBox, userBox, passBox ui.Handle
+	busy                             string // the key of the action running; "" for none
 }
 
 // saveWebDAV keeps the WebDAV fields as typed, when they changed.
@@ -571,10 +611,14 @@ func (a *app) backupInlineRows(c *ui.Context, row func(string, string, func()), 
 		})
 	})
 	davReady := strings.TrimSpace(b.dav.URL) != ""
+	segs, _ := davDirSegments(b.dav.Dir)
 	davPill := onOff(davReady, "已配置", "未配置")
 	disclosure("webdav", "WebDAV 云同步", "通过坚果云等网盘在多台电脑间同步设置", davPill, davReady, &a.settingsDAVOpen, func() {
 		row("地址", "网盘里的文件夹，如坚果云 https://dav.jianguoyun.com/dav/MyDouyin/", func() {
 			input("davURL", &b.urlBox, &b.dav.URL, "https://...", "WebDAV 地址", false)
+		})
+		row("目录", "地址下的子文件夹，如 home、mydouyin/office，每台设备各存一份；留空就存在地址里", func() {
+			input("davDir", &b.dirBox, &b.dav.Dir, "留空", "WebDAV 目录", false)
 		})
 		row("用户名", "", func() {
 			input("davUser", &b.userBox, &b.dav.User, "用户名", "WebDAV 用户名", false)
@@ -582,7 +626,7 @@ func (a *app) backupInlineRows(c *ui.Context, row func(string, string, func()), 
 		row("密码", "坚果云填第三方应用密码；只存在这台电脑上，不进备份", func() {
 			input("davPass", &b.passBox, &b.dav.Password, "密码", "WebDAV 密码", true)
 		})
-		row("备份", webdavBackupName, func() {
+		row("备份", strings.Join(append(segs, webdavBackupName), "/"), func() {
 			ui.Row(c).Gap(8).Children(func() {
 				button("davTest", "测试连接", "连接中…", a.webdavTest)
 				button("davUpload", "上传备份", "上传中…", a.webdavUpload)
