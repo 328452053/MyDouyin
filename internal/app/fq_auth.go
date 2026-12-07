@@ -1409,7 +1409,7 @@ func fqReadFileBounded(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, fq.ErrPayloadTooLarge
+		return nil, fmt.Errorf("%w: file exceeds %d MiB", fq.ErrPayloadTooLarge, maxBytes>>20)
 	}
 	return data, nil
 }
@@ -1782,10 +1782,22 @@ func (a *app) fqImportShelfAction() {
 				_, _, err = a.fqImportShelfBytes(data)
 			}
 			if err != nil {
-				a.toast = "导入书架失败：" + err.Error()
+				a.toast = "导入书架失败：" + fqShelfImportErrText(err)
 			}
 		})
 	}()
+}
+
+// fqShelfImportErrText says why a picked file is not a shelf backup (#341):
+// users pick novel text or book sources here, which belong elsewhere.
+func fqShelfImportErrText(err error) string {
+	switch {
+	case errors.Is(err, fq.ErrPayloadTooLarge):
+		return fmt.Sprintf("文件太大（上限 %d MiB）。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入", fqMaxShelfFileBytes>>20)
+	case errors.Is(err, fq.ErrNotShelfBackup):
+		return "这不是书架备份。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入"
+	}
+	return err.Error()
 }
 
 // --- Modal dialog rendering ---

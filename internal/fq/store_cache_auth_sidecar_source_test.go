@@ -112,6 +112,25 @@ func TestStoreAtomicBookmarksAndExportImportMerge(t *testing.T) {
 	if _, _, err := st.ImportJSON([]byte(`{"version":99,"items":[]}`)); err == nil {
 		t.Fatal("expected unsupported version error")
 	}
+
+	// Files users pick by mistake (#341) say so instead of importing nothing.
+	for name, raw := range map[string]string{
+		"book source export": `{"version":1,"sources":[{"id":"s","name":"S","base_url":"https://s.example"}]}`,
+		"single book source": `{"id":"s","name":"S","base_url":"https://s.example"}`,
+		"novel text json":    `{"title":"书名","chapters":[{"title":"第一章","content":"正文"}]}`,
+		"json array":         `[{"bookSourceName":"S"}]`,
+		"not json":           "第一章 正文",
+	} {
+		if _, _, err := st.ImportJSON([]byte(raw)); !errors.Is(err, ErrNotShelfBackup) {
+			t.Errorf("%s: err = %v, want ErrNotShelfBackup", name, err)
+		}
+	}
+	if _, _, err := st.ImportJSON([]byte(`{"version":1,"items":null}`)); err != nil {
+		t.Fatalf("empty shelf backup rejected: %v", err)
+	}
+	if _, _, err := st.ImportJSON(make([]byte, maxShelfImportSize+1)); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("oversized import: err = %v, want ErrPayloadTooLarge", err)
+	}
 }
 
 func TestDiskCacheLRUEvictionPathTraversalAndInBookSearch(t *testing.T) {

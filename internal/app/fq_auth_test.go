@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -672,6 +673,35 @@ func TestFQAuthBookshelfExportImportRoundTrip(t *testing.T) {
 	thirdApp.fqImportShelfAction()
 	waitFQ(t, thirdApp, tt3, func() bool { return !thirdApp.fq.authUI.shelfBusy && len(thirdApp.fq.shelf) == 1 }, "shelf file import")
 	_ = tt2
+}
+
+// Picking the wrong file under 我的书架 →「导入」says what this button takes (#341).
+func TestFQShelfImportWrongFileToast(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "novel.json")
+	if err := os.WriteFile(big, make([]byte, fqMaxShelfFileBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fqReadFileBounded(big, fqMaxShelfFileBytes); !errors.Is(err, fq.ErrPayloadTooLarge) {
+		t.Fatalf("fqReadFileBounded oversized: err = %v, want ErrPayloadTooLarge", err)
+	}
+	sources := filepath.Join(dir, "sources.json")
+	if err := os.WriteFile(sources, []byte(`{"version":1,"sources":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	origOpen := fqOpenDialogFn
+	t.Cleanup(func() { fqOpenDialogFn = origOpen })
+	for _, tc := range []struct{ path, want string }{
+		{big, "导入书架失败：文件太大（上限 8 MiB）。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入"},
+		{sources, "导入书架失败：这不是书架备份。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入"},
+	} {
+		a, tt := newFQTestApp(t, nil)
+		a.switchMode(modeFanqie)
+		fqOpenDialogFn = func(mygo.OpenDialogOptions) ([]string, error) { return []string{tc.path}, nil }
+		a.fqImportShelfAction()
+		waitFQ(t, a, tt, func() bool { return slices.Contains(tt.Texts(), tc.want) }, "toast "+tc.want)
+	}
 }
 
 func TestFQAuthSettingsKeepLocalStripsSidecar(t *testing.T) {

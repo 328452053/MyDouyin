@@ -254,10 +254,10 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 			})
 		}
 		ui.Spacer(c)
-		if fqActionPill(c, "fq-shelf-import", fqIconImport, "导入", false).Clicked() {
+		if fqActionPill(c, "fq-shelf-import", fqIconImport, "导入", false).Tooltip(tl("导入书架备份")).Clicked() {
 			a.fqImportShelfAction()
 		}
-		if fqActionPill(c, "fq-shelf-export", fqIconExport, "导出", false).Clicked() {
+		if fqActionPill(c, "fq-shelf-export", fqIconExport, "导出", false).Tooltip(tl("导出书架备份")).Clicked() {
 			a.fqExportShelfAction()
 		}
 		if len(f.shelf) > 0 && fqActionPill(c, "fq-shelf-mall", iconCompass, "去书城", false).Clicked() {
