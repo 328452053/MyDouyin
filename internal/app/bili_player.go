@@ -1960,7 +1960,28 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		}
 
 		a.biliControls(c, bp, at, dur, bounds.W, alpha, wantControls)
+		a.biliMiniProgress(c, bp, dur, alpha)
 	})
+}
+
+// biliMiniProgress is bilibili.com's thin line along the stage's foot while
+// the controls are hidden (#335): how far the video is without moving the
+// mouse. It fades in as they fade out; 清屏 and 小窗 leave it out.
+func (a *app) biliMiniProgress(c *ui.Context, bp *biliPlayer, dur time.Duration, controlsAlpha float32) {
+	if a.clear || a.pipOn || bp.pl.vp == nil || dur <= 0 || controlsAlpha >= 0.99 {
+		return
+	}
+	accent := pal.accent
+	ui.Box(c.Key("bili-mini-progress")).Absolute().Left(0).Right(0).Bottom(0).Height(3).
+		Opacity(1 - controlsAlpha).PassThrough().Label(tl("迷你进度条")).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			f := max(0, min(1, float32(bp.at())/float32(dur)))
+			if !bp.paused {
+				p.AnimationFrameRate(progressFPS)
+			}
+			p.Fill(r, ui.RGBA(255, 255, 255, 0.25), 0)
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * f, H: r.H}, accent, 0)
+		})
 }
 
 // biliPictureBand is the rows of a stage the video's picture takes, fitted

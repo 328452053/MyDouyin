@@ -3542,6 +3542,7 @@ var enText = map[string]string{
 	"付费合集：未购买可能只能试看一部分": "Paid series: without buying it you may only get a preview",
 	"付费视频：未购买可能只能试看一部分": "Paid video: without buying it you may only get a preview",
 	"试看结束：%s": "Preview over: %s",
+	"迷你进度条": "Mini progress bar", // #335
 	"登录网页账号":      "Sign in on web",
 	"配置外部解析 / 书源": "Configure sidecar / sources",
 	"本章完":         "End of chapter",
