@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ComponentCallbacks2
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,6 +62,7 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.Transition
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -550,7 +552,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         page = p
         when (p) {
             Page.HISTORY -> refreshHistory()
-            Page.SETTINGS -> viewModelScope.launch { refreshAuth() }
+            Page.SETTINGS -> {
+                viewModelScope.launch { refreshAuth() }
+                if (update == UpdateUi.Idle) checkUpdate()
+            }
             Page.COMPANION -> viewModelScope.launch { refreshCompanion() }
             Page.SEARCH -> if (search.suggest.hot.isEmpty()) loadSuggest()
             Page.FEED -> Unit
@@ -995,6 +1000,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 .onFailure(::showError)
         }
+    }
+
+    // ---------------------------------------------------------------- app update (#304)
+
+    var update by mutableStateOf<UpdateUi>(UpdateUi.Idle)
+        private set
+    private var updateJob: Job? = null
+
+    fun checkUpdate() {
+        val c = client ?: return
+        if (update is UpdateUi.Checking || update is UpdateUi.Downloading) return
+        update = UpdateUi.Checking
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            update = runCatching { c.checkUpdate(Build.SUPPORTED_ABIS.toList()) }
+                .fold(::checked) { UpdateUi.Failed("检查失败：" + errorOf(it).message) }
+        }
+    }
+
+    /** Downloads the found release's APK, following the core's progress, then opens the installer. */
+    fun downloadUpdate() {
+        val c = client ?: return
+        val u = update.release ?: return
+        if (update is UpdateUi.Downloading) return
+        update = UpdateUi.Downloading(u, 0, 0)
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            var d = runCatching { c.startUpdateDownload(u.asset) }
+                .getOrElse { update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u); return@launch }
+            while (true) {
+                update = downloadStep(u, d)
+                if (d.state != "downloading") break
+                delay(500)
+                d = runCatching { c.updateDownload() }
+                    .getOrElse { update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u); return@launch }
+            }
+            installUpdate()
+        }
+    }
+
+    fun cancelUpdate() {
+        val c = client ?: return
+        val u = update.release ?: return
+        updateJob?.cancel()
+        update = UpdateUi.Found(u)
+        viewModelScope.launch { runCatching { c.cancelUpdateDownload() } }
+    }
+
+    /** Opens the system installer on the checked APK, or asks for the permission Android 8 wants first. */
+    fun installUpdate() {
+        val r = update as? UpdateUi.Ready ?: return
+        val app = getApplication<Application>()
+        update = when {
+            !ApkInstall.allowed(app) -> r.copy(needsPermission = true)
+            ApkInstall.start(app, File(r.path)) -> r.copy(needsPermission = false)
+            else -> UpdateUi.Failed("这台设备没有系统安装器，打不开安装包", r.update)
+        }
+    }
+
+    fun allowInstalls() {
+        if (!ApkInstall.openPermissionSettings(getApplication())) showToast("请在系统设置 → 安全里允许 MyDouyin 安装未知应用")
+    }
+
+    /** Back from the system page that grants the install permission: carry on installing. */
+    fun onResumed() {
+        val r = update as? UpdateUi.Ready ?: return
+        if (r.needsPermission && ApkInstall.allowed(getApplication())) installUpdate()
     }
 
     // ---------------------------------------------------------------- settings & accounts

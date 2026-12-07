@@ -65,6 +65,7 @@ type Core struct {
 	remoteKey string
 	comp      *companionState
 	hidden    *hiddenStore
+	update    tvUpdater
 
 	mu       sync.Mutex
 	sessions []*PlayScope // newest last; the oldest beyond keepSessions are released
@@ -86,6 +87,8 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 			return nil, err
 		}
 	}
+	// An update APK has served its purpose once the core starts again (#304).
+	_ = os.RemoveAll(filepath.Join(cacheDir, "update"))
 	for k, v := range map[string]string{"HOME": dataDir, "XDG_CONFIG_HOME": dataDir, "XDG_CACHE_HOME": cacheDir} {
 		os.Setenv(k, v)
 	}
