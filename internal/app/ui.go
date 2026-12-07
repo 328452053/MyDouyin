@@ -2165,7 +2165,8 @@ func (a *app) inPip(c *ui.Context, cover *ui.Bitmap) {
 	})
 }
 
-// pipView is 小窗: the current video alone, or 红果's episode (#150), which
+// pipView is 小窗: the current video alone, 红果's episode (#150) or B 站's
+// video, 番剧 or live room (#297), which
 // drags the window, with its bullet comments as the main window would show
 // them. Under the pointer the progress, the previous and next video or
 // episode, a play button, 回到主窗口 and a close one, which pauses as it
@@ -2176,9 +2177,25 @@ func (a *app) pipView(c *ui.Context) {
 	if a.mode == modeHongguo && a.hg != nil && a.hg.player != nil && a.hg.player.pl.vp != nil {
 		hp = a.hg.player
 	}
+	// B 站's video, 番剧 or live room (#297), as the player page shows it.
+	var (
+		bp *biliPlayer
+		lp *biliLivePlayer
+	)
+	switch {
+	case a.biliPlaying() && a.bili.player != nil:
+		bp = a.bili.player
+	case a.biliLivePlaying() && a.bili.live != nil:
+		lp = a.bili.live
+	}
 	toggle := a.toggle
-	if a.mode == modeHongguo {
+	switch {
+	case a.mode == modeHongguo:
 		toggle = a.hgTogglePlay
+	case bp != nil:
+		toggle = a.biliTogglePlay
+	case lp != nil:
+		toggle = a.biliToggleLivePlay
 	}
 	c.OnShortcut(0, ui.KeyEscape, func() { a.leavePip(); a.redraw() })
 	for _, k := range a.bound(actPlayPause).combos {
@@ -2238,6 +2255,37 @@ func (a *app) pipView(c *ui.Context) {
 				}
 				at := hp.at() - time.Duration(float64(late)*a.rate())
 				return rated(flyDanmakuArea(a, &hp.dm, hp.danmaku, func(d hg.Danmaku) dy.Danmaku { return dy.Danmaku{At: d.At, Text: d.Text} }, at, w, h, dmPointer{}))
+			}
+		case bp != nil:
+			paused, title = bp.paused, biliPipTitle(bp)
+			if bp.pl.vp != nil {
+				a.pipVideo.video(c, bp.pl.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
+				a.fitPip(bp.pl.vp.Size())
+			}
+			if !videoPictureReady(bp.pl.vp) { // the next part or episode loading, not nothing to play
+				a.biliPipWaiting(c, bp.video.Cover, "正在解析 B 站播放流…")
+			}
+			at, dur := bp.at(), bp.duration()
+			progress = func() { a.biliProgress(c, bp, at, dur) }
+			if hasPrev, hasNext, hasMulti := bp.episodeNav(); hasMulti {
+				step = a.biliStepPart
+				canPrev, canNext = hasPrev, hasNext
+				prevLabel, nextLabel = "上一集", "下一集"
+			}
+			fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
+				return a.biliFly(bp, w, h, late, dmPointer{})
+			}
+		case lp != nil:
+			paused, title = lp.paused, lp.room.Title
+			if lp.pl.vp != nil {
+				a.pipVideo.video(c, lp.pl.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
+				a.fitPip(lp.pl.vp.Size())
+			}
+			if !videoPictureReady(lp.pl.vp) {
+				a.biliPipWaiting(c, lp.room.Cover, "正在连接 B 站直播流…")
+			}
+			fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
+				return a.biliLiveFly(lp, w, h, late, dmPointer{})
 			}
 		case s == nil || !s.opened():
 			box.Center().Children(func() {

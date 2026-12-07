@@ -908,7 +908,7 @@ func (a *app) settingsBody(c *ui.Context) {
 		})
 
 		group("窗口行为", func() {
-			row("切走窗口时", "切换到其他程序时的播放行为（小窗仅抖音、TikTok 与红果支持）", func() {
+			row("切走窗口时", "切换到其他程序时的播放行为（小窗仅抖音、TikTok、红果与 B 站支持）", func() {
 				labels, cur := make([]string, len(blurActions)), ""
 				for i, b := range blurActions {
 					labels[i] = b.label

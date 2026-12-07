@@ -3870,6 +3870,15 @@ func (a *app) followVideo() {
 			follow(hp.pl.vp)
 			a.hgTick(hp, hp.at(), hp.duration()) // 下一集 as one ends, with 小窗 playing it (#177)
 		}
+	case a.biliPlaying():
+		if bp := a.bili.player; bp != nil {
+			follow(bp.pl.vp)
+			a.biliTick(bp, bp.at(), bp.duration()) // the next part, episode or 合集 video, and the progress, with 小窗 playing it (#297)
+		}
+	case a.biliLivePlaying():
+		if lp := a.bili.live; lp != nil {
+			follow(lp.pl.vp)
+		}
 	case a.tvPlaying():
 		if tp := a.tv.player; tp != nil {
 			follow(tp.pl.vp)

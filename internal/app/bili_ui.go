@@ -241,7 +241,8 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 					if !a.commentsBelow {
 						a.biliWatchLayoutToggle(c)
 					}
-					if a.biliImmersiveWatch() && !a.commentsBelow && b.player != nil && !b.player.drawerOpen {
+					// The title stays up here in 沉浸, the side panel open on any tab (#295).
+					if a.biliImmersiveWatch() && !a.commentsBelow && b.player != nil {
 						ui.Text(c, tl(biliFirstNonEmpty(b.player.video.Title, b.player.video.BVID))).FontSize(14).FontWeight(600).
 							TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(260)
 					}

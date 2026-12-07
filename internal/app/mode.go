@@ -778,6 +778,9 @@ func (a *app) suspendMode(m appMode) {
 		}
 		a.hgSuspend()
 	case modeBili:
+		if m == a.mode { // as 红果's: 小窗 shows the main pane's video (#297)
+			a.setPip(false)
+		}
 		a.biliSuspend()
 	case modeYouTube:
 		a.ytSuspend()

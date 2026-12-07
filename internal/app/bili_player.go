@@ -27,6 +27,7 @@ const (
 	biliDrawerTabComments = 1
 	biliDrawerTabDanmaku  = 2
 	biliDrawerTabRelated  = 3
+	biliDrawerTabDetail   = 4 // 详情, the immersive side panel's alone (#295)
 )
 
 type biliReplyThread struct {
@@ -1065,6 +1066,7 @@ func (a *app) biliHidePlayer() {
 	}
 	bp.releasePlayer()
 	a.dropPicture(modeBili)
+	a.setPip(false) // nothing plays for 小窗 meanwhile (#297)
 	if a.theater {
 		a.setFullScreen(false)
 	}
@@ -1090,8 +1092,11 @@ func (a *app) biliReleasePlayer() {
 	a.dropPicture(modeBili)
 }
 
+// biliStopPlayer leaves the player: 小窗 closes with it, which
+// biliReleasePlayer, as one video gives way to the next, leaves open (#297).
 func (a *app) biliStopPlayer() {
 	a.biliReleasePlayer()
+	a.setPip(false)
 	if a.theater {
 		a.setFullScreen(false)
 	}
@@ -1523,7 +1528,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 	below := a.commentsBelow && bp.drawerOpen // 评论区位置 下方: the panel under the video (#207)
 	if a.theater && below {
 		a.belowSplit(c, "bili-theater-below", theaterMinH, func() { a.biliStage(c, b, bp, false) }, func() {
-			ui.Row(c).Fill().Padding(0, 16, 16, 16).AlignItems(ui.Stretch).Children(func() { a.biliDrawer(c, b, bp, winW-32, winH, false) })
+			ui.Row(c).Fill().Padding(0, 16, 16, 16).AlignItems(ui.Stretch).Children(func() { a.biliDrawer(c, b, bp, winW-32, false) })
 		})
 		return
 	}
@@ -1532,7 +1537,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		row.Children(func() {
 			a.biliStage(c, b, bp, false)
 			if bp.drawerOpen {
-				a.theaterSide(c, "bili-theater-drawer", sideW(winW), func() { a.biliDrawer(c, b, bp, sideW(winW), winH, false) })
+				a.theaterSide(c, "bili-theater-drawer", sideW(winW), func() { a.biliDrawer(c, b, bp, sideW(winW), false) })
 			}
 		})
 		return
@@ -1545,9 +1550,9 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 				a.biliStage(c, b, bp, true)
 				a.biliDanmakuSendBar(c, bp)
 			})
-			// Right Integrated Sidebar: Title/Stats -> UP -> Actions -> Desc/Tags -> Comments/Danmaku/Parts/Related.
+			// Right sidebar: 详情 / 选集 / 评论 / 推荐 / 弹幕 on one tab line (#295).
 			if bp.drawerOpen {
-				a.biliDrawer(c, b, bp, sideW(winW), winH, true)
+				a.biliDrawer(c, b, bp, sideW(winW), true)
 			}
 		})
 		return
@@ -1565,7 +1570,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 	}
 	if below {
 		ui.Column(c.Key("bili-player-below")).Grow(1).MinHeight(0).Padding(6, inset, 16, inset).Children(func() {
-			a.belowSplit(c, "bili-below", 360, watchMain, func() { a.biliDrawer(c, b, bp, winW-2*inset, winH, false) })
+			a.belowSplit(c, "bili-below", 360, watchMain, func() { a.biliDrawer(c, b, bp, winW-2*inset, false) })
 		})
 		return
 	}
@@ -1575,7 +1580,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 
 		// Right Sidebar Column: UP Card / Bangumi Card -> 选集 / 评论 / 相关推荐 / 弹幕
 		if bp.drawerOpen {
-			a.biliDrawer(c, b, bp, sideW(winW), winH, false)
+			a.biliDrawer(c, b, bp, sideW(winW), false)
 		}
 	})
 }
@@ -1767,12 +1772,15 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 	} else {
 		box.Radius(radius)
 	}
-	if nativePlayer(bp.pl.vp) {
+	if nativePlayer(bp.pl.vp) && !a.pipOn {
 		box.Background(ui.Color{})
 	}
 
 	box.Children(func() {
-		picture := ui.Box(c.Key("bili-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.biliTogglePlay))
+		picture := ui.Box(c.Key("bili-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0)
+		if !a.pipOn {
+			picture.HandleInput(a.videoInput(a.biliTogglePlay))
+		}
 
 		bounds := box.Bounds()
 		now := c.Now()
@@ -1792,6 +1800,14 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		}
 
 		picture.Children(func() {
+			if a.pipOn { // playing in 小窗 (#297): a player shows in one place at a time
+				var cover *ui.Bitmap
+				if b != nil && b.img != nil && bp.video.Cover != "" {
+					cover = b.img.get(bili.ResizeImageURL(bp.video.Cover, 960, 540))
+				}
+				a.inPip(c, cover)
+				return
+			}
 			if bp.pl.vp != nil {
 				a.mainVideo.video(c, bp.pl.vp, false, ui.Element{}, radius).Fill().Fit(ui.Contain)
 			}
@@ -1813,7 +1829,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		dur := bp.duration()
 		a.biliTick(bp, at, dur)
 
-		if !a.clear {
+		if !a.clear && !a.pipOn { // 小窗 flies them meanwhile
 			top, height := biliPictureBand(bp.pl.vp, bounds)
 			ui.Box(c.Key("bili-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, "bili-danmaku-layer", !bp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
@@ -1912,6 +1928,34 @@ func (a *app) biliStageTopOverlay(c *ui.Context, bp *biliPlayer, alpha float32, 
 	return hovered
 }
 
+// biliPipTitle is what 小窗's bar names bp by (#297): its title, and the
+// episode or part playing where it has more than one.
+func biliPipTitle(bp *biliPlayer) string {
+	title := biliFirstNonEmpty(bp.video.Title, bp.video.BVID)
+	if ep, ok := bp.currentPGCEpisode(); ok {
+		return title + " · " + pgcEpisodeLabel(ep)
+	}
+	if pg, ok := bp.currentPart(); ok && len(bp.detail.Pages) > 1 {
+		return fmt.Sprintf("%s · P%d", title, pg.Index)
+	}
+	return title
+}
+
+// biliPipWaiting is 小窗 while its B 站 picture is yet to show, the next part
+// loading: the cover, dimmed, and msg over it.
+func (a *app) biliPipWaiting(c *ui.Context, cover, msg string) {
+	ui.Box(c.Key("bili-pip-wait")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGB(0, 0, 0)).PassThrough().Children(func() {
+		if a.bili != nil && a.bili.img != nil && cover != "" {
+			if bmp := a.bili.img.get(bili.ResizeImageURL(cover, 960, 540)); bmp != nil {
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Opacity(0.45).PassThrough()
+			}
+		}
+		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
+			ui.Text(c, tl(msg)).FontSize(12.5).TextColor(white).PassThrough()
+		})
+	})
+}
+
 func (a *app) biliStageStatusOverlay(c *ui.Context, bp *biliPlayer) {
 	errMsg := bp.errMsg
 	if errMsg == "" && bp.pl.vp != nil && bp.pl.vp.Err() != nil && !errors.Is(bp.pl.vp.Err(), io.EOF) {
@@ -1955,9 +1999,11 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	hasPrev, hasNext, hasMulti := bp.episodeNav()
 	winW, _ := a.roomSize(c)
 	fit := a.fitFor(c, bp.pl.vp, w, biliBarBase, sidePanel(&bp.drawerOpen, sideW(winW)))
+	// 收起栏 / 展开栏 only in 网页全屏 and 全屏, as YouTube's (#296): elsewhere the
+	// panel's × closes it and the bar under the video opens it again.
 	show := fitBar(w-fit.width(), biliBarBase, []float32{
-		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: 61, biliBarDanmaku: 36, biliBarQuality: 82,
-		biliBarSplit: 36, biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
+		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: onOff(a.theater, float32(61), 0), biliBarDanmaku: 36, biliBarQuality: 82,
+		biliBarSplit: 36, biliBarPip: 36, biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
 	})
 	col := ui.Column(c.Key("bili-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2022,6 +2068,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			}
 			a.biliVolumeButton(c, bp)
 			a.fitButton(c, "bili-fit", fit)
+			if show[biliBarPip] && iconButton(c.Key("bili-pip"), iconPip, 16, onOff(a.pipOn, vid.accent, white), onOff(a.pipOn, "关闭小窗", "小窗")).Clicked() {
+				a.setPip(!a.pipOn)
+			}
 
 			if show[biliBarExt] {
 				a.extPlayerButton(c, "bili-ext", a.biliHandoff)
@@ -2036,7 +2085,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			if iconButton(c.Key("bili-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
-			if show[biliBarDrawer] && chip(c.Key("bili-drawer-toggle"), onOff(bp.drawerOpen, "收起栏", "展开栏"), bp.drawerOpen).Label(tl("切换侧栏")).Clicked() {
+			if a.theater && show[biliBarDrawer] && chip(c.Key("bili-drawer-toggle"), onOff(bp.drawerOpen, "收起栏", "展开栏"), bp.drawerOpen).Label(tl("切换侧栏")).Clicked() {
 				bp.drawerOpen = !bp.drawerOpen
 			}
 		})
@@ -2051,6 +2100,7 @@ const (
 	biliBarDrawer = iota // the comments and the parts beside, or over, the video
 	biliBarNav           // 上一集 and 下一集
 	biliBarSplit         // 分屏 (#166)
+	biliBarPip           // 小窗 (#297)
 	biliBarExt           // 外部播放 (#201)
 	biliBarDanmaku
 	biliBarQuality
@@ -2356,23 +2406,19 @@ func (a *app) biliClassicDrawerHead(c *ui.Context, b *biliApp, bp *biliPlayer) {
 	})
 }
 
-// biliImmersiveDrawerMeta renders the BewlyCat-style top section of the right
-// sidebar: title + stats/badges + close button, UP/Bangumi row, compact action
-// bar, collapsible selectable synopsis (bounded scroll when expanded), and tags.
-func (a *app) biliImmersiveDrawerMeta(c *ui.Context, b *biliApp, bp *biliPlayer, winH float32) {
-	ui.Column(c.Key("bili-drawer-head")).Padding(12, 14, 10, 14).Gap(10).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c.Key("bili-imm-title-block")).Gap(5).AlignItems(ui.Stretch).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-				title := biliFirstNonEmpty(bp.video.Title, bp.video.BVID)
-				if bp.pgc != nil && bp.pgc.Title != "" {
-					title = bp.pgc.Title
-				}
-				ui.Text(c, tl(title)).FontSize(15.5).FontWeight(700).LineHeight(1.38).
-					TextColor(pal.strong).MaxLines(2).Grow(1).Shrink(1).MinWidth(0)
-				if iconButton(c.Key("bili-drawer-close"), iconClose, 14, pal.muted, "收起侧栏").Clicked() {
-					bp.drawerOpen = false
-				}
-			})
+// biliDetailDrawerBody is 详情, the immersive side panel's first tab (#295):
+// the whole title, how the video has done, its UP, the actions, the whole
+// synopsis and the tags, one page scrolling as a whole, so that the comments
+// beside it keep the panel's full height.
+func (a *app) biliDetailDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
+	ui.Scroll(c.Key("bili-detail:"+bp.video.BVID)).Grow(1).MinHeight(0).FillWidth().
+		AlignItems(ui.Stretch).Padding(12, 14, 16, 14).Gap(12).TrackScroll(&bp.footScroll).Children(func() {
+		ui.Column(c.Key("bili-imm-title-block")).Gap(6).AlignItems(ui.Stretch).Children(func() {
+			title := biliFirstNonEmpty(bp.video.Title, bp.video.BVID)
+			if bp.pgc != nil && bp.pgc.Title != "" {
+				title = bp.pgc.Title
+			}
+			ui.Text(c, tl(title)).FontSize(15.5).FontWeight(700).LineHeight(1.38).TextColor(pal.strong).Selectable()
 
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if bp.pgc != nil {
@@ -2457,29 +2503,21 @@ func (a *app) biliImmersiveDrawerMeta(c *ui.Context, b *biliApp, bp *biliPlayer,
 		}
 
 		if desc := strings.TrimSpace(bp.video.Desc); desc != "" {
-			renderDesc := func() {
-				watchDesc(c, "bili-desc", &bp.descOpen, &bp.footScroll, func(lines int) ui.Element { return a.descRuns(c, desc, lines) }, nil)
-			}
-			if bp.descOpen {
-				maxH := float32(180)
-				if winH > 0 {
-					maxH = min(float32(220), max(float32(110), winH*0.24))
-				}
-				ui.Scroll(c.Key("bili-side-desc:" + bp.video.BVID)).MaxHeight(maxH).FillWidth().
-					AlignItems(ui.Stretch).TrackScroll(&bp.footScroll).Children(renderDesc)
-			} else {
-				renderDesc()
-			}
+			watchDesc(c, "bili-desc", &bp.descOpen, &bp.footScroll, func(lines int) ui.Element { return a.descRuns(c, desc, lines) }, nil)
 		}
 
 		a.biliTagPills(c, bp, true)
 	})
 }
 
-func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW, winH float32, immersive bool) {
+// biliDrawer is the side panel: classic, who made it over the episodes,
+// comments, related videos and bullet comments; immersive, those tabs after
+// 详情 on one line with its close button, the title in the top bar (#295).
+func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float32, immersive bool) {
 	bp.drawerW = sideW
-	// One panel: who made it (plus title/actions/synopsis in immersive mode),
-	// then the episodes, comments, related videos and bullet comments.
+	if !immersive && bp.drawerTab == biliDrawerTabDetail {
+		bp.drawerTab = biliDrawerTabComments
+	}
 	drawer := ui.Column(c.Key("bili-drawer")).MinHeight(0).Radius(12).Clip()
 	if a.commentsBelow { // under the video, filling its pane (belowSplit)
 		drawer.Grow(1).MinWidth(0)
@@ -2487,13 +2525,10 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW, winH 
 		drawer.Width(sideW)
 	}
 	drawer.Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-		if immersive {
-			a.biliImmersiveDrawerMeta(c, b, bp, winH)
-		} else {
+		if !immersive {
 			a.biliClassicDrawerHead(c, b, bp)
+			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 		}
-
-		ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 		ui.Column(c.Key("bili-drawer-main")).Grow(1).MinHeight(0).Children(func() {
 			type tabSpec struct {
 				idx   int
@@ -2501,6 +2536,9 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW, winH 
 				label string
 			}
 			var tabs []tabSpec
+			if immersive {
+				tabs = append(tabs, tabSpec{idx: biliDrawerTabDetail, key: "detail", label: "详情"})
+			}
 			if bp.hasCollection() {
 				partsLbl := "选集"
 				if bp.pgc != nil && len(bp.pgc.Episodes) > 0 {
@@ -2518,13 +2556,14 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW, winH 
 			}
 			tabs = append(tabs, tabSpec{idx: biliDrawerTabComments, key: "comments", label: cmLabel})
 			if bp.pgc == nil || strings.HasPrefix(bp.video.BVID, "BV") {
-				tabs = append(tabs, tabSpec{idx: biliDrawerTabRelated, key: "related", label: "相关推荐"})
+				// 推荐 in immersive: five tabs and the close button on one line of the panel
+				tabs = append(tabs, tabSpec{idx: biliDrawerTabRelated, key: "related", label: onOff(immersive, "推荐", "相关推荐")})
 			} else if bp.drawerTab == biliDrawerTabRelated {
 				bp.drawerTab = biliDrawerTabParts
 			}
 			tabs = append(tabs, tabSpec{idx: biliDrawerTabDanmaku, key: "danmaku", label: "弹幕"})
 
-			ui.Row(c.Key("bili-drawer-tabs")).Height(42).PaddingX(14).Gap(18).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("bili-drawer-tabs")).Height(42).PaddingX(onOff[float32](immersive, 12, 14)).Gap(onOff[float32](immersive, 12, 18)).AlignItems(ui.Center).Children(func() {
 				for _, tb := range tabs {
 					on := bp.drawerTab == tb.idx
 					if a.biliUnderlineTab(c, "bili-dtab:"+tb.key, tb.label, on) {
@@ -2545,10 +2584,18 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW, winH 
 						}
 					}
 				}
+				if immersive {
+					ui.Spacer(c)
+					if iconButton(c.Key("bili-drawer-close"), iconClose, 14, pal.muted, "收起侧栏").Clicked() {
+						bp.drawerOpen = false
+					}
+				}
 			})
 			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 
 			switch bp.drawerTab {
+			case biliDrawerTabDetail:
+				a.biliDetailDrawerBody(c, b, bp)
 			case biliDrawerTabParts:
 				a.biliPartsDrawerBody(c, b, bp)
 			case biliDrawerTabRelated:
