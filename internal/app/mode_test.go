@@ -458,6 +458,8 @@ func TestBrandLogoPerMode(t *testing.T) {
 		{modeBili, biliLogo},
 		{modeYouTube, youtubeLogo},
 		{modeRenren, renrenLogo},
+		{modeTVBox, tvboxLogo},
+		{modeFanqie, fanqieLogo},
 	}
 	seen := make(map[*ui.Bitmap]appMode, len(cases))
 	for _, tc := range cases {
@@ -485,6 +487,8 @@ func TestModeLogosTransparentCorners(t *testing.T) {
 		{"bili_logo.png", biliLogoPNG},
 		{"youtube_logo.png", youtubeLogoPNG},
 		{"renren_logo.png", renrenLogoPNG},
+		{"tvbox_logo.png", tvboxLogoPNG},
+		{"fanqie_logo.png", fanqieLogoPNG},
 	}
 	for _, asset := range assets {
 		img, err := png.Decode(bytes.NewReader(asset.raw))
@@ -523,6 +527,7 @@ func allModesApp(t *testing.T) (*app, *ui.Tester) {
 		newYTService:   func(yt.Config) yt.Service { return &stubYTService{} },
 		newRRService:   func(rr.Config) rr.Service { return &stubRRService{} },
 		newTVService:   func(tvbox.Config) tvbox.Service { return &fakeTVService{} },
+		newFQService:   newOfflineFQService,
 	})
 	tt := newTester(a)
 	tt.Frame()
@@ -558,16 +563,16 @@ func TestModeLayoutSettings(t *testing.T) {
 		t.Fatalf("a first launch saves order %q hidden %q", s.ModeOrder, s.HiddenModes)
 	}
 	a := settingsApp(t, `{"modeOrder":["youtube","douyin","bogus","youtube"],
-		"hiddenModes":["douyin","hongguo","tiktok","bilibili","youtube","renren","tvbox"]}`)
-	if got, want := a.modes.ordered(), []appMode{modeYouTube, modeDouyin, modeHongguo, modeTikTok, modeBili, modeRenren, modeTVBox}; !slices.Equal(got, want) {
+		"hiddenModes":["douyin","hongguo","tiktok","bilibili","youtube","renren","tvbox","fanqie"]}`)
+	if got, want := a.modes.ordered(), []appMode{modeYouTube, modeDouyin, modeHongguo, modeTikTok, modeBili, modeRenren, modeTVBox, modeFanqie}; !slices.Equal(got, want) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
 	if got := a.modes.shown(); !slices.Equal(got, []appMode{modeYouTube}) {
 		t.Fatalf("with every mode hidden the lists show %v, want the first", got)
 	}
 	s := a.current()
-	if !slices.Equal(s.ModeOrder, []string{"youtube", "douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox"}) ||
-		!slices.Equal(s.HiddenModes, []string{"douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox"}) {
+	if !slices.Equal(s.ModeOrder, []string{"youtube", "douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox", "fanqie"}) ||
+		!slices.Equal(s.HiddenModes, []string{"douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox", "fanqie"}) {
 		t.Fatalf("saved order %q hidden %q", s.ModeOrder, s.HiddenModes)
 	}
 
@@ -600,7 +605,7 @@ func TestModeLayoutSettings(t *testing.T) {
 func TestModeListsFollowLayout(t *testing.T) {
 	a, tt := allModesApp(t)
 	a.modes.move(modeHongguo, -1)
-	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox} {
+	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox, modeFanqie} {
 		a.modes.hide(m, true)
 	}
 	if err := tt.Click("切换模式"); err != nil {
@@ -631,7 +636,7 @@ func TestModeSettingsPage(t *testing.T) {
 	t.Parallel()
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	tt := newTester(a)
-	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox} {
+	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox, modeFanqie} {
 		a.modes.hide(m, true)
 	}
 	a.openSettings(settingsChannels)

@@ -27,6 +27,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/media"
@@ -570,6 +571,7 @@ type app struct {
 	ytWeb         ytWeb
 	rr            *rrApp
 	tv            *tvApp
+	fq            *fqApp
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -626,6 +628,18 @@ type app struct {
 	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
 	newTVService         func(tvbox.Config) tvbox.Service
+	newFQService         func(fq.Config) (*fq.Service, error) // test hook for lazy Fanqie novel service creation
+	fqFontSize           int                                  // default 18 (13..32)
+	fqLineHeightPct      int                                  // default 175 (130..240 -> 1.30..2.40)
+	fqPageWidth          int                                  // default 760 (520..1200)
+	fqPaperTheme         string                               // "", "follow", "paper", "sepia", "green", "night"
+	fqPageMode           string                               // "", "scroll", "paged"
+	fqCacheLimitMB       int                                  // default 100 (0..2048); paired with fqCacheLimitSet
+	fqCacheLimitSet      bool                                 // true once explicitly configured (keeps 0 distinct from default)
+	fqRecordHistoryOff   bool                                 // inverted so zero-value app records reading history
+	fqSidecarURL         string
+	fqSidecarAllowRemote bool
+	fqSidecarChapterPath string
 	openTVStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native, vod bool) (players, error)
 	launchExternalPlayer func(p tvbox.ExternalPlayer, url, title string, headers map[string]string) error                     // defaults to tvbox.LaunchExternalPlayer
 	exposeStream         func(ctx context.Context, source string, opts media.StreamOptions, vod bool) (string, func(), error) // defaults to media.ExposeProxy
@@ -2498,6 +2512,10 @@ func (a *app) escape() {
 	}
 	if a.mode == modeTVBox {
 		a.tvEscape()
+		return
+	}
+	if a.mode == modeFanqie {
+		a.fqEscape()
 		return
 	}
 	if a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.moreOpen || a.shareOpen {
@@ -4418,6 +4436,7 @@ func Run() error {
 			a.ytClose()
 			a.rrClose()
 			a.tvClose()
+			a.fqClose()
 			a.stopCompanion()
 			a.keepWatched()
 			if a.hub != nil {
@@ -4467,6 +4486,9 @@ func Run() error {
 		case modeTVBox:
 			a.ensureTV()
 			a.tvEnsureActiveLoaded()
+		case modeFanqie:
+			a.ensureFQ()
+			a.fqEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

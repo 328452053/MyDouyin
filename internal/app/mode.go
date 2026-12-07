@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/rr"
 	"douyin/internal/tvbox"
@@ -32,6 +33,7 @@ const (
 	modeYouTube
 	modeRenren
 	modeTVBox
+	modeFanqie
 )
 
 func (m appMode) String() string {
@@ -48,6 +50,8 @@ func (m appMode) String() string {
 		return "renren"
 	case modeTVBox:
 		return "tvbox"
+	case modeFanqie:
+		return "fanqie"
 	}
 	return "douyin"
 }
@@ -66,6 +70,8 @@ func parseAppMode(s string) appMode {
 		return modeRenren
 	case "tvbox", "tv", "mytv":
 		return modeTVBox
+	case "fanqie", "fq", "novel", "myfanqie":
+		return modeFanqie
 	}
 	return modeDouyin
 }
@@ -95,6 +101,8 @@ func modeTitle(m appMode) string {
 		return "MyRenren"
 	case modeTVBox:
 		return "MyTV"
+	case modeFanqie:
+		return "MyFanqie"
 	}
 	return "MyDouyin"
 }
@@ -113,6 +121,8 @@ func modeLogo(m appMode) *ui.Bitmap {
 		return renrenLogo
 	case modeTVBox:
 		return tvboxLogo
+	case modeFanqie:
+		return fanqieLogo
 	}
 	return logo
 }
@@ -558,6 +568,74 @@ func (a *app) tvClose() {
 	a.tv = nil
 }
 
+func (a *app) fqDir() string {
+	if a.settingsFile == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(a.settingsFile), "fanqie")
+}
+
+func (a *app) fqConfig() fq.Config {
+	cfg := fq.DefaultConfig(a.fqDir())
+	cfg.CacheLimitMB = a.fqCacheLimitMBValue()
+	cfg.Secrets = a.fqNewSecretStore()
+	cfg.Sidecar = fq.SidecarConfig{
+		BaseURL:     strings.TrimSpace(a.fqSidecarURL),
+		AllowRemote: a.fqSidecarAllowRemote,
+		ChapterPath: strings.TrimSpace(a.fqSidecarChapterPath),
+	}
+	return cfg
+}
+
+// ensureFQ lazily creates the MyFanqie state and pure-Go Fanqie novel service
+// on first entry into MyFanqie mode.
+func (a *app) ensureFQ() *fqApp {
+	if a.fq != nil {
+		return a.fq
+	}
+	cfg := a.fqConfig()
+	f := newFQApp(cfg)
+	newSvc := a.newFQService
+	if newSvc == nil {
+		newSvc = fq.NewService
+	}
+	svc, err := newSvc(cfg)
+	if err != nil {
+		f.err = err.Error()
+	} else {
+		f.svc = svc
+		f.initImages(a)
+		f.reloadLocal()
+	}
+	a.fq = f
+	return f
+}
+
+// fqSuspend checkpoints reading progress and releases decoded cover bitmaps
+// when leaving MyFanqie mode, keeping the page stack intact to resume cleanly.
+func (a *app) fqSuspend() {
+	if a.fq != nil {
+		a.fqCloseDialogs()
+		a.fqReaderCheckpoint()
+		a.fq.img.clear()
+	}
+	a.dropPicture(modeFanqie)
+}
+
+// fqClose cleans up MyFanqie resources on window close.
+func (a *app) fqClose() {
+	a.fqSuspend()
+	if a.fq != nil {
+		if a.fq.imgHTTP != nil {
+			a.fq.imgHTTP.CloseIdleConnections()
+		}
+		if a.fq.svc != nil {
+			_ = a.fq.svc.Close()
+		}
+	}
+	a.fq = nil
+}
+
 // switchMode transitions cleanly between MyDouyin, MyHongguo, MyTikTok, MyBili,
 // MyYouTube, and MyRenren, releasing active media from the outgoing mode and
 // lazily initializing the target mode.
@@ -624,7 +702,7 @@ func (a *app) switchMode(next appMode) {
 	a.redraw()
 }
 
-const modeCount = int(modeTVBox) + 1
+const modeCount = int(modeFanqie) + 1
 
 // modeLayout is the order the modes are listed in and the ones the lists
 // leave out (#197), which the brand menu, the edge dock and 循环切换模式 go
@@ -788,6 +866,8 @@ func (a *app) suspendMode(m appMode) {
 		a.rrSuspend()
 	case modeTVBox:
 		a.tvSuspend()
+	case modeFanqie:
+		a.fqSuspend()
 	}
 }
 
@@ -811,6 +891,9 @@ func (a *app) enterMode(m appMode) {
 	case modeTVBox:
 		a.ensureTV()
 		a.tvEnsureActiveLoaded()
+	case modeFanqie:
+		a.ensureFQ()
+		a.fqEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -883,9 +966,10 @@ var modeAbout = [modeCount]struct{ short, sub string }{
 	modeYouTube: {"YouTube", "YouTube · 双语字幕 · 订阅"},
 	modeRenren:  {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
 	modeTVBox:   {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
+	modeFanqie:  {"番茄", "番茄小说 · 书架 · 阅读"},
 }
 
-// modeKeyName is the window key that switches to m, ⌘1 to ⌘7 in appMode's
+// modeKeyName is the window key that switches to m, ⌘1 to ⌘8 in appMode's
 // order whatever order the lists have.
 func modeKeyName(m appMode) string {
 	return onOff(runtime.GOOS == "darwin", "⌘", "Ctrl+") + strconv.Itoa(int(m)+1)

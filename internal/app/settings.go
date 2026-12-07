@@ -15,6 +15,7 @@ import (
 
 	"douyin/internal/aisub"
 	"douyin/internal/dy"
+	"douyin/internal/fq"
 	"douyin/internal/yt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -95,6 +96,18 @@ type settings struct {
 	BiliSponsorServer string            `json:"biliSponsorServer,omitempty"`
 	BiliSponsorPolicy map[string]string `json:"biliSponsorPolicy,omitempty"`
 
+	// 番茄小说 (#293): reader defaults, bounded offline cache (pointer so explicit 0 disables cache), and optional external chapter sidecar.
+	FQFontSize           int    `json:"fqFontSize,omitempty"`
+	FQLineHeight         int    `json:"fqLineHeight,omitempty"` // line-height percent 130..240 (1.30..2.40); 0 for default 175
+	FQPageWidth          int    `json:"fqPageWidth,omitempty"`
+	FQPaperTheme         string `json:"fqPaperTheme,omitempty"` // "", "follow", "paper", "sepia", "green", "night"
+	FQPageMode           string `json:"fqPageMode,omitempty"`   // "", "scroll", "paged"
+	FQCacheLimitMB       *int   `json:"fqCacheLimitMB,omitempty"`
+	FQRecordHistory      *bool  `json:"fqRecordHistory,omitempty"` // nil or true records local reading history
+	FQSidecarURL         string `json:"fqSidecarURL,omitempty"`
+	FQSidecarAllowRemote bool   `json:"fqSidecarAllowRemote,omitempty"`
+	FQSidecarChapterPath string `json:"fqSidecarChapterPath,omitempty"`
+
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
 	KeyBindings map[string]string `json:"keyBindings,omitempty"`
@@ -113,6 +126,16 @@ func (s settings) equal(other settings) bool {
 		d2 = *other.HGDirect
 	}
 	eqBoolPtr := func(a, b *bool, def bool) bool {
+		va, vb := def, def
+		if a != nil {
+			va = *a
+		}
+		if b != nil {
+			vb = *b
+		}
+		return va == vb
+	}
+	eqIntPtr := func(a, b *int, def int) bool {
 		va, vb := def, def
 		if a != nil {
 			va = *a
@@ -196,6 +219,16 @@ func (s settings) equal(other settings) bool {
 		s.BiliSponsor == other.BiliSponsor &&
 		s.BiliSponsorServer == other.BiliSponsorServer &&
 		maps.Equal(s.BiliSponsorPolicy, other.BiliSponsorPolicy) &&
+		clampFQFontSize(s.FQFontSize) == clampFQFontSize(other.FQFontSize) &&
+		clampFQLineHeightPct(s.FQLineHeight) == clampFQLineHeightPct(other.FQLineHeight) &&
+		clampFQPageWidth(s.FQPageWidth) == clampFQPageWidth(other.FQPageWidth) &&
+		normalizeFQPaperTheme(s.FQPaperTheme) == normalizeFQPaperTheme(other.FQPaperTheme) &&
+		normalizeFQPageMode(s.FQPageMode) == normalizeFQPageMode(other.FQPageMode) &&
+		eqIntPtr(s.FQCacheLimitMB, other.FQCacheLimitMB, fq.DefaultCacheLimitMB) &&
+		eqBoolPtr(s.FQRecordHistory, other.FQRecordHistory, true) &&
+		strings.TrimSpace(s.FQSidecarURL) == strings.TrimSpace(other.FQSidecarURL) &&
+		s.FQSidecarAllowRemote == other.FQSidecarAllowRemote &&
+		strings.TrimSpace(s.FQSidecarChapterPath) == strings.TrimSpace(other.FQSidecarChapterPath) &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -302,6 +335,22 @@ func (a *app) loadSettings(file string) {
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
+	a.fqFontSize = clampFQFontSize(s.FQFontSize)
+	a.fqLineHeightPct = clampFQLineHeightPct(s.FQLineHeight)
+	a.fqPageWidth = clampFQPageWidth(s.FQPageWidth)
+	a.fqPaperTheme = normalizeFQPaperTheme(s.FQPaperTheme)
+	a.fqPageMode = normalizeFQPageMode(s.FQPageMode)
+	if s.FQCacheLimitMB != nil {
+		a.fqCacheLimitMB = clampFQCacheLimitMB(*s.FQCacheLimitMB)
+		a.fqCacheLimitSet = true
+	} else {
+		a.fqCacheLimitMB = fq.DefaultCacheLimitMB
+		a.fqCacheLimitSet = false
+	}
+	a.fqRecordHistoryOff = s.FQRecordHistory != nil && !*s.FQRecordHistory
+	a.fqSidecarURL = strings.TrimSpace(s.FQSidecarURL)
+	a.fqSidecarAllowRemote = s.FQSidecarAllowRemote
+	a.fqSidecarChapterPath = strings.TrimSpace(s.FQSidecarChapterPath)
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -321,7 +370,7 @@ func (a *app) current() settings {
 	if region == "" || region == "US" {
 		region = ""
 	}
-	var subs, subTr, dmMerge, nextSeason *bool
+	var subs, subTr, dmMerge, nextSeason, fqRecHist *bool
 	if a.dmMergeOff {
 		f := false
 		dmMerge = &f
@@ -338,6 +387,20 @@ func (a *app) current() settings {
 		f := false
 		subTr = &f
 	}
+	if a.fqRecordHistoryOff {
+		f := false
+		fqRecHist = &f
+	}
+	var fqCachePtr *int
+	if lim := a.fqCacheLimitMBValue(); lim != fq.DefaultCacheLimitMB {
+		v := lim
+		fqCachePtr = &v
+	}
+	fqFont := a.fqFontSizeValue()
+	fqLine := a.fqLineHeightPctValue()
+	fqWidth := a.fqPageWidthValue()
+	fqTheme := a.fqPaperThemeValue()
+	fqMode := a.fqPageModeValue()
 	var aiSubCfg *aisub.Config
 	if norm := a.aiSub.cfg.Normalized(); !norm.IsZero() {
 		aiSubCfg = &norm
@@ -413,6 +476,17 @@ func (a *app) current() settings {
 		BiliSponsor:       a.sponsor.on,
 		BiliSponsorServer: strings.TrimSpace(a.sponsor.server),
 		BiliSponsorPolicy: cloneSponsorPolicy(a.sponsor.policy),
+
+		FQFontSize:           onOff(fqFont == fqDefaultFontSize, 0, fqFont),
+		FQLineHeight:         onOff(fqLine == fqDefaultLineHeightPct, 0, fqLine),
+		FQPageWidth:          onOff(fqWidth == fqDefaultPageWidth, 0, fqWidth),
+		FQPaperTheme:         onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
+		FQPageMode:           onOff(fqMode == fqDefaultPageMode, "", fqMode),
+		FQCacheLimitMB:       fqCachePtr,
+		FQRecordHistory:      fqRecHist,
+		FQSidecarURL:         strings.TrimSpace(a.fqSidecarURL),
+		FQSidecarAllowRemote: a.fqSidecarAllowRemote,
+		FQSidecarChapterPath: strings.TrimSpace(a.fqSidecarChapterPath),
 	}
 }
 
@@ -553,7 +627,7 @@ func (a *app) openTVEngineSettings() {
 func (a *app) settingsDialog(c *ui.Context) {
 	if a.settingsOpen && !a.settingsWasOpen {
 		switch a.mode {
-		case modeHongguo, modeTVBox:
+		case modeHongguo, modeTVBox, modeFanqie:
 			a.settingsPage = settingsChannels
 		default:
 			a.settingsPage = settingsWatch
@@ -1016,6 +1090,7 @@ func (a *app) settingsBody(c *ui.Context) {
 				a.tvAdvancedSettings(c, &rows)
 			})
 		})
+		a.fqSettingsSection(c, group, row, seg)
 
 	case settingsKeys:
 		ui.Row(c.Key("keys-search-wrap")).Height(34).PaddingX(12).Gap(8).Radius(9).Margin(0, 0, 12, 0).AlignItems(ui.Center).

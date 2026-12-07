@@ -282,6 +282,13 @@ func TestEnglishModes(t *testing.T) {
 		a.switchMode(modeRenren)
 		look(t, a, tt, 20)
 	})
+	t.Run("fanqie", func(t *testing.T) {
+		a, tt := newFQTestApp(t, nil)
+		a.switchMode(modeFanqie)
+		look(t, a, tt, 5)
+		a.fqSelectRoot(fqRootRecent)
+		look(t, a, tt, 3)
+	})
 	t.Run("hub", func(t *testing.T) {
 		a := newHubApp(t) // loads settings, Chinese in them
 		setUILang(langEnglish)

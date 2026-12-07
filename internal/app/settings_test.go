@@ -596,7 +596,7 @@ func TestLaunchPageSetting(t *testing.T) {
 	a.openSettings(settingsChannels)
 	tt := newTester(a)
 	tt.Frame()
-	tvClickScrolled(t, a, tt, "抖音启动页选择")
+	tvClickScrolled(t, a, tt, "抖音启动页")
 	tt.Scroll(550, 200, 0, 120)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
