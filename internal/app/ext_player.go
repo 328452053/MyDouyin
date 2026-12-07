@@ -151,7 +151,7 @@ const extHandoffTimeout = 60 * time.Second
 func (a *app) extHandoff(s extStream, pause func()) {
 	player, ok := a.extPlayer()
 	if !ok {
-		a.toast = "没找到 mpv、PotPlayer、IINA 或 VLC：在 设置 → 播放 里点「选择程序」指定"
+		a.toast = "没找到 mpv、PotPlayer、IINA 或 VLC：在 设置 → 通用 里点「选择程序」指定"
 		return
 	}
 	if !s.live {
@@ -341,14 +341,14 @@ func (a *app) extPlayerButton(c *ui.Context, key string, handoff func()) {
 	if p, ok := a.extPlayer(); ok {
 		label = "用 " + p.Name + " 打开"
 	}
-	if iconButton(c.Key(key), iconSpark, 16, white, label).Tooltip(tl(label + "（超分、插帧在 设置 → 播放）")).Clicked() {
+	if iconButton(c.Key(key), iconSpark, 16, white, label).Tooltip(tl(label + "（超分、插帧在 设置 → 通用）")).Clicked() {
 		handoff()
 	}
 }
 
-// extPlayerSettings is 设置 → 播放's 外部播放器: which player, the options it
 // extPlayerRow is the unified 外部播放器 row in 设置 → 通用, shared by 红果, B 站,
-// YouTube, 人人 and MyTV.
+// YouTube, 人人 and MyTV. 清空 drops a program picked by hand (#332), back
+// to the first player found.
 func (a *app) extPlayerRow(c *ui.Context, row func(string, string, func())) {
 	ps := a.extPlayers()
 	note := "红果、B 站、YouTube、人人与 MyTV 的「外部播放」共用"
@@ -359,6 +359,10 @@ func (a *app) extPlayerRow(c *ui.Context, row func(string, string, func())) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if ui.Button(c.Key("ext-pick"), tl("选择程序")).Disabled(a.ext.picking).Clicked() {
 				a.extPick()
+			}
+			if a.ext.path != "" && ui.Button(c.Key("ext-clear"), tl("清空")).Clicked() {
+				a.ext.id, a.ext.path, a.ext.scanned = "", "", false
+				return
 			}
 			if len(ps) == 0 {
 				if ui.Button(c.Key("ext-scan"), tl("重新检测")).Clicked() {
@@ -377,9 +381,6 @@ func (a *app) extPlayerRow(c *ui.Context, row func(string, string, func())) {
 				for _, p := range ps {
 					if p.Name == label {
 						a.ext.id = p.ID
-						if a.tv != nil {
-							a.tvSetExternalPlayer(p.ID)
-						}
 					}
 				}
 			}

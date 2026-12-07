@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -407,9 +408,40 @@ func TestRRHandoffHandsTheEpisodeWithItsHeaders(t *testing.T) {
 	}
 }
 
-// extFits lays the player out from wide to narrow: 外部播放 shows on the
-// widest bar, and wherever it shows it keeps clear of the time, which keeps
-// its width, and of the buttons beside it that always show.
+// #332: a program picked with 选择程序, the only one in the list, goes with
+// 设置 → 通用's 清空, and the settings forget it.
+func TestExtPlayerClearDropsTheProgramPickedByHand(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "mpvnet.exe")
+	if err := os.WriteFile(bin, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 16)})
+	a.loadSettings(filepath.Join(t.TempDir(), "settings.json"))
+	a.ext.id, a.ext.path = tvbox.CustomPlayerID, bin // as 选择程序 leaves them
+	tt := newTester(a)
+	a.openSettings(settingsGeneral)
+	tt.Frame()
+	shot(t, tt, "ext-custom.png")
+	if !tt.HasText("mpvnet（自选）") || a.saved.ExtPlayerPath != bin {
+		t.Fatalf("picked program not shown or kept (%q): %q", a.saved.ExtPlayerPath, tt.Texts())
+	}
+	if err := tt.Click("清空"); err != nil {
+		t.Fatalf("清空: %v; %q", err, tt.Texts())
+	}
+	tt.Frame()
+	shot(t, tt, "ext-cleared.png")
+	if tt.HasText("mpvnet（自选）") || tt.HasText("清空") {
+		t.Fatalf("still shows the picked program: %q", tt.Texts())
+	}
+	if p, ok := a.extPlayer(); ok && p.ID == tvbox.CustomPlayerID {
+		t.Fatalf("外部播放 still opens %+v", p)
+	}
+	if a.saved.ExtPlayer != "" || a.saved.ExtPlayerPath != "" {
+		t.Fatalf("settings keep %q at %q", a.saved.ExtPlayer, a.saved.ExtPlayerPath)
+	}
+}
+
 // extFits lays the player out from wide to narrow: 外部播放 shows on the
 // widest bar, and wherever it shows it keeps clear of the time, which keeps
 // its width (a live bar, timed false, has none), and of the buttons beside it
