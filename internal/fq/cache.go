@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -143,7 +144,9 @@ func safeBookSegment(sourceID, bookID string) (string, error) {
 		if !isSafeToken(bookID) {
 			return "", ErrInvalidID
 		}
-		if bookID == dirCacheSubdir || bookID == fontCacheSubdir {
+		lower := strings.ToLower(bookID)
+		if lower == dirCacheSubdir || lower == fontCacheSubdir ||
+			strings.HasPrefix(lower, "b_") || strings.HasPrefix(lower, "s_") || strings.HasPrefix(lower, "h_") {
 			return "b_" + bookID, nil
 		}
 		return bookID, nil
@@ -151,11 +154,8 @@ func safeBookSegment(sourceID, bookID string) (string, error) {
 	if !isSafeToken(src) {
 		return "", ErrInvalidID
 	}
-	if isSafeToken(bookID) {
-		return "src_" + src + "_" + bookID, nil
-	}
-	sum := sha256.Sum256([]byte(src + "\x00" + bookID))
-	return "src_" + src + "_h_" + hex.EncodeToString(sum[:]), nil
+	sum := sha256.Sum256([]byte(strconv.Itoa(len(src)) + ":" + src + "\x00" + bookID))
+	return "s_" + hex.EncodeToString(sum[:]), nil
 }
 
 func safeItemSegment(sourceID, itemID string) (string, error) {
@@ -169,10 +169,7 @@ func safeItemSegment(sourceID, itemID string) (string, error) {
 		}
 		return itemID, nil
 	}
-	if isSafeToken(itemID) {
-		return itemID, nil
-	}
-	sum := sha256.Sum256([]byte(src + "\x00" + itemID))
+	sum := sha256.Sum256([]byte(strconv.Itoa(len(src)) + ":" + src + "\x00" + itemID))
 	return "h_" + hex.EncodeToString(sum[:]), nil
 }
 
@@ -220,20 +217,42 @@ func (c *DiskCache) fontPath(fontID, ext string) (string, error) {
 	return c.safeJoin(fontCacheSubdir, fontID+"."+ext)
 }
 
-func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
-	size := int64(len(data))
-	if size > c.limitBytes {
-		return nil
+func (c *DiskCache) removeEntryLocked(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if prev, ok := c.entries[path]; ok {
 		c.totalBytes -= prev.size
 		delete(c.entries, path)
+		if c.totalBytes < 0 {
+			c.totalBytes = 0
+		}
 	}
-	if err := c.evictForLocked(size); err != nil {
+	parent := filepath.Dir(path)
+	if parent != c.root {
+		_ = os.Remove(parent) // succeeds only if empty
+	}
+	return nil
+}
+
+func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
+	size := int64(len(data))
+	if size > c.limitBytes {
+		return c.removeEntryLocked(path)
+	}
+	prev, hadPrev := c.entries[path]
+	delta := size
+	if hadPrev {
+		delta = size - prev.size
+	}
+	if err := c.evictForLocked(delta, path); err != nil {
 		return err
 	}
 	if err := writeFileAtomic(path, data, 0o600); err != nil {
 		return err
+	}
+	if hadPrev {
+		c.totalBytes -= prev.size
 	}
 	now := c.now()
 	_ = os.Chtimes(path, now, now)
@@ -243,6 +262,9 @@ func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
 		atime: now,
 	}
 	c.totalBytes += size
+	if c.totalBytes < 0 {
+		c.totalBytes = 0
+	}
 	return nil
 }
 
@@ -255,12 +277,15 @@ func (c *DiskCache) touchLocked(path string) {
 	_ = os.Chtimes(path, now, now)
 }
 
-func (c *DiskCache) evictForLocked(incoming int64) error {
+func (c *DiskCache) evictForLocked(incoming int64, excludePath string) error {
 	if c.totalBytes+incoming <= c.limitBytes {
 		return nil
 	}
 	list := make([]cacheEntry, 0, len(c.entries))
 	for _, e := range c.entries {
+		if e.path == excludePath {
+			continue
+		}
 		list = append(list, e)
 	}
 	sort.Slice(list, func(i, j int) bool {
@@ -269,11 +294,15 @@ func (c *DiskCache) evictForLocked(incoming int64) error {
 		}
 		return list[i].path < list[j].path
 	})
+	var removeErr error
 	for _, e := range list {
 		if c.totalBytes+incoming <= c.limitBytes {
 			break
 		}
-		_ = os.Remove(e.path)
+		if err := os.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			removeErr = err
+			continue
+		}
 		delete(c.entries, e.path)
 		c.totalBytes -= e.size
 		parent := filepath.Dir(e.path)
@@ -283,6 +312,9 @@ func (c *DiskCache) evictForLocked(incoming int64) error {
 	}
 	if c.totalBytes < 0 {
 		c.totalBytes = 0
+	}
+	if c.totalBytes+incoming > c.limitBytes && removeErr != nil {
+		return removeErr
 	}
 	return nil
 }
@@ -313,11 +345,7 @@ func (c *DiskCache) GetChapter(sourceID, bookID, itemID string) (*ChapterContent
 	}
 	var ch ChapterContent
 	if err := json.Unmarshal(raw, &ch); err != nil {
-		_ = os.Remove(p)
-		if prev, ok := c.entries[p]; ok {
-			c.totalBytes -= prev.size
-			delete(c.entries, p)
-		}
+		_ = c.removeEntryLocked(p)
 		return nil, false, nil
 	}
 	c.touchLocked(p)
@@ -433,11 +461,7 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 	}
 	var dir Directory
 	if err := json.Unmarshal(raw, &dir); err != nil {
-		_ = os.Remove(p)
-		if prev, ok := c.entries[p]; ok {
-			c.totalBytes -= prev.size
-			delete(c.entries, p)
-		}
+		_ = c.removeEntryLocked(p)
 		return nil, false, nil
 	}
 	if !dir.FetchedAt.IsZero() && c.now().Sub(dir.FetchedAt) > c.directoryTTL {
@@ -560,5 +584,5 @@ func (c *DiskCache) SetLimitBytes(limitBytes int64) error {
 			return err
 		}
 	}
-	return c.evictForLocked(0)
+	return c.evictForLocked(0, "")
 }

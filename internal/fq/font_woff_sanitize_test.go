@@ -90,6 +90,23 @@ func TestExtractFontInfoPrefersWOFF(t *testing.T) {
 	if u != wantURL {
 		t.Fatalf("fontURL = %q, want %q", u, wantURL)
 	}
+
+	// Score all @font-face blocks: earlier non-awesome-font .woff must not shadow
+	// later awesome-font .woff, and query parameters must be preserved.
+	multi := `<style>
+	@font-face {
+		font-family: "other";
+		src: url("https://cdn.example/fonts/11112222.woff?v=1") format("woff");
+	}
+	@font-face {
+		font-family: "fq";
+		src: url("//lf6-awef.bytetos.com/obj/awesome-font/c/dc027189e0ba4cd.woff?token=xyz&v=2") format("woff");
+	}
+	</style>`
+	id2, u2 := ExtractFontInfo(multi)
+	if id2 != DefaultFontID || u2 != "https://lf6-awef.bytetos.com/obj/awesome-font/c/dc027189e0ba4cd.woff?token=xyz&v=2" {
+		t.Fatalf("multi block got (%q, %q)", id2, u2)
+	}
 }
 
 func buildTestWOFF(t *testing.T, flavor uint32, tables map[string][]byte, compress bool) []byte {
@@ -272,6 +289,63 @@ func TestUnpackWOFFDecompressionBombGuard(t *testing.T) {
 	if _, err := UnpackWOFFToTTF(header); !errors.Is(err, ErrDecompressionLimit) {
 		t.Fatalf("expected ErrDecompressionLimit for lying origLength, got %v", err)
 	}
+
+	// Case 3: 32-bit sign-bit length overflow must return ErrInvalidWOFF without panicking.
+	overflow := make([]byte, woffHeaderSize+woffDirEntrySize)
+	binary.BigEndian.PutUint32(overflow[0:4], woffSignature)
+	binary.BigEndian.PutUint32(overflow[4:8], sfntFlavorTrueType)
+	binary.BigEndian.PutUint32(overflow[8:12], 0x80000000)
+	binary.BigEndian.PutUint16(overflow[12:14], 1)
+	if _, err := UnpackWOFFToTTF(overflow); !errors.Is(err, ErrInvalidWOFF) {
+		t.Fatalf("expected ErrInvalidWOFF for 0x80000000 length, got %v", err)
+	}
+
+	// Case 4: Table offset + compLength uint32 wraparound must return ErrInvalidWOFF.
+	binary.BigEndian.PutUint32(overflow[8:12], uint32(len(overflow)))
+	copy(overflow[d:d+4], "name")
+	binary.BigEndian.PutUint32(overflow[d+4:d+8], 0xFFFFFFF0)
+	binary.BigEndian.PutUint32(overflow[d+8:d+12], 0x20)
+	binary.BigEndian.PutUint32(overflow[d+12:d+16], 0x20)
+	if _, err := UnpackWOFFToTTF(overflow); !errors.Is(err, ErrInvalidWOFF) {
+		t.Fatalf("expected ErrInvalidWOFF for wrapped offset+compLength, got %v", err)
+	}
+}
+
+func TestUnpackWOFFNormalizesMistaggedCFFFlavor(t *testing.T) {
+	headData := make([]byte, 54)
+	binary.BigEndian.PutUint32(headData[0:4], 0x00010000)
+	binary.BigEndian.PutUint32(headData[12:16], 0x5F0F3CF5)
+	maxpV05 := []byte{0x00, 0x00, 0x50, 0x00, 0x00, 0x02}
+	cffData := bytes.Repeat([]byte{0x01, 0x00, 0x04, 0x01}, 8)
+
+	woff := buildTestWOFF(t, sfntFlavorTrueType, map[string][]byte{
+		"head": headData,
+		"maxp": maxpV05,
+		"CFF ": cffData,
+	}, true)
+	ttf, err := UnpackWOFFToTTF(woff)
+	if err != nil {
+		t.Fatalf("UnpackWOFFToTTF(CFF) failed: %v", err)
+	}
+	if got := binary.BigEndian.Uint32(ttf[0:4]); got != sfntFlavorOTTO {
+		t.Fatalf("flavor = 0x%08x, want OTTO (0x%08x)", got, sfntFlavorOTTO)
+	}
+	if total := sfntTableChecksum(ttf); total != sfntChecksumMagic {
+		t.Fatalf("whole font checksum = 0x%08x, want 0x%08x", total, sfntChecksumMagic)
+	}
+
+	// TrueType font with glyf keeps 0x00010000.
+	ttWoff := buildTestWOFF(t, sfntFlavorTrueType, map[string][]byte{
+		"head": headData,
+		"glyf": make([]byte, 16),
+	}, false)
+	ttOut, err := UnpackWOFFToTTF(ttWoff)
+	if err != nil {
+		t.Fatalf("UnpackWOFFToTTF(glyf) failed: %v", err)
+	}
+	if got := binary.BigEndian.Uint32(ttOut[0:4]); got != sfntFlavorTrueType {
+		t.Fatalf("TrueType flavor = 0x%08x, want 0x%08x", got, sfntFlavorTrueType)
+	}
 }
 
 func TestSanitizeChapterHTML(t *testing.T) {
@@ -300,6 +374,17 @@ func TestSanitizeChapterHTML(t *testing.T) {
 		if strings.Contains(p, "javascript:") || strings.Contains(p, "evil.example") || strings.Contains(p, "alert") || strings.Contains(p, "广告") || strings.Contains(p, "推广") {
 			t.Fatalf("unsafe content leaked into paragraph: %q", p)
 		}
+	}
+
+	// StripHTMLText tag stack, self-closing <br/>, and repeated ASCII spaces.
+	if s := StripHTMLText("<form><p>hidden</form>Visible Title"); s != "Visible Title" {
+		t.Fatalf("StripHTMLText(unclosed inside form) = %q, want %q", s, "Visible Title")
+	}
+	if s := StripHTMLText("line1<br/>line2"); s != "line1 line2" {
+		t.Fatalf("StripHTMLText(br/) = %q, want %q", s, "line1 line2")
+	}
+	if s := cleanParagraph("foo    bar   baz"); s != "foo bar baz" {
+		t.Fatalf("cleanParagraph(spaces) = %q, want %q", s, "foo bar baz")
 	}
 }
 

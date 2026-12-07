@@ -4,23 +4,33 @@
 package fq
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/beilunyang/openhongguo/adapters/filestore"
-	"github.com/beilunyang/openhongguo/adapters/httptransport"
 	"github.com/beilunyang/openhongguo/adapters/memstore"
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
 )
 
-const ohgProfileFile = "fanqie-ohg-device.json"
+const (
+	ohgProfileFile  = "fanqie-ohg-device.json"
+	maxOHGBodyBytes = 8 << 20
+)
 
 // OHGCatalog wraps openhongguo's anonymous SDK for novel discovery, categories,
 // rankings, and fallback search.
 type OHGCatalog struct {
-	client *sdk.Client
+	client  *sdk.Client
+	closeFn func()
 }
 
 // OHGOptions configures OHGCatalog.
@@ -30,14 +40,21 @@ type OHGOptions struct {
 	APIOrigin          string
 	RegisterOrigin     string
 	DistributionOrigin string
+	ProxyFunc          func(*http.Request) (*url.URL, error)
+	Limiter            *HostLimiter
 }
 
 // NewOHGCatalog constructs an OHGCatalog backed by filestore when Dir != "" or
 // memstore when Dir == "".
 func NewOHGCatalog(opts OHGOptions) (*OHGCatalog, error) {
 	transport := opts.Transport
+	var closeFn func()
 	if transport == nil {
-		transport = httptransport.New()
+		hc := NewHTTPClient(opts.ProxyFunc, 30*time.Second)
+		transport = &ohgHTTPTransport{client: hc, limiter: opts.Limiter}
+		closeFn = hc.CloseIdleConnections
+	} else if opts.Limiter != nil {
+		transport = &rateLimitedOHGTransport{base: transport, limiter: opts.Limiter}
 	}
 	var store sdk.ProfileStore
 	if dir := strings.TrimSpace(opts.Dir); dir != "" {
@@ -54,9 +71,111 @@ func NewOHGCatalog(opts OHGOptions) (*OHGCatalog, error) {
 		RetryAttempts:      2,
 	})
 	if err != nil {
+		if closeFn != nil {
+			closeFn()
+		}
 		return nil, err
 	}
-	return &OHGCatalog{client: sc}, nil
+	return &OHGCatalog{client: sc, closeFn: closeFn}, nil
+}
+
+func (o *OHGCatalog) closeIdleConnections() {
+	if o != nil && o.closeFn != nil {
+		o.closeFn()
+	}
+}
+
+type rateLimitedOHGTransport struct {
+	base    sdk.Transport
+	limiter *HostLimiter
+}
+
+func (t *rateLimitedOHGTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Response, error) {
+	if req != nil && t.limiter != nil {
+		if u, err := url.Parse(req.URL); err == nil && u.Host != "" {
+			if err := t.limiter.Wait(ctx, u.Host); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return t.base.Do(ctx, req)
+}
+
+type ohgHTTPTransport struct {
+	client  *http.Client
+	limiter *HostLimiter
+}
+
+func (t *ohgHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Response, error) {
+	if req == nil {
+		return nil, errors.New("fq: nil openhongguo request")
+	}
+	for name, value := range req.Headers {
+		if strings.EqualFold(name, "Authorization") || (strings.EqualFold(name, "Cookie") && !ohgGuestCookieAllowed(value)) {
+			return nil, fmt.Errorf("%w: credential header refused", sdk.ErrAuthenticationRequired)
+		}
+	}
+	method := req.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	var bodyReader io.Reader
+	if len(req.Body) > 0 {
+		bodyReader = bytes.NewReader(req.Body)
+	}
+	hreq, err := http.NewRequestWithContext(ctx, method, req.URL, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range req.Headers {
+		hreq.Header.Set(k, v)
+	}
+	if t.limiter != nil && hreq.URL != nil && hreq.URL.Host != "" {
+		if err := t.limiter.Wait(ctx, hreq.URL.Host); err != nil {
+			return nil, err
+		}
+	}
+	resp, err := t.client.Do(hreq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOHGBodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	headers := make(map[string]string, len(resp.Header))
+	for k, values := range resp.Header {
+		if strings.EqualFold(k, "Set-Cookie") || strings.EqualFold(k, "Cookie") {
+			continue
+		}
+		if len(values) > 0 {
+			headers[k] = values[0]
+		}
+	}
+	cookies := make(map[string]string)
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name != "" {
+			cookies[cookie.Name] = cookie.Value
+		}
+	}
+	return &sdk.Response{
+		StatusCode: resp.StatusCode,
+		Headers:    headers,
+		Body:       body,
+		Cookies:    cookies,
+	}, nil
+}
+
+func ohgGuestCookieAllowed(value string) bool {
+	lower := strings.ToLower(value)
+	if strings.Contains(lower, "session") || strings.Contains(lower, "odin_tt") {
+		return false
+	}
+	return strings.Contains(value, "passport_csrf_token=;") &&
+		strings.Contains(value, "install_id=") &&
+		strings.Contains(value, "ttreq=")
 }
 
 // Discover fetches the openhongguo "小说" channel feed.

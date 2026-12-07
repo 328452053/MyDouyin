@@ -21,7 +21,13 @@ const (
 	maxWOFFTables              = 256
 	maxUnpackedTTFBytes uint64 = 8 << 20 // 8 MiB decompression bomb guard
 	sfntChecksumMagic   uint32 = 0xB1B0AFBA
+	sfntFlavorTrueType  uint32 = 0x00010000
+	sfntFlavorMacTrue   uint32 = 0x74727565 // "true"
+	sfntFlavorOTTO      uint32 = 0x4F54544F // "OTTO"
 	tagHead             uint32 = 0x68656164 // "head"
+	tagCFF              uint32 = 0x43464620 // "CFF "
+	tagCFF2             uint32 = 0x43464632 // "CFF2"
+	tagGlyf             uint32 = 0x676C7966 // "glyf"
 )
 
 type woffTableEntry struct {
@@ -53,7 +59,7 @@ func UnpackWOFFToTTF(woff []byte) ([]byte, error) {
 	if reserved != 0 {
 		return nil, fmt.Errorf("%w: non-zero reserved field", ErrInvalidWOFF)
 	}
-	if int(length) > len(woff) || length < woffHeaderSize {
+	if uint64(length) > uint64(len(woff)) || length < woffHeaderSize {
 		return nil, fmt.Errorf("%w: length mismatch", ErrInvalidWOFF)
 	}
 	if numTables == 0 || numTables > maxWOFFTables {
@@ -70,6 +76,7 @@ func UnpackWOFFToTTF(woff []byte) ([]byte, error) {
 
 	tables := make([]woffTableEntry, numTables)
 	outSize := uint64(sfntHeaderSize) + uint64(numTables)*sfntDirEntrySize
+	var hasCFF, hasGlyf bool
 	for i := 0; i < int(numTables); i++ {
 		off := woffHeaderSize + i*woffDirEntrySize
 		e := woffTableEntry{
@@ -85,7 +92,9 @@ func UnpackWOFFToTTF(woff []byte) ([]byte, error) {
 		if uint64(e.origLength) > maxUnpackedTTFBytes {
 			return nil, ErrDecompressionLimit
 		}
-		if uint64(e.offset)+uint64(e.compLength) > uint64(length) {
+		start := uint64(e.offset)
+		end := start + uint64(e.compLength)
+		if end > uint64(length) {
 			return nil, fmt.Errorf("%w: table data out of bounds", ErrInvalidWOFF)
 		}
 		padded := (uint64(e.origLength) + 3) &^ 3
@@ -94,7 +103,7 @@ func UnpackWOFFToTTF(woff []byte) ([]byte, error) {
 			return nil, ErrDecompressionLimit
 		}
 
-		src := woff[e.offset : e.offset+e.compLength]
+		src := woff[start:end]
 		if e.compLength < e.origLength {
 			zr, err := zlib.NewReader(bytes.NewReader(src))
 			if err != nil {
@@ -122,7 +131,20 @@ func UnpackWOFFToTTF(woff []byte) ([]byte, error) {
 		if err := verifyTableChecksum(e); err != nil {
 			return nil, err
 		}
+		if e.tag == tagCFF || e.tag == tagCFF2 {
+			hasCFF = true
+		} else if e.tag == tagGlyf {
+			hasGlyf = true
+		}
 		tables[i] = e
+	}
+
+	// OpenType CFF/CFF2 fonts use 6-byte maxp v0.5 and must declare flavor "OTTO".
+	// Some subsetted WOFF containers (including Fanqie's awesome-font) mis-tag CFF
+	// outlines with TrueType flavor 0x00010000, causing strict parsers like
+	// golang.org/x/image/font/sfnt to reject the 6-byte maxp table.
+	if hasCFF && !hasGlyf && (flavor == sfntFlavorTrueType || flavor == sfntFlavorMacTrue) {
+		flavor = sfntFlavorOTTO
 	}
 
 	sort.Slice(tables, func(i, j int) bool {
@@ -169,7 +191,7 @@ func isRawSFNT(data []byte) bool {
 		return false
 	}
 	sig := binary.BigEndian.Uint32(data[0:4])
-	return sig == 0x00010000 || sig == 0x4F54544F || sig == 0x74727565 // TTF, OTTO, true
+	return sig == sfntFlavorTrueType || sig == sfntFlavorOTTO || sig == sfntFlavorMacTrue // TTF, OTTO, true
 }
 
 func verifyTableChecksum(e woffTableEntry) error {

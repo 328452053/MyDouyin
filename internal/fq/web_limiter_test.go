@@ -8,13 +8,18 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/beilunyang/openhongguo/sdk"
 )
 
 func TestWebSearchFiltersAudiobooksAndStripsEm(t *testing.T) {
@@ -213,6 +218,7 @@ func TestSSRBookDetailChapterLocksFontRotationAndRanks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
+	svc.web.allowTestFontOrigin(srv.URL)
 
 	if _, err := svc.SetAuthCookieString("sessionid=abc123; ignored=xyz"); err != nil {
 		t.Fatal(err)
@@ -348,5 +354,367 @@ func TestLimiterAndRetry429(t *testing.T) {
 	)
 	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "ok" || attempts.Load() != 3 {
 		t.Fatalf("retry test failed: err=%v status=%v body=%q attempts=%d", err, resp, string(body), attempts.Load())
+	}
+}
+
+func TestTopBookListRanksObjectShapeAndCategoryV2(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/author/misc/top_book_list/v1/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"has_more": true,
+				"offset":   5,
+				"book_list": []map[string]any{
+					{
+						"book_id":         "7617740782291651646",
+						"book_name":       "骇夜：我在恐怖游戏里暴富",
+						"author":          "阿一不是阿二",
+						"category":        "悬疑脑洞",
+						"creation_status": 1,
+						"rank_score":      "9.5",
+					},
+				},
+			})
+		case "/rank":
+			fmt.Fprintf(w, `<html><style>@font-face{src:url("https://lf6-awef.bytetos.com/obj/awesome-font/c/%s.woff")}</style><script>window.__INITIAL_STATE__ = {"rank":{"serverRendered":true,"book_list":[{"bookId":"7676486220452482072","bookName":"书\uE3E9\uE3EC","author":"作者\uE3E8","abstract":"简介\uE3E9","creationStatus":"1","wordNumber":"343402","readCount":"0","read_count":"295960","thumbUri":"https://p3.example/1.jpg"}],"readRankList":null,"newRankList":null,"rankCategoryTypeList":{"female":[{"id":"1139","name":"古风\uE3E9"}],"male":[{"id":"1141","name":"西方奇幻"}]}}};</script></html>`, DefaultFontID)
+		case "/page/7143038691944959011":
+			catJSON := `[{"ObjectId":539,"Dim":10,"Name":"悬疑脑洞","Gender":2},{"ObjectId":540,"Name":"无限流"}]`
+			payload := map[string]any{
+				"page": map[string]any{
+					"bookId":           "7143038691944959011",
+					"bookName":         "十日终焉",
+					"author":           "杀虫队队员",
+					"category":         "",
+					"categoryV2":       catJSON,
+					"creationStatus":   "0",
+					"wordNumber":       "3201288",
+					"lastChapterTitle": "终章",
+				},
+			}
+			b, _ := json.Marshal(payload)
+			fmt.Fprintf(w, `<html><script>window.__INITIAL_STATE__ = %s;</script></html>`, b)
+		case "/page/7143038691944959012":
+			// Non-string categoryV2 array with PUA + unmapped lastChapterTitle.
+			fmt.Fprintf(w, `<html><style>@font-face{src:url("https://lf6-awef.bytetos.com/obj/awesome-font/c/deadbeef1234567.woff")}</style><script>window.__INITIAL_STATE__ = {"page":{"bookId":"7143038691944959012","bookName":"测试","author":"甲","category":"","categoryV2":[{"Name":"分类\uE3E9"}],"lastChapterTitle":"尾章\uE3E8"}};</script></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := DefaultConfig(t.TempDir())
+	cfg.WebBaseURL = srv.URL
+	cfg.DisableOHG = true
+	cfg.QPS = 100
+	cfg.Burst = 50
+	svc, err := NewService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	top, err := svc.TopBookList(context.Background(), 5, 0)
+	if err != nil {
+		t.Fatalf("TopBookList failed: %v", err)
+	}
+	if len(top.Items) != 1 || top.Items[0].Title != "骇夜：我在恐怖游戏里暴富" || top.Items[0].Score != "9.5" || !top.HasMore || top.NextOffset != 5 {
+		t.Fatalf("unexpected TopBookList: %+v", top)
+	}
+
+	ranks, err := svc.Ranks(context.Background())
+	if err != nil {
+		t.Fatalf("Ranks failed: %v", err)
+	}
+	if ranks.SourceName != SourceWeb || ranks.FontUnmapped || len(ranks.Boards) != 1 || len(ranks.Boards[0].Items) != 1 {
+		t.Fatalf("unexpected ranks: %+v", ranks)
+	}
+	rb := ranks.Boards[0].Items[0]
+	if HasPUA(rb.Title) || HasPUA(rb.Author) || HasPUA(rb.Abstract) {
+		t.Fatalf("PUA leaked in rank book: %+v", rb)
+	}
+	if rb.CreationStatus != "1" || rb.WordCount != 343402 || rb.ReadCount != "295960" || rb.Title != "书在家" || rb.Author != "作者D" {
+		t.Fatalf("unexpected rank book fields: %+v", rb)
+	}
+	if len(ranks.Categories) != 2 || ranks.Categories[0].ID != "1141" || ranks.Categories[0].Type != 1 || ranks.Categories[1].ID != "1139" || ranks.Categories[1].Name != "古风在" || ranks.Categories[1].Type != 2 {
+		t.Fatalf("unexpected rank categories: %+v", ranks.Categories)
+	}
+
+	det, err := svc.BookDetail(context.Background(), "", "7143038691944959011")
+	if err != nil {
+		t.Fatalf("BookDetail failed: %v", err)
+	}
+	if det.Category != "悬疑脑洞" {
+		t.Fatalf("Category = %q, want 悬疑脑洞", det.Category)
+	}
+	if !json.Valid([]byte(det.CategoryV2)) {
+		t.Fatalf("CategoryV2 should remain intact JSON: %q", det.CategoryV2)
+	}
+
+	det2, err := svc.BookDetail(context.Background(), "", "7143038691944959012")
+	if err != nil {
+		t.Fatalf("BookDetail(unmapped) failed: %v", err)
+	}
+	if !det2.FontUnmapped || det2.Category != "分类\uE3E9" {
+		t.Fatalf("expected unmapped flag from categoryV2/lastChapterTitle: %+v", det2)
+	}
+}
+
+func TestFetchFontTTFSSRFGuardAndRedirectBlock(t *testing.T) {
+	var evilHits atomic.Int32
+	evilSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		evilHits.Add(1)
+		_, _ = w.Write([]byte("secret"))
+	}))
+	defer evilSrv.Close()
+
+	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evilSrv.URL+"/aabbccdd.woff", http.StatusFound)
+	}))
+	defer redirSrv.Close()
+
+	cfg := DefaultConfig(t.TempDir())
+	cfg.DisableOHG = true
+	svc, err := NewService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	for _, raw := range []string{
+		evilSrv.URL + "/aabbccdd.woff",
+		"http://127.0.0.1:8080/aabbccdd.woff",
+		"http://10.0.0.1/aabbccdd.woff",
+		"http://169.254.169.254/latest/meta-data/",
+		"https://evil.example/obj/awesome-font/c/aabbccdd.woff",
+		"https://notbytetos.com/aabbccdd.woff",
+	} {
+		if _, err := svc.FetchFontTTF(context.Background(), "aabbccdd", raw); !errors.Is(err, ErrSSRFBlocked) {
+			t.Fatalf("FetchFontTTF(%q): got err=%v, want ErrSSRFBlocked", raw, err)
+		}
+	}
+	if evilHits.Load() != 0 {
+		t.Fatalf("evil loopback server was hit %d times", evilHits.Load())
+	}
+
+	// Allowlisting redirSrv must still block redirects to another loopback port (evilSrv).
+	svc.web.allowTestFontOrigin(redirSrv.URL)
+	if _, err := svc.FetchFontTTF(context.Background(), "aabbccdd", redirSrv.URL+"/aabbccdd.woff"); !errors.Is(err, ErrSSRFBlocked) {
+		t.Fatalf("expected redirect to non-allowlisted loopback port blocked, got %v", err)
+	}
+	if evilHits.Load() != 0 {
+		t.Fatalf("evil loopback server hit via redirect %d times", evilHits.Load())
+	}
+}
+
+func TestSafeCheckRedirectStripsCredentialsAndBlocksDowngrade(t *testing.T) {
+	// Cross-port redirect must strip Cookie and Authorization.
+	var gotCookie, gotAuth string
+	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer dst.Close()
+
+	var sameOriginCookie string
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cross":
+			http.Redirect(w, r, dst.URL+"/land", http.StatusFound)
+		case "/same":
+			http.Redirect(w, r, "/same-land", http.StatusFound)
+		case "/same-land":
+			sameOriginCookie = r.Header.Get("Cookie")
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer src.Close()
+
+	hc := NewHTTPClient(nil, 5*time.Second)
+	defer hc.CloseIdleConnections()
+
+	req, _ := http.NewRequest(http.MethodGet, src.URL+"/cross", nil)
+	req.Header.Set("Cookie", "sessionid=secret")
+	req.Header.Set("Authorization", "Bearer topsecret")
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatalf("cross redirect request failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if gotCookie != "" || gotAuth != "" {
+		t.Fatalf("credentials leaked across port redirect: cookie=%q auth=%q", gotCookie, gotAuth)
+	}
+
+	req2, _ := http.NewRequest(http.MethodGet, src.URL+"/same", nil)
+	req2.Header.Set("Cookie", "sessionid=keepme")
+	resp2, err := hc.Do(req2)
+	if err != nil {
+		t.Fatalf("same-origin redirect failed: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if sameOriginCookie != "sessionid=keepme" {
+		t.Fatalf("same-origin cookie lost: got %q", sameOriginCookie)
+	}
+
+	// HTTPS -> HTTP downgrade refused.
+	prevReq, _ := http.NewRequest(http.MethodGet, "https://fanqienovel.com/reader/1", nil)
+	downReq, _ := http.NewRequest(http.MethodGet, "http://fanqienovel.com/reader/1", nil)
+	if err := safeCheckRedirect(downReq, []*http.Request{prevReq}); !errors.Is(err, ErrInvalidURL) {
+		t.Fatalf("expected HTTPS->HTTP downgrade refused with ErrInvalidURL, got %v", err)
+	}
+
+	// Subdomain redirect strips Cookie.
+	subReq, _ := http.NewRequest(http.MethodGet, "https://sub.fanqienovel.com/x", nil)
+	subReq.Header.Set("Cookie", "sessionid=secret")
+	if err := safeCheckRedirect(subReq, []*http.Request{prevReq}); err != nil {
+		t.Fatalf("subdomain redirect err: %v", err)
+	}
+	if subReq.Header.Get("Cookie") != "" {
+		t.Fatalf("Cookie leaked to subdomain: %q", subReq.Header.Get("Cookie"))
+	}
+
+	// Bounce redirect back to origin after cross-origin hop still strips Cookie.
+	bounceReq, _ := http.NewRequest(http.MethodGet, "https://fanqienovel.com/back", nil)
+	bounceReq.Header.Set("Cookie", "sessionid=secret")
+	if err := safeCheckRedirect(bounceReq, []*http.Request{prevReq, subReq}); err != nil {
+		t.Fatalf("bounce redirect err: %v", err)
+	}
+	if bounceReq.Header.Get("Cookie") != "" {
+		t.Fatalf("Cookie re-sent after cross-origin bounce: %q", bounceReq.Header.Get("Cookie"))
+	}
+}
+
+func TestLimiterCancelRefundNaNAndRetryAfterOverflow(t *testing.T) {
+	// NaN and Inf fall back to DefaultQPS.
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -5, 0} {
+		lim := NewHostLimiter(bad, 0)
+		if lim.qps != DefaultQPS || lim.burst != DefaultBurst {
+			t.Fatalf("NewHostLimiter(%v, 0) = (qps=%v, burst=%v), want (%v, %d)", bad, lim.qps, lim.burst, DefaultQPS, DefaultBurst)
+		}
+	}
+
+	// parseRetryAfter avoids int64 overflow on huge integer values.
+	now := time.Now()
+	for _, raw := range []string{"10000000000", "9223372037", "99999999999999999999999999"} {
+		if d := parseRetryAfter(raw, now, maxRetryAfter); d != maxRetryAfter {
+			t.Fatalf("parseRetryAfter(%q) = %v, want %v", raw, d, maxRetryAfter)
+		}
+	}
+
+	// Already-cancelled ctx does not deduct tokens.
+	fixed := now
+	lim := NewHostLimiter(0.1, 1)
+	lim.now = func() time.Time { return fixed }
+	if err := lim.Wait(context.Background(), "api.example"); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 5; i++ {
+		if err := lim.Wait(cancelled, "api.example"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	}
+	lim.mu.Lock()
+	toks := lim.buckets["api.example"].tokens
+	lim.mu.Unlock()
+	if toks < 0 {
+		t.Fatalf("cancelled Wait drained tokens to %v", toks)
+	}
+
+	// Mid-wait cancellation refunds the reserved token.
+	tctx, tcancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+	defer tcancel()
+	if err := lim.Wait(tctx, "api.example"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	lim.mu.Lock()
+	toksAfter := lim.buckets["api.example"].tokens
+	lim.mu.Unlock()
+	if toksAfter < 0 {
+		t.Fatalf("timed-out Wait failed to refund token: %v", toksAfter)
+	}
+
+	// sharedDefaultHTTPClient returns singleton client with CheckRedirect.
+	c1 := sharedDefaultHTTPClient()
+	c2 := sharedDefaultHTTPClient()
+	if c1 == nil || c1 != c2 || c1.CheckRedirect == nil {
+		t.Fatalf("expected shared default HTTP client with CheckRedirect")
+	}
+}
+
+func TestOHGTransportUsesProxyLimiterAndRefusesCredentials(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "ttreq", Value: "v1"})
+		w.Header().Set("X-Test", "ok")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	var proxyCalled atomic.Int32
+	proxyFn := func(r *http.Request) (*url.URL, error) {
+		proxyCalled.Add(1)
+		return nil, nil
+	}
+	lim := NewHostLimiter(100, 10)
+	tr := &ohgHTTPTransport{
+		client:  NewHTTPClient(proxyFn, 5*time.Second),
+		limiter: lim,
+	}
+	defer tr.client.CloseIdleConnections()
+
+	// Credential headers are refused.
+	if _, err := tr.Do(context.Background(), &sdk.Request{
+		Method:  http.MethodGet,
+		URL:     srv.URL,
+		Headers: map[string]string{"Authorization": "Bearer secret"},
+	}); !errors.Is(err, sdk.ErrAuthenticationRequired) {
+		t.Fatalf("expected ErrAuthenticationRequired for Authorization, got %v", err)
+	}
+	if _, err := tr.Do(context.Background(), &sdk.Request{
+		Method:  http.MethodGet,
+		URL:     srv.URL,
+		Headers: map[string]string{"Cookie": "sessionid=secret"},
+	}); !errors.Is(err, sdk.ErrAuthenticationRequired) {
+		t.Fatalf("expected ErrAuthenticationRequired for session Cookie, got %v", err)
+	}
+
+	// Normal anonymous request routes through ProxyFunc and HostLimiter.
+	resp, err := tr.Do(context.Background(), &sdk.Request{
+		Method: http.MethodGet,
+		URL:    srv.URL + "/ping",
+	})
+	if err != nil || resp.StatusCode != 200 || resp.Headers["X-Test"] != "ok" || resp.Cookies["ttreq"] != "v1" {
+		t.Fatalf("unexpected ohg transport response: resp=%+v err=%v", resp, err)
+	}
+	if proxyCalled.Load() == 0 {
+		t.Fatal("expected ProxyFunc to be invoked by ohgHTTPTransport")
+	}
+	u, _ := url.Parse(srv.URL)
+	lim.mu.Lock()
+	_, seenHost := lim.buckets[strings.ToLower(u.Host)]
+	lim.mu.Unlock()
+	if !seenHost {
+		t.Fatalf("expected HostLimiter to record host %q", u.Host)
+	}
+
+	// Service cache limit overflow guard.
+	if _, err := cacheLimitMBToBytes(math.MaxInt); err == nil {
+		t.Fatal("expected overflow error for math.MaxInt MB")
+	}
+	cfg := DefaultConfig(t.TempDir())
+	cfg.DisableOHG = true
+	cfg.CacheLimitMB = math.MaxInt
+	if _, err := NewService(cfg); err == nil {
+		t.Fatal("expected NewService to reject overflowing CacheLimitMB")
+	}
+	cfg.CacheLimitMB = 1
+	svc, err := NewService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	if err := svc.SetCacheLimitMB(math.MaxInt); err == nil {
+		t.Fatal("expected SetCacheLimitMB to reject overflowing value")
 	}
 }

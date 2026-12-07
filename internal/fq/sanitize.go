@@ -5,7 +5,6 @@ package fq
 
 import (
 	stdhtml "html"
-	"io"
 	"strings"
 	"unicode"
 
@@ -121,9 +120,6 @@ func SanitizeChapterHTML(raw string) []string {
 		switch tt {
 		case html.ErrorToken:
 			flush()
-			if z.Err() == io.EOF {
-				return out
-			}
 			return out
 
 		case html.StartTagToken:
@@ -215,7 +211,7 @@ func StripHTMLText(raw string) string {
 	z := html.NewTokenizer(strings.NewReader(raw))
 	var (
 		b         strings.Builder
-		skipDepth int
+		skipStack []string
 	)
 	for {
 		tt := z.Next()
@@ -225,29 +221,46 @@ func StripHTMLText(raw string) string {
 		case html.StartTagToken:
 			nameBytes, _ := z.TagName()
 			name := strings.ToLower(string(nameBytes))
-			if skipDepth > 0 {
+			if len(skipStack) > 0 {
 				if !voidHTMLTags[name] {
-					skipDepth++
+					skipStack = append(skipStack, name)
 				}
 				continue
 			}
 			if skipSubtreeTags[name] {
 				if !voidHTMLTags[name] {
-					skipDepth = 1
+					skipStack = append(skipStack, name)
 				}
 				continue
 			}
 			if blockBreakTags[name] && b.Len() > 0 {
 				b.WriteByte(' ')
 			}
+		case html.SelfClosingTagToken:
+			nameBytes, _ := z.TagName()
+			name := strings.ToLower(string(nameBytes))
+			if len(skipStack) == 0 && blockBreakTags[name] && b.Len() > 0 {
+				b.WriteByte(' ')
+			}
 		case html.EndTagToken:
 			nameBytes, _ := z.TagName()
 			name := strings.ToLower(string(nameBytes))
-			if skipDepth > 0 && !voidHTMLTags[name] {
-				skipDepth--
+			if len(skipStack) > 0 {
+				if !voidHTMLTags[name] {
+					for i := len(skipStack) - 1; i >= 0; i-- {
+						if skipStack[i] == name {
+							skipStack = skipStack[:i]
+							break
+						}
+					}
+				}
+				continue
+			}
+			if blockBreakTags[name] && b.Len() > 0 {
+				b.WriteByte(' ')
 			}
 		case html.TextToken:
-			if skipDepth == 0 {
+			if len(skipStack) == 0 {
 				b.Write(z.Text())
 			}
 		}
@@ -307,7 +320,7 @@ func cleanParagraph(s string) string {
 	if s == "" {
 		return ""
 	}
-	if !strings.ContainsAny(s, "\r\n\t\u00a0\u200b\ufeff") {
+	if !strings.ContainsAny(s, "\r\n\t\u00a0\u200b\ufeff") && !strings.Contains(s, "  ") {
 		return s
 	}
 	var b strings.Builder

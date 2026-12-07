@@ -4,6 +4,7 @@
 package fq
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -45,8 +46,28 @@ func init() {
 
 var (
 	fontFaceBlockRe = regexp.MustCompile(`(?is)@font-face\s*\{[^}]*\}`)
-	fontURLRe       = regexp.MustCompile(`(?i)((?:https?:)?//[A-Za-z0-9._:/-]+?/([A-Fa-f0-9]{8,32})\.(woff2?|ttf))(?:\?[^'"\)\s]*)?`)
+	fontURLRe       = regexp.MustCompile(`(?i)((?:https?:)?//[A-Za-z0-9._:/-]+?/([A-Fa-f0-9]{8,32})\.(woff2?|ttf)(?:\?[^'"\)\s\\]*)?)`)
+
+	trustedFontHostSuffixes = []string{
+		"bytetos.com",
+		"byteimg.com",
+		"fqnovel.com",
+		"snssdk.com",
+	}
 )
+
+func isTrustedFontHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" {
+		return false
+	}
+	for _, domain := range trustedFontHostSuffixes {
+		if h == domain || strings.HasSuffix(h, "."+domain) {
+			return true
+		}
+	}
+	return false
+}
 
 // HasPUA reports whether s contains any Unicode BMP Private Use Area rune.
 func HasPUA(s string) bool {
@@ -91,29 +112,28 @@ func DecodePUA(s, fontID string) (string, bool) {
 }
 
 // ExtractFontInfo extracts the active font ID and URL from SSR HTML/CSS,
-// preferring .woff over .woff2 so UnpackWOFFToTTF can decode unknown fonts.
+// scoring all @font-face blocks and preferring trusted ByteDance awesome-font
+// .woff URLs over .ttf/.woff2 and non-awesome-font entries.
 func ExtractFontInfo(doc string) (fontID, fontURL string) {
 	if blocks := fontFaceBlockRe.FindAllString(doc, -1); len(blocks) > 0 {
+		bestScore := -1
 		for _, block := range blocks {
-			if id, u := pickBestFontURL(block); id != "" {
-				if strings.HasSuffix(strings.ToLower(u), ".woff") || strings.Contains(strings.ToLower(u), ".woff?") {
-					return id, u
-				}
-				if fontID == "" {
-					fontID, fontURL = id, u
-				}
+			if id, u, score := pickBestFontURLScored(block); id != "" && score > bestScore {
+				bestScore = score
+				fontID, fontURL = id, u
 			}
 		}
 		if fontID != "" {
 			return fontID, fontURL
 		}
 	}
-	return pickBestFontURL(doc)
+	id, u, _ := pickBestFontURLScored(doc)
+	return id, u
 }
 
-func pickBestFontURL(s string) (fontID, fontURL string) {
+func pickBestFontURLScored(s string) (fontID, fontURL string, bestScore int) {
 	matches := fontURLRe.FindAllStringSubmatch(s, -1)
-	bestScore := -1
+	bestScore = -1
 	for _, m := range matches {
 		if len(m) < 4 {
 			continue
@@ -123,6 +143,9 @@ func pickBestFontURL(s string) (fontID, fontURL string) {
 		ext := strings.ToLower(m[3])
 
 		score := 0
+		if u, err := url.Parse(rawURL); err == nil && isTrustedFontHost(u.Hostname()) {
+			score += 20
+		}
 		if strings.Contains(strings.ToLower(rawURL), "awesome-font") {
 			score += 10
 		}
@@ -140,7 +163,7 @@ func pickBestFontURL(s string) (fontID, fontURL string) {
 			fontURL = rawURL
 		}
 	}
-	return fontID, fontURL
+	return fontID, fontURL, bestScore
 }
 
 func normalizeFontURL(raw string) string {

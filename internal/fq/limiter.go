@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -42,7 +43,7 @@ type HostLimiter struct {
 // NewHostLimiter returns a per-host token bucket limiter.
 // Non-positive qps or burst fall back to DefaultQPS / DefaultBurst.
 func NewHostLimiter(qps float64, burst int) *HostLimiter {
-	if qps <= 0 {
+	if math.IsNaN(qps) || math.IsInf(qps, 0) || qps <= 0 {
 		qps = DefaultQPS
 	}
 	if burst <= 0 {
@@ -58,23 +59,27 @@ func NewHostLimiter(qps float64, burst int) *HostLimiter {
 
 // Wait blocks until one token is available for host or ctx is done.
 func (l *HostLimiter) Wait(ctx context.Context, host string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if l == nil {
-		return ctx.Err()
+		return nil
 	}
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
-		return ctx.Err()
+		return nil
 	}
 
 	wait := l.reserve(host)
 	if wait <= 0 {
-		return ctx.Err()
+		return nil
 	}
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+		l.refund(host)
 		return ctx.Err()
 	case <-timer.C:
 		return nil
@@ -108,7 +113,30 @@ func (l *HostLimiter) reserve(host string) time.Duration {
 		return 0
 	}
 	deficit := -b.tokens
-	return time.Duration((deficit / l.qps) * float64(time.Second))
+	waitSec := deficit / l.qps
+	if waitSec >= float64(math.MaxInt64/time.Second) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(waitSec * float64(time.Second))
+}
+
+func (l *HostLimiter) refund(host string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	b, ok := l.buckets[host]
+	if !ok {
+		return
+	}
+	now := l.now()
+	if elapsed := now.Sub(b.last).Seconds(); elapsed > 0 {
+		b.tokens += elapsed * l.qps
+		b.last = now
+	}
+	b.tokens += 1
+	if b.tokens > l.burst {
+		b.tokens = l.burst
+	}
 }
 
 func (l *HostLimiter) evictStaleLocked(now time.Time) {
@@ -123,9 +151,100 @@ func (l *HostLimiter) evictStaleLocked(now time.Time) {
 	}
 }
 
+var (
+	defaultHTTPClientOnce sync.Once
+	defaultHTTPClientInst *http.Client
+)
+
+func sharedDefaultHTTPClient() *http.Client {
+	defaultHTTPClientOnce.Do(func() {
+		defaultHTTPClientInst = NewHTTPClient(nil, 30*time.Second)
+	})
+	return defaultHTTPClientInst
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
+}
+
+func canonicalOrigin(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	port := effectivePort(u)
+	if scheme == "" || host == "" {
+		return ""
+	}
+	if strings.Contains(host, ":") {
+		return scheme + "://[" + host + "]:" + port
+	}
+	return scheme + "://" + host + ":" + port
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	oa := canonicalOrigin(a)
+	return oa != "" && oa == canonicalOrigin(b)
+}
+
+func allSameOrigin(via []*http.Request, target *url.URL) bool {
+	for _, v := range via {
+		if !sameOrigin(v.URL, target) {
+			return false
+		}
+	}
+	return true
+}
+
+func isHTTPSDowngrade(prev, next *url.URL) bool {
+	return prev != nil && next != nil &&
+		strings.EqualFold(prev.Scheme, "https") &&
+		strings.EqualFold(next.Scheme, "http")
+}
+
+func stripAuthHeaders(h http.Header) {
+	h.Del("Cookie")
+	h.Del("Authorization")
+	h.Del("Proxy-Authorization")
+}
+
+func safeCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxHTTPRedirects {
+		return fmt.Errorf("fq: too many redirects")
+	}
+	if req.URL == nil {
+		return ErrInvalidURL
+	}
+	scheme := strings.ToLower(req.URL.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("%w: unsupported redirect scheme %q", ErrInvalidURL, req.URL.Scheme)
+	}
+	if len(via) > 0 {
+		if isHTTPSDowngrade(via[len(via)-1].URL, req.URL) {
+			return fmt.Errorf("%w: refused HTTPS to HTTP redirect", ErrInvalidURL)
+		}
+		if !allSameOrigin(via, req.URL) {
+			stripAuthHeaders(req.Header)
+		}
+	}
+	return nil
+}
+
 // NewHTTPClient creates an HTTP client using internal/netproxy.NewTransport.
 // When proxyFn is nil, it defaults to http.ProxyFromEnvironment (direct when
-// no proxy environment variables are set).
+// no proxy environment variables are set). Redirects block HTTPS->HTTP
+// downgrades and strip Cookie/Authorization across scheme, host, or port changes.
 func NewHTTPClient(proxyFn func(*http.Request) (*url.URL, error), timeout time.Duration) *http.Client {
 	if proxyFn == nil {
 		proxyFn = http.ProxyFromEnvironment
@@ -134,8 +253,9 @@ func NewHTTPClient(proxyFn func(*http.Request) (*url.URL, error), timeout time.D
 		timeout = 30 * time.Second
 	}
 	return &http.Client{
-		Transport: netproxy.NewTransport(proxyFn),
-		Timeout:   timeout,
+		Transport:     netproxy.NewTransport(proxyFn),
+		Timeout:       timeout,
+		CheckRedirect: safeCheckRedirect,
 	}
 }
 
@@ -174,7 +294,7 @@ func doWithRetryOpts(
 	opts retryOptions,
 ) (*http.Response, []byte, error) {
 	if client == nil {
-		client = NewHTTPClient(nil, 30*time.Second)
+		client = sharedDefaultHTTPClient()
 	}
 	if opts.maxRetries < 0 {
 		opts.maxRetries = 0
@@ -267,15 +387,24 @@ func parseRetryAfter(val string, now time.Time, capDelay time.Duration) time.Dur
 	if val == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(val); err == nil {
-		if secs <= 0 {
+	if secs, err := strconv.ParseInt(val, 10, 64); err == nil {
+		if secs <= 0 || capDelay <= 0 {
 			return 0
+		}
+		maxSecs := int64(capDelay / time.Second)
+		if secs > maxSecs {
+			return capDelay
 		}
 		d := time.Duration(secs) * time.Second
 		if d > capDelay {
 			return capDelay
 		}
 		return d
+	} else if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(val, "-") {
+		if capDelay <= 0 {
+			return 0
+		}
+		return capDelay
 	}
 	if ts, err := http.ParseTime(val); err == nil {
 		d := ts.Sub(now)

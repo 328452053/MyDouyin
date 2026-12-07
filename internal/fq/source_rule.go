@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"net/url"
 	"os"
@@ -139,6 +140,47 @@ func isLocalHostname(host string) bool {
 	return h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || h == "metadata.google.internal"
 }
 
+func isValidHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeRuleMode(mode string) string {
+	return strings.ToLower(strings.TrimSpace(mode))
+}
+
+func normalizeBookSource(src BookSource) BookSource {
+	cp := cloneBookSource(src)
+	cp.ID = strings.TrimSpace(cp.ID)
+	cp.Name = strings.TrimSpace(cp.Name)
+	cp.BaseURL = strings.TrimRight(strings.TrimSpace(cp.BaseURL), "/")
+	cp.SearchMode = normalizeRuleMode(cp.SearchMode)
+	if cp.Detail != nil {
+		cp.Detail.Mode = normalizeRuleMode(cp.Detail.Mode)
+	}
+	if cp.Directory != nil {
+		cp.Directory.Mode = normalizeRuleMode(cp.Directory.Mode)
+	}
+	if cp.Chapter != nil {
+		cp.Chapter.Mode = normalizeRuleMode(cp.Chapter.Mode)
+	}
+	return cp
+}
+
 // ValidateBookSource validates schema, URL safety, headers, and compiles all RE2 patterns.
 func ValidateBookSource(src BookSource) error {
 	id := strings.TrimSpace(src.ID)
@@ -158,19 +200,20 @@ func ValidateBookSource(src BookSource) error {
 		return fmt.Errorf("%w: too many headers", ErrInvalidSource)
 	}
 	for k, v := range src.Headers {
-		if k == "" || !isPrintableASCIIHeader(k) || !isPrintableASCIIHeader(v) {
+		if !isValidHeaderName(k) || !isPrintableASCIIHeader(v) {
 			return fmt.Errorf("%w: invalid header %q", ErrInvalidSource, k)
 		}
-		if strings.EqualFold(strings.TrimSpace(k), "host") {
+		if strings.EqualFold(k, "host") {
 			return fmt.Errorf("%w: overriding Host header is forbidden", ErrInvalidSource)
 		}
 	}
 
 	if strings.TrimSpace(src.SearchURL) != "" {
-		if err := validateRuleMode(src.SearchMode); err != nil {
+		mode := normalizeRuleMode(src.SearchMode)
+		if err := validateRuleMode(mode); err != nil {
 			return fmt.Errorf("%w: search_mode: %v", ErrInvalidSource, err)
 		}
-		if strings.ToLower(src.SearchMode) == RuleModeRegex {
+		if mode == RuleModeRegex {
 			if err := validateRegexList(src.Search.List, src.Search.BookID, src.Search.Title, src.Search.Author, src.Search.Abstract, src.Search.Category, src.Search.CoverURL, src.Search.PageURL, src.Search.Score, src.Search.HasMore); err != nil {
 				return err
 			}
@@ -180,10 +223,11 @@ func ValidateBookSource(src BookSource) error {
 		if strings.TrimSpace(src.Detail.URL) == "" {
 			return fmt.Errorf("%w: detail.url is required", ErrInvalidSource)
 		}
-		if err := validateRuleMode(src.Detail.Mode); err != nil {
+		mode := normalizeRuleMode(src.Detail.Mode)
+		if err := validateRuleMode(mode); err != nil {
 			return fmt.Errorf("%w: detail.mode: %v", ErrInvalidSource, err)
 		}
-		if strings.ToLower(src.Detail.Mode) == RuleModeRegex {
+		if mode == RuleModeRegex {
 			if err := validateRegexList(src.Detail.Title, src.Detail.Author, src.Detail.Abstract, src.Detail.Category, src.Detail.CoverURL, src.Detail.Status, src.Detail.WordCount, src.Detail.LastChapterTitle); err != nil {
 				return err
 			}
@@ -193,10 +237,11 @@ func ValidateBookSource(src BookSource) error {
 		if strings.TrimSpace(src.Directory.URL) == "" {
 			return fmt.Errorf("%w: directory.url is required", ErrInvalidSource)
 		}
-		if err := validateRuleMode(src.Directory.Mode); err != nil {
+		mode := normalizeRuleMode(src.Directory.Mode)
+		if err := validateRuleMode(mode); err != nil {
 			return fmt.Errorf("%w: directory.mode: %v", ErrInvalidSource, err)
 		}
-		if strings.ToLower(src.Directory.Mode) == RuleModeRegex {
+		if mode == RuleModeRegex {
 			if err := validateRegexList(src.Directory.List, src.Directory.ItemID, src.Directory.Title, src.Directory.VolumeName, src.Directory.ChapterURL); err != nil {
 				return err
 			}
@@ -206,10 +251,11 @@ func ValidateBookSource(src BookSource) error {
 		if strings.TrimSpace(src.Chapter.URL) == "" {
 			return fmt.Errorf("%w: chapter.url is required", ErrInvalidSource)
 		}
-		if err := validateRuleMode(src.Chapter.Mode); err != nil {
+		mode := normalizeRuleMode(src.Chapter.Mode)
+		if err := validateRuleMode(mode); err != nil {
 			return fmt.Errorf("%w: chapter.mode: %v", ErrInvalidSource, err)
 		}
-		if strings.ToLower(src.Chapter.Mode) == RuleModeRegex {
+		if mode == RuleModeRegex {
 			if err := validateRegexList(src.Chapter.Title, src.Chapter.Content, src.Chapter.Paragraphs, src.Chapter.PrevItemID, src.Chapter.NextItemID, src.Chapter.Locked); err != nil {
 				return err
 			}
@@ -219,7 +265,7 @@ func ValidateBookSource(src BookSource) error {
 }
 
 func validateRuleMode(mode string) error {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
+	switch normalizeRuleMode(mode) {
 	case RuleModeJSON, RuleModeRegex:
 		return nil
 	default:
@@ -227,16 +273,24 @@ func validateRuleMode(mode string) error {
 	}
 }
 
+func compileOptionalRegex(pattern string) (*regexp.Regexp, error) {
+	if pattern == "" {
+		return nil, nil
+	}
+	if len(pattern) > maxRegexPatternLen {
+		return nil, fmt.Errorf("%w: regex pattern exceeds %d bytes", ErrInvalidSource, maxRegexPatternLen)
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid regex %q: %v", ErrInvalidSource, pattern, err)
+	}
+	return re, nil
+}
+
 func validateRegexList(patterns ...string) error {
 	for _, p := range patterns {
-		if p == "" {
-			continue
-		}
-		if len(p) > maxRegexPatternLen {
-			return fmt.Errorf("%w: regex pattern exceeds %d bytes", ErrInvalidSource, maxRegexPatternLen)
-		}
-		if _, err := regexp.Compile(p); err != nil {
-			return fmt.Errorf("%w: invalid regex %q: %v", ErrInvalidSource, p, err)
+		if _, err := compileOptionalRegex(p); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -304,9 +358,15 @@ func jsonValueBool(v any) bool {
 	case bool:
 		return x
 	case json.Number:
-		return x.String() != "" && x.String() != "0"
+		if i, err := x.Int64(); err == nil {
+			return i != 0
+		}
+		if f, err := x.Float64(); err == nil {
+			return f != 0 && !math.IsNaN(f)
+		}
+		return false
 	case float64:
-		return x != 0
+		return x != 0 && !math.IsNaN(x)
 	case string:
 		s := strings.ToLower(strings.TrimSpace(x))
 		return s == "true" || s == "1" || s == "yes"
@@ -322,12 +382,8 @@ func evalJSONString(root any, path string) string {
 	return jsonValueString(evalJSONPath(root, path))
 }
 
-func evalRegexFirst(text, pattern string) string {
-	if pattern == "" {
-		return ""
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
+func matchRegexFirst(re *regexp.Regexp, text string) string {
+	if re == nil {
 		return ""
 	}
 	m := re.FindStringSubmatch(text)
@@ -340,12 +396,8 @@ func evalRegexFirst(text, pattern string) string {
 	return m[0]
 }
 
-func evalRegexAll(text, pattern string) []string {
-	if pattern == "" {
-		return nil
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
+func matchRegexAll(re *regexp.Regexp, text string) []string {
+	if re == nil {
 		return nil
 	}
 	matches := re.FindAllStringSubmatch(text, maxSourceMatches)
@@ -406,17 +458,19 @@ func (ss *SourceStore) load() error {
 		return fmt.Errorf("fq: parse sources: %w", err)
 	}
 	for _, src := range st.Sources {
-		if ValidateBookSource(src) == nil {
-			ss.sources[src.ID] = cloneBookSource(src)
+		norm := normalizeBookSource(src)
+		if ValidateBookSource(norm) != nil {
+			continue
 		}
+		if _, exists := ss.sources[norm.ID]; !exists && len(ss.sources) >= maxSourcesCount {
+			break
+		}
+		ss.sources[norm.ID] = norm
 	}
 	return nil
 }
 
 func (ss *SourceStore) saveLocked() error {
-	if ss.path == "" {
-		return nil
-	}
 	st := sourcesDiskState{
 		Version: sourcesSchemaVersion,
 		Sources: ss.listLocked(),
@@ -424,6 +478,12 @@ func (ss *SourceStore) saveLocked() error {
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(data) > maxSourcesImportSize {
+		return ErrPayloadTooLarge
+	}
+	if ss.path == "" {
+		return nil
 	}
 	return writeFileAtomic(ss.path, data, 0o600)
 }
@@ -462,25 +522,7 @@ func (ss *SourceStore) Get(id string) (BookSource, bool) {
 
 // Upsert validates and saves a custom book source.
 func (ss *SourceStore) Upsert(src BookSource) error {
-	src.ID = strings.TrimSpace(src.ID)
-	src.Name = strings.TrimSpace(src.Name)
-	src.BaseURL = strings.TrimRight(strings.TrimSpace(src.BaseURL), "/")
-	src.SearchMode = strings.ToLower(strings.TrimSpace(src.SearchMode))
-	if src.Detail != nil {
-		cp := *src.Detail
-		cp.Mode = strings.ToLower(strings.TrimSpace(cp.Mode))
-		src.Detail = &cp
-	}
-	if src.Directory != nil {
-		cp := *src.Directory
-		cp.Mode = strings.ToLower(strings.TrimSpace(cp.Mode))
-		src.Directory = &cp
-	}
-	if src.Chapter != nil {
-		cp := *src.Chapter
-		cp.Mode = strings.ToLower(strings.TrimSpace(cp.Mode))
-		src.Chapter = &cp
-	}
+	src = normalizeBookSource(src)
 	if err := ValidateBookSource(src); err != nil {
 		return err
 	}
@@ -488,6 +530,9 @@ func (ss *SourceStore) Upsert(src BookSource) error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	prev, existed := ss.sources[src.ID]
+	if !existed && len(ss.sources) >= maxSourcesCount {
+		return ErrPayloadTooLarge
+	}
 	ss.sources[src.ID] = cloneBookSource(src)
 	if err := ss.saveLocked(); err != nil {
 		if existed {
@@ -575,9 +620,7 @@ func (ss *SourceStore) ImportJSON(data []byte) (int, error) {
 		return 0, ErrPayloadTooLarge
 	}
 	for i := range incoming {
-		incoming[i].ID = strings.TrimSpace(incoming[i].ID)
-		incoming[i].Name = strings.TrimSpace(incoming[i].Name)
-		incoming[i].BaseURL = strings.TrimRight(strings.TrimSpace(incoming[i].BaseURL), "/")
+		incoming[i] = normalizeBookSource(incoming[i])
 		if err := ValidateBookSource(incoming[i]); err != nil {
 			return 0, err
 		}
@@ -590,6 +633,10 @@ func (ss *SourceStore) ImportJSON(data []byte) (int, error) {
 	}
 	for _, src := range incoming {
 		ss.sources[src.ID] = cloneBookSource(src)
+	}
+	if len(ss.sources) > maxSourcesCount {
+		ss.sources = prev
+		return 0, ErrPayloadTooLarge
 	}
 	if err := ss.saveLocked(); err != nil {
 		ss.sources = prev

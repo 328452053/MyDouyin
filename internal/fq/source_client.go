@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,12 +43,12 @@ func NewSourceClient(limiter *HostLimiter, userAgent string, now func() time.Tim
 		limiter:      limiter,
 		userAgent:    userAgent,
 		now:          now,
-		publicClient: buildGuardedSourceHTTPClient(false),
-		localClient:  buildGuardedSourceHTTPClient(true),
+		publicClient: buildGuardedSourceHTTPClient(false, userAgent),
+		localClient:  buildGuardedSourceHTTPClient(true, userAgent),
 	}
 }
 
-func buildGuardedSourceHTTPClient(allowLocal bool) *http.Client {
+func buildGuardedSourceHTTPClient(allowLocal bool, userAgent string) *http.Client {
 	tr := netproxy.NewTransport(nil)
 	tr.DialContext = newGuardedDialContext(func(ip netip.Addr) bool {
 		return isSourceIPAllowed(ip, allowLocal)
@@ -59,8 +60,19 @@ func buildGuardedSourceHTTPClient(allowLocal bool) *http.Client {
 			if len(via) >= maxHTTPRedirects {
 				return fmt.Errorf("fq: too many redirects")
 			}
-			_, err := validateSourceURL(req.URL.String(), allowLocal)
-			return err
+			if len(via) > 0 && isHTTPSDowngrade(via[len(via)-1].URL, req.URL) {
+				return fmt.Errorf("%w: refused HTTPS to HTTP redirect", ErrInvalidURL)
+			}
+			if _, err := validateSourceURL(req.URL.String(), allowLocal); err != nil {
+				return err
+			}
+			if len(via) > 0 && !allSameOrigin(via, req.URL) {
+				clear(req.Header)
+				if userAgent != "" {
+					req.Header.Set("User-Agent", userAgent)
+				}
+			}
+			return nil
 		},
 	}
 }
@@ -143,6 +155,7 @@ func decodeJSONWithNumbers(body []byte) (any, error) {
 
 // Search executes src's declarative search rule.
 func (sc *SourceClient) Search(ctx context.Context, src BookSource, query string, page int) (*SearchResult, error) {
+	src = normalizeBookSource(src)
 	if err := ValidateBookSource(src); err != nil {
 		return nil, err
 	}
@@ -166,7 +179,7 @@ func (sc *SourceClient) Search(ctx context.Context, src BookSource, query string
 
 	var items []BookSummary
 	hasMore := false
-	switch strings.ToLower(src.SearchMode) {
+	switch normalizeRuleMode(src.SearchMode) {
 	case RuleModeJSON:
 		root, err := decodeJSONWithNumbers(body)
 		if err != nil {
@@ -201,18 +214,58 @@ func (sc *SourceClient) Search(ctx context.Context, src BookSource, query string
 		}
 
 	case RuleModeRegex:
+		listRe, err := compileOptionalRegex(src.Search.List)
+		if err != nil {
+			return nil, err
+		}
+		hasMoreRe, err := compileOptionalRegex(src.Search.HasMore)
+		if err != nil {
+			return nil, err
+		}
+		bookIDRe, err := compileOptionalRegex(src.Search.BookID)
+		if err != nil {
+			return nil, err
+		}
+		titleRe, err := compileOptionalRegex(src.Search.Title)
+		if err != nil {
+			return nil, err
+		}
+		authorRe, err := compileOptionalRegex(src.Search.Author)
+		if err != nil {
+			return nil, err
+		}
+		abstractRe, err := compileOptionalRegex(src.Search.Abstract)
+		if err != nil {
+			return nil, err
+		}
+		categoryRe, err := compileOptionalRegex(src.Search.Category)
+		if err != nil {
+			return nil, err
+		}
+		coverRe, err := compileOptionalRegex(src.Search.CoverURL)
+		if err != nil {
+			return nil, err
+		}
+		pageRe, err := compileOptionalRegex(src.Search.PageURL)
+		if err != nil {
+			return nil, err
+		}
+		scoreRe, err := compileOptionalRegex(src.Search.Score)
+		if err != nil {
+			return nil, err
+		}
 		text := string(body)
 		blocks := []string{text}
-		if src.Search.List != "" {
-			blocks = evalRegexAll(text, src.Search.List)
+		if listRe != nil {
+			blocks = matchRegexAll(listRe, text)
 		}
-		if src.Search.HasMore != "" {
-			hasMore = evalRegexFirst(text, src.Search.HasMore) != ""
+		if hasMoreRe != nil {
+			hasMore = matchRegexFirst(hasMoreRe, text) != ""
 		}
 		items = make([]BookSummary, 0, len(blocks))
 		for _, blk := range blocks {
-			id := strings.TrimSpace(evalRegexFirst(blk, src.Search.BookID))
-			title := StripHTMLText(evalRegexFirst(blk, src.Search.Title))
+			id := strings.TrimSpace(matchRegexFirst(bookIDRe, blk))
+			title := StripHTMLText(matchRegexFirst(titleRe, blk))
 			if id == "" || title == "" {
 				continue
 			}
@@ -220,12 +273,12 @@ func (sc *SourceClient) Search(ctx context.Context, src BookSource, query string
 				BookID:   id,
 				SourceID: src.ID,
 				Title:    title,
-				Author:   StripHTMLText(evalRegexFirst(blk, src.Search.Author)),
-				Abstract: StripHTMLText(evalRegexFirst(blk, src.Search.Abstract)),
-				Category: StripHTMLText(evalRegexFirst(blk, src.Search.Category)),
-				CoverURL: maybeResolveURL(src.BaseURL, evalRegexFirst(blk, src.Search.CoverURL)),
-				PageURL:  maybeResolveURL(src.BaseURL, evalRegexFirst(blk, src.Search.PageURL)),
-				Score:    strings.TrimSpace(evalRegexFirst(blk, src.Search.Score)),
+				Author:   StripHTMLText(matchRegexFirst(authorRe, blk)),
+				Abstract: StripHTMLText(matchRegexFirst(abstractRe, blk)),
+				Category: StripHTMLText(matchRegexFirst(categoryRe, blk)),
+				CoverURL: maybeResolveURL(src.BaseURL, matchRegexFirst(coverRe, blk)),
+				PageURL:  maybeResolveURL(src.BaseURL, matchRegexFirst(pageRe, blk)),
+				Score:    strings.TrimSpace(matchRegexFirst(scoreRe, blk)),
 			})
 		}
 	default:
@@ -243,6 +296,7 @@ func (sc *SourceClient) Search(ctx context.Context, src BookSource, query string
 
 // BookDetail executes src's declarative detail rule.
 func (sc *SourceClient) BookDetail(ctx context.Context, src BookSource, bookID string) (*BookDetail, error) {
+	src = normalizeBookSource(src)
 	if err := ValidateBookSource(src); err != nil {
 		return nil, err
 	}
@@ -265,7 +319,7 @@ func (sc *SourceClient) BookDetail(ctx context.Context, src BookSource, bookID s
 		},
 		SourceName: src.ID,
 	}
-	switch strings.ToLower(src.Detail.Mode) {
+	switch normalizeRuleMode(src.Detail.Mode) {
 	case RuleModeJSON:
 		root, err := decodeJSONWithNumbers(body)
 		if err != nil {
@@ -282,15 +336,28 @@ func (sc *SourceClient) BookDetail(ctx context.Context, src BookSource, bookID s
 			d.WordCount = wc
 		}
 	case RuleModeRegex:
+		regs, err := compileRegexSlice(
+			src.Detail.Title,
+			src.Detail.Author,
+			src.Detail.Abstract,
+			src.Detail.Category,
+			src.Detail.CoverURL,
+			src.Detail.Status,
+			src.Detail.LastChapterTitle,
+			src.Detail.WordCount,
+		)
+		if err != nil {
+			return nil, err
+		}
 		text := string(body)
-		d.Title = StripHTMLText(evalRegexFirst(text, src.Detail.Title))
-		d.Author = StripHTMLText(evalRegexFirst(text, src.Detail.Author))
-		d.Abstract = StripHTMLText(evalRegexFirst(text, src.Detail.Abstract))
-		d.Category = StripHTMLText(evalRegexFirst(text, src.Detail.Category))
-		d.CoverURL = maybeResolveURL(src.BaseURL, evalRegexFirst(text, src.Detail.CoverURL))
-		d.Status = StripHTMLText(evalRegexFirst(text, src.Detail.Status))
-		d.LastChapterTitle = StripHTMLText(evalRegexFirst(text, src.Detail.LastChapterTitle))
-		if wc, err := strconv.ParseInt(strings.TrimSpace(evalRegexFirst(text, src.Detail.WordCount)), 10, 64); err == nil {
+		d.Title = StripHTMLText(matchRegexFirst(regs[0], text))
+		d.Author = StripHTMLText(matchRegexFirst(regs[1], text))
+		d.Abstract = StripHTMLText(matchRegexFirst(regs[2], text))
+		d.Category = StripHTMLText(matchRegexFirst(regs[3], text))
+		d.CoverURL = maybeResolveURL(src.BaseURL, matchRegexFirst(regs[4], text))
+		d.Status = StripHTMLText(matchRegexFirst(regs[5], text))
+		d.LastChapterTitle = StripHTMLText(matchRegexFirst(regs[6], text))
+		if wc, err := strconv.ParseInt(strings.TrimSpace(matchRegexFirst(regs[7], text)), 10, 64); err == nil {
 			d.WordCount = wc
 		}
 	default:
@@ -301,6 +368,7 @@ func (sc *SourceClient) BookDetail(ctx context.Context, src BookSource, bookID s
 
 // Directory executes src's declarative directory rule.
 func (sc *SourceClient) Directory(ctx context.Context, src BookSource, bookID string) (*Directory, error) {
+	src = normalizeBookSource(src)
 	if err := ValidateBookSource(src); err != nil {
 		return nil, err
 	}
@@ -318,7 +386,7 @@ func (sc *SourceClient) Directory(ctx context.Context, src BookSource, bookID st
 
 	var chapters []ChapterMeta
 	var allIDs []string
-	switch strings.ToLower(src.Directory.Mode) {
+	switch normalizeRuleMode(src.Directory.Mode) {
 	case RuleModeJSON:
 		root, err := decodeJSONWithNumbers(body)
 		if err != nil {
@@ -349,13 +417,23 @@ func (sc *SourceClient) Directory(ctx context.Context, src BookSource, bookID st
 			allIDs = append(allIDs, id)
 		}
 	case RuleModeRegex:
+		regs, err := compileRegexSlice(
+			src.Directory.List,
+			src.Directory.ItemID,
+			src.Directory.Title,
+			src.Directory.VolumeName,
+			src.Directory.ChapterURL,
+		)
+		if err != nil {
+			return nil, err
+		}
 		text := string(body)
-		blocks := evalRegexAll(text, src.Directory.List)
+		blocks := matchRegexAll(regs[0], text)
 		chapters = make([]ChapterMeta, 0, len(blocks))
 		allIDs = make([]string, 0, len(blocks))
 		for i, blk := range blocks {
-			id := strings.TrimSpace(evalRegexFirst(blk, src.Directory.ItemID))
-			title := StripHTMLText(evalRegexFirst(blk, src.Directory.Title))
+			id := strings.TrimSpace(matchRegexFirst(regs[1], blk))
+			title := StripHTMLText(matchRegexFirst(regs[2], blk))
 			if id == "" || title == "" {
 				continue
 			}
@@ -364,10 +442,10 @@ func (sc *SourceClient) Directory(ctx context.Context, src BookSource, bookID st
 				BookID:     bookID,
 				SourceID:   src.ID,
 				Title:      title,
-				VolumeName: StripHTMLText(evalRegexFirst(blk, src.Directory.VolumeName)),
+				VolumeName: StripHTMLText(matchRegexFirst(regs[3], blk)),
 				Order:      i + 1,
 				RealOrder:  i + 1,
-				URL:        maybeResolveURL(src.BaseURL, evalRegexFirst(blk, src.Directory.ChapterURL)),
+				URL:        maybeResolveURL(src.BaseURL, matchRegexFirst(regs[4], blk)),
 			})
 			allIDs = append(allIDs, id)
 		}
@@ -387,6 +465,7 @@ func (sc *SourceClient) Directory(ctx context.Context, src BookSource, bookID st
 
 // Chapter executes src's declarative chapter rule and sanitizes extracted text.
 func (sc *SourceClient) Chapter(ctx context.Context, src BookSource, bookID, itemID string) (*ChapterContent, error) {
+	src = normalizeBookSource(src)
 	if err := ValidateBookSource(src); err != nil {
 		return nil, err
 	}
@@ -412,7 +491,7 @@ func (sc *SourceClient) Chapter(ctx context.Context, src BookSource, bookID, ite
 		SourceName: src.ID,
 		FetchedAt:  sc.now().UTC(),
 	}
-	switch strings.ToLower(src.Chapter.Mode) {
+	switch normalizeRuleMode(src.Chapter.Mode) {
 	case RuleModeJSON:
 		root, err := decodeJSONWithNumbers(body)
 		if err != nil {
@@ -435,20 +514,31 @@ func (sc *SourceClient) Chapter(ctx context.Context, src BookSource, bookID, ite
 			ch.Paragraphs = SanitizeChapterHTML(evalJSONString(root, src.Chapter.Content))
 		}
 	case RuleModeRegex:
-		text := string(body)
-		ch.Title = StripHTMLText(evalRegexFirst(text, src.Chapter.Title))
-		ch.PrevItemID = strings.TrimSpace(evalRegexFirst(text, src.Chapter.PrevItemID))
-		ch.NextItemID = strings.TrimSpace(evalRegexFirst(text, src.Chapter.NextItemID))
-		if src.Chapter.Locked != "" {
-			ch.Locked = evalRegexFirst(text, src.Chapter.Locked) != ""
+		regs, err := compileRegexSlice(
+			src.Chapter.Title,
+			src.Chapter.PrevItemID,
+			src.Chapter.NextItemID,
+			src.Chapter.Locked,
+			src.Chapter.Paragraphs,
+			src.Chapter.Content,
+		)
+		if err != nil {
+			return nil, err
 		}
-		if src.Chapter.Paragraphs != "" {
-			for _, p := range evalRegexAll(text, src.Chapter.Paragraphs) {
+		text := string(body)
+		ch.Title = StripHTMLText(matchRegexFirst(regs[0], text))
+		ch.PrevItemID = strings.TrimSpace(matchRegexFirst(regs[1], text))
+		ch.NextItemID = strings.TrimSpace(matchRegexFirst(regs[2], text))
+		if regs[3] != nil {
+			ch.Locked = matchRegexFirst(regs[3], text) != ""
+		}
+		if regs[4] != nil {
+			for _, p := range matchRegexAll(regs[4], text) {
 				ch.Paragraphs = append(ch.Paragraphs, SanitizeChapterHTML(p)...)
 			}
 		}
-		if len(ch.Paragraphs) == 0 && src.Chapter.Content != "" {
-			ch.Paragraphs = SanitizeChapterHTML(evalRegexFirst(text, src.Chapter.Content))
+		if len(ch.Paragraphs) == 0 && regs[5] != nil {
+			ch.Paragraphs = SanitizeChapterHTML(matchRegexFirst(regs[5], text))
 		}
 	default:
 		return nil, fmt.Errorf("%w: unsupported chapter.mode %q", ErrInvalidSource, src.Chapter.Mode)
@@ -456,13 +546,34 @@ func (sc *SourceClient) Chapter(ctx context.Context, src BookSource, bookID, ite
 	return ch, nil
 }
 
+func compileRegexSlice(patterns ...string) ([]*regexp.Regexp, error) {
+	out := make([]*regexp.Regexp, len(patterns))
+	for i, p := range patterns {
+		re, err := compileOptionalRegex(p)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = re
+	}
+	return out, nil
+}
+
 func maybeResolveURL(base, raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
-	if u, err := resolveSourceURL(base, raw); err == nil {
-		return u
+	resolved, err := resolveSourceURL(base, raw)
+	if err != nil {
+		return ""
 	}
-	return raw
+	u, err := url.Parse(resolved)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return resolved
 }

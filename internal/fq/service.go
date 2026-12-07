@@ -6,12 +6,22 @@ package fq
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+const maxCacheLimitMB = math.MaxInt64 >> 20
+
+func cacheLimitMBToBytes(mb int) (int64, error) {
+	if mb < 0 || int64(mb) > maxCacheLimitMB {
+		return 0, fmt.Errorf("fq: invalid cache limit %d", mb)
+	}
+	return int64(mb) << 20, nil
+}
 
 // Service is the concurrency-safe facade exposing all Fanqie novel backend
 // capabilities (discovery, search, SSR reading, PUA font fallback, shelf/bookmarks,
@@ -44,6 +54,7 @@ func NewService(cfg Config) (*Service, error) {
 		ua = defaultUserAgent
 	}
 	limiter := NewHostLimiter(cfg.QPS, cfg.Burst)
+	customHC := cfg.HTTPClient != nil
 	hc := cfg.HTTPClient
 	if hc == nil {
 		hc = NewHTTPClient(cfg.ProxyFunc, 30*time.Second)
@@ -53,9 +64,13 @@ func NewService(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	var limitBytes int64
-	if cfg.CacheLimitMB > 0 {
-		limitBytes = int64(cfg.CacheLimitMB) << 20
+	limitBytes, err := cacheLimitMBToBytes(cfg.CacheLimitMB)
+	if err != nil {
+		if cfg.CacheLimitMB < 0 {
+			limitBytes = 0
+		} else {
+			return nil, err
+		}
 	}
 	cache, err := NewDiskCache(cfg.Dir, limitBytes, cfg.DirectoryTTL, now)
 	if err != nil {
@@ -81,6 +96,8 @@ func NewService(cfg Config) (*Service, error) {
 			APIOrigin:          cfg.OHGAPIOrigin,
 			RegisterOrigin:     cfg.OHGRegisterOrigin,
 			DistributionOrigin: cfg.OHGDistributionOrigin,
+			ProxyFunc:          cfg.ProxyFunc,
+			Limiter:            limiter,
 		})
 		if err != nil {
 			return nil, err
@@ -90,7 +107,7 @@ func NewService(cfg Config) (*Service, error) {
 	return &Service{
 		httpClient:   hc,
 		limiter:      limiter,
-		web:          newWebClient(cfg.WebBaseURL, cfg.SearchBaseURL, hc, limiter, auth, ua, now),
+		web:          newWebClient(cfg.WebBaseURL, cfg.SearchBaseURL, hc, customHC, limiter, auth, ua, now),
 		ohg:          ohg,
 		store:        store,
 		cache:        cache,
@@ -106,6 +123,12 @@ func NewService(cfg Config) (*Service, error) {
 func (s *Service) Close() error {
 	if s.httpClient != nil {
 		s.httpClient.CloseIdleConnections()
+	}
+	if s.web != nil {
+		s.web.closeIdleConnections()
+	}
+	if s.ohg != nil {
+		s.ohg.closeIdleConnections()
 	}
 	if s.sourceClient != nil {
 		s.sourceClient.CloseIdleConnections()
@@ -609,8 +632,9 @@ func (s *Service) ClearCache() error {
 }
 
 func (s *Service) SetCacheLimitMB(mb int) error {
-	if mb < 0 {
-		return fmt.Errorf("fq: invalid cache limit %d", mb)
+	limitBytes, err := cacheLimitMBToBytes(mb)
+	if err != nil {
+		return err
 	}
-	return s.cache.SetLimitBytes(int64(mb) << 20)
+	return s.cache.SetLimitBytes(limitBytes)
 }

@@ -33,6 +33,27 @@ var allowedFanqieCookies = map[string]bool{
 	"passport_auth_status_ss": true,
 }
 
+var authSessionCookies = map[string]bool{
+	"sessionid":    true,
+	"sessionid_ss": true,
+	"sid_tt":       true,
+	"sid_guard":    true,
+	"sid_ucp_v1":   true,
+	"ssid_ucp_v1":  true,
+	"tt_sessionid": true,
+	"uid_tt":       true,
+	"uid_tt_ss":    true,
+}
+
+func hasAuthSessionCookie(cookies map[string]string) bool {
+	for k, v := range cookies {
+		if authSessionCookies[k] && v != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // SecretStore abstracts secure persistence (e.g. OS keychain) for web session cookies.
 type SecretStore interface {
 	Get(key string) (string, error)
@@ -139,7 +160,7 @@ func validateCookiePair(name, val string) error {
 	if !allowedFanqieCookies[name] {
 		return fmt.Errorf("%w: cookie %q not in allowlist", ErrInvalidCookie, name)
 	}
-	if val == "" || !isPrintableASCIIHeader(val) || strings.ContainsAny(val, ";, \t") {
+	if val == "" || !isPrintableASCIIHeader(val) || strings.ContainsAny(val, "; \t") {
 		return fmt.Errorf("%w: invalid value for cookie %q", ErrInvalidCookie, name)
 	}
 	return nil
@@ -150,6 +171,7 @@ type AuthManager struct {
 	mu         sync.RWMutex
 	store      SecretStore
 	session    persistedSession
+	gen        uint64
 	httpClient *http.Client
 	limiter    *HostLimiter
 	webBaseURL string
@@ -184,7 +206,7 @@ func NewAuthManager(store SecretStore, httpClient *http.Client, limiter *HostLim
 		if errors.Is(err, ErrSecretNotFound) {
 			return a, nil
 		}
-		return a, nil
+		return nil, fmt.Errorf("fq: load web session: %w", err)
 	}
 	if strings.TrimSpace(raw) == "" {
 		return a, nil
@@ -245,6 +267,7 @@ func (a *AuthManager) SetCookies(cookies map[string]string) (AuthStatus, error) 
 		return AuthStatus{}, err
 	}
 	a.session = next
+	a.gen++
 	return a.statusLocked(), nil
 }
 
@@ -269,9 +292,10 @@ func (a *AuthManager) statusLocked() AuthStatus {
 		names = append(names, k)
 	}
 	sort.Strings(names)
+	hasAuth := hasAuthSessionCookie(a.session.Cookies)
 	return AuthStatus{
-		Authenticated: len(names) > 0 && !a.session.Expired,
-		Expired:       len(names) > 0 && a.session.Expired,
+		Authenticated: hasAuth && !a.session.Expired,
+		Expired:       hasAuth && a.session.Expired,
 		CookieCount:   len(names),
 		CookieNames:   names,
 		UserID:        a.session.UserID,
@@ -287,7 +311,7 @@ func (a *AuthManager) statusLocked() AuthStatus {
 func (a *AuthManager) CookieHeader() string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if len(a.session.Cookies) == 0 || a.session.Expired {
+	if !hasAuthSessionCookie(a.session.Cookies) || a.session.Expired {
 		return ""
 	}
 	return formatCookieHeader(a.session.Cookies)
@@ -314,6 +338,7 @@ func (a *AuthManager) Clear() error {
 		return err
 	}
 	a.session = persistedSession{}
+	a.gen++
 	return nil
 }
 
@@ -334,14 +359,30 @@ func (a *AuthManager) MarkExpired() error {
 	return nil
 }
 
+func (a *AuthManager) markExpiredIfGen(expectedGen uint64) AuthStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.gen != expectedGen || len(a.session.Cookies) == 0 {
+		return a.statusLocked()
+	}
+	next := a.session
+	next.Expired = true
+	next.UpdatedAt = a.now().UTC()
+	if err := a.persistLocked(next); err == nil {
+		a.session = next
+	}
+	return a.statusLocked()
+}
+
 // VerifyWebSession calls /api/reader/user/info with the stored cookies to check
 // session validity and extract nickname/avatar/VIP status on a best-effort basis.
 func (a *AuthManager) VerifyWebSession(ctx context.Context) (AuthStatus, error) {
 	a.mu.RLock()
+	gen := a.gen
 	cookieHeader := formatCookieHeader(a.session.Cookies)
-	hasCookies := len(a.session.Cookies) > 0
+	hasAuth := hasAuthSessionCookie(a.session.Cookies)
 	a.mu.RUnlock()
-	if !hasCookies {
+	if !hasAuth {
 		return a.Status(), ErrSessionExpired
 	}
 
@@ -361,8 +402,7 @@ func (a *AuthManager) VerifyWebSession(ctx context.Context) (AuthStatus, error) 
 		return a.Status(), err
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		_ = a.MarkExpired()
-		return a.Status(), ErrSessionExpired
+		return a.markExpiredIfGen(gen), ErrSessionExpired
 	}
 	if resp.StatusCode != http.StatusOK {
 		return a.Status(), fmt.Errorf("fq: user info status %d", resp.StatusCode)
@@ -396,12 +436,14 @@ func (a *AuthManager) VerifyWebSession(ctx context.Context) (AuthStatus, error) 
 	avatar := firstNonEmpty(env.Data.AvatarURL, env.Data.AvatarCam, env.Data.Avatar)
 	notLoggedIn := env.Code.Int() != 0 || (env.Data.IsLogin != nil && !env.Data.IsLogin.Bool()) || (uid == "" && nick == "")
 	if notLoggedIn {
-		_ = a.MarkExpired()
-		return a.Status(), ErrSessionExpired
+		return a.markExpiredIfGen(gen), ErrSessionExpired
 	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.gen != gen {
+		return a.statusLocked(), nil
+	}
 	next := a.session
 	next.Expired = false
 	next.UserID = uid

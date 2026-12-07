@@ -9,23 +9,34 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 type webClient struct {
-	webBaseURL    string
-	searchBaseURL string
-	httpClient    *http.Client
-	limiter       *HostLimiter
-	auth          *AuthManager
-	userAgent     string
-	now           func() time.Time
+	webBaseURL       string
+	searchBaseURL    string
+	httpClient       *http.Client
+	customHTTPClient bool
+	fontClient       *http.Client
+	limiter          *HostLimiter
+	auth             *AuthManager
+	userAgent        string
+	now              func() time.Time
+
+	testFontMu      sync.RWMutex
+	testFontOrigins map[string]bool
+	testFontClient  *http.Client
 }
 
-func newWebClient(webBase, searchBase string, hc *http.Client, lim *HostLimiter, auth *AuthManager, ua string, now func() time.Time) *webClient {
+func newWebClient(webBase, searchBase string, hc *http.Client, customHC bool, lim *HostLimiter, auth *AuthManager, ua string, now func() time.Time) *webClient {
 	if strings.TrimSpace(webBase) == "" {
 		webBase = defaultWebBaseURL
 	}
@@ -38,19 +49,125 @@ func newWebClient(webBase, searchBase string, hc *http.Client, lim *HostLimiter,
 	if now == nil {
 		now = time.Now
 	}
-	return &webClient{
-		webBaseURL:    strings.TrimRight(webBase, "/"),
-		searchBaseURL: strings.TrimRight(searchBase, "/"),
-		httpClient:    hc,
-		limiter:       lim,
-		auth:          auth,
-		userAgent:     ua,
-		now:           now,
+	w := &webClient{
+		webBaseURL:       strings.TrimRight(webBase, "/"),
+		searchBaseURL:    strings.TrimRight(searchBase, "/"),
+		httpClient:       hc,
+		customHTTPClient: customHC,
+		limiter:          lim,
+		auth:             auth,
+		userAgent:        ua,
+		now:              now,
+	}
+	w.fontClient = w.buildGuardedFontClient(func(ip netip.Addr) bool {
+		return isSourceIPAllowed(ip, false)
+	})
+	return w
+}
+
+func (w *webClient) buildGuardedFontClient(allowIP func(netip.Addr) bool) *http.Client {
+	tr := netproxy.NewTransport(nil)
+	tr.DialContext = newGuardedDialContext(allowIP)
+	return &http.Client{
+		Transport:     tr,
+		Timeout:       30 * time.Second,
+		CheckRedirect: w.checkFontRedirect,
+	}
+}
+
+func (w *webClient) checkFontRedirect(req *http.Request, via []*http.Request) error {
+	if err := safeCheckRedirect(req, via); err != nil {
+		return err
+	}
+	stripAuthHeaders(req.Header)
+	_, err := w.validateFontURL(req.URL.String())
+	return err
+}
+
+func (w *webClient) allowTestFontOrigin(rawURL string) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return
+	}
+	origin := canonicalOrigin(u)
+	if origin == "" {
+		return
+	}
+	w.testFontMu.Lock()
+	defer w.testFontMu.Unlock()
+	if w.testFontOrigins == nil {
+		w.testFontOrigins = make(map[string]bool)
+	}
+	w.testFontOrigins[origin] = true
+	if w.testFontClient == nil {
+		w.testFontClient = w.buildGuardedFontClient(func(ip netip.Addr) bool {
+			return isSidecarIPAllowed(ip, false)
+		})
+	}
+}
+
+func (w *webClient) isAllowedTestFontOrigin(u *url.URL) bool {
+	origin := canonicalOrigin(u)
+	if origin == "" {
+		return false
+	}
+	w.testFontMu.RLock()
+	defer w.testFontMu.RUnlock()
+	return w.testFontOrigins[origin]
+}
+
+func (w *webClient) validateFontURL(raw string) (isTestOrigin bool, err error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false, ErrInvalidURL
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false, ErrInvalidURL
+	}
+	if u.User != nil {
+		return false, fmt.Errorf("%w: userinfo not allowed in font URL", ErrInvalidURL)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return false, ErrInvalidURL
+	}
+	if isTrustedFontHost(host) {
+		if ip, err := netip.ParseAddr(host); err == nil && !isSourceIPAllowed(ip, false) {
+			return false, fmt.Errorf("%w: %s", ErrSSRFBlocked, host)
+		}
+		return false, nil
+	}
+	if w.isAllowedTestFontOrigin(u) {
+		if ip, err := netip.ParseAddr(host); err == nil && isAlwaysBlockedIP(ip) {
+			return false, fmt.Errorf("%w: %s", ErrSSRFBlocked, host)
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("%w: untrusted font host %q", ErrSSRFBlocked, host)
+}
+
+func (w *webClient) closeIdleConnections() {
+	if w == nil {
+		return
+	}
+	if w.fontClient != nil {
+		w.fontClient.CloseIdleConnections()
+	}
+	w.testFontMu.RLock()
+	tc := w.testFontClient
+	w.testFontMu.RUnlock()
+	if tc != nil {
+		tc.CloseIdleConnections()
 	}
 }
 
 func (w *webClient) get(ctx context.Context, targetURL string, withAuth bool, maxBytes int64) ([]byte, error) {
-	resp, body, err := DoWithRetry(ctx, w.httpClient, w.limiter, func() (*http.Request, error) {
+	return w.getWithClient(ctx, w.httpClient, targetURL, withAuth, maxBytes)
+}
+
+func (w *webClient) getWithClient(ctx context.Context, client *http.Client, targetURL string, withAuth bool, maxBytes int64) ([]byte, error) {
+	resp, body, err := DoWithRetry(ctx, client, w.limiter, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			return nil, err
@@ -287,24 +404,27 @@ func (w *webClient) BookDetail(ctx context.Context, bookID string) (*BookDetail,
 		unmapped = true
 	}
 
-	catV2 := ""
-	if trimmed := bytes.TrimSpace(p.CategoryV2); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		var s string
-		if json.Unmarshal(trimmed, &s) == nil {
-			catV2 = dec(s)
-		} else {
-			catV2 = string(trimmed)
-		}
+	catV2, catV2Unmapped := decodeCategoryV2(p.CategoryV2, fontID)
+	if catV2Unmapped {
+		unmapped = true
 	}
+	cat := dec(p.Category)
+	if cat == "" && catV2 != "" {
+		cat = extractPrimaryCategoryV2(catV2)
+	}
+	title := dec(p.BookName)
+	author := dec(p.Author)
+	abstract := dec(p.Abstract)
+	lastChapterTitle := dec(p.LastChapterTitle)
 
 	detail := &BookDetail{
 		BookSummary: BookSummary{
 			BookID:         resolvedID,
 			SourceID:       BuiltinSourceID,
-			Title:          dec(p.BookName),
-			Author:         dec(p.Author),
-			Abstract:       dec(p.Abstract),
-			Category:       dec(p.Category),
+			Title:          title,
+			Author:         author,
+			Abstract:       abstract,
+			Category:       cat,
 			CreationStatus: p.CreationStatus.String(),
 			CoverURL:       strings.TrimSpace(p.ThumbURI),
 			WordCount:      p.WordNumber.Int64(),
@@ -316,7 +436,7 @@ func (w *webClient) BookDetail(ctx context.Context, bookID string) (*BookDetail,
 		CategoryV2:       catV2,
 		Status:           p.Status.String(),
 		LastChapterID:    p.LastChapterItemID.String(),
-		LastChapterTitle: dec(p.LastChapterTitle),
+		LastChapterTitle: lastChapterTitle,
 		LastPublishTime:  p.LastPublishTime.String(),
 		VolumeNames:      volNames,
 		Volumes:          volumes,
@@ -431,24 +551,27 @@ func (w *webClient) Chapter(ctx context.Context, bookID, itemID string) (*Chapte
 }
 
 type rawRankBook struct {
-	BookID         flexString `json:"book_id"`
-	BookIDCam      flexString `json:"bookId"`
-	BookName       string     `json:"book_name"`
-	BookNameCam    string     `json:"bookName"`
-	Title          string     `json:"title"`
-	Author         string     `json:"author"`
-	Abstract       string     `json:"abstract"`
-	Desc           string     `json:"desc"`
-	Category       string     `json:"category"`
-	ThumbURL       string     `json:"thumb_url"`
-	ThumbURICam    string     `json:"thumbUri"`
-	CoverURL       string     `json:"cover_url"`
-	Score          flexString `json:"score"`
-	WordNumber     flexInt64  `json:"word_number"`
-	WordNumberCam  flexInt64  `json:"wordNumber"`
-	ReadCount      flexString `json:"read_count"`
-	ReadCountCam   flexString `json:"readCount"`
-	CreationStatus flexString `json:"creation_status"`
+	BookID            flexString      `json:"book_id"`
+	BookIDCam         flexString      `json:"bookId"`
+	BookName          string          `json:"book_name"`
+	BookNameCam       string          `json:"bookName"`
+	Title             string          `json:"title"`
+	Author            string          `json:"author"`
+	Abstract          string          `json:"abstract"`
+	Desc              string          `json:"desc"`
+	Category          string          `json:"category"`
+	CategoryV2        json.RawMessage `json:"categoryV2"`
+	ThumbURL          string          `json:"thumb_url"`
+	ThumbURICam       string          `json:"thumbUri"`
+	CoverURL          string          `json:"cover_url"`
+	Score             flexString      `json:"score"`
+	RankScore         flexString      `json:"rank_score"`
+	WordNumber        flexInt64       `json:"word_number"`
+	WordNumberCam     flexInt64       `json:"wordNumber"`
+	ReadCount         flexString      `json:"read_count"`
+	ReadCountCam      flexString      `json:"readCount"`
+	CreationStatus    flexString      `json:"creation_status"`
+	CreationStatusCam flexString      `json:"creationStatus"`
 }
 
 func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bool) {
@@ -473,16 +596,28 @@ func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bo
 		if words == 0 {
 			words = r.WordNumberCam.Int64()
 		}
+		cat := dec(r.Category)
+		if cat == "" {
+			catV2, u := decodeCategoryV2(r.CategoryV2, fontID)
+			if u {
+				rowUnmapped = true
+				anyUnmapped = true
+			}
+			cat = extractPrimaryCategoryV2(catV2)
+		}
+		title := dec(rawTitle)
+		author := dec(r.Author)
+		abstract := dec(firstNonEmpty(r.Abstract, r.Desc))
 		b := BookSummary{
 			BookID:         id,
 			SourceID:       BuiltinSourceID,
-			Title:          dec(rawTitle),
-			Author:         dec(r.Author),
-			Abstract:       dec(firstNonEmpty(r.Abstract, r.Desc)),
-			Category:       dec(r.Category),
-			CreationStatus: r.CreationStatus.String(),
+			Title:          title,
+			Author:         author,
+			Abstract:       abstract,
+			Category:       cat,
+			CreationStatus: firstNonEmpty(r.CreationStatus.String(), r.CreationStatusCam.String()),
 			CoverURL:       firstNonEmpty(r.ThumbURL, r.ThumbURICam, r.CoverURL),
-			Score:          r.Score.String(),
+			Score:          firstNonEmpty(r.Score.String(), r.RankScore.String()),
 			WordCount:      words,
 			ReadCount:      firstNonEmpty(r.ReadCount.String(), r.ReadCountCam.String()),
 			FontUnmapped:   rowUnmapped,
@@ -493,6 +628,121 @@ func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bo
 		items = append(items, b)
 	}
 	return items, anyUnmapped
+}
+
+type rawRankCategory struct {
+	ID      flexString `json:"id"`
+	Type    flexInt    `json:"type"`
+	TypeID  flexString `json:"type_id"`
+	Name    string     `json:"name"`
+	CatName string     `json:"category_name"`
+}
+
+func parseRankCategories(raw json.RawMessage) ([]rawRankCategory, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	if trimmed[0] == '[' {
+		var list []rawRankCategory
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, err
+		}
+		return list, nil
+	}
+	if trimmed[0] == '{' {
+		var grouped map[string][]rawRankCategory
+		if err := json.Unmarshal(trimmed, &grouped); err != nil {
+			return nil, err
+		}
+		keys := make([]string, 0, len(grouped))
+		for k := range grouped {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			ri, rj := rankGroupOrder(keys[i]), rankGroupOrder(keys[j])
+			if ri != rj {
+				return ri < rj
+			}
+			return keys[i] < keys[j]
+		})
+		var out []rawRankCategory
+		for _, k := range keys {
+			defaultType := rankGroupDefaultType(k)
+			for _, c := range grouped[k] {
+				if c.Type == 0 && defaultType != 0 {
+					c.Type = flexInt(defaultType)
+				}
+				out = append(out, c)
+			}
+		}
+		return out, nil
+	}
+	return nil, nil
+}
+
+func rankGroupOrder(key string) int {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "male":
+		return 0
+	case "female":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func rankGroupDefaultType(key string) int {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "male":
+		return 1
+	case "female":
+		return 2
+	default:
+		return 0
+	}
+}
+
+func decodeCategoryV2(raw json.RawMessage, fontID string) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return DecodePUA(strings.TrimSpace(s), fontID)
+	}
+	return DecodePUA(string(trimmed), fontID)
+}
+
+func extractPrimaryCategoryV2(catV2 string) string {
+	trimmed := strings.TrimSpace(catV2)
+	if trimmed == "" {
+		return ""
+	}
+	type catEntry struct {
+		Name         string `json:"Name"`
+		CategoryName string `json:"category_name"`
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var list []catEntry
+		if json.Unmarshal([]byte(trimmed), &list) == nil {
+			for _, item := range list {
+				if name := StripHTMLText(firstNonEmpty(item.Name, item.CategoryName)); name != "" {
+					return name
+				}
+			}
+		}
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var item catEntry
+		if json.Unmarshal([]byte(trimmed), &item) == nil {
+			return StripHTMLText(firstNonEmpty(item.Name, item.CategoryName))
+		}
+		return ""
+	}
+	return StripHTMLText(trimmed)
 }
 
 // Ranks fetches and parses SSR /rank (decoding PUA book titles & authors).
@@ -509,20 +759,18 @@ func (w *webClient) Ranks(ctx context.Context) (*RanksResult, error) {
 	}
 	var state struct {
 		Rank struct {
-			BookList             []rawRankBook `json:"book_list"`
-			ReadRankList         []rawRankBook `json:"readRankList"`
-			NewRankList          []rawRankBook `json:"newRankList"`
-			RankCategoryTypeList []struct {
-				ID      flexString `json:"id"`
-				Type    flexInt    `json:"type"`
-				TypeID  flexString `json:"type_id"`
-				Name    string     `json:"name"`
-				CatName string     `json:"category_name"`
-			} `json:"rankCategoryTypeList"`
+			BookList             []rawRankBook   `json:"book_list"`
+			ReadRankList         []rawRankBook   `json:"readRankList"`
+			NewRankList          []rawRankBook   `json:"newRankList"`
+			RankCategoryTypeList json.RawMessage `json:"rankCategoryTypeList"`
 		} `json:"rank"`
 	}
 	if err := json.Unmarshal(rawState, &state); err != nil {
 		return nil, fmt.Errorf("fq: parse rank state: %w", err)
+	}
+	rawCats, err := parseRankCategories(state.Rank.RankCategoryTypeList)
+	if err != nil {
+		return nil, fmt.Errorf("fq: parse rank categories: %w", err)
 	}
 
 	res := &RanksResult{SourceName: SourceWeb}
@@ -549,7 +797,7 @@ func (w *webClient) Ranks(ctx context.Context) (*RanksResult, error) {
 	addBoard("read_rank", "阅读榜", state.Rank.ReadRankList)
 	addBoard("new_rank", "新书榜", state.Rank.NewRankList)
 
-	for _, c := range state.Rank.RankCategoryTypeList {
+	for _, c := range rawCats {
 		name, u := DecodePUA(StripHTMLText(firstNonEmpty(c.Name, c.CatName)), fontID)
 		if u {
 			res.FontUnmapped = true
@@ -606,9 +854,14 @@ func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint str
 		return nil, err
 	}
 	var env struct {
-		Code flexInt `json:"code"`
-		Msg  string  `json:"message"`
-		Data struct {
+		Code     flexInt       `json:"code"`
+		Msg      string        `json:"message"`
+		BookList []rawRankBook `json:"book_list"`
+		DataList []rawRankBook `json:"data_list"`
+		List     []rawRankBook `json:"list"`
+		HasMore  flexBool      `json:"has_more"`
+		Offset   flexInt       `json:"offset"`
+		Data     struct {
 			BookList []rawRankBook `json:"book_list"`
 			DataList []rawRankBook `json:"data_list"`
 			List     []rawRankBook `json:"list"`
@@ -629,8 +882,20 @@ func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint str
 	if len(rows) == 0 {
 		rows = env.Data.List
 	}
+	if len(rows) == 0 {
+		rows = env.BookList
+	}
+	if len(rows) == 0 {
+		rows = env.DataList
+	}
+	if len(rows) == 0 {
+		rows = env.List
+	}
 	items, unmapped := mapRankBooks(rows, "", "")
 	nextOffset := env.Data.Offset.Int()
+	if nextOffset == 0 {
+		nextOffset = env.Offset.Int()
+	}
 	if nextOffset == 0 {
 		if id == "publication" {
 			nextOffset = nextBase
@@ -642,21 +907,32 @@ func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint str
 		ID:           id,
 		Name:         name,
 		Items:        items,
-		HasMore:      env.Data.HasMore.Bool(),
+		HasMore:      env.Data.HasMore.Bool() || env.HasMore.Bool(),
 		NextOffset:   nextOffset,
 		FontUnmapped: unmapped,
 		SourceName:   SourceWeb,
 	}, nil
 }
 
-// FetchFontTTF downloads a WOFF or TTF font URL and returns raw SFNT (TTF/OTF) bytes.
+// FetchFontTTF downloads a WOFF or TTF font URL from a trusted ByteDance CDN
+// (enforcing SSRF IP/redirect guards) and returns raw SFNT (TTF/OTF) bytes.
 func (w *webClient) FetchFontTTF(ctx context.Context, fontURL string) ([]byte, error) {
 	fontURL = normalizeFontURL(fontURL)
-	u, err := url.Parse(fontURL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, ErrInvalidURL
+	isTestOrigin, err := w.validateFontURL(fontURL)
+	if err != nil {
+		return nil, err
 	}
-	body, err := w.get(ctx, fontURL, false, maxFontBytes)
+	client := w.fontClient
+	if isTestOrigin {
+		w.testFontMu.RLock()
+		client = w.testFontClient
+		w.testFontMu.RUnlock()
+	} else if w.customHTTPClient && w.httpClient != nil {
+		cp := *w.httpClient
+		cp.CheckRedirect = w.checkFontRedirect
+		client = &cp
+	}
+	body, err := w.getWithClient(ctx, client, fontURL, false, maxFontBytes)
 	if err != nil {
 		return nil, err
 	}

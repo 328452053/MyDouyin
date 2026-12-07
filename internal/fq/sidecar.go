@@ -137,6 +137,31 @@ func validateSidecarURL(raw string, allowRemote bool) (*url.URL, error) {
 	return u, nil
 }
 
+func validateSidecarRelativePath(field, raw string) error {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return nil
+	}
+	if !isPrintableASCIIHeader(p) {
+		return fmt.Errorf("%w: sidecar %s contains invalid characters", ErrInvalidURL, field)
+	}
+	if strings.HasPrefix(p, "//") || strings.ContainsRune(p, '\\') {
+		return fmt.Errorf("%w: sidecar %s must be a relative path", ErrInvalidURL, field)
+	}
+	pathPart := p
+	if i := strings.IndexAny(pathPart, "?#"); i >= 0 {
+		pathPart = pathPart[:i]
+	}
+	if strings.Contains(pathPart, "://") {
+		return fmt.Errorf("%w: sidecar %s must be a relative path", ErrInvalidURL, field)
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return fmt.Errorf("%w: sidecar %s must be a relative path", ErrInvalidURL, field)
+	}
+	return nil
+}
+
 // ValidateSidecarConfig checks SidecarConfig URL, loopback/SSRF policy, and token safety.
 // An empty BaseURL is valid and represents a disabled sidecar.
 func ValidateSidecarConfig(cfg SidecarConfig) error {
@@ -150,11 +175,11 @@ func ValidateSidecarConfig(cfg SidecarConfig) error {
 	if cfg.Token != "" && !isPrintableASCIIHeader(cfg.Token) {
 		return fmt.Errorf("%w: sidecar token contains invalid characters", ErrInvalidURL)
 	}
-	if cfg.ChapterPath != "" && !isPrintableASCIIHeader(cfg.ChapterPath) {
-		return fmt.Errorf("%w: sidecar chapter_path contains invalid characters", ErrInvalidURL)
+	if err := validateSidecarRelativePath("chapter_path", cfg.ChapterPath); err != nil {
+		return err
 	}
-	if cfg.HealthPath != "" && !isPrintableASCIIHeader(cfg.HealthPath) {
-		return fmt.Errorf("%w: sidecar health_path contains invalid characters", ErrInvalidURL)
+	if err := validateSidecarRelativePath("health_path", cfg.HealthPath); err != nil {
+		return err
 	}
 	return nil
 }
@@ -163,6 +188,7 @@ func ValidateSidecarConfig(cfg SidecarConfig) error {
 type SidecarClient struct {
 	cfg        SidecarConfig
 	baseURL    string
+	baseOrigin *url.URL
 	httpClient *http.Client
 	now        func() time.Time
 }
@@ -182,6 +208,10 @@ func NewSidecarClient(cfg SidecarConfig, now func() time.Time) (*SidecarClient, 
 	if cfg.BaseURL == "" {
 		return &SidecarClient{cfg: cfg, now: now}, nil
 	}
+	baseParsed, err := validateSidecarURL(cfg.BaseURL, cfg.AllowRemote)
+	if err != nil {
+		return nil, err
+	}
 	timeoutSec := cfg.TimeoutSec
 	if timeoutSec <= 0 {
 		timeoutSec = defaultSidecarTimeoutSec
@@ -200,13 +230,22 @@ func NewSidecarClient(cfg SidecarConfig, now func() time.Time) (*SidecarClient, 
 			if len(via) >= maxHTTPRedirects {
 				return fmt.Errorf("fq: too many redirects")
 			}
-			_, err := validateSidecarURL(req.URL.String(), cfg.AllowRemote)
-			return err
+			if len(via) > 0 && isHTTPSDowngrade(via[len(via)-1].URL, req.URL) {
+				return fmt.Errorf("%w: refused HTTPS to HTTP redirect", ErrInvalidURL)
+			}
+			if _, err := validateSidecarURL(req.URL.String(), cfg.AllowRemote); err != nil {
+				return err
+			}
+			if !sameOrigin(baseParsed, req.URL) || !allSameOrigin(via, req.URL) {
+				stripAuthHeaders(req.Header)
+			}
+			return nil
 		},
 	}
 	return &SidecarClient{
 		cfg:        cfg,
 		baseURL:    strings.TrimRight(cfg.BaseURL, "/"),
+		baseOrigin: baseParsed,
 		httpClient: hc,
 		now:        now,
 	}, nil
@@ -241,7 +280,17 @@ func (s *SidecarClient) Health(ctx context.Context) SidecarStatus {
 	if hp == "" {
 		hp = defaultSidecarHealthPath
 	}
+	if err := validateSidecarRelativePath("health_path", hp); err != nil {
+		return SidecarStatus{Enabled: true, BaseURL: s.baseURL, Error: err.Error()}
+	}
 	target := joinBaseAndPath(s.baseURL, hp)
+	u, err := validateSidecarURL(target, s.cfg.AllowRemote)
+	if err != nil {
+		return SidecarStatus{Enabled: true, BaseURL: s.baseURL, Error: err.Error()}
+	}
+	if !sameOrigin(s.baseOrigin, u) {
+		return SidecarStatus{Enabled: true, BaseURL: s.baseURL, Error: fmt.Sprintf("%v: health_path escapes base origin", ErrInvalidURL)}
+	}
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -279,13 +328,20 @@ func (s *SidecarClient) FetchChapter(ctx context.Context, bookID, itemID string)
 	if tpl == "" {
 		tpl = defaultSidecarChapterPath
 	}
+	if err := validateSidecarRelativePath("chapter_path", tpl); err != nil {
+		return nil, err
+	}
 	expanded := expandTemplateURL(tpl, map[string]string{
 		"book_id": bookID,
 		"item_id": itemID,
 	})
 	target := joinBaseAndPath(s.baseURL, expanded)
-	if _, err := validateSidecarURL(target, s.cfg.AllowRemote); err != nil {
+	u, err := validateSidecarURL(target, s.cfg.AllowRemote)
+	if err != nil {
 		return nil, err
+	}
+	if !sameOrigin(s.baseOrigin, u) {
+		return nil, fmt.Errorf("%w: chapter_path escapes base origin", ErrInvalidURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -385,9 +441,6 @@ func decodeSidecarChapter(bookID, itemID string, body []byte, now time.Time) (*C
 
 func joinBaseAndPath(base, rel string) string {
 	rel = strings.TrimSpace(rel)
-	if strings.HasPrefix(rel, "http://") || strings.HasPrefix(rel, "https://") {
-		return rel
-	}
 	if !strings.HasPrefix(rel, "/") {
 		rel = "/" + rel
 	}
