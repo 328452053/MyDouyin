@@ -469,6 +469,10 @@ type app struct {
 	commentsH     float32 // their height there; 0 until first laid out
 	commentsW     float32 // 抖音's comments' width beside the video, as the divider left it; 0 for sideW's (#226)
 
+	// 播放时隐藏侧栏: while a video plays the dock waits past the window's
+	// left edge, and the page takes its room (dockAway, #331).
+	dockAwayWhilePlaying bool
+
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 
 	posted chan func() // what post runs, in a test without a window

@@ -349,7 +349,7 @@ func (a *app) view(c *ui.Context) {
 		ui.Row(c.Key("main-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 			ui.Column(c.Key("main")).Grow(1).Children(func() {
 				a.topBar(c, p)
-				ui.Column(c.Key("main-body")).Grow(1).PaddingStart(contentLeft).Children(func() {
+				ui.Column(c.Key("main-body")).Grow(1).PaddingStart(a.pageLeft()).Children(func() {
 					if !p.plays() {
 						switch {
 						case p == a.picks:
@@ -371,7 +371,7 @@ func (a *app) view(c *ui.Context) {
 							stage := func() { a.stage(c, p) }
 							if sh := a.sheet; sh != nil {
 								w, _ := a.roomSize(c)
-								a.belowSplit(c, "comments-below", 240, stage, func() { a.commentPanel(c, sh, w-contentLeft-16) })
+								a.belowSplit(c, "comments-below", 240, stage, func() { a.commentPanel(c, sh, w-a.pageLeft()-16) })
 								return
 							}
 							if chat := a.liveChat; chat != nil && !chat.hidden && !a.clear {
@@ -394,7 +394,7 @@ func (a *app) view(c *ui.Context) {
 							a.dmPanel(c, a.dms)
 						case a.sheet != nil && p.plays():
 							winW, _ := a.roomSize(c)
-							a.commentPanel(c, a.sheet, a.commentsSideW(winW, winW-contentLeft-16))
+							a.commentPanel(c, a.sheet, a.commentsSideW(winW, winW-a.pageLeft()-16))
 						case a.liveChat != nil && !a.liveChat.hidden && !a.clear:
 							a.liveMessagePanel(c, a.liveChat)
 						}
@@ -434,7 +434,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.brandMenu(c, a.brandMenuLeft())
 	px, _, over := root.PointerPosition()
-	a.edgeDock(c, px, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen)
+	// The left edge brings back the page's dock while it is away (#331),
+	// which 网页全屏 does not draw: the mode dock waits.
+	a.edgeDock(c, px, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen && (a.theater || !a.dockAway()))
 	a.modeDropZone(c)
 	if a.dragTrack.settle() {
 		c.Invalidate()

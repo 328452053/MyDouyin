@@ -79,6 +79,7 @@ type settings struct {
 	CommentsHeight float32       `json:"commentsHeight,omitempty"` // their height there, as the divider left it; 0 for the default
 	CommentsWidth  float32       `json:"commentsWidth,omitempty"`  // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
 	DockLabels     bool          `json:"dockLabels,omitempty"`     // 侧栏显示文字: each dock entry's name under its icon (#151)
+	DockAway       bool          `json:"dockAway,omitempty"`       // 播放时隐藏侧栏: the dock out of the way while a video plays (#331)
 	Companion      bool          `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32       `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
 	YTQuality      int           `json:"ytQuality,omitempty"`      // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
@@ -207,6 +208,7 @@ func (s settings) equal(other settings) bool {
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
 		s.DockLabels == other.DockLabels &&
+		s.DockAway == other.DockAway &&
 		s.Companion == other.Companion &&
 		s.UIScale == other.UIScale &&
 		s.YTQuality == other.YTQuality &&
@@ -317,7 +319,7 @@ func (a *app) loadSettings(file string) {
 	a.keepOverlay = s.KeepOverlays
 	a.setClear(s.ClearScreen)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
-	a.dockLabels = s.DockLabels
+	a.dockLabels, a.dockAwayWhilePlaying = s.DockLabels, s.DockAway
 	a.comp.on = s.Companion // started once the hub's log is open (Run)
 	if slices.Contains(uiScales, s.UIScale) {
 		a.uiScale = s.UIScale
@@ -461,6 +463,7 @@ func (a *app) current() settings {
 		CommentsHeight: a.commentsH,
 		CommentsWidth:  a.commentsW,
 		DockLabels:     a.dockLabels,
+		DockAway:       a.dockAwayWhilePlaying,
 		Companion:      a.comp.on,
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
 		YTQuality:      a.ytQuality,
@@ -992,6 +995,9 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 			row("侧栏显示文字", "左侧栏图标下方常驻名称，宽度不变", func() {
 				ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label(tl("侧栏显示文字开关"))
+			})
+			row("播放时隐藏侧栏", "播放视频时左侧栏收起，画面用满宽度；鼠标移到窗口左边缘时滑出", func() {
+				ui.Switch(c.Key("dockAway"), &a.dockAwayWhilePlaying).Label(tl("播放时隐藏侧栏开关"))
 			})
 		})
 

@@ -156,7 +156,7 @@ func (a *app) biliView(c *ui.Context) {
 		a.topRight(c)
 		ui.Column(c.Key("bili-shell")).Fill().Children(func() {
 			a.biliTopBar(c, b)
-			bodyPad := float32(contentLeft)
+			bodyPad := a.pageLeft()
 			if hideDock {
 				bodyPad = 0
 			}
