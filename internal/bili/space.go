@@ -40,7 +40,10 @@ type rawDynamicItem struct {
 		Dynamic struct {
 			Desc *struct {
 				Text string `json:"text"`
-			} `json:"desc"`
+			} `json:"desc"` // null for picture posts in the feed
+			Topic *struct {
+				Name string `json:"name"`
+			} `json:"topic"`
 			Major *struct {
 				Archive   *rawDynamicArchive `json:"archive"`
 				UGCSeason *rawDynamicArchive `json:"ugc_season"`
@@ -53,6 +56,12 @@ type rawDynamicItem struct {
 						URL string `json:"url"`
 					} `json:"pics"`
 				} `json:"opus"`
+				// Most picture posts in the feed come as draw, not opus.
+				Draw *struct {
+					Items []struct {
+						Src string `json:"src"`
+					} `json:"items"`
+				} `json:"draw"`
 			} `json:"major"`
 		} `json:"module_dynamic"`
 	} `json:"modules"`
@@ -93,19 +102,30 @@ func (it *rawDynamicItem) card() (Video, bool) {
 		v.Stat = Stat{View: parseCNCount(string(arc.Stat.Play)), Danmaku: parseCNCount(string(arc.Stat.Danmaku))}
 		return v, true
 	}
-	op := major.Opus
-	if op == nil || len(op.Pics) == 0 || strings.TrimSpace(it.IDStr) == "" {
-		return Video{}, false
+	var pic, text string
+	if op := major.Opus; op != nil {
+		if len(op.Pics) > 0 {
+			pic = op.Pics[0].URL
+		}
+		text = op.Title
+		if op.Summary != nil {
+			text = cmp.Or(strings.TrimSpace(text), op.Summary.Text)
+		}
 	}
-	text := op.Title
-	if op.Summary != nil {
-		text = cmp.Or(strings.TrimSpace(text), op.Summary.Text)
+	if dr := major.Draw; dr != nil && len(dr.Items) > 0 {
+		pic = cmp.Or(pic, dr.Items[0].Src)
+	}
+	if pic == "" || strings.TrimSpace(it.IDStr) == "" {
+		return Video{}, false
 	}
 	if d := it.Modules.Dynamic.Desc; d != nil {
 		text = cmp.Or(strings.TrimSpace(text), d.Text)
 	}
+	if tp := it.Modules.Dynamic.Topic; tp != nil && strings.TrimSpace(text) == "" && strings.TrimSpace(tp.Name) != "" {
+		text = "#" + strings.TrimSpace(tp.Name) + "#"
+	}
 	v.Title = cmp.Or(strings.Join(strings.Fields(cleanHTMLText(text)), " "), "图文动态")
-	v.Cover = NormalizeImageURL(op.Pics[0].URL)
+	v.Cover = NormalizeImageURL(pic)
 	v.Link = "https://t.bilibili.com/" + strings.TrimSpace(it.IDStr)
 	v.TName = "图文"
 	return v, true

@@ -37,6 +37,8 @@ func TestDynamicFeedKindsUploaderAndUpList(t *testing.T) {
 					"module_dynamic":{"desc":{"text":"推荐"},"major":null}},
 					"orig":{"id_str":"9","type":"DYNAMIC_TYPE_AV","modules":{"module_author":{"mid":99,"name":"影视飓风"},
 						"module_dynamic":{"major":{"archive":{"aid":"600","bvid":"BV1orig00001","title":"被转发的片","duration_text":"01:00","stat":{"play":"10","danmaku":"0"}}}}}}},
+				{"id_str":"6","type":"DYNAMIC_TYPE_DRAW","modules":{"module_author":{"mid":99,"name":"影视飓风"},
+					"module_dynamic":{"desc":null,"topic":{"id":7,"name":"新器材"},"major":{"type":"MAJOR_TYPE_DRAW","draw":{"id":1,"items":[{"src":"http://i0.hdslb.com/d1.jpg","width":1080}]},"opus":null}}}},
 				{"id_str":"5","type":"DYNAMIC_TYPE_LIVE_RCMD","modules":{"module_author":{"mid":99,"name":"影视飓风"},
 					"module_dynamic":{"major":{"type":"MAJOR_TYPE_LIVE_RCMD","live_rcmd":{"content":"{}"}}}}}
 			]}}`))
@@ -55,10 +57,13 @@ func TestDynamicFeedKindsUploaderAndUpList(t *testing.T) {
 	ctx := context.Background()
 
 	all, err := c.DynamicVideos(ctx, DynamicQuery{All: true, MID: 99, Offset: "off_1"})
-	if err != nil || len(all.Items) != 3 || all.NextOffset != "off_2" || !all.HasMore {
+	if err != nil || len(all.Items) != 4 || all.NextOffset != "off_2" || !all.HasMore {
 		t.Fatalf("综合: %+v, %v", all, err)
 	}
-	video, pics, fwd := all.Items[0], all.Items[1], all.Items[2]
+	video, pics, fwd, draw := all.Items[0], all.Items[1], all.Items[2], all.Items[3]
+	if draw.Link != "https://t.bilibili.com/6" || draw.Cover != "https://i0.hdslb.com/d1.jpg" || draw.Title != "#新器材#" {
+		t.Fatalf("draw post, as the feed sends most picture posts: %+v", draw)
+	}
 	if video.BVID != "BV1dyn000001" || video.Link != "" || video.Stat.View != 152000 {
 		t.Fatalf("video post: %+v", video)
 	}
