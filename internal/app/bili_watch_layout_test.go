@@ -276,6 +276,19 @@ func TestBiliBarDrawerToggleOnlyInTheater(t *testing.T) {
 		if _, ok := tt.Access("切换侧栏"); ok {
 			t.Fatalf("layout %q: the bar has 展开栏 with the panel closed", immersive)
 		}
+		openBtn, ok := tt.Access("展开侧栏")
+		if !ok {
+			t.Fatalf("layout %q: 展开侧栏 missing", immersive)
+		}
+		dmIn, ok := tt.Access("弹幕输入框")
+		if !ok {
+			t.Fatalf("layout %q: 弹幕输入框 missing", immersive)
+		}
+		openMid := openBtn.Bounds.Y + openBtn.Bounds.H/2
+		dmMid := dmIn.Bounds.Y + dmIn.Bounds.H/2
+		if dy := openMid - dmMid; dy < -4 || dy > 4 || openBtn.Bounds.X <= dmIn.Bounds.X {
+			t.Fatalf("layout %q: 展开侧栏 (%+v) should sit beside 弹幕输入框 (%+v) in the danmaku bar", immersive, openBtn.Bounds, dmIn.Bounds)
+		}
 		if err := tt.Click("展开侧栏"); err != nil {
 			t.Fatalf("layout %q: %v", immersive, err)
 		}

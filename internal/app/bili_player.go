@@ -1697,7 +1697,7 @@ func (a *app) biliDanmakuSendBar(c *ui.Context, bp *biliPlayer) {
 			}
 		})
 
-		if a.biliImmersiveWatch() && !a.commentsBelow && !bp.drawerOpen && openSideButton(c, "bili-open-sidebar") {
+		if !bp.drawerOpen && openSideButton(c, "bili-open-sidebar") {
 			bp.drawerOpen = true
 		}
 	})
@@ -1736,15 +1736,11 @@ func (a *app) biliWatchToolbarAndDesc(c *ui.Context, bp *biliPlayer, winH float3
 		if desc := strings.TrimSpace(bp.video.Desc); desc != "" {
 			watchDesc(c, "bili-desc", &bp.descOpen, &bp.footScroll, func(lines int) ui.Element { return a.descRuns(c, desc, lines) }, nil)
 		}
-		ui.Row(c.Key("bili-watch-actions")).Gap(10).AlignItems(ui.Center).Children(func() {
-			if bp.pgc == nil || (bp.video.AID > 0 && strings.HasPrefix(bp.video.BVID, "BV")) {
+		if bp.pgc == nil || (bp.video.AID > 0 && strings.HasPrefix(bp.video.BVID, "BV")) {
+			ui.Row(c.Key("bili-watch-actions")).Gap(10).AlignItems(ui.Center).Children(func() {
 				a.biliWatchActionBar(c, bp, false)
-			}
-			ui.Spacer(c)
-			if !bp.drawerOpen && openSideButton(c, "bili-open-sidebar") {
-				bp.drawerOpen = true
-			}
-		})
+			})
+		}
 		// The tags close the foot, as on bilibili.com: each searches for itself
 		// over the video, as a search word in a comment does.
 		a.biliTagPills(c, bp, false)
