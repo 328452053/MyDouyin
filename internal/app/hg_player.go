@@ -1590,7 +1590,11 @@ func (a *app) hgTick(hp *hgPlayer, at, dur time.Duration) {
 	if hp.ended(at, dur) {
 		hp.finished = true
 		if ep, ok := hp.currentEpisode(); ok && h.hist != nil && hp.series.ID != "" {
-			h.hist.ClearEpisodePositionAsync(hp.series.ID, ep.ID)
+			if hp.epIdx+1 < len(hp.episodes) {
+				h.hist.ClearEpisodePositionAsync(hp.series.ID, ep.ID)
+			} else {
+				h.hist.FinishSeriesAsync(hp.series.ID, ep.ID)
+			}
 			h.trackRev++
 		}
 		if hp.epIdx+1 < len(hp.episodes) {
@@ -1609,6 +1613,9 @@ func (a *app) hgTick(hp *hgPlayer, at, dur time.Duration) {
 				}
 				if donePos > 0 {
 					a.hgRecordWatch(hp.series, ep, donePos, dur)
+					// The account's record of the series ends where the last
+					// episode does, so other devices read it as 已看完 (#343).
+					a.hgSyncProgress(hp.series, ep, donePos, dur, true)
 				}
 			}
 			done := "全剧播放完毕"
