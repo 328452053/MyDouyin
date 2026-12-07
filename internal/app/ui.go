@@ -319,10 +319,12 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.mainVideo.background(c, pal.bg)
 		if a.theater && p.plays() { // 网页全屏: the video filling the window, its comments beside it once opened
-			if a.sheet != nil && a.commentsBelow {
+			// sh, not a.sheet, goes under the video: the rail laid out
+			// before it may close a.sheet this frame (#299).
+			if sh := a.sheet; sh != nil && a.commentsBelow {
 				w, _ := a.roomSize(c)
 				a.belowSplit(c, "theater-comments", theaterMinH, func() { a.stage(c, p) }, func() {
-					ui.Row(c).Fill().Padding(0, 16, 16, 16).AlignItems(ui.Stretch).Children(func() { a.commentPanel(c, a.sheet, w-32) })
+					ui.Row(c).Fill().Padding(0, 16, 16, 16).AlignItems(ui.Stretch).Children(func() { a.commentPanel(c, sh, w-32) })
 				})
 				return
 			}
@@ -365,9 +367,9 @@ func (a *app) view(c *ui.Context) {
 						}
 					}
 					ui.Row(c).Grow(1).Padding(0, 16, 16, 0).Gap(16).AlignItems(ui.Stretch).Children(func() {
-						if p.plays() && a.sheet != nil && a.commentsBelow && a.notes == nil && a.dms == nil {
+						if sh := a.sheet; p.plays() && sh != nil && a.commentsBelow && a.notes == nil && a.dms == nil {
 							w, _ := a.roomSize(c)
-							a.belowSplit(c, "comments-below", 240, func() { a.stage(c, p) }, func() { a.commentPanel(c, a.sheet, w-contentLeft-16) })
+							a.belowSplit(c, "comments-below", 240, func() { a.stage(c, p) }, func() { a.commentPanel(c, sh, w-contentLeft-16) })
 							return
 						}
 						switch {
