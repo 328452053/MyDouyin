@@ -321,19 +321,22 @@ func TestHGSettingsReconfigureAndReset(t *testing.T) {
 	tt := newTester(a)
 	tt.Frame()
 
-	// Open settings from Hongguo top-right controls.
+	// Open settings from Hongguo top-right controls (opens on 频道与账号).
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.settingsOpen || !tt.HasText("绕过系统代理") || !tt.HasText("留空使用内置签名") {
-		t.Fatalf("settings did not open on the Hongguo page: %q", tt.Texts())
+	if !a.settingsOpen || a.settingsPage != settingsChannels {
+		t.Fatalf("settings did not open on 频道与账号: %q", tt.Texts())
+	}
+	tvClickScrolled(t, a, tt, "高级 · 红果签名与 MyTV 引擎")
+	tt.Frame()
+	if !tt.HasText("红果绕过系统代理") || !tt.HasText("留空使用内置签名") {
+		t.Fatalf("Hongguo advanced settings missing: %q", tt.Texts())
 	}
 
 	// Toggling direct switch immediately calls Reconfigure.
-	if err := tt.Click("红果直连开关"); err != nil {
-		t.Fatal(err)
-	}
+	tvClickScrolled(t, a, tt, "红果直连开关")
 	tt.Frame()
 	fake.mu.Lock()
 	if len(fake.reconfigs) != 1 || fake.reconfigs[0].Direct {
@@ -359,9 +362,7 @@ func TestHGSettingsReconfigureAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("重置"); err != nil {
-		t.Fatal(err)
-	}
+	tvClickScrolled(t, a, tt, "重置")
 	deadline := time.After(2 * time.Second)
 	for a.hgResetBusy {
 		select {
@@ -633,12 +634,10 @@ func TestModeSettingsPage(t *testing.T) {
 	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox} {
 		a.modes.hide(m, true)
 	}
-	a.openSettings(settingsModes)
+	a.openSettings(settingsChannels)
 	tt.Frame()
 	for _, label := range []string{"MyHongguo 上移", "显示 MyHongguo", "显示 MyDouyin"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
+		tvClickScrolled(t, a, tt, label)
 		tt.Frame()
 	}
 	if got := a.modes.ordered()[0]; got != modeHongguo {

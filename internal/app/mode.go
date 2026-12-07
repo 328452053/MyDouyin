@@ -1098,19 +1098,34 @@ func (a *app) dockItem(c *ui.Context, m appMode) {
 	}
 }
 
-// modeSettings is 设置 → 模式 (#197): the order the lists have the modes in,
-// the ones they leave out, and whether the left edge brings the dock out.
-func (a *app) modeSettings(c *ui.Context, group func(string, func()), row func(string, string, func())) {
-	group("顺序和显示", func() {
+// modeSettings is 设置 → 频道与账号's mode ordering, visibility, launch page
+// and edge dock controls (#197).
+func (a *app) modeSettings(c *ui.Context, group func(string, func()), row func(string, string, func()), seg func(string, string, string, []string, func(string))) {
+	group("频道顺序与显示", func() {
 		ms := a.modes.ordered()
 		lastShown := len(a.modes.shown()) == 1
+		moveBtn := func(key string, icon *ui.SVG, label string, disabled bool) bool {
+			b := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(6).Center().FocusRing(false).
+				Disabled(disabled).Label(tl(label)).Border(1, pal.hairline)
+			if disabled {
+				b.Opacity(0.32)
+			} else if b.Hovered() || b.FocusVisible() {
+				b.Background(pal.press)
+			} else {
+				b.Background(pal.pillBg)
+			}
+			b.Children(func() {
+				ui.Icon(c, icon).Size(13, 13).TextColor(onOff(b.Hovered() && !disabled, pal.strong, pal.muted))
+			})
+			return !disabled && b.Clicked()
+		}
 		for i, m := range ms {
 			row(modeTitle(m), modeAbout[m].sub, func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c.Key("mode-up:"+m.String()), tl("上移")).Disabled(i == 0).Label(tl(modeTitle(m) + " 上移")).Clicked() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if moveBtn("mode-up:"+m.String(), iconChevronUp, modeTitle(m)+" 上移", i == 0) {
 						a.modes.move(m, -1)
 					}
-					if ui.Button(c.Key("mode-down:"+m.String()), tl("下移")).Disabled(i == len(ms)-1).Label(tl(modeTitle(m) + " 下移")).Clicked() {
+					if moveBtn("mode-down:"+m.String(), iconChevronDown, modeTitle(m)+" 下移", i == len(ms)-1) {
 						a.modes.move(m, 1)
 					}
 					shown := !a.modes.hidden[m]
@@ -1128,25 +1143,23 @@ func (a *app) modeSettings(c *ui.Context, group func(string, func()), row func(s
 			}
 		})
 	})
-	group("左边缘浮窗", func() {
-		row("窗口左边缘呼出模式浮窗", "播放时把鼠标停在窗口最左边，弹出上面显示的模式，点一下直接切过去", func() {
-			on := !a.dockOff
-			if ui.Switch(c.Key("edgeDock"), &on).Label(tl("左边缘模式浮窗开关")).Changed() {
-				a.dockOff = !on
-			}
-		})
-	})
-	group("启动", func() {
-		row("抖音启动页", "打开 MyDouyin 进入抖音时先显示哪一页，下次启动生效", func() {
-			labels, label := make([]string, len(launchPages)), ""
+	group("启动与快捷切换", func() {
+		row("抖音启动页", "进入抖音时优先打开的页面，下次启动生效", func() {
+			labels, cur := make([]string, len(launchPages)), ""
 			for i, l := range launchPages {
 				labels[i] = l.label
 				if l.value == a.launchPage {
-					label = l.label
+					cur = l.label
 				}
 			}
-			if trSelect(c.Key("startPage"), &label, labels).Width(120).Label(tl("抖音启动页选择")).Changed() {
-				a.launchPage = launchPages[slices.Index(labels, label)].value
+			seg("startPage", "抖音启动页选择", cur, labels, func(v string) {
+				a.launchPage = launchPages[slices.Index(labels, v)].value
+			})
+		})
+		row("左边缘呼出频道浮窗", "播放时把鼠标停在窗口最左边，弹出频道列表", func() {
+			on := !a.dockOff
+			if ui.Switch(c.Key("edgeDock"), &on).Label(tl("左边缘模式浮窗开关")).Changed() {
+				a.dockOff = !on
 			}
 		})
 	})

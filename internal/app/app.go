@@ -535,14 +535,21 @@ type app struct {
 	historyWait int    // 观看历史's gen while it waits for them to be told to load (freshHistory), 0 none
 	historyFind string // what is typed in 观看历史's search field (#61)
 
-	settingsOpen bool         // the settings dialog (settings.go)
-	settingsPage settingsPage // the page of it shown
-	settingsFile string       // where the settings are kept, "" not to keep them
-	dl           dyDownloads  // 抖音 and TikTok's 下载列表 (dy_download.go)
-	lv           localVideos  // 抖音's 本地, the videos of folders here (dy_local.go)
-	saved        settings     // latest settings queued for disk
-	settingsSave settingsWriter
-	backup       backupState // the settings' 备份 page (#189)
+	settingsOpen        bool         // the settings dialog (settings.go)
+	settingsPage        settingsPage // the page of it shown
+	settingsKeyQuery    string       // live search query on 快捷键
+	settingsKeyBox      ui.Handle    // focus handle for 快捷键 search input
+	settingsAISubOpen   bool         // collapsible AI 实时字幕接口 panel
+	settingsChanAdvOpen bool         // collapsible 红果签名与 MyTV 引擎 panel
+	settingsExtAdvOpen  bool         // collapsible 外部播放器高级选项 panel
+	settingsCompOpen    bool         // collapsible 客厅电视伴侣 panel
+	settingsDAVOpen     bool         // collapsible WebDAV 云同步 panel
+	settingsFile        string       // where the settings are kept, "" not to keep them
+	dl                  dyDownloads  // 抖音 and TikTok's 下载列表 (dy_download.go)
+	lv                  localVideos  // 抖音's 本地, the videos of folders here (dy_local.go)
+	saved               settings     // latest settings queued for disk
+	settingsSave        settingsWriter
+	backup              backupState // the settings' 备份 page (#189)
 
 	hub     *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI   hubUIState // its 历史 / 全部来源搜索 panel

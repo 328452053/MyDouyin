@@ -543,8 +543,8 @@ func (a *app) webdavRestore() {
 	}()
 }
 
-// backupSettings is the settings' 备份 page (#189).
-func (a *app) backupSettings(c *ui.Context, group func(string, func()), row func(string, string, func())) {
+// backupInlineRows renders the compact backup & WebDAV rows in 设置 → 通用 (#189).
+func (a *app) backupInlineRows(c *ui.Context, row func(string, string, func()), disclosure func(string, string, string, string, bool, *bool, func())) {
 	b := &a.backup
 	button := func(key, label, doing string, run func()) {
 		btn := ui.Button(c.Key(key), tl(onOff(b.busy == key, doing, label)))
@@ -556,7 +556,7 @@ func (a *app) backupSettings(c *ui.Context, group func(string, func()), row func
 		}
 	}
 	input := func(key string, box *ui.Handle, text *string, placeholder, label string, password bool) {
-		ui.Row(c.Key(key+"-wrap")).Width(230).Height(32).PaddingX(10).Radius(8).AlignItems(ui.Center).
+		ui.Row(c.Key(key+"-wrap")).Width(220).Height(32).PaddingX(10).Radius(8).AlignItems(ui.Center).
 			Background(pal.searchTint).Border(1, onOff(c.Focused(*box), pal.focusBorder, pal.searchBorder)).Children(func() {
 			in := ui.TextInputBase(c.Key(key), text).Bind(box).Grow(1).Placeholder(tl(placeholder)).FontSize(12.5).Label(tl(label))
 			if password {
@@ -564,15 +564,15 @@ func (a *app) backupSettings(c *ui.Context, group func(string, func()), row func
 			}
 		})
 	}
-	group("本地文件", func() {
-		row("导出设置", "存成一个文件，Windows、macOS、Linux 上的 MyDouyin 都能导入；不含登录信息、密钥和代理", func() {
+	row("本地设置文件", "跨平台导出或导入配置（不含登录信息、密钥和代理）", func() {
+		ui.Row(c).Gap(8).Children(func() {
 			button("export", "导出", "导出中…", a.exportSettings)
-		})
-		row("导入设置", "用备份文件里的设置替换现在的", func() {
 			button("import", "导入", "导入中…", a.importSettings)
 		})
 	})
-	group("WebDAV 云备份", func() {
+	davReady := strings.TrimSpace(b.dav.URL) != ""
+	davPill := onOff(davReady, "已配置", "未配置")
+	disclosure("webdav", "WebDAV 云同步", "通过坚果云等网盘在多台电脑间同步设置", davPill, davReady, &a.settingsDAVOpen, func() {
 		row("地址", "网盘里的文件夹，如坚果云 https://dav.jianguoyun.com/dav/MyDouyin/", func() {
 			input("davURL", &b.urlBox, &b.dav.URL, "https://...", "WebDAV 地址", false)
 		})
