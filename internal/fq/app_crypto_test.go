@@ -82,13 +82,9 @@ func TestRegisterKeyContentBuildShape(t *testing.T) {
 		t.Fatalf("iv = %q", raw[:16])
 	}
 	key := mustHexFQ(registerContentKeyStatic)
-	ct, err := aesCBCCrypt(false, key, raw[:16], raw[16:])
+	plain, err := aesCBCCrypt(false, key, raw[:16], raw[16:])
 	if err != nil {
 		t.Fatalf("decrypt: %v", err)
-	}
-	plain, err := pkcs7Unpad(ct)
-	if err != nil {
-		t.Fatalf("unpad: %v", err)
 	}
 	var did int64
 	for i := 0; i < 8; i++ {

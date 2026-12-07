@@ -363,7 +363,8 @@ func buildRegisterKeyContentBase64(deviceID, userID string, iv [16]byte) (string
 	if err != nil {
 		return "", err
 	}
-	plain := pkcs7Pad(append(le64v(did), le64v(uid)...))
+	// 16-byte plaintext, no padding: matches the app's request builder.
+	plain := append(le64v(did), le64v(uid)...)
 	ct, err := aesCBCCrypt(true, key, iv[:], plain)
 	if err != nil {
 		return "", err

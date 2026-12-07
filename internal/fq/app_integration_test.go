@@ -44,6 +44,27 @@ func TestLiveAppChannel(t *testing.T) {
 	if len(dirRes.Chapters) < 10 {
 		t.Fatalf("chapters = %d", len(dirRes.Chapters))
 	}
+	webDir, werr := svc.web.Directory(ctx, bookID)
+	if werr == nil {
+		var webLocked, appLocked int
+		for _, c := range webDir.Chapters {
+			if c.Locked {
+				webLocked++
+			}
+		}
+		for _, c := range dirRes.Chapters {
+			if c.Locked {
+				appLocked++
+			}
+		}
+		t.Logf("directory source=%s chapters=%d: web locked=%d app locked=%d", dirRes.SourceName, len(dirRes.Chapters), webLocked, appLocked)
+		if dirRes.SourceName != SourceApp {
+			t.Fatalf("directory SourceName = %q, want %q", dirRes.SourceName, SourceApp)
+		}
+		if appLocked > 0 {
+			t.Fatalf("free web novel must have no locked chapters via app directory, got %d", appLocked)
+		}
+	}
 	itemID := dirRes.Chapters[5].ItemID
 
 	ch, err := svc.Chapter(ctx, BuiltinSourceID, bookID, itemID, true)

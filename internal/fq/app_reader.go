@@ -80,6 +80,8 @@ func (c *appClient) fetchChapterRaw(ctx context.Context, bookID, itemID string) 
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, "", fmt.Errorf("fq: parse reader/full: %w", err)
 	}
+	// Key registration comes first, as in the real app: crypt_status=2 with an
+	// "Invalid" placeholder otherwise, and the retry then refetches.
 	if raw.CryptStatus == 2 {
 		if _, err := c.ensureContentKey(ctx, raw.KeyVersion); err != nil {
 			return nil, "", err
@@ -94,6 +96,9 @@ func (c *appClient) fetchChapterRaw(ctx context.Context, bookID, itemID string) 
 	}
 	if raw.Content == "" {
 		return nil, "", errEmptyResponse
+	}
+	if raw.Content == "Invalid" {
+		return nil, "", fmt.Errorf("fq: chapter content placeholder (crypt key negotiation failed)")
 	}
 	key, err := c.ensureContentKey(ctx, raw.KeyVersion)
 	if err != nil {

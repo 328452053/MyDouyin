@@ -386,7 +386,11 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 		if cached, ok, err := s.cache.GetDirectory(srcID, bookID); err != nil {
 			return nil, err
 		} else if ok {
-			return cached, nil
+			// Pre-app-channel web snapshots mark free chapters locked behind the
+			// QR wall; refetch them once instead of waiting out the TTL.
+			if !(srcID == BuiltinSourceID && s.app != nil && cached.SourceName == SourceWeb) {
+				return cached, nil
+			}
 		}
 	}
 	var (
@@ -394,7 +398,17 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 		err error
 	)
 	if srcID == BuiltinSourceID {
-		dir, err = s.web.Directory(ctx, bookID)
+		// The web TOC marks free chapters locked behind the app QR wall, which
+		// poisons prefetch decisions in the reader; the app directory reflects
+		// the anonymous reading truth.
+		if s.app != nil {
+			if adir, aerr := s.app.Directory(ctx, bookID); aerr == nil {
+				dir = adir
+			}
+		}
+		if dir == nil {
+			dir, err = s.web.Directory(ctx, bookID)
+		}
 	} else {
 		src, ok := s.sourceStore.Get(srcID)
 		if !ok {
