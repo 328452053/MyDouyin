@@ -109,7 +109,7 @@ func TestAPIRequiresTheTokenAndAnswersTheEnvelope(t *testing.T) {
 	}
 	var ms struct{ Modes []ModeInfo }
 	call(t, c, "GET", "/api/v1/modes", nil, &ms)
-	if len(ms.Modes) != 7 || ms.Modes[0].ID != ModeTVBox || ms.Modes[0].AccentColor != "#0EA5E9" {
+	if len(ms.Modes) != 8 || ms.Modes[0].ID != ModeTVBox || ms.Modes[0].AccentColor != "#0EA5E9" || ms.Modes[7].ID != ModeLive {
 		t.Fatalf("modes = %+v", ms.Modes)
 	}
 	if st := call(t, c, "GET", "/api/v1/modes/nope/feed", nil, &env); st != 404 || env.Error.Code != "not_found" {

@@ -244,6 +244,7 @@ class RemoteMachineTest {
         fun card(source: Mode, live: Boolean = false, vertical: Boolean = false, episodes: Int = 0) =
             MediaCard(source = source, id = "x", isLive = live, isVertical = vertical, totalEpisodes = episodes)
         assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.BILI, live = true)))
+        assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.LIVE)))
         assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.HONGGUO)))
         assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.YOUTUBE, vertical = true)))
         assertEquals(OpenAction.LONG_PLAYER, openActionFor(card(Mode.BILI)))

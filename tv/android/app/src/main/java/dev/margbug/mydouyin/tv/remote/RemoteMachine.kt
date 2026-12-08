@@ -316,7 +316,7 @@ object RemoteMachine {
 enum class OpenAction { DETAIL, LONG_PLAYER, LIVE_PLAYER, SHORT_FEED }
 
 fun openActionFor(card: MediaCard): OpenAction = when {
-    card.isLive -> OpenAction.LIVE_PLAYER
+    card.isLive || card.source == Mode.LIVE -> OpenAction.LIVE_PLAYER
     card.source.vertical || card.isVertical -> OpenAction.SHORT_FEED
     card.source == Mode.BILI || card.source == Mode.YOUTUBE ->
         if (card.totalEpisodes > 1) OpenAction.DETAIL else OpenAction.LONG_PLAYER

@@ -424,12 +424,17 @@ fun SettingsPane(vm: AppViewModel) {
                 val signedIn = st?.signedIn ?: info.signedIn
                 val action = when {
                     signedIn -> listOfNotNull("已登录", st?.account?.takeIf { it.isNotBlank() }, "管理").joinToString(" · ")
+                    m == Mode.LIVE -> "未导入 · 用手机导入虎牙/斗鱼 Cookie"
                     isTv -> "未登录 · OK 扫码"
                     WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
                     else -> "未登录 · 扫码登录"
                 }
                 SettingRow(info.label, action) {
-                    if (signedIn) vm.openAccount(m) else vm.startLogin(m, preferWeb = !isTv)
+                    when {
+                        signedIn -> vm.openAccount(m)
+                        m == Mode.LIVE -> vm.openPhoneRemote()
+                        else -> vm.startLogin(m, preferWeb = !isTv)
+                    }
                 }
             }
             item { SettingsHeader("版本与更新") }

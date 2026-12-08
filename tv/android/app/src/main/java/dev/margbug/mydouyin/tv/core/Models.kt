@@ -38,7 +38,8 @@ enum class Mode(
     @SerialName("renren") RENREN("MyRenren", "人人视频", 0xFF0A84FF, false, R.drawable.mode_renren),
     @SerialName("youtube") YOUTUBE("MyYouTube", "YouTube", 0xFFFF0033, false, R.drawable.mode_youtube),
     @SerialName("douyin") DOUYIN("MyDouyin", "抖音", 0xFFFE2C55, true, R.drawable.mode_douyin),
-    @SerialName("tiktok") TIKTOK("MyTikTok", "TikTok", 0xFF25F4EE, true, R.drawable.mode_tiktok);
+    @SerialName("tiktok") TIKTOK("MyTikTok", "TikTok", 0xFF25F4EE, true, R.drawable.mode_tiktok),
+    @SerialName("live") LIVE("MyLive", "聚合直播", 0xFF10B981, false, R.drawable.mode_live);
 
     /** The id used in URL paths, identical to the serial name. */
     val id: String get() = name.lowercase()

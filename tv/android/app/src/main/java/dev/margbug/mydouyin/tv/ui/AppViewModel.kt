@@ -72,6 +72,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** A value fetched from the core. */
@@ -194,6 +196,27 @@ internal fun startupMode(lastModeId: String?, defaultMode: Mode, modes: List<Mod
     return Mode.fromId(lastModeId.orEmpty())?.takeIf { it in available }
         ?: defaultMode.takeIf { it in available }
         ?: Mode.TVBOX
+}
+
+/** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
+internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
+    val lives = list.filter { it.isLive || it.source == Mode.LIVE }
+        .let { if (it.any { c -> c.source == card.source && c.id == card.id }) it else listOf(card) + it }
+        .distinctBy { "${it.source.id}:${it.id}" }
+    val groupNames = lives.map { it.extra["group"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+    val distinctNonEmpty = groupNames.filter { it.isNotEmpty() }.distinct()
+    val groups = if (distinctNonEmpty.size > 1) {
+        val grouped = LinkedHashMap<String, MutableList<MediaCard>>()
+        lives.forEachIndexed { i, c ->
+            val g = groupNames[i].ifEmpty { "其他" }
+            grouped.getOrPut(g) { mutableListOf() }.add(c)
+        }
+        grouped.entries.map { it.key to it.value.toList() }
+    } else {
+        listOf("" to lives)
+    }
+    val flatIndex = groups.flatMap { it.second }.indexOfFirst { it.source == card.source && it.id == card.id }.coerceAtLeast(0)
+    return LiveList(groups, flatIndex)
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -420,7 +443,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             is CoreEvent.RemoteOpen -> {
                 leaveOverlays()
-                openCard(MediaCard(source = event.source, id = event.id, extra = buildJsonObject { if (event.url.isNotEmpty()) put("url", event.url) }))
+                openCard(MediaCard(source = event.source, id = event.id, isLive = event.source == Mode.LIVE, extra = buildJsonObject { if (event.url.isNotEmpty()) put("url", event.url) }))
             }
             is CoreEvent.SourceAdded -> {
                 showToast("手机已添加片源：${event.name.ifEmpty { event.kind }}")
@@ -432,11 +455,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is CoreEvent.RemoteKeyPressed -> _injectKeys.tryEmit(event.key)
             is CoreEvent.Handoff -> {
                 leaveOverlays()
-                showToast("已从电脑接力：${event.card.title}")
+                val label = if (event.card.source == Mode.LIVE) "正在播放直播：${event.card.title}" else "已从电脑接力：${event.card.title}"
+                showToast(label)
+                if (event.card.isLive || event.card.source == Mode.LIVE) {
+                    val candidates = feeds.values.flatMap { it.load.valueOrNull?.items.orEmpty() }.filter { it.source == event.card.source }
+                    liveList = liveListFor(event.card, candidates)
+                }
                 // `episode` here is the 0-based index (internal/companion Handoff); the card's is 1-based.
                 val req = PlayRequest(event.card.source, event.card.id, episodeIndex = event.episode, extra = event.card.extra)
                 playOrigin = event.card
-                play(req, live = event.card.isLive, startAtSec = event.positionSec)
+                play(req, live = event.card.isLive || event.card.source == Mode.LIVE, startAtSec = event.positionSec)
             }
             is CoreEvent.CompanionChanged -> companion = companion.copy(paired = event.paired, online = event.online, peerName = event.peerName)
             is CoreEvent.AuthUpdated -> {
@@ -657,8 +685,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 play(requestFor(card), live = false)
             }
             OpenAction.LIVE_PLAYER -> {
-                val lives = list.filter { it.isLive }.ifEmpty { listOf(card) }
-                liveList = LiveList(listOf("" to lives), lives.indexOf(card).coerceAtLeast(0))
+                liveList = liveListFor(card, list)
                 playOrigin = card
                 play(requestFor(card), live = true)
             }
@@ -754,12 +781,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun switchQuality(id: String) {
         val r = playback.request ?: return
-        resolve(r.copy(quality = id), (playback.positionMs() / 1000).toInt())
+        val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
+        resolve(r.copy(quality = id), resumeSec)
     }
 
     fun switchRoute(id: String) {
         val r = playback.request ?: return
-        resolve(r.copy(routeId = id), (playback.positionMs() / 1000).toInt())
+        val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
+        resolve(r.copy(routeId = id), resumeSec)
     }
 
     fun playEpisode(index: Int) {
@@ -876,6 +905,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.interact(InteractRequest(s.source, s.id, action, target, authorIdOf(s))) }
                 .onSuccess { a ->
                     if (playback.session?.sessionId == s.sessionId) playback.updateActions(a)
+                    if (s.source == Mode.LIVE && action == InteractAction.FOLLOW) {
+                        invalidateMode(Mode.LIVE)
+                        if (mode == Mode.LIVE) loadChannels(Mode.LIVE)
+                    }
                     showToast(actionToast(action, a))
                 }
                 .onFailure(::showError)

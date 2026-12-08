@@ -79,13 +79,22 @@ func contractFixtures() map[string]any {
 			NeedsProxy:  false,
 		},
 		"modesResponse": map[string]any{
-			"modes": []ModeInfo{{
-				ID:          ModeTVBox,
-				Name:        "MyTV",
-				Label:       "影视",
-				AccentColor: "#0EA5E9",
-				Ready:       true,
-			}},
+			"modes": []ModeInfo{
+				{
+					ID:          ModeTVBox,
+					Name:        "MyTV",
+					Label:       "影视",
+					AccentColor: "#0EA5E9",
+					Ready:       true,
+				},
+				{
+					ID:          ModeLive,
+					Name:        "MyLive",
+					Label:       "聚合直播",
+					AccentColor: "#10B981",
+					Ready:       true,
+				},
+			},
 		},
 		"mediaCard": card,
 		"channelsResponse": map[string]any{
@@ -318,6 +327,7 @@ func contractFixtures() map[string]any {
 		"authStatus": map[string]any{
 			"modes": map[Mode]AuthState{
 				ModeBili: {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
+				ModeLive: {SignedIn: false, Account: "", CanQR: false, CanImport: true},
 			},
 		},
 		"proxyUpdate": map[string]any{

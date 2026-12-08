@@ -57,7 +57,7 @@ class ContractJsonTest {
         assertEquals(Mode.TVBOX, mode.id)
         assertEquals("#0EA5E9", mode.accentColor)
         val modes = fixture("modesResponse", ModesResponse.serializer()).modes
-        assertEquals(Mode.TVBOX, modes.single().id)
+        assertEquals(listOf(Mode.TVBOX, Mode.LIVE), modes.map { it.id })
 
         val card = fixture("mediaCard", MediaCard.serializer())
         assertEquals(Mode.BILI, card.source)
@@ -196,6 +196,7 @@ class ContractJsonTest {
     fun everyEventTypeParses() {
         val frames = mapOf(
             """{"type":"remote.open","payload":{"source":"youtube","id":"abc"}}""" to CoreEvent.RemoteOpen(Mode.YOUTUBE, "abc"),
+            """{"type":"remote.open","payload":{"source":"live","id":"huya:660000"}}""" to CoreEvent.RemoteOpen(Mode.LIVE, "huya:660000"),
             """{"type":"remote.source_added","payload":{"kind":"sub","name":"饭太硬"}}""" to CoreEvent.SourceAdded("sub", "饭太硬"),
             """{"type":"remote.proxy_updated","payload":{"proxyUrl":"http://10.0.0.2:7890"}}""" to CoreEvent.ProxyUpdated("http://10.0.0.2:7890"),
             """{"type":"remote.key","payload":{"key":"play_pause"}}""" to CoreEvent.RemoteKeyPressed("play_pause"),

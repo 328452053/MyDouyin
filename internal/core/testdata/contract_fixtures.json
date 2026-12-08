@@ -6,6 +6,12 @@
         "account": "user1",
         "canQr": true,
         "canImport": false
+      },
+      "live": {
+        "signedIn": false,
+        "account": "",
+        "canQr": false,
+        "canImport": true
       }
     }
   },
@@ -301,6 +307,17 @@
         "name": "MyTV",
         "label": "影视",
         "accentColor": "#0EA5E9",
+        "isVertical": false,
+        "ready": true,
+        "signedIn": false,
+        "needsLogin": false,
+        "needsProxy": false
+      },
+      {
+        "id": "live",
+        "name": "MyLive",
+        "label": "聚合直播",
+        "accentColor": "#10B981",
         "isVertical": false,
         "ready": true,
         "signedIn": false,
