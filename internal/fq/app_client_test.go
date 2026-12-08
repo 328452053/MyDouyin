@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,6 +38,10 @@ type fakeAppServer struct {
 	sawMedusa      bool
 	readerRequests int
 	paidBook       bool
+	webDetailHTML  string
+	webSearchJSON  string
+	lastSearchQ    string
+	lastSearchTab  string
 }
 
 func newFakeAppServer(t *testing.T) (*fakeAppServer, *httptest.Server) {
@@ -46,6 +51,9 @@ func newFakeAppServer(t *testing.T) (*fakeAppServer, *httptest.Server) {
 	mux.HandleFunc("/reading/crypt/registerkey", f.registerKey)
 	mux.HandleFunc("/reading/reader/full/v", f.readerFull)
 	mux.HandleFunc("/reading/bookapi/directory/all_items/v", f.directory)
+	mux.HandleFunc("/reading/bookapi/search/tab/v", f.searchTab)
+	mux.HandleFunc("/page/", f.webDetail)
+	mux.HandleFunc("/api/novel/channel/homepage/search/search/v1/", f.webSearch)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -268,14 +276,109 @@ func (f *fakeAppServer) directory(w http.ResponseWriter, r *http.Request) {
 				{"item_id": "102", "title": "第三章", "volume_name": "正文", "first_pass_time": 1700000200},
 			},
 			"book_info": map[string]any{
-				"book_id":   r.URL.Query().Get("book_id"),
-				"book_name": "测试之书",
-				"vip_book":  0,
+				"book_id":             r.URL.Query().Get("book_id"),
+				"book_name":           "测试之书",
+				"author":              "匿名作者",
+				"abstract":            "短简介",
+				"book_abstract_v2":    "完整<em>简介</em>内容",
+				"thumb_url":           "https://img.example.com/cover.heic",
+				"category_v2":         `[{"Name":"都市脑洞"}]`,
+				"creation_status":     1,
+				"update_status":       "连载中",
+				"word_number":         123456,
+				"serial_count":        3,
+				"score":               "9.4",
+				"read_cnt_text":       "12.3万人正在读",
+				"add_bookshelf_count": 4567,
+				"tags":                "都市,脑洞",
+				"vip_book":            0,
 			},
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (f *fakeAppServer) searchTab(w http.ResponseWriter, r *http.Request) {
+	f.checkSignHeaders(r)
+	q := r.URL.Query()
+	f.mu.Lock()
+	f.lastSearchQ = q.Get("query")
+	f.lastSearchTab = q.Get("tab_type")
+	f.mu.Unlock()
+	resp := map[string]any{
+		"data": map[string]any{
+			"search_tabs": []map[string]any{
+				{
+					"tab_type": 1,
+					"title":    "综合",
+					"data": []map[string]any{
+						{"book_data": []map[string]any{{"book_id": "wrong", "book_name": "综合条目"}}},
+					},
+				},
+				{
+					"tab_type": 3,
+					"title":    "书籍",
+					"has_more": true,
+					"offset":   20,
+					"data": []map[string]any{
+						{
+							"book_data": []map[string]any{
+								{
+									"book_id":          "7143038691944959011",
+									"book_name":        "<em>十日</em>终焉",
+									"author":           "杀虫队队员",
+									"book_abstract_v2": "完整悬疑简介",
+									"category":         "悬疑脑洞",
+									"word_number":      2800000,
+									"score":            9.8,
+									"creation_status":  0,
+									"thumb_url":        "https://img.example.com/srz.heic",
+								},
+							},
+						},
+						{
+							"cell_data": []map[string]any{
+								{
+									"bookData": []map[string]any{
+										// Duplicate book_id should be deduplicated.
+										{"book_id": "7143038691944959011", "book_name": "十日终焉"},
+										{"book_id": "7143038691944959022", "book_name": "嵌套结果", "author": "作者乙", "tags": "科幻"},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (f *fakeAppServer) webDetail(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	html := f.webDetailHTML
+	f.mu.Unlock()
+	if html == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, html)
+}
+
+func (f *fakeAppServer) webSearch(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	raw := f.webSearchJSON
+	f.mu.Unlock()
+	if raw == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, raw)
 }
 
 func newAppTestService(t *testing.T, srv *httptest.Server) *Service {
@@ -459,5 +562,100 @@ func TestAppClientSaveProfileCreatesParentDir(t *testing.T) {
 	}
 	if _, err := os.Stat(profilePath); err != nil {
 		t.Fatalf("profile not written: %v", err)
+	}
+}
+
+func TestAppClientBookDetailAndServiceFallbackOffline(t *testing.T) {
+	f, srv := newFakeAppServer(t)
+	svc := newAppTestService(t, srv)
+	ctx := context.Background()
+
+	// Invalid ID fails fast without falling back.
+	if _, err := svc.BookDetail(ctx, BuiltinSourceID, "../bad"); !errors.Is(err, ErrInvalidID) {
+		t.Fatalf("invalid bookID err=%v, want ErrInvalidID", err)
+	}
+
+	// Web 404 falls back to appClient.BookDetail.
+	det, err := svc.BookDetail(ctx, BuiltinSourceID, "999")
+	if err != nil {
+		t.Fatalf("BookDetail fallback on 404: %v", err)
+	}
+	if det.SourceName != SourceApp || det.Title != "测试之书" || det.Author != "匿名作者" {
+		t.Fatalf("unexpected detail header: %+v", det)
+	}
+	if det.Abstract != "完整简介内容" || det.Category != "都市脑洞" || det.WordCount != 123456 {
+		t.Fatalf("unexpected detail body: abstract=%q cat=%q words=%d", det.Abstract, det.Category, det.WordCount)
+	}
+	if det.CreationStatus != "1" || det.Status != "连载中" || det.Score != "9.4" || det.ReadCount != "12.3万人正在读" {
+		t.Fatalf("unexpected detail stats: %+v", det)
+	}
+	if det.ChapterCount != 3 || len(det.Chapters) != 3 || det.LastChapterID != "102" || det.LastChapterTitle != "第三章" {
+		t.Fatalf("unexpected detail chapters: count=%d len=%d last=%s/%s", det.ChapterCount, len(det.Chapters), det.LastChapterID, det.LastChapterTitle)
+	}
+
+	// Empty web SSR title also falls back to appClient.BookDetail.
+	f.mu.Lock()
+	f.webDetailHTML = `<html><script>window.__INITIAL_STATE__={"page":{"bookId":"999","bookName":""}};</script></html>`
+	f.mu.Unlock()
+	det, err = svc.BookDetail(ctx, BuiltinSourceID, "999")
+	if err != nil || det.SourceName != SourceApp || det.Title != "测试之书" {
+		t.Fatalf("BookDetail fallback on empty web title: det=%+v err=%v", det, err)
+	}
+
+	// Valid web SSR stays preferred.
+	f.mu.Lock()
+	f.webDetailHTML = `<html><script>window.__INITIAL_STATE__={"page":{"bookId":"999","bookName":"网页书名","author":"网页作者"}};</script></html>`
+	f.mu.Unlock()
+	det, err = svc.BookDetail(ctx, BuiltinSourceID, "999")
+	if err != nil || det.SourceName != SourceWeb || det.Title != "网页书名" {
+		t.Fatalf("expected web BookDetail preferred: det=%+v err=%v", det, err)
+	}
+}
+
+func TestAppClientSearchAndServiceFallbackOffline(t *testing.T) {
+	f, srv := newFakeAppServer(t)
+	svc := newAppTestService(t, srv)
+	ctx := context.Background()
+
+	// Web 404 falls back to appClient.Search (tab_type=3, nested cell_data flattened & deduped).
+	res, err := svc.Search(ctx, "十日终焉", 0, 10)
+	if err != nil {
+		t.Fatalf("Search fallback on 404: %v", err)
+	}
+	f.mu.Lock()
+	gotQ, gotTab := f.lastSearchQ, f.lastSearchTab
+	f.mu.Unlock()
+	if gotQ != "十日终焉" || gotTab != "3" {
+		t.Fatalf("app search params: query=%q tab_type=%q, want 十日终焉 / 3", gotQ, gotTab)
+	}
+	if res.SourceName != SourceApp || !res.HasMore || res.Offset != 20 || res.Cursor != "20" {
+		t.Fatalf("unexpected search envelope: %+v", res)
+	}
+	if len(res.Items) != 2 {
+		t.Fatalf("got %d items (want 2 deduped): %+v", len(res.Items), res.Items)
+	}
+	if res.Items[0].BookID != "7143038691944959011" || res.Items[0].Title != "十日终焉" || res.Items[0].Abstract != "完整悬疑简介" || res.Items[0].Score != "9.8" {
+		t.Fatalf("unexpected first item: %+v", res.Items[0])
+	}
+	if res.Items[1].BookID != "7143038691944959022" || res.Items[1].Category != "科幻" {
+		t.Fatalf("unexpected nested item: %+v", res.Items[1])
+	}
+
+	// Empty web search result falls back to appClient.Search.
+	f.mu.Lock()
+	f.webSearchJSON = `{"code":0,"data":{"has_more":false,"offset":0,"ret_data":[]}}`
+	f.mu.Unlock()
+	res, err = svc.Search(ctx, "十日终焉", 0, 10)
+	if err != nil || res.SourceName != SourceApp || len(res.Items) != 2 {
+		t.Fatalf("Search fallback on empty web result: res=%+v err=%v", res, err)
+	}
+
+	// Non-empty web search result stays preferred.
+	f.mu.Lock()
+	f.webSearchJSON = `{"code":0,"data":{"has_more":false,"offset":1,"ret_data":[{"book_id":"123","title":"网页结果","genre":"0"}]}}`
+	f.mu.Unlock()
+	res, err = svc.Search(ctx, "十日终焉", 0, 10)
+	if err != nil || res.SourceName != SourceWeb || len(res.Items) != 1 || res.Items[0].Title != "网页结果" {
+		t.Fatalf("expected web Search preferred: res=%+v err=%v", res, err)
 	}
 }

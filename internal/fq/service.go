@@ -189,13 +189,22 @@ func (s *Service) getSidecar() *SidecarClient {
 // --- Discovery, Search, Ranks & Categories ---
 
 // Search queries novel.snssdk.com (filtering genre == "0") and falls back to
-// openhongguo's "小说" search tab if the web search fails or throttles.
+// the anonymous app book search when web search fails or returns empty, then
+// to openhongguo's "小说" search tab if both fail.
 func (s *Service) Search(ctx context.Context, query string, offset, count int) (*SearchResult, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return &SearchResult{SourceName: SourceWeb}, nil
 	}
 	res, err := s.web.Search(ctx, query, offset, count)
+	if err == nil && len(res.Items) > 0 {
+		return res, nil
+	}
+	if s.app != nil && ctx.Err() == nil {
+		if afb, aerr := s.app.Search(ctx, query, offset, count); aerr == nil && (err != nil || len(afb.Items) > 0) {
+			return afb, nil
+		}
+	}
 	if err == nil {
 		return res, nil
 	}
@@ -366,10 +375,24 @@ func (s *Service) CategoryLanding(ctx context.Context, categoryID, tab string, f
 
 // --- Book Detail, Directory, Reading & Font Fallback ---
 
-// BookDetail fetches book metadata from Fanqie SSR or a custom source.
+// BookDetail fetches book metadata from Fanqie SSR (falling back to the
+// anonymous app directory metadata when SSR fails or returns an empty title)
+// or from a custom source.
 func (s *Service) BookDetail(ctx context.Context, sourceID, bookID string) (*BookDetail, error) {
 	if isBuiltinSource(sourceID) {
-		return s.web.BookDetail(ctx, bookID)
+		detail, err := s.web.BookDetail(ctx, bookID)
+		if err == nil && detail != nil && strings.TrimSpace(detail.Title) != "" {
+			return detail, nil
+		}
+		if !errors.Is(err, ErrInvalidID) && s.app != nil && ctx.Err() == nil {
+			if ad, aerr := s.app.BookDetail(ctx, bookID); aerr == nil {
+				return ad, nil
+			}
+		}
+		if err == nil {
+			return detail, nil
+		}
+		return nil, err
 	}
 	src, ok := s.sourceStore.Get(sourceID)
 	if !ok {
@@ -730,6 +753,18 @@ func (s *Service) ExportSourcesJSON() ([]byte, error) {
 }
 
 func (s *Service) ImportSourcesJSON(data []byte) (int, error) {
+	return s.sourceStore.ImportJSON(data)
+}
+
+func (s *Service) FetchSourceJSON(ctx context.Context, rawURL string) ([]byte, error) {
+	return s.sourceClient.FetchSourceJSON(ctx, rawURL)
+}
+
+func (s *Service) ImportSourcesFromURL(ctx context.Context, rawURL string) (int, error) {
+	data, err := s.FetchSourceJSON(ctx, rawURL)
+	if err != nil {
+		return 0, err
+	}
 	return s.sourceStore.ImportJSON(data)
 }
 

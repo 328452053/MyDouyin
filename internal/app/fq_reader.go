@@ -1477,11 +1477,11 @@ func (a *app) fqReaderView(c *ui.Context) {
 		c.AnimationFrame()
 	}
 
-	// Keyboard shortcuts when global modals are closed. Use OnWindowShortcut
-	// because fqReaderView renders inside fqView's Box subtree while focus may
-	// sit elsewhere or nowhere.
+	// Keyboard shortcuts when global modals are closed and the reader owns the
+	// window (main pane, or zoomed split side pane). Skip in unzoomed split
+	// side pane so reader shortcuts never steal keys from the main pane.
 	nb := fqReaderNeighbors(f, rd)
-	if !a.fqReaderModalBlocked() {
+	if !a.fqReaderModalBlocked() && (!a.fqBeside() || a.split.zoomed) {
 		c.OnWindowShortcut(ui.Cmd, ui.KeyF, func() {
 			a.fqReaderOpenSearch()
 		})

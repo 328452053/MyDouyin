@@ -9,12 +9,19 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
-// app_catalog.go builds the table of contents from /reading/bookapi/directory/
-// all_items/v. The app endpoint carries no web-reader lock flags — chapters
-// that fanqienovel.com walls behind the app QR are plain entries here. Paid
-// books are marked from book_info instead.
+// app_catalog.go reads table of contents, book metadata, and search results
+// from the anonymous Fanqie app endpoints (/reading/bookapi/directory/all_items/v
+// and /reading/bookapi/search/tab/v). The directory endpoint carries no
+// web-reader lock flags — chapters that fanqienovel.com walls behind the app QR
+// are plain entries here. Paid books are marked from book_info instead.
+
+const (
+	appSearchTabBook      = 3
+	maxAppSearchCellDepth = 16
+)
 
 type appDirectoryRaw struct {
 	ItemDataList []appDirectoryItem `json:"item_data_list"`
@@ -34,26 +41,73 @@ type appDirectoryItem struct {
 }
 
 type appDirectoryBook struct {
-	BookID         flexString `json:"book_id"`
-	BookName       string     `json:"book_name"`
-	VipBook        flexInt    `json:"vip_book"`
-	NeedPay        flexInt    `json:"need_pay"`
-	SaleType       flexString `json:"sale_type"`
-	CreationStatus flexInt    `json:"creation_status"`
-	SerialCount    flexInt    `json:"serial_count"`
-	CategoryV2     string     `json:"category_v2"`
-	ThumbURL       string     `json:"thumb_url"`
-	Author         string     `json:"author"`
-	Abstract       string     `json:"abstract"`
-	Genre          string     `json:"genre"`
-	WordNumber     flexInt    `json:"word_number"`
-	BookType       flexInt    `json:"book_type"`
-	IsStory        flexInt    `json:"is_story"`
-	Tags           string     `json:"tags"`
+	BookID               flexString `json:"book_id"`
+	BookName             string     `json:"book_name"`
+	OriginalBookName     string     `json:"original_book_name"`
+	VipBook              flexInt    `json:"vip_book"`
+	NeedPay              flexInt    `json:"need_pay"`
+	SaleType             flexString `json:"sale_type"`
+	CreationStatus       flexString `json:"creation_status"`
+	UpdateStatus         flexString `json:"update_status"`
+	SerialCount          flexInt    `json:"serial_count"`
+	ContentChapterNumber flexInt    `json:"content_chapter_number"`
+	Category             string     `json:"category"`
+	CategoryV2           flexString `json:"category_v2"`
+	PureCategoryTags     string     `json:"pure_category_tags"`
+	ThumbURL             string     `json:"thumb_url"`
+	ExpandThumbURL       string     `json:"expand_thumb_url"`
+	Author               string     `json:"author"`
+	Abstract             string     `json:"abstract"`
+	BookAbstractV2       string     `json:"book_abstract_v2"`
+	Genre                flexString `json:"genre"`
+	WordNumber           flexInt64  `json:"word_number"`
+	Score                flexString `json:"score"`
+	ReadCount            flexString `json:"read_count"`
+	ReadCntText          string     `json:"read_cnt_text"`
+	AddBookshelfCount    flexString `json:"add_bookshelf_count"`
+	LastChapterTitle     string     `json:"last_chapter_title"`
+	LastChapterItemID    flexString `json:"last_chapter_item_id"`
+	LastPublishTime      flexString `json:"last_publish_time"`
+	BookType             flexInt    `json:"book_type"`
+	IsStory              flexInt    `json:"is_story"`
+	Tags                 string     `json:"tags"`
+	URL                  string     `json:"url"`
 }
 
-// Directory reads the table of contents through the anonymous app channel.
-func (c *appClient) Directory(ctx context.Context, bookID string) (*Directory, error) {
+func (b *appDirectoryBook) toSummary(fallbackBookID string) BookSummary {
+	bookID := firstNonEmpty(strings.TrimSpace(b.BookID.String()), strings.TrimSpace(fallbackBookID))
+	catV2 := strings.TrimSpace(b.CategoryV2.String())
+	cat := StripHTMLText(b.Category)
+	if cat == "" && catV2 != "" {
+		cat = extractPrimaryCategoryV2(catV2)
+	}
+	if cat == "" {
+		cat = StripHTMLText(firstNonEmpty(b.PureCategoryTags, b.Tags))
+	}
+	chapterCount := b.SerialCount.Int()
+	if chapterCount == 0 {
+		chapterCount = b.ContentChapterNumber.Int()
+	}
+	return BookSummary{
+		BookID:         bookID,
+		SourceID:       BuiltinSourceID,
+		Title:          StripHTMLText(firstNonEmpty(b.BookName, b.OriginalBookName)),
+		Author:         StripHTMLText(b.Author),
+		Abstract:       StripHTMLText(firstNonEmpty(b.BookAbstractV2, b.Abstract)),
+		Category:       cat,
+		CreationStatus: strings.TrimSpace(b.CreationStatus.String()),
+		Genre:          strings.TrimSpace(b.Genre.String()),
+		CoverURL:       strings.TrimSpace(firstNonEmpty(b.ThumbURL, b.ExpandThumbURL)),
+		Score:          strings.TrimSpace(b.Score.String()),
+		WordCount:      b.WordNumber.Int64(),
+		ReadCount:      firstNonEmpty(strings.TrimSpace(b.ReadCntText), strings.TrimSpace(b.ReadCount.String())),
+		ShelfCount:     strings.TrimSpace(b.AddBookshelfCount.String()),
+		ChapterCount:   chapterCount,
+		PageURL:        strings.TrimSpace(b.URL),
+	}
+}
+
+func (c *appClient) fetchDirectoryRaw(ctx context.Context, bookID string) (*appDirectoryRaw, error) {
 	data, err := c.get(ctx, "/reading/bookapi/directory/all_items/v", [][2]string{
 		{"book_id", bookID},
 		{"need_book_info", "1"},
@@ -66,10 +120,13 @@ func (c *appClient) Directory(ctx context.Context, bookID string) (*Directory, e
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("fq: parse directory/all_items: %w", err)
 	}
-	if len(raw.ItemDataList) == 0 {
-		return nil, ErrNotFound
-	}
+	return &raw, nil
+}
 
+func buildAppDirectory(bookID string, raw *appDirectoryRaw, fetchedAt time.Time) *Directory {
+	if raw == nil || len(raw.ItemDataList) == 0 {
+		return nil
+	}
 	// 整书层面的付费标记：vip_book 或 need_pay，出版类按 sale_type 粗判。
 	bookPaid := false
 	bookPaidStory := false
@@ -125,7 +182,7 @@ func (c *appClient) Directory(ctx context.Context, bookID string) (*Directory, e
 		allIDs = append(allIDs, itemID)
 	}
 	if len(chapters) == 0 {
-		return nil, ErrNotFound
+		return nil
 	}
 	return &Directory{
 		BookID:      bookID,
@@ -134,7 +191,164 @@ func (c *appClient) Directory(ctx context.Context, bookID string) (*Directory, e
 		VolumeNames: volumeNames,
 		Volumes:     volumes,
 		Chapters:    chapters,
-		FetchedAt:   c.now().UTC(),
+		FetchedAt:   fetchedAt,
 		SourceName:  SourceApp,
+	}
+}
+
+// Directory reads the table of contents through the anonymous app channel.
+func (c *appClient) Directory(ctx context.Context, bookID string) (*Directory, error) {
+	raw, err := c.fetchDirectoryRaw(ctx, bookID)
+	if err != nil {
+		return nil, err
+	}
+	dir := buildAppDirectory(bookID, raw, c.now().UTC())
+	if dir == nil {
+		return nil, ErrNotFound
+	}
+	return dir, nil
+}
+
+// BookDetail reads book metadata and chapter list through the anonymous app
+// directory endpoint (openfanqie bookInfo/catalog contract).
+func (c *appClient) BookDetail(ctx context.Context, bookID string) (*BookDetail, error) {
+	if err := ValidateStrictID(bookID); err != nil {
+		return nil, err
+	}
+	raw, err := c.fetchDirectoryRaw(ctx, bookID)
+	if err != nil {
+		return nil, err
+	}
+	if raw.BookInfo == nil {
+		return nil, ErrNotFound
+	}
+	b := raw.BookInfo
+	detail := &BookDetail{
+		BookSummary:      b.toSummary(bookID),
+		CategoryV2:       strings.TrimSpace(b.CategoryV2.String()),
+		Status:           strings.TrimSpace(b.UpdateStatus.String()),
+		LastChapterID:    strings.TrimSpace(b.LastChapterItemID.String()),
+		LastChapterTitle: StripHTMLText(b.LastChapterTitle),
+		LastPublishTime:  strings.TrimSpace(b.LastPublishTime.String()),
+		SourceName:       SourceApp,
+	}
+	if dir := buildAppDirectory(bookID, raw, c.now().UTC()); dir != nil {
+		detail.VolumeNames = dir.VolumeNames
+		detail.Volumes = dir.Volumes
+		detail.Chapters = dir.Chapters
+		if detail.ChapterCount == 0 {
+			detail.ChapterCount = len(dir.Chapters)
+		}
+		last := dir.Chapters[len(dir.Chapters)-1]
+		if detail.LastChapterID == "" {
+			detail.LastChapterID = last.ItemID
+		}
+		if detail.LastChapterTitle == "" {
+			detail.LastChapterTitle = last.Title
+		}
+		if detail.LastPublishTime == "" && last.FirstPassTime != "" && last.FirstPassTime != "0" {
+			detail.LastPublishTime = last.FirstPassTime
+		}
+	}
+	if detail.Title == "" && len(detail.Chapters) == 0 {
+		return nil, ErrNotFound
+	}
+	return detail, nil
+}
+
+type appSearchTabRaw struct {
+	SearchTabs []struct {
+		TabType flexInt         `json:"tab_type"`
+		Title   string          `json:"title"`
+		HasMore flexBool        `json:"has_more"`
+		Offset  flexInt         `json:"offset"`
+		Data    []appSearchCell `json:"data"`
+	} `json:"search_tabs"`
+}
+
+type appSearchCell struct {
+	BookData    []appDirectoryBook `json:"book_data"`
+	BookDataAlt []appDirectoryBook `json:"bookData"`
+	CellData    []appSearchCell    `json:"cell_data"`
+}
+
+func collectAppSearchBooks(cells []appSearchCell, out *[]BookSummary, seen map[string]struct{}, depth int) {
+	if depth >= maxAppSearchCellDepth {
+		return
+	}
+	appendBooks := func(books []appDirectoryBook) {
+		for i := range books {
+			s := books[i].toSummary("")
+			if s.BookID == "" || s.Title == "" {
+				continue
+			}
+			if _, dup := seen[s.BookID]; dup {
+				continue
+			}
+			seen[s.BookID] = struct{}{}
+			*out = append(*out, s)
+		}
+	}
+	for _, cell := range cells {
+		appendBooks(cell.BookData)
+		appendBooks(cell.BookDataAlt)
+		if len(cell.CellData) > 0 {
+			collectAppSearchBooks(cell.CellData, out, seen, depth+1)
+		}
+	}
+}
+
+// Search queries the anonymous app book search tab (/reading/bookapi/search/tab/v).
+func (c *appClient) Search(ctx context.Context, query string, offset, count int) (*SearchResult, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return &SearchResult{SourceName: SourceApp}, nil
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if count <= 0 {
+		count = 20
+	}
+	data, err := c.get(ctx, "/reading/bookapi/search/tab/v", [][2]string{
+		{"query", query},
+		{"offset", strconv.Itoa(offset)},
+		{"count", strconv.Itoa(count)},
+		{"tab_type", strconv.Itoa(appSearchTabBook)},
+		{"search_source", "1"},
+		{"tab_name", "feed"},
+		{"user_is_login", "0"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var raw appSearchTabRaw
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("fq: parse search/tab: %w", err)
+	}
+	if len(raw.SearchTabs) == 0 {
+		return &SearchResult{Offset: offset, Cursor: strconv.Itoa(offset), SourceName: SourceApp}, nil
+	}
+	selected := raw.SearchTabs[0]
+	for _, tab := range raw.SearchTabs {
+		if tab.TabType.Int() == appSearchTabBook {
+			selected = tab
+			break
+		}
+	}
+	items := make([]BookSummary, 0, len(selected.Data))
+	seen := make(map[string]struct{}, len(selected.Data))
+	collectAppSearchBooks(selected.Data, &items, seen, 0)
+
+	nextOffset := selected.Offset.Int()
+	if nextOffset <= offset {
+		nextOffset = offset + len(items)
+	}
+	return &SearchResult{
+		Items:      items,
+		Offset:     nextOffset,
+		Cursor:     strconv.Itoa(nextOffset),
+		HasMore:    bool(selected.HasMore),
+		SourceName: SourceApp,
 	}, nil
 }
