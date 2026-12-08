@@ -574,6 +574,72 @@ func TestResolveStreamOfflineErrorMinus5SkipsCachePurge(t *testing.T) {
 	}
 }
 
+func TestResolveStreamPromotesCommercialCDNOverSCDN(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/betard/8888":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"room": map[string]any{
+					"room_id":     8888,
+					"room_name":   "CS2 Major",
+					"nickname":    "Machine",
+					"show_status": 1,
+				},
+			})
+		case "/swf_api/homeH5Enc":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": 0,
+				"data": map[string]string{
+					"room8888": buildRealisticObfuscatedEncJS("v1", "s1"),
+				},
+			})
+		case "/lapi/live/getH5Play/8888":
+			_ = r.ParseForm()
+			cdn := r.FormValue("cdn")
+			rtmpCDN := "scdnctanhhf"
+			rtmpURL := "http://edgesrv.example.com:8443/live"
+			if cdn == "hw-h5" {
+				rtmpCDN = "hw-h5"
+				rtmpURL = "https://hw3.douyucdn2.cn/live"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": 0,
+				"data": map[string]any{
+					"room_id":   8888,
+					"rtmp_url":  rtmpURL,
+					"rtmp_live": "8888.flv",
+					"rtmp_cdn":  rtmpCDN,
+					"rate":      0,
+					"multirates": []map[string]any{
+						{"name": "原画1080P60", "rate": 0},
+					},
+					"cdnsWithName": []map[string]any{
+						{"name": "主线路", "cdn": "scdnctanhhf"},
+						{"name": "备用线路5", "cdn": "hw-h5"},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.Client(), nil)
+	client.WebBaseURL = srv.URL
+
+	res, err := client.ResolveStream(context.Background(), StreamOptions{RoomID: "8888", AutoHighest: true})
+	if err != nil {
+		t.Fatalf("ResolveStream: %v", err)
+	}
+	if !strings.HasPrefix(res.FlvURL, "https://hw3.douyucdn2.cn/live/") {
+		t.Fatalf("expected commercial CDN hw-h5 URL, got %q", res.FlvURL)
+	}
+	if len(res.Lines) != 2 || !res.Lines[1].Active || res.Lines[1].ID != "hw-h5" {
+		t.Fatalf("expected hw-h5 marked active, got %+v", res.Lines)
+	}
+}
+
 func TestSTTCodecConcatenatedColorsSuperChatUnescapeAndCap(t *testing.T) {
 	rawCmd := "type@=loginreq/roomid@=288016/"
 	pkt := EncodeSTT(rawCmd)

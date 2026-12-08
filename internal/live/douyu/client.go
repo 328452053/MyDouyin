@@ -773,6 +773,28 @@ func (c *Client) ResolveStream(ctx context.Context, opts StreamOptions) (StreamR
 		}
 	}
 
+	if targetCDN == "" && playRes.Data != nil && isDouyuPCDN(playRes.Data.RTMPCdn) {
+		for _, item := range playRes.Data.CDNsWithName {
+			candCDN := strings.TrimSpace(item.CDN)
+			if candCDN == "" || isDouyuPCDN(candCDN) {
+				continue
+			}
+			retryRes, rerr := c.postH5Play(ctx, realRID, referer, cookie, signQuery, candCDN, strconv.Itoa(playRes.Data.Rate))
+			if rerr == nil && retryRes.Error == 0 && retryRes.Data != nil &&
+				strings.TrimSpace(retryRes.Data.RTMPURL) != "" &&
+				strings.TrimSpace(retryRes.Data.RTMPLive) != "" {
+				if len(retryRes.Data.Multirates) == 0 {
+					retryRes.Data.Multirates = initialRates
+				}
+				if len(retryRes.Data.CDNsWithName) == 0 {
+					retryRes.Data.CDNsWithName = initialCDNs
+				}
+				playRes = retryRes
+			}
+			break
+		}
+	}
+
 	d := playRes.Data
 	flvURL := assembleFlvURL(d.RTMPURL, d.RTMPLive)
 
@@ -850,6 +872,11 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func isDouyuPCDN(cdn string) bool {
+	low := strings.ToLower(strings.TrimSpace(cdn))
+	return strings.HasPrefix(low, "scdn") || strings.HasPrefix(low, "pcdn")
 }
 
 func (c *Client) postH5Play(ctx context.Context, realRID, referer, cookie, signQuery, cdn, rateVal string) (h5PlayResponse, error) {
