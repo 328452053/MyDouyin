@@ -718,6 +718,13 @@ var pipActs = map[keyActionID]bool{
 	actClear: true, actDanmaku: true, actAutoNext: true, actHGNextDrama: true,
 }
 
+// liveOwnActs are the player keys MyLive leaves to liveKeys or has no use
+// for: the sound is a cell's, R reloads a stream, a live stream has no speed.
+var liveOwnActs = map[keyActionID]bool{
+	actVolumeUp: true, actVolumeDown: true, actSpeedUp: true, actSpeedDown: true, actSpeedReset: true,
+	actRotateVideo: true, actResetRotation: true,
+}
+
 // playerKeys registers the keys of the player showing unless blocked, as by
 // a dialog or a text field, and ends a held → once it is let go of. In 小窗
 // (pip) it registers pipActs alone.
@@ -739,6 +746,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	}
 	scope := scopePlayer // the players without keys of their own
 	s := a.shownVideo()
+	live := false // MyLive: its cells' sound and R (刷新) are its own keys'
 	switch {
 	case a.hgPlaying() && a.hg.player != nil:
 		scope = scopeHG
@@ -749,6 +757,8 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		scope = scopeBili
 	case s != nil:
 		scope = scopeDouyin
+	case a.mode == modeLive && a.livePlaying():
+		live = true
 	default:
 		return
 	}
@@ -778,7 +788,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		if s != nil && isLocalVideo(s.v) && (in == scopeDouyin || in == scopeDouyinOnly) {
 			active = localKeys[id]
 		}
-		if run == nil || !active || pip && !pipActs[id] {
+		if run == nil || !active || pip && !pipActs[id] || live && liveOwnActs[id] {
 			continue
 		}
 		for _, k := range a.bound(id).combos {

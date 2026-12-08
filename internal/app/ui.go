@@ -2262,6 +2262,8 @@ func (a *app) pipView(c *ui.Context) {
 	case a.biliLivePlaying() && a.bili.live != nil:
 		lp = a.bili.live
 	}
+	// MyLive's cell, the wheel and ↑/↓ going through the cells playing.
+	ls, lcell := a.livePipCell()
 	toggle := a.toggle
 	switch {
 	case a.mode == modeHongguo:
@@ -2270,6 +2272,8 @@ func (a *app) pipView(c *ui.Context) {
 		toggle = a.biliTogglePlay
 	case lp != nil:
 		toggle = a.biliToggleLivePlay
+	case lcell != nil:
+		toggle = func() { a.liveToggleCellPlay(ls) }
 	}
 	c.OnShortcut(0, ui.KeyEscape, func() { a.leavePip(); a.redraw() })
 	for _, k := range a.bound(actPlayPause).combos {
@@ -2390,6 +2394,28 @@ func (a *app) pipView(c *ui.Context) {
 			}
 			fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
 				return a.biliLiveFly(lp, w, h, late, dmPointer{})
+			}
+		case lcell != nil:
+			a.liveTick(nil) // as the stage does, which the minimized window builds none of
+			paused, title = lcell.paused, fmt.Sprintf("#%d %s", ls+1, lcell.displayTitle())
+			if lcell.pl.vp != nil {
+				a.pipVideo.video(c, lcell.pl.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
+				a.fitPip(lcell.pl.vp.Size())
+			}
+			if !videoPictureReady(lcell.pl.vp) {
+				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
+					ui.Text(c, tl(onOff(lcell.paused, "已暂停", "正在连接直播流…"))).FontSize(13).TextColor(vid.muted)
+				})
+			}
+			if len(a.ml.visibleRoomSlots()) > 1 {
+				step = a.liveStepPip
+				canPrev, canNext = true, true
+				prevLabel, nextLabel = "上一格", "下一格"
+			}
+			if a.ml.danmakuOn && lcell.danmakuOn {
+				fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
+					return a.liveCellFly(lcell, w, h, late, dmPointer{})
+				}
 			}
 		case s == nil || !s.opened():
 			box.Center().Children(func() {
@@ -5118,6 +5144,7 @@ var (
 	iconLaterOn     = strokeIcon(`<path d="M4 6h12"/><path d="M4 12h8"/><path d="M4 18h6"/><path d="m14 16 2 2 4-4"/>`)
 	iconHistory     = strokeIcon(`<path d="M3 12a9 9 0 1 0 2.7-6.4"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/>`)
 	iconPip         = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/>`)
+	iconSwap        = strokeIcon(`<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>`)
 	iconPipBack     = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m15 15-6-6"/><path d="M9 13V9h4"/>`)
 	iconVolume      = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`)
 	iconMuted       = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
