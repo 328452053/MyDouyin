@@ -1673,11 +1673,7 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 				return
 			}
 
-			pCol := livePlatformColor(cell.platform)
-			ui.Box(c).Size(22, 20).Radius(5).Center().Shrink(0).Background(pCol.Alpha(0.16)).
-				Tooltip(tl(livePlatformLabel(cell.platform))).Children(func() {
-				ui.Icon(c, livePlatformIcon(cell.platform)).Size(12.5, 12.5).TextColor(pCol)
-			})
+			livePlatformBadge(c, cell.platform, 18).Tooltip(tl(livePlatformLabel(cell.platform)))
 
 			rawText(c, cell.displayTitle()).FontSize(12).FontWeight(600).TextColor(pal.strong).
 				SingleLine().Grow(1).Shrink(1).MinWidth(32)

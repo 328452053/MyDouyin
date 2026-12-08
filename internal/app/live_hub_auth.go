@@ -622,9 +622,8 @@ func (a *app) liveDialogs(c *ui.Context) {
 							itemPlat := p
 							selected := l.auth.platform == itemPlat
 							logged := a.livePlatformLoggedIn(l, itemPlat)
-							pCol := livePlatformColor(itemPlat)
 
-							btn := ui.ButtonBase(c.Key("auth-nav:" + string(itemPlat))).Row().Height(46).PaddingX(10).Gap(9).
+							btn := ui.ButtonBase(c.Key("auth-nav:" + string(itemPlat))).Row().Height(46).PaddingX(10).Gap(10).
 								Radius(9).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).
 								Label(tl(livePlatformLabel(itemPlat)))
 							switch {
@@ -634,10 +633,7 @@ func (a *app) liveDialogs(c *ui.Context) {
 								btn.Background(pal.hover)
 							}
 							btn.Children(func() {
-								ui.Box(c).Size(28, 28).Radius(7).Center().Shrink(0).
-									Background(pCol.Alpha(0.15)).Children(func() {
-									ui.Icon(c, livePlatformIcon(itemPlat)).Size(15, 15).TextColor(pCol)
-								})
+								livePlatformBadge(c, itemPlat, 26)
 								ui.Text(c, tl(livePlatformLabel(itemPlat))).FontSize(13).FontWeight(onOff(selected, 600, 500)).
 									TextColor(onOff(selected, pal.strong, pal.text)).Grow(1).SingleLine()
 								ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).
@@ -678,9 +674,7 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 	// 1. Logged-in state card
 	if logged && !l.auth.pasteOpen {
 		ui.Column(c.Key("auth-logged:" + string(plat))).Fill().Center().Padding(24).Gap(12).Children(func() {
-			ui.Box(c).Size(52, 52).Radius(14).Center().Background(pCol.Alpha(0.14)).Border(1, pCol.Alpha(0.35)).Children(func() {
-				ui.Icon(c, livePlatformIcon(plat)).Size(26, 26).TextColor(pCol)
-			})
+			livePlatformBadge(c, plat, 48)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(8, 8).Radius(4).Background(ui.Hex("#10b981"))
 				ui.Text(c, tl(livePlatformLabel(plat)+" 已登录")).FontSize(15).FontWeight(600).TextColor(pal.strong)
@@ -852,9 +846,9 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 	}
 
 	ui.Column(c.Key("auth-qr-card:" + string(plat))).Fill().Center().Padding(20).Gap(12).Children(func() {
-		// Header pill with platform icon
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, livePlatformIcon(plat)).Size(15, 15).TextColor(pCol)
+		// Header pill with official platform icon
+		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+			livePlatformBadge(c, plat, 19)
 			ui.Text(c, tl(livePlatformLabel(plat)+" 扫码登录")).FontSize(14).FontWeight(600).TextColor(pal.strong)
 		})
 
@@ -883,7 +877,7 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 				ui.Spinner(c).Size(24, 24).TextColor(pCol).Label(tl("正在加载二维码"))
 			default:
 				ui.Column(c).Center().Gap(8).Padding(12).Children(func() {
-					ui.Icon(c, livePlatformIcon(plat)).Size(28, 28).TextColor(ui.Hex("#9ca3af"))
+					livePlatformBadge(c, plat, 34)
 					if ui.Button(c.Key("auth-qr-retry:"+string(plat)), tl("重新获取")).Clicked() && onRefresh != nil {
 						onRefresh()
 					}

@@ -108,29 +108,36 @@ func livePlatformLabel(p livepkg.Platform) string {
 }
 
 var (
-	iconPlatHuya   = strokeIcon(`<path d="M5.5 7 4 3l4.2 2.2h7.6L20 3l-1.5 4A4 4 0 0 1 21 10.7v6.3a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-6.3A4 4 0 0 1 5.5 7Z"/><polygon points="10.2 10.6 15.4 13.8 10.2 17 10.2 10.6"/>`)
-	iconPlatDouyu  = strokeIcon(`<path d="M2 12s3.8-6 9.8-6c1.6 0 3 .4 4.2 1.1L18.5 4l-.6 4.4c1.9 1.2 3.1 3.6 3.1 3.6s-3.4 6-9.2 6c-3.3 0-6.2-1.8-8-4.2L2 16v-4Z"/><circle cx="15.5" cy="11" r="1" fill="currentColor"/>`)
-	iconPlatBili   = strokeIcon(`<path d="m7.5 3 3 3"/><path d="m16.5 3-3 3"/><rect x="3" y="6" width="18" height="14" rx="3.5"/><path d="M8.8 11.2v3.2"/><path d="M15.2 11.2v3.2"/>`)
-	iconPlatDouyin = strokeIcon(`<path d="M9 18V5l10-2v4"/><path d="M14 5c0 2.8 2.2 5 5 5"/><circle cx="6.5" cy="18" r="2.8"/>`)
-
 	iconLiveEdit  = strokeIcon(`<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>`)
 	iconLiveTrash = strokeIcon(`<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>`)
 	iconLiveCheck = strokeIcon(`<path d="m5 12 5 5L20 7"/>`)
 )
 
-func livePlatformIcon(p livepkg.Platform) *ui.SVG {
+func livePlatformLogo(p livepkg.Platform) *ui.Bitmap {
 	switch p {
 	case livepkg.PlatformHuya:
-		return iconPlatHuya
+		return platHuyaLogo
 	case livepkg.PlatformDouyu:
-		return iconPlatDouyu
+		return platDouyuLogo
 	case livepkg.PlatformBili:
-		return iconPlatBili
+		return platBiliLogo
 	case livepkg.PlatformDouyin:
-		return iconPlatDouyin
+		return platDouyinLogo
 	default:
-		return iconLive
+		return liveLogo
 	}
+}
+
+func livePlatformBadge(c *ui.Context, p livepkg.Platform, size float32) ui.Element {
+	r := size * 0.225
+	box := ui.Box(c).Size(size, size).Radius(r).Shrink(0)
+	box.Children(func() {
+		ui.Image(c, livePlatformLogo(p)).Size(size, size).Fit(ui.Contain)
+		// Crisp hairline rim so dark-ground icons (Douyin) separate cleanly from dark cards.
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(r).
+			Border(1, ui.RGBA(255, 255, 255, 0.12)).PassThrough()
+	})
+	return box
 }
 
 // liveChanDrag carries a channel dragged from the left shelf or search results
@@ -1480,7 +1487,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 						})
 						for _, p := range livePlatforms {
 							plat := p
-							liveFilterChip(c, "in-plat:"+string(plat), livePlatformIcon(plat), livePlatformLabel(plat), l.inputPlatform == plat, livePlatformColor(plat), func() {
+							liveFilterChip(c, "in-plat:"+string(plat), livePlatformLogo(plat), livePlatformLabel(plat), l.inputPlatform == plat, livePlatformColor(plat), func() {
 								l.inputPlatform = plat
 							})
 						}
@@ -1517,7 +1524,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 					ui.Text(c, tl("选择平台：")).FontSize(11.5).TextColor(pal.muted)
 					for _, p := range livePlatforms {
 						plat := p
-						liveFilterChip(c, "pick-plat:"+string(plat), livePlatformIcon(plat), livePlatformLabel(plat), false, livePlatformColor(plat), func() {
+						liveFilterChip(c, "pick-plat:"+string(plat), livePlatformLogo(plat), livePlatformLabel(plat), false, livePlatformColor(plat), func() {
 							a.livePickPendingPlatform(plat)
 						})
 					}
@@ -1543,7 +1550,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				})
 				for _, p := range livePlatforms {
 					plat := p
-					liveFilterChip(c, "pf:"+string(plat), livePlatformIcon(plat), livePlatformLabel(plat), l.platformFilter == plat, livePlatformColor(plat), func() {
+					liveFilterChip(c, "pf:"+string(plat), livePlatformLogo(plat), livePlatformLabel(plat), l.platformFilter == plat, livePlatformColor(plat), func() {
 						l.platformFilter = plat
 						if l.discoverOpen && l.discoverKeyword != "" {
 							a.liveRunSearch(l.discoverKeyword)
@@ -1794,14 +1801,12 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 }
 
 func livePlatformIconTile(c *ui.Context, p livepkg.Platform, isLive bool) {
-	pColor := livePlatformColor(p)
-	ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-		Background(pColor.Alpha(0.14)).
-		Border(1, pColor.Alpha(onOff(isLive, float32(0.55), 0.22))).
-		Tooltip(tl(livePlatformLabel(p))).Children(func() {
-		ui.Icon(c, livePlatformIcon(p)).Size(15, 15).TextColor(pColor)
+	ui.Box(c).Size(28, 28).Shrink(0).Tooltip(tl(livePlatformLabel(p))).Children(func() {
+		ui.Image(c, livePlatformLogo(p)).Size(28, 28).Fit(ui.Contain).Opacity(onOff(isLive, float32(1), 0.72))
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(6.3).
+			Border(1, ui.RGBA(255, 255, 255, 0.14)).PassThrough()
 		if isLive {
-			ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(7, 7).Radius(3.5).
+			ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(8, 8).Radius(4).
 				Background(ui.Hex("#10b981")).Border(1.5, pal.raised)
 		}
 	})
@@ -2064,8 +2069,8 @@ func (a *app) liveSaveChannelEdit(l *liveApp, id string) {
 	l.editingChanID = ""
 }
 
-func liveFilterChip(c *ui.Context, key string, icon *ui.SVG, label string, active bool, accent ui.Color, onClick func()) {
-	b := ui.ButtonBase(c.Key(key)).Row().Height(22).PaddingX(6).Gap(3).Radius(11).AlignItems(ui.Center).FocusRing(false).Label(tl(label))
+func liveFilterChip(c *ui.Context, key string, logo *ui.Bitmap, label string, active bool, accent ui.Color, onClick func()) {
+	b := ui.ButtonBase(c.Key(key)).Row().Height(22).PaddingX(5.5).Gap(3.5).Radius(11).AlignItems(ui.Center).FocusRing(false).Label(tl(label))
 	switch {
 	case active:
 		b.Background(accent.Alpha(0.18)).Border(1, accent.Alpha(0.55))
@@ -2075,8 +2080,8 @@ func liveFilterChip(c *ui.Context, key string, icon *ui.SVG, label string, activ
 		b.Background(pal.pillBg).Border(1, pal.pillBorder)
 	}
 	b.Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).Size(11, 11).TextColor(onOff(active, accent, accent.Alpha(0.88)))
+		if logo != nil {
+			ui.Image(c, logo).Size(13, 13).Fit(ui.Contain)
 		}
 		ui.Text(c, tl(label)).FontSize(11).FontWeight(onOff(active, 600, 500)).
 			TextColor(onOff(active, accent, pal.text)).SingleLine()

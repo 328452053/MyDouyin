@@ -137,6 +137,33 @@ var fanqieLogo = func() *ui.Bitmap {
 	return b
 }()
 
+//go:embed plat_huya.png
+var platHuyaPNG []byte
+
+//go:embed plat_douyu.png
+var platDouyuPNG []byte
+
+//go:embed plat_bili.png
+var platBiliPNG []byte
+
+//go:embed plat_douyin.png
+var platDouyinPNG []byte
+
+var (
+	platHuyaLogo   = mustDecodeBitmap(platHuyaPNG)
+	platDouyuLogo  = mustDecodeBitmap(platDouyuPNG)
+	platBiliLogo   = mustDecodeBitmap(platBiliPNG)
+	platDouyinLogo = mustDecodeBitmap(platDouyinPNG)
+)
+
+func mustDecodeBitmap(data []byte) *ui.Bitmap {
+	b, err := ui.DecodeBitmap(data)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 // liveLogoPNG is the 128x128 rounded-square MyLive badge generated in Go so no
 // extra asset needs to be added under resources/.
 var liveLogoPNG = buildLiveLogoPNG()
