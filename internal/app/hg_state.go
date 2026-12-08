@@ -83,12 +83,14 @@ const (
 )
 
 type hgDetailCacheEntry struct {
-	series     hg.Series
-	episodes   []hg.Episode
-	seasons    []hg.Season
-	recommends []hg.Series
-	epLoaded   bool
-	savedAt    time.Time
+	series      hg.Series
+	episodes    []hg.Episode
+	seasons     []hg.Season
+	recommends  []hg.Series
+	isComic     bool
+	recFallback bool
+	epLoaded    bool
+	savedAt     time.Time
 }
 
 // hgSeriesList stores a paginated, deduplicated list of series for a grid view.
@@ -165,6 +167,9 @@ type hgPage struct {
 	episodes       []hg.Episode
 	seasons        []hg.Season
 	recommends     []hg.Series
+	isComic        bool
+	recFallback    bool
+	recGen         int
 	reviews        *hgCommentFeed
 	epGroup        int
 	loading        bool
@@ -422,6 +427,8 @@ func (h *hgApp) saveDetailCache(p *hgPage) {
 	if len(p.recommends) > 0 {
 		e.recommends = slices.Clone(p.recommends)
 	}
+	e.isComic = p.isComic
+	e.recFallback = p.recFallback
 	e.savedAt = time.Now()
 }
 
@@ -1307,10 +1314,17 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 		title:    title,
 		seriesID: seed.ID,
 		series:   seed,
+		isComic:  hgInferComicContext(h, seed),
 		reviews:  newHGCommentFeed(seed.ID, ""),
 	}
 	if cached := h.detailCache[seed.ID]; cached != nil && time.Since(cached.savedAt) < hgDetailCacheTTL {
 		p.series = mergeHGSeries(p.series, cached.series)
+		if cached.series.ContentType != 0 && p.series.ContentType == 0 {
+			p.series.ContentType = cached.series.ContentType
+		}
+		if cached.isComic || hgIsComicSeries(p.series) {
+			p.isComic = true
+		}
 		if p.series.Title != "" {
 			p.title = p.series.Title
 		}
@@ -1328,8 +1342,9 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 		if len(cached.seasons) > 0 {
 			p.seasons = slices.Clone(cached.seasons)
 		}
-		if len(cached.recommends) > 0 {
+		if len(cached.recommends) > 0 && cached.isComic == p.isComic {
 			p.recommends = slices.Clone(cached.recommends)
+			p.recFallback = cached.recFallback
 		}
 	}
 	h.stack = append(h.stack, p)
@@ -1349,6 +1364,7 @@ func (a *app) hgSwitchSeason(p *hgPage, s hg.Season) {
 	if s.IsUpcoming() && statusText == "待上线" {
 		statusText = ""
 	}
+	prevContentType := p.series.ContentType
 	p.series = hg.Series{
 		ID:            s.SeriesID,
 		Title:         hgFirstNonEmpty(s.Title, p.series.Title),
@@ -1356,6 +1372,7 @@ func (a *app) hgSwitchSeason(p *hgPage, s hg.Season) {
 		EpisodeCount:  s.EpisodeCount,
 		ReleaseStatus: s.ReleaseStatus,
 		StatusText:    statusText,
+		ContentType:   prevContentType,
 	}
 	for i := range p.seasons {
 		p.seasons[i].Current = p.seasons[i].SeriesID == s.SeriesID
@@ -1364,6 +1381,7 @@ func (a *app) hgSwitchSeason(p *hgPage, s hg.Season) {
 	p.episodes = nil
 	p.epLoaded = false
 	p.recommends = nil
+	p.recFallback = false
 	p.reviews = newHGCommentFeed(s.SeriesID, "")
 	p.epGroup = 0
 	a.hgLoadDetail(p)
@@ -1506,6 +1524,13 @@ func (a *app) hgLoadDetail(p *hgPage) {
 			}
 			p.err = hg.ErrorInfo{}
 			p.series = mergeHGSeries(p.series, detail)
+			if detail.ContentType != 0 {
+				p.series.ContentType = detail.ContentType
+			}
+			if !p.isComic && hgIsComicSeries(p.series) {
+				p.isComic = true
+				a.hgLoadDetailRecommends(p, gen, id)
+			}
 			if p.series.Title != "" {
 				p.title = p.series.Title
 			}
@@ -1543,26 +1568,13 @@ func (a *app) hgLoadDetail(p *hgPage) {
 						p.series.ReleaseStatus = p.seasons[i].ReleaseStatus
 					}
 				}
+				hgPruneDetailRecommends(p)
 				h.saveDetailCache(p)
 			}
 		})
 	}()
 
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
-		recs, err := svc.SeriesRecommend(ctx, id)
-		cancel()
-		a.post(func() {
-			if p.gen != gen {
-				return
-			}
-			p.recLoading = false
-			if err == nil {
-				p.recommends = recs
-				h.saveDetailCache(p)
-			}
-		})
-	}()
+	a.hgLoadDetailRecommends(p, gen, id)
 
 	if p.reviews == nil || p.reviews.seriesID != id {
 		p.reviews = newHGCommentFeed(id, "")
