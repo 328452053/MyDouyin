@@ -1,6 +1,8 @@
 package dev.margbug.mydouyin.tv.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,5 +15,15 @@ class PhoneRemoteTest {
         assertFalse(phoneCanReach("http://127.0.0.1:39279/remote?k=abc"))
         assertFalse(phoneCanReach("http://localhost:39279/remote?k=abc"))
         assertFalse(phoneCanReach(""))
+    }
+
+    @Test
+    fun dataImageQrExtractsAndNormalizesBase64Payloads() {
+        assertEquals(
+            "iVBORw0KGgo+/",
+            decodeDataImageBase64("data:image/png;base64, iVBORw0KGgo-_ "),
+        )
+        assertNull(decodeDataImageBase64("https://passport.ximalaya.com/qr"))
+        assertNull(decodeDataImageBase64("data:image/png;base64,"))
     }
 }

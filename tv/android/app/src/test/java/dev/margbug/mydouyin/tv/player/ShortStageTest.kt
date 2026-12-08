@@ -4,6 +4,7 @@ import android.content.ContextWrapper
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import dev.margbug.mydouyin.tv.core.Aspect
+import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
@@ -186,5 +187,55 @@ class ShortStageTest {
             ShortStageOverlay.ERROR,
             shortStageOverlay(pb.session, "v2", pb.switching, pb.renderedFirstFrame, pb.error != null),
         )
+    }
+
+    @Test
+    fun ximalayaAudioStageTracksPlaybackStateAndLeavesVideoModesUntouched() {
+        val origin = MediaCard(
+            source = Mode.XIMALAYA,
+            id = "12580785",
+            title = "三体（全集）",
+            subtitle = "有声书 · 240集",
+            author = "729声工场",
+            cover = "http://127.0.0.1/cover.jpg",
+        )
+        assertNull(audioStageInfo(session("v1"), null, "", isPlaying = true, buffering = false))
+
+        val resolving = requireNotNull(audioStageInfo(null, origin, origin.cover, isPlaying = false, buffering = true))
+        assertEquals("三体（全集）", resolving.albumTitle)
+        assertEquals("主播 · 729声工场", resolving.authorLine)
+        assertEquals("正在解析音频…", resolving.statusText)
+        assertFalse(resolving.active)
+
+        val xmSession = PlaySession(
+            sessionId = "xm-1",
+            source = Mode.XIMALAYA,
+            id = "12580785",
+            title = "三体（全集）",
+            subtitle = "",
+            author = "729声工场",
+            streamUrl = "http://127.0.0.1/9002.m4a",
+            episodes = listOf(
+                Episode(index = 0, id = "9001", title = "第一集 科学边界"),
+                Episode(index = 1, id = "9002", title = "第二集 台球"),
+                Episode(index = 2, id = "9003", title = "第三集 射手与农场主"),
+            ),
+            currentEpisodeIndex = 1,
+        )
+        val playing = requireNotNull(audioStageInfo(xmSession, origin, origin.cover, isPlaying = true, buffering = false))
+        assertEquals("三体（全集）", playing.albumTitle)
+        assertEquals("第二集 台球", playing.episodeTitle)
+        assertEquals("第 2 / 3 集", playing.episodeProgress)
+        assertEquals("正在收听", playing.statusText)
+        assertTrue(playing.active)
+
+        val paused = requireNotNull(audioStageInfo(xmSession.copy(subtitle = "三体（全集）"), origin, "", isPlaying = false, buffering = false))
+        assertEquals("duplicate subtitle matching album title is collapsed", "", paused.episodeTitle)
+        assertEquals("已暂停", paused.statusText)
+        assertFalse(paused.active)
+
+        val buffering = requireNotNull(audioStageInfo(xmSession, origin, "", isPlaying = true, buffering = true))
+        assertEquals("缓冲中…", buffering.statusText)
+        assertFalse(buffering.active)
     }
 }

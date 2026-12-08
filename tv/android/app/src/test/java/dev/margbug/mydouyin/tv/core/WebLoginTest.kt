@@ -19,23 +19,32 @@ class WebLoginTest {
             assertTrue(site.allowsNavigation(site.cookieUrl))
         }
         assertTrue(WebLoginSite.DOUYIN.allowsNavigation("https://sso.douyin.com/verify"))
+        assertTrue(WebLoginSite.XIMALAYA.allowsNavigation("https://passport.ximalaya.com/page/web/login"))
+        assertTrue(WebLoginSite.XIMALAYA.allowsNavigation("https://www.ximalaya.com/my/subscribed"))
         assertFalse(WebLoginSite.DOUYIN.allowsNavigation("https://www.tiktok.com/login"))
         assertFalse(WebLoginSite.DOUYIN.allowsNavigation("https://www.douyin.com.example.test/"))
         assertFalse(WebLoginSite.TIKTOK.allowsNavigation("https://faketiktok.com/"))
         assertFalse(WebLoginSite.TIKTOK.allowsNavigation("https://example.test@www.tiktok.com/"))
         assertFalse(WebLoginSite.TIKTOK.allowsNavigation("http://www.tiktok.com/"))
+        assertFalse(WebLoginSite.XIMALAYA.allowsNavigation("https://ximalaya.com.example.test/"))
+        assertFalse(WebLoginSite.XIMALAYA.allowsNavigation("http://www.ximalaya.com/"))
+        assertEquals(WebLoginSite.XIMALAYA, WebLoginSite.forMode(Mode.XIMALAYA))
         assertNull(WebLoginSite.forMode(Mode.BILI))
     }
 
     @Test
     fun importRequiresThePlatformsSignedInCookie() {
-        val guestCookies = "ttwid=guest; sessionid=; broken; =empty"
+        val guestCookies = "ttwid=guest; sessionid=; 1&_token=; broken; =empty"
         assertNull(WebLoginSite.DOUYIN.cookiesForImport(guestCookies))
         assertNull(WebLoginSite.TIKTOK.cookiesForImport(guestCookies))
+        assertNull(WebLoginSite.XIMALAYA.cookiesForImport(guestCookies))
         assertNull(WebLoginSite.DOUYIN.cookiesForImport("sid_tt=session"))
         assertNotNull(WebLoginSite.DOUYIN.cookiesForImport("sessionid=session"))
         for (name in listOf("sessionid", "sessionid_ss", "sid_tt")) {
             assertNotNull(WebLoginSite.TIKTOK.cookiesForImport("$name=session"))
+        }
+        for (name in listOf("1&_token", "1%26_token", "_token")) {
+            assertNotNull(WebLoginSite.XIMALAYA.cookiesForImport("$name=334455%26secret"))
         }
     }
 
@@ -44,7 +53,11 @@ class WebLoginTest {
         MockWebServer().use { server ->
             server.start()
             val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "core-token"))
-            for ((site, session) in listOf(WebLoginSite.DOUYIN to "sessionid", WebLoginSite.TIKTOK to "sessionid_ss")) {
+            for ((site, session) in listOf(
+                WebLoginSite.DOUYIN to "sessionid",
+                WebLoginSite.TIKTOK to "sessionid_ss",
+                WebLoginSite.XIMALAYA to "1&_token",
+            )) {
                 server.enqueue(MockResponse().setBody("""{"signedIn":true,"account":"test account","canImport":true}"""))
                 val cookies = requireNotNull(site.cookiesForImport("ttwid=browser; $session=abc==; invalid; blank="))
                 val result = client.importAuth(site.mode, cookies)

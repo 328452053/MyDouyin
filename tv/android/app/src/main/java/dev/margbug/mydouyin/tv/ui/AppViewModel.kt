@@ -368,6 +368,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (card.cover.isBlank()) "" else c.imageUrl(card.cover, card.source)
     }
 
+    fun sessionCoverUrl(session: PlaySession?): String {
+        val raw = session?.cover?.takeIf { it.isNotBlank() }
+            ?: playOrigin?.takeIf { session == null || (it.source == session.source && it.id == session.id) }?.cover.orEmpty()
+                .ifBlank {
+                    val detCard = detail?.load?.valueOrNull?.card ?: detail?.card
+                    detCard?.takeIf { session == null || (it.source == session.source && it.id == session.id) }?.cover.orEmpty()
+                }
+        if (raw.isBlank()) return ""
+        val src = session?.source ?: playOrigin?.source ?: mode
+        return client?.imageUrl(raw, src) ?: raw
+    }
+
     // ---------------------------------------------------------------- remote control
 
     var playerInputTick by mutableIntStateOf(0)
@@ -428,6 +440,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 playbackQueue = null
                 liveList = null
                 comments = null
+                playOrigin = null
                 prefetched.clear()
             }
             Effect.TogglePlayPause -> playback.togglePlayPause()
@@ -713,8 +726,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun requestFor(card: MediaCard) = PlayRequest(card.source, card.id, episodeIndex = card.episodeIndex, extra = card.extra)
 
-    /** The card behind what is playing, for progress reports (hub history). */
-    private var playOrigin: MediaCard? = null
+    internal var playOrigin by mutableStateOf<MediaCard?>(null)
+        private set
 
     fun openDetail(card: MediaCard) {
         detail = DetailUi(card)
@@ -764,7 +777,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.interact(InteractRequest(card.source, card.id, action, target, card.authorId)) }
                 .onSuccess { a ->
                     detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
-                    if (card.source == Mode.FANQIE) invalidateMode(Mode.FANQIE) // 书架 shows it at once
+                    if (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) invalidateMode(card.source)
                 }
                 .onFailure(::showError)
         }
@@ -929,11 +942,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.interact(InteractRequest(s.source, s.id, action, target, authorIdOf(s))) }
                 .onSuccess { a ->
                     if (playback.session?.sessionId == s.sessionId) playback.updateActions(a)
+                    detail?.load?.valueOrNull?.let { det ->
+                        val detCard = det.card ?: detail?.card
+                        if (detCard?.source == s.source && detCard.id == s.id) {
+                            detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
+                        }
+                    }
                     if (s.source == Mode.LIVE && action == InteractAction.FOLLOW) {
                         invalidateMode(Mode.LIVE)
                         if (mode == Mode.LIVE) loadChannels(Mode.LIVE)
                     }
-                    showToast(actionToast(action, a))
+                    if (s.source == Mode.XIMALAYA && action == InteractAction.COLLECT) {
+                        invalidateMode(Mode.XIMALAYA)
+                    }
+                    showToast(actionToast(s.source, action, a))
                 }
                 .onFailure(::showError)
         }
@@ -942,9 +964,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun authorIdOf(s: PlaySession): String =
         playbackQueue?.current?.takeIf { it.id == s.id }?.authorId ?: ""
 
-    private fun actionToast(action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
+    private fun actionToast(source: Mode, action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"
-        InteractAction.COLLECT -> if (a.collected) "已收藏" else "已取消收藏"
+        InteractAction.COLLECT -> if (source == Mode.XIMALAYA) {
+            if (a.collected) "已订阅" else "已取消订阅"
+        } else {
+            if (a.collected) "已收藏" else "已取消收藏"
+        }
         InteractAction.FOLLOW -> if (a.followed) "已关注" else "已取消关注"
         InteractAction.COIN -> "已投币"
         InteractAction.TRIPLE -> "三连成功"
