@@ -1,5 +1,14 @@
 # PROGRESS
 
+## 第八波红果漫剧详情页推荐与「上新」日历类型筛选的已知局限（2026-12-09，#401 #402）
+
+- **做了什么**：
+  - **红果漫剧详情页「相关推荐」优先显示漫剧（#401，`4ba7b24`）**：实测确认红果漫剧 `GetSeries` 返回 `ContentType = 1004`（`motion_comic`，而 `Category` 为题材名），且漫剧调 `SeriesRecommend` 时上游仅返回 `ContentType = 1` 的通用真人剧列表，同时 `hgSwitchSeason` 切季重建 `p.series` 会丢弃原季 `ContentType`。现于 `hgPage` 与 `hgDetailCacheEntry` 持久化 `isComic` 与 `recFallback`、切季保留 `ContentType` 与漫剧身份，并按「`SeriesRecommend` 中的漫剧 → 本地已缓存的发现『漫剧』列表 → 实时拉取 `Discover("漫剧")` → 按题材关键词 `Search(..., hg.SearchComic)`」依次补充漫剧推荐、异步 `GetSeriesBatch` 补齐封面热度、剔除当前剧及同系列全部季；仅当所有漫剧来源均无结果而回退通用推荐时，将底部标题标为「更多好剧」（`More Dramas`）。
+  - **红果「上新」日历按全部 / 真人剧 / 漫剧筛选（#402，`ab789fd`）**：实测确认上游 `NewReleases`（`/reading/user/subscribe/list/`）不支持服务端类型参数且漫剧 `categories` 不含「漫剧」字样，但原始 JSON 已携带精确类型（已上线剧集为 `subscribe_data.content_type`，未上线预告为 `detail_schema` 中的 `video_content_type`，`1` 为真人短剧、`1004` 为漫剧）。现于 `internal/hg` 在同一次 `NewReleases` 响应中零额外请求提取并回填 `Series.ContentType`（缺失时由 `GetSeriesBatch` 异步补全并缓存），在「上新」日期栏正下方新增「全部（默认）/ 真人剧 / 漫剧」筛选胶囊：切换日期严格保留筛选选中态，过滤结果不足 12 部且有下一页时自动续拉（上限 8 页，避免第 1 页全为真人剧时点「漫剧」首屏空白），无匹配条目时展示对应类型的空状态文案。
+- **已知局限**：
+  - **#401 无显式标记漫剧与候选多样性边界**：若用户从非漫剧入口打开一部既无 `ContentType = 1004` 又无漫剧关键词标签的漫剧，前端无法仅凭上游响应识别其漫剧身份，会展示原始 `SeriesRecommend`；因平台无专属「相似漫剧」接口，补充顺序优先复用本地「发现 → 漫剧」缓存，不同漫剧详情页可能共享部分热门漫剧候选（已排除当前剧与同系列各季）。
+  - **#402 未来预告新类型编码与自动补拉上限边界**：未来预告日期中出现的非 `1004` 新编码（实测见 `video_content_type = 1002` 虚拍短剧与 `1007`）当前归入「真人剧」组，若后续上游将新编码划归漫剧体系需在 `hgClassifyNewSeries` 补充常量；单日期自动续拉安全上限为 8 页，极端情况下前 8 页全为另一类型时需继续向下滚动触发按需翻页。
+
 ## 第七波红果片尾尾音、发现热度/TV 相关作品与 MyBili 快捷键/播放列表的已知局限（2026-12-08，#398 #400 #399 #395 #397）
 
 - **做了什么**：
