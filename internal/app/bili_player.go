@@ -2431,7 +2431,8 @@ func (a *app) biliPickQuality(opt bili.QualityOption) {
 		a.biliOpenLogin()
 		return
 	}
-	if opt.NeedVIP && (a.bili == nil || !a.bili.account.IsVIP()) {
+	hasVIP := a.bili != nil && (a.bili.account.IsVIP() || (a.bili.player != nil && a.bili.player.pb.VIPProviderName != ""))
+	if opt.NeedVIP && !hasVIP {
 		a.toast = "该清晰度需 B 站大会员账号"
 		return
 	}
@@ -2448,7 +2449,18 @@ func (a *app) biliQualityMenu(c *ui.Context, bp *biliPlayer) {
 			bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
 		}
 	}
-	barMenu(c, "bili-quality-menu", btn, &bp.qualityOpen, 154, func() {
+	menuW := float32(154)
+	if bp.pb.VIPProviderName != "" {
+		menuW = 248
+	}
+	barMenu(c, "bili-quality-menu", btn, &bp.qualityOpen, menuW, func() {
+		if bp.pb.VIPProviderName != "" {
+			ui.Column(c.Key("bili-quality-vip-hint")).FillWidth().Padding(6, 10, 8, 10).Gap(6).Children(func() {
+				ui.Text(c, tl("正在使用大会员账号 "+bp.pb.VIPProviderName+" 的清晰度")).
+					FontSize(11.5).FontWeight(600).TextColor(pal.accent).MaxLines(2)
+				ui.Box(c).Height(1).Background(pal.hairline)
+			})
+		}
 		for _, opt := range bp.qualityOptions() {
 			if choice(c, biliQualityText(opt), opt.QN == bp.pb.Quality).Clicked() {
 				bp.qualityOpen = false

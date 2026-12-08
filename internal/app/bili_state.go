@@ -231,6 +231,7 @@ type biliApp struct {
 
 	// Authentication & QR login state
 	authChecked    bool
+	acctGen        int
 	signedIn       bool
 	account        bili.Account
 	loginOpen      bool
