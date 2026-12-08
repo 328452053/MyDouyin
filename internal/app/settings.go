@@ -91,6 +91,8 @@ type settings struct {
 
 	BiliGridDensity string `json:"biliGridDensity,omitempty"` // MyBili feed card density: "", "medium", or "compact"
 	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliRightClick  string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
+	BiliRightDouble string `json:"biliRightDouble,omitempty"` // a right double click on it
 
 	// 空降助手 (#278): off with no server until the user fills one in, and
 	// each category's policy where not its default.
@@ -206,6 +208,8 @@ func (s settings) equal(other settings) bool {
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
 		s.BlurAction == other.BlurAction &&
+		s.BiliRightClick == other.BiliRightClick &&
+		s.BiliRightDouble == other.BiliRightDouble &&
 		s.KeepOverlays == other.KeepOverlays &&
 		s.ClearScreen == other.ClearScreen &&
 		s.CommentsBelow == other.CommentsBelow &&
@@ -321,6 +325,7 @@ func (a *app) loadSettings(file string) {
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
 		a.blurAction = s.BlurAction
 	}
+	a.biliRight = [2]biliRightAction{parseBiliRightAction(s.BiliRightClick), parseBiliRightAction(s.BiliRightDouble)}
 	a.keepOverlay = s.KeepOverlays
 	a.setClear(s.ClearScreen)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
@@ -415,70 +420,72 @@ func (a *app) current() settings {
 	}
 	modeOrder, hiddenModes := a.modes.names()
 	return settings{
-		AutoNext:       a.autoNext,
-		ReverseNext:    a.reverseNext,
-		FollowLatest:   a.followLatest,
-		SearchVideos:   a.searchVideos,
-		SkipLive:       a.skipLive,
-		SkipAds:        a.skipAds,
-		LoudnessNorm:   a.loudnessNorm,
-		Danmaku:        !a.dmOff,
-		DanmakuSpeed:   dm.Speed,
-		DanmakuSize:    dm.Size,
-		DanmakuWeight:  dm.Weight,
-		DanmakuStroke:  dm.Stroke,
-		DanmakuOpacity: dm.Opacity,
-		DanmakuArea:    dm.Area,
-		DanmakuMerge:   dmMerge,
-		DanmakuBlock:   a.dmBlock,
-		Quality:        a.quality,
-		LiveQuality:    a.liveQuality,
-		Volume:         a.volume,
-		PlaybackSpeed:  a.playSpeed(),
-		ModeSpeeds:     a.modeSpeeds(),
-		SpeedStep:      a.playSpeedStep(),
-		Muted:          a.muted,
-		AutoUpdate:     a.upd.auto,
-		Theme:          a.orbit.theme,
-		Mode:           a.mode.String(),
-		StartPage:      a.launchPage,
-		ModeOrder:      modeOrder,
-		HiddenModes:    hiddenModes,
-		EdgeDockOff:    a.dockOff,
-		HGDirect:       &hgDirect,
-		HGSignerURL:    strings.TrimSpace(a.hgSignerURL),
-		HGSignerToken:  strings.TrimSpace(a.hgSignerToken),
-		HGFeedScope:    a.hgFeedScope,
-		HGFeedEpisodes: a.hgFeedEpisodes,
-		HGNextSeason:   nextSeason,
-		HGSourceReader: a.hgSourceReader,
-		HGDenseGrid:    a.hgDenseGrid,
-		ExtPlayer:      a.ext.id,
-		ExtPlayerPath:  a.ext.path,
-		ExtPlayerArgs:  a.ext.args,
-		ProxyURL:       a.proxyURL,
-		TikTokRegion:   region,
-		Subtitles:      subs,
-		SubTranslate:   subTr,
-		SubtitleSize:   a.subSize,
-		SeeThrough:     a.seeThrough,
-		CloseToTray:    a.closeToTray,
-		BlurAction:     a.blurAction,
-		KeepOverlays:   a.keepOverlay,
-		ClearScreen:    a.clear,
-		CommentsBelow:  a.commentsBelow,
-		CommentsHeight: a.commentsH,
-		CommentsWidth:  a.commentsW,
-		DockLabels:     a.dockLabels,
-		DockAway:       a.dockAwayWhilePlaying,
-		Companion:      a.comp.on,
-		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
-		YTQuality:      a.ytQuality,
-		YTTheater:      a.ytTheater,
-		AISub:          aiSubCfg,
-		AISubAuto:      a.aiSub.autoEnable,
-		Lang:           uiLang(),
-		KeyBindings:    a.keyOverrides,
+		AutoNext:        a.autoNext,
+		ReverseNext:     a.reverseNext,
+		FollowLatest:    a.followLatest,
+		SearchVideos:    a.searchVideos,
+		SkipLive:        a.skipLive,
+		SkipAds:         a.skipAds,
+		LoudnessNorm:    a.loudnessNorm,
+		Danmaku:         !a.dmOff,
+		DanmakuSpeed:    dm.Speed,
+		DanmakuSize:     dm.Size,
+		DanmakuWeight:   dm.Weight,
+		DanmakuStroke:   dm.Stroke,
+		DanmakuOpacity:  dm.Opacity,
+		DanmakuArea:     dm.Area,
+		DanmakuMerge:    dmMerge,
+		DanmakuBlock:    a.dmBlock,
+		Quality:         a.quality,
+		LiveQuality:     a.liveQuality,
+		Volume:          a.volume,
+		PlaybackSpeed:   a.playSpeed(),
+		ModeSpeeds:      a.modeSpeeds(),
+		SpeedStep:       a.playSpeedStep(),
+		Muted:           a.muted,
+		AutoUpdate:      a.upd.auto,
+		Theme:           a.orbit.theme,
+		Mode:            a.mode.String(),
+		StartPage:       a.launchPage,
+		ModeOrder:       modeOrder,
+		HiddenModes:     hiddenModes,
+		EdgeDockOff:     a.dockOff,
+		HGDirect:        &hgDirect,
+		HGSignerURL:     strings.TrimSpace(a.hgSignerURL),
+		HGSignerToken:   strings.TrimSpace(a.hgSignerToken),
+		HGFeedScope:     a.hgFeedScope,
+		HGFeedEpisodes:  a.hgFeedEpisodes,
+		HGNextSeason:    nextSeason,
+		HGSourceReader:  a.hgSourceReader,
+		HGDenseGrid:     a.hgDenseGrid,
+		ExtPlayer:       a.ext.id,
+		ExtPlayerPath:   a.ext.path,
+		ExtPlayerArgs:   a.ext.args,
+		ProxyURL:        a.proxyURL,
+		TikTokRegion:    region,
+		Subtitles:       subs,
+		SubTranslate:    subTr,
+		SubtitleSize:    a.subSize,
+		SeeThrough:      a.seeThrough,
+		CloseToTray:     a.closeToTray,
+		BlurAction:      a.blurAction,
+		BiliRightClick:  string(a.biliRight[0]),
+		BiliRightDouble: string(a.biliRight[1]),
+		KeepOverlays:    a.keepOverlay,
+		ClearScreen:     a.clear,
+		CommentsBelow:   a.commentsBelow,
+		CommentsHeight:  a.commentsH,
+		CommentsWidth:   a.commentsW,
+		DockLabels:      a.dockLabels,
+		DockAway:        a.dockAwayWhilePlaying,
+		Companion:       a.comp.on,
+		UIScale:         onOff(a.uiScale == 1, 0, a.uiScale),
+		YTQuality:       a.ytQuality,
+		YTTheater:       a.ytTheater,
+		AISub:           aiSubCfg,
+		AISubAuto:       a.aiSub.autoEnable,
+		Lang:            uiLang(),
+		KeyBindings:     a.keyOverrides,
 
 		BiliGridDensity: normalizeBiliGridDensity(a.biliGridDensity),
 		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
@@ -1049,6 +1056,23 @@ func (a *app) settingsBody(c *ui.Context) {
 					a.hgNextSeasonOff = !nextSeason
 				}
 			})
+			for i, what := range [2]struct{ key, title, note string }{
+				{"biliRightClick", "B 站画面右键单击", "在 B 站视频画面上按一下鼠标右键"},
+				{"biliRightDouble", "B 站画面右键双击", "设了双击时，单击会稍等片刻确认不是双击"},
+			} {
+				row(what.title, what.note, func() {
+					labels, cur := make([]string, len(biliRightActions)), ""
+					for j, r := range biliRightActions {
+						labels[j] = r.label
+						if r.value == a.biliRight[i] {
+							cur = r.label
+						}
+					}
+					seg(what.key, what.title, cur, labels, func(v string) {
+						a.biliRight[i] = biliRightActions[slices.Index(labels, v)].value
+					})
+				})
+			}
 			sponsorPill := onOff(a.sponsor.ready(), "已开启", "未开启")
 			disclosure("sponsor", "B 站空降助手", "按社区标注跳过广告、片头片尾，兼容 SponsorBlock 协议", sponsorPill, a.sponsor.ready(), &a.settingsSponsorOpen, func() {
 				a.sponsorRows(c, row, seg)

@@ -383,26 +383,28 @@ type app struct {
 	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
 	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
 	keyOverrides   map[string]string
-	keyRec         *keyRecording // 快捷键 waiting for a key, nil otherwise
-	speedBits      atomic.Uint64 // speed for the decoders
-	speedDue       time.Time     // when the speed the keys set reaches the players; zero once it has
-	fwd            forward       // → held down (shortcuts.go)
-	autoNext       bool          // 连播: the next video once one ends, rather than again
-	reverseNext    bool          // 倒序连播: in an author's works or a 合集, 连播 goes up the list (#229)
-	followLatest   bool          // 关注 sorted 最新: the newest videos first, not Douyin's order (#227)
-	searchVideos   bool          // 抖音 searches 视频 only, not 综合 (#358)
-	blurAction     string        // 切走窗口时, one of blurActions (#220)
-	blurResume     func()        // plays on what leaving the app paused, as it comes back
-	blurPip        bool          // 小窗 opened as the app was left, closed as it comes back
-	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
-	skipAds        bool          // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
-	loudnessNorm   bool          // 音量均衡: level every stream's loudness
-	comp           companionSvc  // 客厅伴侣服务 (companion.go)
-	dmOff          bool          // bullet comments hidden
-	dmStyle        danmakuStyle  // bullet-comment speed, font size, stroke, opacity
-	dmMergeOff     bool          // repeats each shown, rather than folded into one as 来了×12
-	dmBlock        []string      // words whose bullet comments are not shown, kept on this computer
-	dmBlockText    string        // the blocked word being written in the settings
+	keyRec         *keyRecording      // 快捷键 waiting for a key, nil otherwise
+	speedBits      atomic.Uint64      // speed for the decoders
+	speedDue       time.Time          // when the speed the keys set reaches the players; zero once it has
+	fwd            forward            // → held down (shortcuts.go)
+	autoNext       bool               // 连播: the next video once one ends, rather than again
+	reverseNext    bool               // 倒序连播: in an author's works or a 合集, 连播 goes up the list (#229)
+	followLatest   bool               // 关注 sorted 最新: the newest videos first, not Douyin's order (#227)
+	searchVideos   bool               // 抖音 searches 视频 only, not 综合 (#358)
+	blurAction     string             // 切走窗口时, one of blurActions (#220)
+	biliRight      [2]biliRightAction // a right click and a right double click on MyBili's picture (#361)
+	biliRightGen   int                // a right click waiting to see whether a second follows
+	blurResume     func()             // plays on what leaving the app paused, as it comes back
+	blurPip        bool               // 小窗 opened as the app was left, closed as it comes back
+	skipLive       bool               // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
+	skipAds        bool               // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
+	loudnessNorm   bool               // 音量均衡: level every stream's loudness
+	comp           companionSvc       // 客厅伴侣服务 (companion.go)
+	dmOff          bool               // bullet comments hidden
+	dmStyle        danmakuStyle       // bullet-comment speed, font size, stroke, opacity
+	dmMergeOff     bool               // repeats each shown, rather than folded into one as 来了×12
+	dmBlock        []string           // words whose bullet comments are not shown, kept on this computer
+	dmBlockText    string             // the blocked word being written in the settings
 	dmBlockBox     ui.Handle
 	dmBadges       map[dmBadgeKey]*dmBadge // merged comments' count pills, by count and size
 	dmSprites      dmSpriteCache           // cached GPU canvases for flying bullet comments

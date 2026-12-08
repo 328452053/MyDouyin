@@ -3725,4 +3725,13 @@ var enText = map[string]string{
 	"当前章节未解锁，无法听书":                      "This chapter is locked and cannot be read aloud",
 	"请先在设置中填写自定义 TTS 接口地址":              "Set a custom TTS API URL in Settings first",
 	"下一章未解锁，已停止听书":                      "Next chapter is locked; stopped reading aloud",
+
+	// MyBili's right click (#361)
+	"开关评论区":     "Toggle comments",
+	"返回上一页":     "Go back",
+	"回到首页":      "Go home",
+	"B 站画面右键单击": "Bilibili: right-click the picture",
+	"在 B 站视频画面上按一下鼠标右键":   "One right click on a Bilibili video's picture",
+	"B 站画面右键双击":           "Bilibili: right double-click the picture",
+	"设了双击时，单击会稍等片刻确认不是双击": "With a double-click action set, a single click waits a moment to tell them apart",
 }

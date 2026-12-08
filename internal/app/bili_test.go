@@ -2809,3 +2809,61 @@ func TestBiliF5RefreshesList(t *testing.T) {
 		t.Fatalf("F5 over a video replaced it: playing=%v", a.biliPlaying())
 	}
 }
+
+// A right click on the picture does what 设置 chose (#361): at once without
+// a double-click action, after a pause with one, and a double click its
+// own action alone; with neither, nothing.
+func TestBiliRightClickActions(t *testing.T) {
+	t.Parallel()
+	a, tt := newBiliPlayingApp(t, &stubBiliService{})
+	tt.SetSize(1400, 860)
+	tt.Frame()
+	bp := a.bili.player
+	full, ok := tt.Find("全屏")
+	if !ok {
+		t.Fatalf("no 全屏 button: %q", tt.Texts())
+	}
+	x, y := full.X-200, full.Y-150 // on the picture, above the bar
+	rightClick := func() {
+		tt.RightClickAt(x, y)
+		tt.Frame()
+	}
+
+	bp.drawerOpen = false
+	rightClick()
+	if bp.drawerOpen || !a.biliPlaying() {
+		t.Fatal("a right click acted with no action set")
+	}
+
+	a.biliRight = [2]biliRightAction{biliRightComments, biliRightNone}
+	rightClick()
+	if !bp.drawerOpen || bp.drawerTab != biliDrawerTabComments {
+		t.Fatalf("开关评论区 left the panel open=%v tab=%d", bp.drawerOpen, bp.drawerTab)
+	}
+	tt.Advance(time.Second) // not a double click with the next
+	rightClick()
+	if bp.drawerOpen {
+		t.Fatal("开关评论区 again left the comments open")
+	}
+
+	// With a double-click action the single waits, and a double click
+	// does that action alone.
+	a.biliRight = [2]biliRightAction{biliRightBack, biliRightComments}
+	tt.Advance(time.Second)
+	rightClick()
+	rightClick()
+	if !bp.drawerOpen {
+		t.Fatal("the double click did not open the comments")
+	}
+	time.Sleep(biliRightDoubleWait + 100*time.Millisecond)
+	tt.Frame()
+	if !a.biliPlaying() {
+		t.Fatal("the double click's first click went back as well")
+	}
+	tt.Advance(time.Second)
+	rightClick()
+	if !a.biliPlaying() {
+		t.Fatal("the single acted before the double click's time was up")
+	}
+	waitUntil(t, a, tt, "返回上一页 after its wait", func() bool { return !a.biliPlaying() && a.bili.top() == nil })
+}

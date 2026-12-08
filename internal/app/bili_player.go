@@ -1895,7 +1895,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 	box.Children(func() {
 		picture := ui.Box(c.Key("bili-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0)
 		if !a.pipOn {
-			picture.HandleInput(a.videoInput(a.biliTogglePlay))
+			picture.HandleInput(a.biliPictureInput(bp))
 		}
 
 		bounds := box.Bounds()
@@ -3141,4 +3141,108 @@ func (a *app) biliRelatedDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 			a.biliOpenVideo(v)
 		}
 	}).Grow(1).Padding(4, 8, 12, 8)
+}
+
+// biliRightAction is what a right click on MyBili's picture does (#361).
+type biliRightAction string
+
+const (
+	biliRightNone     biliRightAction = ""
+	biliRightComments biliRightAction = "comments"
+	biliRightBack     biliRightAction = "back"
+	biliRightHome     biliRightAction = "home"
+)
+
+// biliRightActions are the actions 设置 offers, in its order.
+var biliRightActions = []struct {
+	value biliRightAction
+	label string
+}{
+	{biliRightNone, "无"},
+	{biliRightComments, "开关评论区"},
+	{biliRightBack, "返回上一页"},
+	{biliRightHome, "回到首页"},
+}
+
+func parseBiliRightAction(s string) biliRightAction {
+	for _, r := range biliRightActions {
+		if string(r.value) == s {
+			return r.value
+		}
+	}
+	return biliRightNone
+}
+
+// biliRightDoubleWait is how long a right click waits for a second one when
+// a double click does something else: the systems' double-click time.
+const biliRightDoubleWait = 500 * time.Millisecond
+
+// biliPictureInput is the picture's: a click plays or pauses and a double
+// click goes full screen, as on every player; a right click and a right
+// double click do what 设置 chose (#361). Without a double-click action a
+// right click acts at once; with none at all the picture leaves it alone.
+func (a *app) biliPictureInput(bp *biliPlayer) func(ui.InputEvent) bool {
+	left := a.videoInput(a.biliTogglePlay)
+	return func(ev ui.InputEvent) bool {
+		if ev.Button != 1 || ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputPointerUp {
+			return left(ev)
+		}
+		single, double := a.biliRight[0], a.biliRight[1]
+		if single == biliRightNone && double == biliRightNone {
+			return false
+		}
+		if ev.Kind == ui.InputPointerUp && !ev.Canceled {
+			a.biliRightGen++
+			switch {
+			case ev.Clicks == 2 && double != biliRightNone:
+				a.biliRightDo(bp, double)
+			case ev.Clicks > 1 && double != biliRightNone: // a third click
+			case double == biliRightNone:
+				a.biliRightDo(bp, single)
+			default:
+				gen := a.biliRightGen
+				time.AfterFunc(biliRightDoubleWait, func() {
+					a.post(func() {
+						if a.biliRightGen == gen {
+							a.biliRightDo(bp, single)
+						}
+					})
+				})
+			}
+		}
+		return true
+	}
+}
+
+// biliRightDo does act over bp, if bp still plays.
+func (a *app) biliRightDo(bp *biliPlayer, act biliRightAction) {
+	if !a.biliPlaying() || a.bili.player != bp {
+		return
+	}
+	switch act {
+	case biliRightComments:
+		bp.toggleComments()
+	case biliRightBack, biliRightHome:
+		if a.theater || a.fullScreen() {
+			a.setFullScreen(false)
+		}
+		if act == biliRightBack {
+			a.biliPop()
+			return
+		}
+		b := a.bili
+		a.biliStopPlayer()
+		a.biliStopLive()
+		b.stack, b.root = nil, biliRootHome
+		a.biliEnsureActiveLoaded()
+	}
+}
+
+// toggleComments opens the side panel on 评论, or closes it showing them.
+func (bp *biliPlayer) toggleComments() {
+	if bp.drawerOpen && bp.drawerTab == biliDrawerTabComments {
+		bp.drawerOpen = false
+		return
+	}
+	bp.drawerOpen, bp.drawerTab = true, biliDrawerTabComments
 }
