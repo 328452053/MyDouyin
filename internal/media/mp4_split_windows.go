@@ -122,12 +122,12 @@ func openMP4Split(original, base string, release func(), opts StreamOptions, s *
 	go func() { sound <- openMP4Sound(base+mp4SplitAudio, s) }()
 	vp, err := openVideoURL(base + mp4SplitVideo)
 	if err != nil {
-		s.stopSplit()
+		s.disable()
 		VideoDiagf("split MP4 video open: %v", err)
 	}
 	d := <-sound
 	if err != nil || d == nil {
-		s.stopSplit()
+		s.disable()
 		if d != nil {
 			d.Close()
 		}

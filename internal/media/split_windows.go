@@ -65,6 +65,11 @@ type splitAudio struct {
 	parkedEnded bool
 	wakeUntil   time.Time
 	endOff      func()
+
+	// Asynchronous native fallback state, guarded by Live.mu (#393).
+	restoring  bool            // background openVideoURL(native) is in flight
+	restoredVP *ui.VideoPlayer // ready native player awaiting UI-thread swap in Sync
+	restorePos time.Duration   // position captured before tearing down split playback
 }
 
 const (
@@ -262,6 +267,10 @@ func (s *splitAudio) close() {
 	if s.p != nil {
 		s.p.Close()
 	}
+	if s.restoredVP != nil {
+		s.restoredVP.Close()
+		s.restoredVP = nil
+	}
 }
 
 // playsAs says for app.log how l plays: the sound with the picture, or
@@ -326,38 +335,110 @@ func openDASHSplit(original, base string, release func(), opts StreamOptions, p 
 
 // restoreNative, from Sync, has Media Foundation play the stream's own
 // sound and picture again once the split ones failed, and reports whether
-// it took old, l's player whose error is oldErr, off l.
+// it handled this frame (either swapping in the restored player or waiting
+// on an in-flight background open). Opening the native player runs off the
+// UI thread so a slow or stalled upstream never freezes the window (#393).
 func (l *Live) restoreNative(old *ui.VideoPlayer, oldErr error) bool {
 	l.mu.Lock()
 	s := l.split
-	if l.vp != old || s == nil || s.native == "" || !s.failed() && audio.Err() == nil && oldErr == nil {
+	if l.closed || l.vp != old || s == nil {
 		l.mu.Unlock()
 		return false
 	}
+	if vp := s.restoredVP; vp != nil {
+		oldPos := s.restorePos
+		s.restoredVP = nil
+		s.restoring = false
+		return l.installRestoredNativeLocked(old, s, vp, oldPos)
+	}
+	if s.restoring {
+		l.mu.Unlock()
+		return true
+	}
+	if s.native == "" || !s.failed() && audio.Err() == nil && oldErr == nil {
+		l.mu.Unlock()
+		return false
+	}
+	native := s.native
+	route := l.diagRoute
+	lastV := s.lastV
+	parkedPos := time.Duration(-1)
+	if s.parked && s.p != nil {
+		parkedPos = s.p.Position()
+	}
+	if s.p != nil && s.p.Playing() {
+		s.p.Pause()
+	}
+	s.restoring = true
 	l.mu.Unlock()
-	VideoDiagf("split sound failed, restoring native playback")
-	oldPos := old.Position()
-	if s.split != nil {
-		s.split.restore() // before the player opens: its segments must have their sound
-	}
-	vp, err := openVideoURL(s.native)
-	if err != nil {
-		VideoDiagf("native playback: %v", err)
-		l.mu.Lock()
-		s.native = "" // once: the player's error goes on to its owner
-		l.mu.Unlock()
-		return false
+
+	oldPos := parkedPos
+	if oldPos < 0 {
+		oldPos = old.Position()
+		if oldPos <= 0 && oldErr != nil && lastV > 0 {
+			oldPos = lastV
+		}
 	}
 
 	l.mu.Lock()
-	if l.closed || l.split != s { // closed, or restored by a frame meanwhile
+	if l.closed || l.split != s || l.vp != old {
+		s.restoring = false
+		l.mu.Unlock()
+		return false
+	}
+	s.restorePos = oldPos
+	l.mu.Unlock()
+
+	VideoDiagf("split sound failed, restoring native playback")
+	go l.openRestoredNative(s, native, route)
+	return true
+}
+
+// openNativeVideoURL opens the fallback native stream; tests may wrap it to
+// inject deterministic latency before delegating to openVideoURL.
+var openNativeVideoURL = openVideoURL
+
+func (l *Live) openRestoredNative(s *splitAudio, native string, route *proxyRoute) {
+	l.mu.Lock()
+	stale := l.closed || l.split != s
+	l.mu.Unlock()
+	if stale {
+		return
+	}
+	if s.split != nil {
+		s.split.restore() // before the player opens: its segments must have their sound
+	}
+	if s.mp4 != nil && s.mp4.proxy != nil {
+		s.mp4.proxy.disable() // before openVideoURL: stream.mp4 must bypass the split cache
+		if s.mp4.proxy.route != nil {
+			route = s.mp4.proxy.route
+		}
+	}
+	if route != nil {
+		route.setPlayerURL(native)
+	}
+	vp, err := openNativeVideoURL(native)
+	if err != nil {
+		VideoDiagf("native playback: %v", err)
+		l.mu.Lock()
+		if !l.closed && l.split == s {
+			s.native = "" // once: the player's error goes on to its owner
+			s.restoring = false
+		}
+		l.mu.Unlock()
+		return
+	}
+	l.mu.Lock()
+	if l.closed || l.split != s {
 		l.mu.Unlock()
 		vp.Close()
-		return true
+		return
 	}
-	if s.mp4 != nil {
-		s.mp4.proxy.stopSplit()
-	}
+	s.restoredVP = vp
+	l.mu.Unlock()
+}
+
+func (l *Live) installRestoredNativeLocked(old *ui.VideoPlayer, s *splitAudio, vp *ui.VideoPlayer, oldPos time.Duration) bool {
 	if !l.hasPending {
 		l.pendingSeek = oldPos
 		if l.seeking {
