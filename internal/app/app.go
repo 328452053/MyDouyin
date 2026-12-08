@@ -610,6 +610,7 @@ type app struct {
 	tv            *tvApp
 	fq            *fqApp
 	ml            *liveApp
+	guestSigner   guestLiveSigner
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -4535,6 +4536,8 @@ func Run() error {
 			a.ttWeb.destroy()
 			a.ytWeb.closed = true
 			a.ytWeb.destroy()
+			a.guestSigner.closed = true
+			a.destroyGuestLiveSigner()
 			for _, p := range a.pages {
 				for _, s := range p.list {
 					a.release(s)

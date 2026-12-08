@@ -2,7 +2,9 @@ package live
 
 import (
 	"context"
+	"crypto/tls"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -139,6 +141,59 @@ type DanmakuMsg struct {
 	SuperChat bool      `json:"superChat,omitempty"`
 	Price     int       `json:"price,omitempty"`
 	At        time.Time `json:"at"`
+}
+
+type SearchRoom struct {
+	Platform   Platform  `json:"platform"`
+	RoomID     string    `json:"roomId"`
+	Title      string    `json:"title"`
+	Anchor     string    `json:"anchor"`
+	Category   string    `json:"category,omitempty"`
+	Cover      string    `json:"cover,omitempty"`
+	Avatar     string    `json:"avatar,omitempty"`
+	Online     int64     `json:"online,omitempty"`
+	OnlineText string    `json:"onlineText,omitempty"`
+	State      LiveState `json:"state"`
+}
+
+var legacyCipherSuites = sync.OnceValue(func() []uint16 {
+	var ids []uint16
+	for _, cs := range tls.CipherSuites() {
+		ids = append(ids, cs.ID)
+	}
+	return append(ids,
+		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	)
+})
+
+// LegacyCipherSuites returns Go's default TLS cipher suites plus TLS 1.2 RSA-GCM
+// suites required by legacy live CDN and danmaku edges (such as danmuproxy.douyu.com:8506).
+func LegacyCipherSuites() []uint16 {
+	return legacyCipherSuites()
+}
+
+type danmakuStatusKey struct{}
+
+// DanmakuStatusFunc reports live danmaku transport transitions (online=true once
+// the WebSocket or poller handshake succeeds; online=false when disconnecting or
+// backing off before reconnect).
+type DanmakuStatusFunc func(online bool, err error)
+
+func WithDanmakuStatus(ctx context.Context, fn DanmakuStatusFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, danmakuStatusKey{}, fn)
+}
+
+func NotifyDanmakuStatus(ctx context.Context, online bool, err error) {
+	if ctx == nil {
+		return
+	}
+	if fn, ok := ctx.Value(danmakuStatusKey{}).(DanmakuStatusFunc); ok && fn != nil {
+		fn(online, err)
+	}
 }
 
 type Provider interface {

@@ -3,6 +3,7 @@ package douyu
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"douyin/internal/live"
 )
 
 const (
@@ -120,12 +123,38 @@ type Client struct {
 	heartbeatInterval time.Duration
 }
 
-func NewClient(httpClient *http.Client, cookieFunc func() string) *Client {
-	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout: 10 * time.Second,
+func withDouyuTLS(hc *http.Client) *http.Client {
+	if hc == nil {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.TLSClientConfig = &tls.Config{CipherSuites: live.LegacyCipherSuites()}
+		return &http.Client{Transport: tr, Timeout: 10 * time.Second}
+	}
+	if hc.Transport == nil {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.TLSClientConfig = &tls.Config{CipherSuites: live.LegacyCipherSuites()}
+		cp := *hc
+		cp.Transport = tr
+		return &cp
+	}
+	if tr, ok := hc.Transport.(*http.Transport); ok {
+		if tr.TLSClientConfig == nil || len(tr.TLSClientConfig.CipherSuites) == 0 {
+			cloned := tr.Clone()
+			if cloned.TLSClientConfig == nil {
+				cloned.TLSClientConfig = &tls.Config{}
+			} else {
+				cloned.TLSClientConfig = cloned.TLSClientConfig.Clone()
+			}
+			cloned.TLSClientConfig.CipherSuites = live.LegacyCipherSuites()
+			cp := *hc
+			cp.Transport = cloned
+			return &cp
 		}
 	}
+	return hc
+}
+
+func NewClient(httpClient *http.Client, cookieFunc func() string) *Client {
+	httpClient = withDouyuTLS(httpClient)
 	return &Client{
 		httpClient:    httpClient,
 		cookieFunc:    cookieFunc,

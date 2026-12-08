@@ -114,8 +114,9 @@ type stubLiveBackend struct {
 	resolveCalls map[string]int
 	dmFeeds      map[string][]livepkg.DanmakuMsg
 	dmActive     map[string]int
-	canSendBili  bool
-	sentDanmaku  []string
+	canSendBili   bool
+	sentDanmaku   []string
+	searchResults []livepkg.SearchRoom
 }
 
 func newStubLiveBackend() *stubLiveBackend {
@@ -200,6 +201,22 @@ func (s *stubLiveBackend) ResolveStream(_ context.Context, req livepkg.StreamReq
 	}, nil
 }
 
+func (s *stubLiveBackend) Search(_ context.Context, keyword string, platform livepkg.Platform) ([]livepkg.SearchRoom, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kw := strings.ToLower(strings.TrimSpace(keyword))
+	var out []livepkg.SearchRoom
+	for _, rm := range s.searchResults {
+		if platform != "" && rm.Platform != platform {
+			continue
+		}
+		if kw == "" || strings.Contains(strings.ToLower(rm.Anchor), kw) || strings.Contains(strings.ToLower(rm.Title), kw) || strings.Contains(strings.ToLower(rm.Category), kw) {
+			out = append(out, rm)
+		}
+	}
+	return out, nil
+}
+
 func (s *stubLiveBackend) ConnectDanmaku(ctx context.Context, platform livepkg.Platform, roomID string, onMsg func(livepkg.DanmakuMsg)) error {
 	k := s.key(platform, roomID)
 	s.mu.Lock()
@@ -207,6 +224,7 @@ func (s *stubLiveBackend) ConnectDanmaku(ctx context.Context, platform livepkg.P
 	feed := append([]livepkg.DanmakuMsg(nil), s.dmFeeds[k]...)
 	s.mu.Unlock()
 
+	livepkg.NotifyDanmakuStatus(ctx, true, nil)
 	for _, m := range feed {
 		onMsg(m)
 	}
@@ -926,6 +944,198 @@ func TestMyLiveWebDAVFollowsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestMyLivePorcelainLogoAndMediaClientNoBodyTimeout(t *testing.T) {
+	img, err := png.Decode(bytes.NewReader(liveLogoPNG))
+	if err != nil {
+		t.Fatalf("decode liveLogoPNG: %v", err)
+	}
+	for _, pt := range [][2]int{{14, 14}, {114, 114}, {64, 10}, {64, 118}} {
+		r, g, b, a := img.At(pt[0], pt[1]).RGBA()
+		r8, g8, b8, a8 := r>>8, g>>8, b>>8, a>>8
+		if a8 < 240 || r8 < 200 || g8 < 208 || b8 < 220 {
+			t.Fatalf("liveLogoPNG cushion pixel (%d,%d) = rgba(%d,%d,%d,%d), want porcelain-white squircle base", pt[0], pt[1], r8, g8, b8, a8)
+		}
+	}
+
+	env := newMyLiveTestEnv(t)
+	env.a.switchMode(modeLive)
+	env.settle()
+	l := env.a.ml
+	if l.mediaClient == nil || l.mediaClient.Timeout != 0 {
+		t.Fatalf("mediaClient.Timeout = %v, want 0 (unbounded streaming body)", l.mediaClient)
+	}
+	if l.httpClient == nil || l.httpClient.Timeout != 12*time.Second {
+		t.Fatalf("httpClient.Timeout = %v, want 12s", l.httpClient)
+	}
+
+	env.a.livePlayChannelInSlot(0, livepkg.Channel{
+		Platform: livepkg.PlatformDouyu,
+		RoomID:   "6135669",
+		Name:     "甜星kitty",
+	})
+	env.settle()
+	if !l.cells[0].wsOnline || l.cells[0].wsStatusTxt != "弹幕已连接" {
+		t.Fatalf("slot 0 danmaku status = (online=%v, txt=%q), want (true, 弹幕已连接)", l.cells[0].wsOnline, l.cells[0].wsStatusTxt)
+	}
+}
+
+func TestMyLiveCrossPlatformSearchAndSubscribe(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	env.backend.searchResults = []livepkg.SearchRoom{
+		{Platform: livepkg.PlatformHuya, RoomID: "660000", Anchor: "英雄联盟赛事", Title: "LPL 总决赛", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "180万"},
+		{Platform: livepkg.PlatformDouyu, RoomID: "288016", Anchor: "英雄联盟官方赛事", Title: "LPL 二路解说", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "96万"},
+		{Platform: livepkg.PlatformBili, RoomID: "7734200", Anchor: "哔哩哔哩英雄联盟赛事", Title: "4K 原画直播", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "64万"},
+		{Platform: livepkg.PlatformDouyin, RoomID: "208346497254", Anchor: "抖音英雄联盟", Title: "峡谷之巅冲分", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "25万"},
+	}
+
+	env.a.switchMode(modeLive)
+	env.settle()
+
+	l := env.a.ml
+	l.rawInput = "英雄联盟"
+	env.a.liveSubmitInput()
+	env.settle()
+
+	if !l.discoverOpen || l.discoverBusy || len(l.discoverResults) != 4 {
+		t.Fatalf("cross-platform search state: open=%v busy=%v results=%d", l.discoverOpen, l.discoverBusy, len(l.discoverResults))
+	}
+
+	// Subscribe to the Bilibili result and play the Douyu result.
+	env.a.liveSubscribeSearchRoom(l.discoverResults[2])
+	env.settle()
+	if len(l.follows.List()) != 1 || l.follows.List()[0].Platform != livepkg.PlatformBili {
+		t.Fatalf("follows after subscribe = %+v, want bilibili:7734200", l.follows.List())
+	}
+
+	env.a.livePlayChannelInSlot(0, livepkg.Channel{
+		Platform: l.discoverResults[1].Platform,
+		RoomID:   l.discoverResults[1].RoomID,
+		Name:     l.discoverResults[1].Anchor,
+	})
+	env.settle()
+	if l.cells[0].platform != livepkg.PlatformDouyu || l.cells[0].roomID != "288016" {
+		t.Fatalf("slot 0 after clicking search result = %s:%s, want douyu:288016", l.cells[0].platform, l.cells[0].roomID)
+	}
+
+	if err := env.tt.Click("返回订阅"); err != nil {
+		t.Fatalf("click 返回订阅: %v", err)
+	}
+	env.settle()
+	if l.discoverOpen {
+		t.Fatal("discoverOpen remained true after clicking 返回订阅")
+	}
+}
+
+func TestMyLiveDragToZoneAutoPartitioning(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	env.a.switchMode(modeLive)
+	env.settle()
+
+	chHuya := livepkg.Channel{Platform: livepkg.PlatformHuya, RoomID: "441195", Name: "胖炸"}
+	dDouyu := liveChanDrag{Platform: livepkg.PlatformDouyu, RoomID: "6135669", Name: "甜星kitty"}
+	dBili := liveChanDrag{Platform: livepkg.PlatformBili, RoomID: "34348", Name: "棉花大哥哥"}
+	dDouyin := liveChanDrag{Platform: livepkg.PlatformDouyin, RoomID: "208346497254", Name: "妖怪金手指"}
+
+	l := env.a.ml
+	env.a.livePlayChannelInSlot(0, chHuya)
+	env.settle()
+
+	// 1x1 -> drag right half -> auto-splits into 1x2 with Huya left, Douyu right.
+	env.a.liveApplyDrop(liveDropSplitRight, dDouyu)
+	env.settle()
+	if l.layout != liveLayout1x2 || l.cells[0].roomID != "441195" || l.cells[1].roomID != "6135669" {
+		t.Fatalf("after right split drop: layout=%s c0=%s c1=%s", l.layout, l.cells[0].roomID, l.cells[1].roomID)
+	}
+
+	// 1x2 -> drag 1+2 zone -> auto-expands into 1+2 with Bili in slot 2.
+	env.a.liveApplyDrop(liveDropSub1Plus2, dBili)
+	env.settle()
+	if l.layout != liveLayout1Plus2 || l.cells[2].roomID != "34348" {
+		t.Fatalf("after 1+2 drop: layout=%s c2=%s", l.layout, l.cells[2].roomID)
+	}
+
+	// 1+2 -> drag 4th quadrant -> auto-expands into 2x2 with Douyin in slot 3.
+	env.a.liveApplyDrop(liveDropSlot3, dDouyin)
+	env.settle()
+	if l.layout != liveLayout2x2 || l.cells[3].roomID != "208346497254" {
+		t.Fatalf("after 2x2 drop: layout=%s c3=%s", l.layout, l.cells[3].roomID)
+	}
+
+	// Reset to 1x1 with Huya, add Douyu to sidebar follows, and verify a REAL pointer drag from sidebar into the right split zone!
+	env.a.liveSetLayout(liveLayout1x1)
+	env.a.livePlayChannelInSlot(0, chHuya)
+	if _, _, err := l.follows.Add(livepkg.Channel{Platform: livepkg.PlatformDouyu, RoomID: "6135669", Name: "甜星kitty", RemarkLocked: true}); err != nil {
+		t.Fatal(err)
+	}
+	env.settle()
+
+	dragOver(t, env.tt, "甜星kitty", 920, 260)
+	if !l.drag.on {
+		t.Fatal("expected l.drag.on == true while dragging channel over stage")
+	}
+	rZone, ok := env.tt.Find("右半屏分屏")
+	if !ok {
+		t.Fatalf("expected 右半屏分屏 drop zone during drag; texts=%q", env.tt.Texts())
+	}
+	zx, zy := rZone.X+rZone.W/2, rZone.Y+rZone.H/2
+	env.tt.Move(zx, zy)
+	env.tt.Frame()
+	dropAt(env.tt, zx, zy)
+	env.settle()
+	if l.layout != liveLayout1x2 || l.cells[0].roomID != "441195" || l.cells[1].roomID != "6135669" {
+		t.Fatalf("after real pointer drag onto 右半屏分屏: layout=%s c0=%s c1=%s", l.layout, l.cells[0].roomID, l.cells[1].roomID)
+	}
+
+	// Also verify left-split shifts slot 0 to slot 1.
+	env.a.liveSetLayout(liveLayout1x1)
+	env.a.livePlayChannelInSlot(0, chHuya)
+	env.settle()
+	env.a.liveApplyDrop(liveDropSplitLeft, dDouyu)
+	env.settle()
+	if l.layout != liveLayout1x2 || l.cells[0].roomID != "6135669" || l.cells[1].roomID != "441195" {
+		t.Fatalf("after left split drop: layout=%s c0=%s c1=%s", l.layout, l.cells[0].roomID, l.cells[1].roomID)
+	}
+}
+
+func TestMyLiveTwoColumnQRFirstAuthDialog(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	env.a.switchMode(modeLive)
+	env.settle()
+
+	env.a.liveOpenAuthDialog(livepkg.PlatformHuya)
+	env.settle()
+	l := env.a.ml
+	if !l.auth.open || l.auth.platform != livepkg.PlatformHuya {
+		t.Fatalf("auth dialog state = (open=%v, plat=%s), want (true, huya)", l.auth.open, l.auth.platform)
+	}
+
+	// Switch across platforms in the left rail.
+	for _, label := range []string{"斗鱼", "B站", "抖音", "虎牙"} {
+		if err := env.tt.Click(label); err != nil {
+			t.Fatalf("click left rail %s: %v", label, err)
+		}
+		env.settle()
+	}
+	if l.auth.platform != livepkg.PlatformHuya {
+		t.Fatalf("auth platform = %s, want huya", l.auth.platform)
+	}
+
+	if err := env.tt.Click("粘贴 Cookie"); err != nil {
+		t.Fatalf("click 粘贴 Cookie: %v", err)
+	}
+	env.settle()
+	if !l.auth.pasteOpen {
+		t.Fatal("pasteOpen should be true after clicking 粘贴 Cookie")
+	}
+	if err := env.tt.Click("返回扫码"); err != nil {
+		t.Fatalf("click 返回扫码: %v", err)
+	}
+	env.settle()
+	if l.auth.pasteOpen {
+		t.Fatal("pasteOpen should be false after clicking 返回扫码")
+	}
+}
+
 func makeLiveStagePoster(hexBg1, hexBg2 string) ([]byte, error) {
 	parseHex := func(h string) (uint8, uint8, uint8) {
 		var r, g, b uint8
@@ -1105,5 +1315,105 @@ func TestMyLiveQuadScreenshot(t *testing.T) {
 	}
 	if err := os.WriteFile(outPath, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
+	}
+
+	if loginPath := os.Getenv("MYLIVE_LOGIN_SHOT"); loginPath != "" {
+		env.a.ml.douyuLoggedIn = true
+		env.a.liveOpenAuthDialog(livepkg.PlatformHuya)
+		// Generate a crisp deterministic 21x21 QR-like bitmap so the QR card renders faithfully in headless mode.
+		const qrN = 180
+		qrImg := image.NewRGBA(image.Rect(0, 0, qrN, qrN))
+		for y := range qrN {
+			for x := range qrN {
+				qrImg.SetRGBA(x, y, color.RGBA{255, 255, 255, 255})
+			}
+		}
+		const mod = 6 // 25x25 modules * 6px = 150px centered in 180x180
+		const off = 15
+		isFinder := func(mx, my, ox, oy int) (bool, bool) {
+			dx, dy := mx-ox, my-oy
+			if dx < 0 || dx >= 7 || dy < 0 || dy >= 7 {
+				return false, false
+			}
+			on := dx == 0 || dx == 6 || dy == 0 || dy == 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4)
+			return true, on
+		}
+		for my := range 25 {
+			for mx := range 25 {
+				in1, on1 := isFinder(mx, my, 0, 0)
+				in2, on2 := isFinder(mx, my, 18, 0)
+				in3, on3 := isFinder(mx, my, 0, 18)
+				dark := false
+				switch {
+				case in1:
+					dark = on1
+				case in2:
+					dark = on2
+				case in3:
+					dark = on3
+				case (mx < 8 && my < 8) || (mx >= 17 && my < 8) || (mx < 8 && my >= 17):
+					dark = false
+				default:
+					dark = ((mx*17 + my*31 + (mx^my)*7) % 11) < 5
+				}
+				if dark {
+					for py := range mod {
+						for px := range mod {
+							qrImg.SetRGBA(off+mx*mod+px, off+my*mod+py, color.RGBA{17, 24, 39, 255})
+						}
+					}
+				}
+			}
+		}
+		var qrBuf bytes.Buffer
+		if err := png.Encode(&qrBuf, qrImg); err != nil {
+			t.Fatal(err)
+		}
+		bmp, err := ui.DecodeBitmap(qrBuf.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.a.ml.auth.qrBmp = bmp
+		env.a.ml.auth.errMsg = ""
+		env.tt.Frame()
+		env.tt.Frame()
+
+		var lbuf bytes.Buffer
+		if err := png.Encode(&lbuf, env.tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(loginPath, lbuf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env.a.liveCloseAuthDialog()
+	}
+
+	if searchPath := os.Getenv("MYLIVE_SEARCH_SHOT"); searchPath != "" {
+		env.backend.searchResults = []livepkg.SearchRoom{
+			{Platform: livepkg.PlatformHuya, RoomID: "660000", Anchor: "LPL英雄联盟赛事", Title: "2026 LPL 夏季总决赛", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "182.4万"},
+			{Platform: livepkg.PlatformDouyu, RoomID: "6135669", Anchor: "甜星kitty", Title: "新人主播第7天 英雄联盟水友赛", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "14.8万"},
+			{Platform: livepkg.PlatformBili, RoomID: "34348", Anchor: "棉花大哥哥", Title: "英雄联盟深夜高分局教学 蓝光60帧", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "32.1万"},
+			{Platform: livepkg.PlatformDouyin, RoomID: "208346497254", Anchor: "妖怪金手指-小平", Title: "英雄联盟冲刺国服第一 纯净流", Category: "英雄联盟", State: livepkg.StateLive, OnlineText: "8.6万"},
+		}
+		env.a.ml.rawInput = "英雄联盟"
+		env.a.liveSubmitInput()
+		env.settle()
+		env.a.ml.chatOpen = false
+		env.a.liveSetLayout(liveLayout1x1)
+		env.tt.Frame()
+		// Real pointer drag from "甜星kitty" search result onto the right-split spatial drop zone!
+		dragOver(t, env.tt, "甜星kitty", 1120, 260)
+		if rZone, ok := env.tt.Find("右半屏分屏"); ok {
+			env.tt.Move(rZone.X+rZone.W/2, rZone.Y+rZone.H/2)
+			env.tt.Frame()
+		}
+
+		var sbuf bytes.Buffer
+		if err := png.Encode(&sbuf, env.tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(searchPath, sbuf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

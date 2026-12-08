@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"douyin/internal/live"
 )
 
 const (
@@ -46,10 +48,11 @@ func (c *Client) ConnectDanmaku(ctx context.Context, roomID string, onMsg func(D
 
 	attempt := 0
 	for ctx.Err() == nil {
-		receivedAny, _ := c.runDanmakuSession(ctx, realRID, onMsg)
+		receivedAny, sessErr := c.runDanmakuSession(ctx, realRID, onMsg)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
+		live.NotifyDanmakuStatus(ctx, false, sessErr)
 		if receivedAny {
 			attempt = 0
 		}
@@ -131,6 +134,7 @@ func (c *Client) runDanmakuSession(ctx context.Context, realRID string, onMsg fu
 	if err := c.writeWSFrame(ctx, conn, joinPkt); err != nil {
 		return false, err
 	}
+	live.NotifyDanmakuStatus(ctx, true, nil)
 
 	sessCtx, cancelSess := context.WithCancel(ctx)
 	defer cancelSess()

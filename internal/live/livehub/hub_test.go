@@ -2,8 +2,16 @@ package livehub
 
 import (
 	"context"
+	"crypto/tls"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
+
+	mygonetproxy "github.com/egoist/mygo/netproxy"
 
 	"douyin/internal/bili"
 	"douyin/internal/live"
@@ -11,11 +19,16 @@ import (
 
 type stubBiliService struct {
 	bili.Service
-	loggedIn bool
-	batch    map[int64]bili.LiveRoomBaseInfo
-	play     bili.LivePlayback
-	sentMsg  string
-	sentRoom int64
+	loggedIn    bool
+	batch       map[int64]bili.LiveRoomBaseInfo
+	play        bili.LivePlayback
+	searchRooms []bili.LiveRoom
+	sentMsg     string
+	sentRoom    int64
+}
+
+func (s *stubBiliService) SearchLive(_ context.Context, _ string, _ int) ([]bili.LiveRoom, bool, error) {
+	return s.searchRooms, false, nil
 }
 
 func (s *stubBiliService) LoggedIn() bool { return s.loggedIn }
@@ -110,4 +123,146 @@ func TestHubBiliBatchStatusesStreamAndSend(t *testing.T) {
 	if sb.sentRoom != 6 || sb.sentMsg != "GG!" {
 		t.Fatalf("unexpected sent danmaku: room=%d msg=%q", sb.sentRoom, sb.sentMsg)
 	}
+}
+
+func TestHubSearchAcrossPlatformsInterleavesLiveFirst(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/huya-search":
+			_, _ = w.Write([]byte(`{"response":{"1":{"docs":[
+				{"room_id":485503,"game_nick":"<em>Doinb</em>","live_intro":"解说杯训练赛","game_name":"英雄联盟","gameLiveOn":true,"game_activityCount":230000},
+				{"room_id":999111,"game_nick":"OfflineHuya","live_intro":"休息","game_name":"综合","gameLiveOn":false}
+			]}}}`))
+		case "/japi/search/api/searchShow":
+			_, _ = w.Write([]byte(`{"error":0,"data":{"relateShow":[
+				{"rid":5526219,"nickName":"<em class=\"keyword\">南波儿</em>","roomName":"冲王者","cateName":"英雄联盟","hot":"336.8万","isLive":1}
+			]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	sb := &stubBiliService{
+		searchRooms: []bili.LiveRoom{
+			{RoomID: 34348, UName: "棉花大哥哥", Title: "巅峰赛", AreaName: "王者荣耀", Online: 88000, LiveStatus: 1},
+		},
+	}
+	h, err := New(Config{
+		HTTPClient: srv.Client(),
+		Bili:       sb,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h.Huya().SetSearchAPIURL(srv.URL + "/huya-search")
+	h.Douyu().WebBaseURL = srv.URL
+
+	rooms, err := h.Search(context.Background(), "LOL", "")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(rooms) != 4 {
+		t.Fatalf("len(rooms) = %d, want 4: %+v", len(rooms), rooms)
+	}
+	// First 3 must be live rooms from Huya, Douyu, and Bilibili; offline room comes last.
+	if rooms[0].State != live.StateLive || rooms[1].State != live.StateLive || rooms[2].State != live.StateLive {
+		t.Fatalf("expected live rooms first, got %+v", rooms)
+	}
+	if rooms[3].RoomID != "999111" || rooms[3].State != live.StateOffline {
+		t.Fatalf("expected offline room last, got %+v", rooms[3])
+	}
+	if rooms[0].Anchor != "Doinb" || rooms[1].Anchor != "南波儿" {
+		t.Fatalf("HTML tags were not stripped: %+v", rooms[:2])
+	}
+}
+
+func TestHubLiveNetworkSmoke(t *testing.T) {
+	if os.Getenv("MYLIVE_NET_SMOKE") == "" {
+		t.Skip("set MYLIVE_NET_SMOKE=1 to run live network smoke test")
+	}
+	tr := mygonetproxy.Transport().Clone()
+	tr.TLSClientConfig = &tls.Config{CipherSuites: live.LegacyCipherSuites()}
+	client := &http.Client{Timeout: 12 * time.Second, Transport: tr}
+	biliCli := bili.New(bili.Config{HTTPClient: client})
+
+	h, err := New(Config{
+		HTTPClient: client,
+		Bili:       biliCli,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rooms, err := h.Search(ctx, "英雄联盟", "")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	counts := map[live.Platform]int{}
+	firstLive := map[live.Platform]live.SearchRoom{}
+	for _, rm := range rooms {
+		counts[rm.Platform]++
+		if rm.State == live.StateLive {
+			if _, ok := firstLive[rm.Platform]; !ok {
+				firstLive[rm.Platform] = rm
+			}
+		}
+	}
+	t.Logf("Search(英雄联盟) returned %d rooms: counts=%v", len(rooms), counts)
+	for _, plat := range []live.Platform{live.PlatformHuya, live.PlatformDouyu, live.PlatformBili} {
+		if counts[plat] == 0 {
+			t.Fatalf("expected search results for %s, got 0", plat)
+		}
+	}
+
+	// Verify real WebSocket danmaku handshake (and incoming messages) across live Huya, Douyu, and Bilibili rooms.
+	var wg sync.WaitGroup
+	for _, plat := range []live.Platform{live.PlatformHuya, live.PlatformDouyu, live.PlatformBili} {
+		rm, ok := firstLive[plat]
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(p live.Platform, r live.SearchRoom) {
+			defer wg.Done()
+			dctx, dcancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer dcancel()
+			var mu sync.Mutex
+			connected := false
+			var lastErr error
+			msgCount := 0
+			var sample string
+			dctx = live.WithDanmakuStatus(dctx, func(on bool, err error) {
+				mu.Lock()
+				if on {
+					connected = true
+				} else if err != nil {
+					lastErr = err
+				}
+				mu.Unlock()
+			})
+			_ = h.ConnectDanmaku(dctx, p, r.RoomID, func(m live.DanmakuMsg) {
+				mu.Lock()
+				msgCount++
+				if sample == "" {
+					sample = m.User + ": " + m.Text
+				}
+				n := msgCount
+				mu.Unlock()
+				if n >= 2 {
+					dcancel()
+				}
+			})
+			mu.Lock()
+			okConn, lerr, n, s := connected, lastErr, msgCount, sample
+			mu.Unlock()
+			t.Logf("danmaku %s:%s (%s, hot=%s) connected=%v lastErr=%v msgs=%d sample=%q", p, r.RoomID, r.Anchor, r.OnlineText, okConn, lerr, n, s)
+			if !okConn {
+				t.Errorf("danmaku handshake failed for %s:%s (%s): %v", p, r.RoomID, r.Anchor, lerr)
+			}
+		}(plat, rm)
+	}
+	wg.Wait()
 }

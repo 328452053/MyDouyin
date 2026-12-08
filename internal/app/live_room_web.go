@@ -66,42 +66,79 @@ func (chat *liveRoomView) closeWeb() {
 	}
 }
 
-// signGuestLiveStub spins up a short-lived ephemeral WebView at
-// https://live.douyin.com/robots.txt with webmssdk.es5.js, computes
-// frontierSign({"X-MS-STUB": stub})["X-Bogus"], and destroys the WebView
-// immediately upon return.
+type guestLiveSigner struct {
+	mu     sync.Mutex
+	wv     *mygo.WebView
+	idle   *time.Timer
+	gen    int
+	closed bool
+}
+
+func (a *app) touchGuestLiveSignerLocked() {
+	if a.guestSigner.idle != nil {
+		a.guestSigner.idle.Stop()
+	}
+	a.guestSigner.gen++
+	gen := a.guestSigner.gen
+	a.guestSigner.idle = time.AfterFunc(45*time.Second, func() {
+		a.post(func() {
+			if a.guestSigner.gen == gen && a.guestSigner.wv != nil {
+				a.guestSigner.wv.Destroy()
+				a.guestSigner.wv = nil
+			}
+		})
+	})
+}
+
+func (a *app) destroyGuestLiveSigner() {
+	if a.guestSigner.idle != nil {
+		a.guestSigner.idle.Stop()
+		a.guestSigner.idle = nil
+	}
+	a.guestSigner.gen++
+	if a.guestSigner.wv != nil {
+		a.guestSigner.wv.Destroy()
+		a.guestSigner.wv = nil
+	}
+}
+
+// signGuestLiveStub reuses a mounted 2x2 idle-expiring WebView at
+// https://live.douyin.com/robots.txt with webmssdk.es5.js to compute
+// frontierSign({"X-MS-STUB": stub})["X-Bogus"] without spawning new WebViews
+// on reconnects or across multiple panes.
 func (a *app) signGuestLiveStub(ctx context.Context, stub string) (string, error) {
 	if strings.TrimSpace(stub) == "" {
 		return "", errors.New("dy: empty live ws stub")
 	}
+	a.guestSigner.mu.Lock()
+	defer a.guestSigner.mu.Unlock()
+
 	var (
-		wv   *mygo.WebView
 		page *mygo.Page
 		err  error
 	)
 	a.call(func() {
-		if a.win == nil || ctx.Err() != nil {
+		if a.win == nil || a.guestSigner.closed || ctx.Err() != nil {
 			return
 		}
-		wv, err = a.win.NewWebView(mygo.WebViewOptions{
-			Page: mygo.PageOptions{
-				Untrusted:       true,
-				Session:         mygo.NewEphemeralSession(),
-				UserAgentSuffix: safariUA,
-			},
-		})
-		if err != nil {
-			return
+		if a.guestSigner.wv == nil {
+			a.guestSigner.wv, err = a.win.NewWebView(mygo.WebViewOptions{
+				Page: mygo.PageOptions{
+					Untrusted:       true,
+					Session:         mygo.NewEphemeralSession(),
+					UserAgentSuffix: safariUA,
+				},
+			})
+			if err != nil {
+				return
+			}
+			p := a.guestSigner.wv.Page()
+			p.SetAudioMuted(true)
+			p.LoadHTML(liveFrontierSignPage, "https://live.douyin.com/robots.txt")
 		}
-		page = wv.Page()
-		page.SetAudioMuted(true)
-		page.LoadHTML(liveFrontierSignPage, "https://live.douyin.com/robots.txt")
+		a.touchGuestLiveSignerLocked()
+		page = a.guestSigner.wv.Page()
 	})
-	if wv != nil {
-		defer a.post(func() {
-			wv.Destroy()
-		})
-	}
 	if err != nil {
 		return "", err
 	}
@@ -109,7 +146,7 @@ func (a *app) signGuestLiveStub(ctx context.Context, stub string) (string, error
 		return "", errors.New("dy: guest live signer unavailable")
 	}
 
-	sctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	js := `const ac = window.byted_acrawler || window.BDMS;
 if (!ac || typeof ac.frontierSign !== "function") return "";
@@ -124,7 +161,7 @@ return (res && res["X-Bogus"]) ? String(res["X-Bogus"]) : "";`
 		}
 		select {
 		case <-sctx.Done():
-		case <-time.After(80 * time.Millisecond):
+		case <-time.After(180 * time.Millisecond):
 		}
 	}
 	if err := sctx.Err(); err != nil {

@@ -557,8 +557,10 @@ func (p *biliProvider) ConnectDanmaku(ctx context.Context, roomID string, onMsg 
 		}
 	})
 	if err != nil {
+		live.NotifyDanmakuStatus(ctx, false, err)
 		return err
 	}
+	live.NotifyDanmakuStatus(ctx, true, nil)
 	<-ctx.Done()
 	if stop != nil {
 		stop()
@@ -777,6 +779,47 @@ func (p *douyinProvider) ConnectDanmaku(ctx context.Context, roomID string, onMs
 		}
 	}
 
+	runSignedInPoll := func() error {
+		poll := p.h.dy.LivePoll(*v.Live)
+		reportedOnline := false
+		for {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			msgs, wait, perr := poll(ctx)
+			if perr != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				live.NotifyDanmakuStatus(ctx, false, perr)
+				reportedOnline = false
+				wait = 3 * time.Second
+			} else {
+				if !reportedOnline {
+					reportedOnline = true
+					live.NotifyDanmakuStatus(ctx, true, nil)
+				}
+				emitBatch(msgs)
+			}
+			if wait <= 0 {
+				wait = 1500 * time.Millisecond
+			}
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return ctx.Err()
+			case <-t.C:
+			}
+		}
+	}
+
+	// Signed-in Douyin sessions use pure-Go HTTP protobuf polling directly with
+	// zero WebView overhead (same path as MyDouyin's native live room).
+	if p.h.dy.SignedIn() {
+		return runSignedInPoll()
+	}
+
 	if p.h.douyinWSSign != nil {
 		stop, err := p.h.dy.LiveConnectWS(ctx, dy.LiveWSConfig{
 			RoomID: v.Live.RoomID,
@@ -784,40 +827,18 @@ func (p *douyinProvider) ConnectDanmaku(ctx context.Context, roomID string, onMs
 			Sign:   p.h.douyinWSSign,
 		}, emitBatch)
 		if err == nil {
+			live.NotifyDanmakuStatus(ctx, true, nil)
 			<-ctx.Done()
 			if stop != nil {
 				stop()
 			}
 			return ctx.Err()
 		}
+		live.NotifyDanmakuStatus(ctx, false, err)
+		return err
 	}
 
-	// Fallback to pure-Go HTTP protobuf polling (works when signed into Douyin).
-	poll := p.h.dy.LivePoll(*v.Live)
-	for {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		msgs, wait, err := poll(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			wait = 3 * time.Second
-		} else {
-			emitBatch(msgs)
-		}
-		if wait <= 0 {
-			wait = 1500 * time.Millisecond
-		}
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return ctx.Err()
-		case <-t.C:
-		}
-	}
+	return runSignedInPoll()
 }
 
 func mapBiliLiveState(status int) live.LiveState {

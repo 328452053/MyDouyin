@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,9 +32,11 @@ func init() { constructors[ModeLive] = newLiveMode }
 // newLiveHTTPClient builds ModeLive's HTTP client for Huya, Douyu and link
 // resolution; tests swap in a mock transport.
 var newLiveHTTPClient = func(resolver *netproxy.Resolver) *http.Client {
+	tr := netproxy.NewTransport(resolver.Proxy)
+	tr.TLSClientConfig = &tls.Config{CipherSuites: live.LegacyCipherSuites()}
 	return &http.Client{
 		Timeout:   12 * time.Second,
-		Transport: netproxy.NewTransport(resolver.Proxy),
+		Transport: tr,
 	}
 }
 

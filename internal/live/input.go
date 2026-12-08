@@ -855,3 +855,26 @@ func hasHTTPScheme(u string) bool {
 	lower := strings.ToLower(u)
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
+
+// IsDirectLinkOrCommand reports whether raw looks like a direct live URL,
+// share link, or prefixed room command (e.g. "hy:660000" or "虎牙:660000")
+// rather than a plain search keyword.
+func IsDirectLinkOrCommand(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if prefixCmdRe.MatchString(trimmed) || extractEmbeddedURL(trimmed) != "" || NormalizeWebURL(trimmed) != "" {
+		return true
+	}
+	low := strings.ToLower(trimmed)
+	for _, pfx := range []string{
+		"hy:", "huya:", "dy:", "douyu:", "bili:", "bilibili:", "douyin:",
+		"虎牙:", "虎牙：", "斗鱼:", "斗鱼：", "b站:", "b站：", "抖音:", "抖音：",
+	} {
+		if strings.HasPrefix(low, pfx) {
+			return true
+		}
+	}
+	return false
+}

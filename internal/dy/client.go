@@ -795,6 +795,15 @@ func (c *Client) cookieFilePath() (string, error) {
 	return cookieFile()
 }
 
+// SignedIn reports whether the client holds a saved user login session.
+func (c *Client) SignedIn() bool {
+	if c == nil {
+		return false
+	}
+	l := c.login.Load()
+	return l != nil && l.cookie != ""
+}
+
 // ReloadCookies reads the login's cookies again, as SaveCookies leaves them.
 func (c *Client) ReloadCookies() error {
 	path, err := c.cookieFilePath()

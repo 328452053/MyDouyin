@@ -429,6 +429,9 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 	root.Children(func() {
+		if a.guestSigner.wv != nil {
+			ui.WebView(c.Key("guest-live-sign-web"), a.guestSigner.wv).Absolute().Top(0).Left(0).Size(2, 2).ZIndex(-3)
+		}
 		if a.split.on {
 			a.splitView(c, content)
 			return

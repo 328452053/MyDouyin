@@ -57,6 +57,7 @@ func (p *Provider) ConnectDanmaku(ctx context.Context, roomID string, onMsg func
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
+		live.NotifyDanmakuStatus(ctx, false, connErr)
 		if opened {
 			retries = 0
 		}
@@ -146,6 +147,7 @@ func (p *Provider) runSingleDanmakuSession(
 		return false, err
 	}
 	opened = true
+	live.NotifyDanmakuStatus(ctx, true, nil)
 
 	hbInterval := p.heartbeatInterval
 	if hbInterval <= 0 {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"slices"
 	"strconv"
@@ -95,6 +96,7 @@ type liveCell struct {
 	wsCancel    context.CancelFunc
 	wsGen       int
 	wsOnline    bool
+	wsStatusTxt string
 
 	menuOpen string // "", "quality", "line", "volume"
 }
@@ -194,6 +196,7 @@ func (cell *liveCell) stopDanmaku() {
 		cell.wsCancel = nil
 	}
 	cell.wsOnline = false
+	cell.wsStatusTxt = ""
 }
 
 func (cell *liveCell) suspendForPause() {
@@ -751,7 +754,7 @@ func (a *app) liveLoadCellStream(slotIdx int, resetFallback bool) {
 		SupportsHEVC: !cell.forceFlvFallback,
 	}
 	forceFallback := cell.forceFlvFallback
-	hc := l.httpClient
+	hc := l.mediaClient
 	native := a.win != nil && media.NativeAvailable
 	openFn := a.openLiveStream
 	if openFn == nil {
@@ -929,7 +932,7 @@ func (a *app) liveOpenCellPlanStream(slotIdx int, minStage int) bool {
 	cell.errMsg = ""
 	gen := cell.loadGen
 	plan := cell.plan
-	hc := l.httpClient
+	hc := l.mediaClient
 	native := a.win != nil && media.NativeAvailable
 	openFn := a.openLiveStream
 	if openFn == nil {
@@ -1030,25 +1033,51 @@ func (a *app) liveConnectCellDanmaku(slotIdx int) {
 	cell.wsCancel = cancel
 	cell.wsGen++
 	gen := cell.wsGen
+	cell.wsOnline = false
+	cell.wsStatusTxt = "连接中…"
 	plat, rid := cell.platform, cell.roomID
 
-	go func() {
+	statusCtx := livepkg.WithDanmakuStatus(ctx, func(online bool, err error) {
+		if err != nil && ctx.Err() == nil {
+			log.Printf("live: danmaku %s:%s disconnected: %v", plat, rid, err)
+		}
 		a.post(func() {
-			if a.ml == l && cell.wsGen == gen && ctx.Err() == nil {
-				cell.wsOnline = true
+			if a.ml != l || cell.wsGen != gen || ctx.Err() != nil {
+				return
+			}
+			cell.wsOnline = online
+			if online {
+				cell.wsStatusTxt = "弹幕已连接"
+			} else if err != nil {
+				cell.wsStatusTxt = "弹幕重连中…"
 			}
 		})
-		_ = svc.ConnectDanmaku(ctx, plat, rid, func(msg livepkg.DanmakuMsg) {
+	})
+
+	go func() {
+		err := svc.ConnectDanmaku(statusCtx, plat, rid, func(msg livepkg.DanmakuMsg) {
 			a.post(func() {
 				if a.ml != l || cell.wsGen != gen || ctx.Err() != nil {
 					return
 				}
+				if !cell.wsOnline {
+					cell.wsOnline = true
+					cell.wsStatusTxt = "弹幕已连接"
+				}
 				a.liveHandleCellDanmaku(slotIdx, msg)
 			})
 		})
+		if err != nil && ctx.Err() == nil {
+			log.Printf("live: danmaku %s:%s failed: %v", plat, rid, err)
+		}
 		a.post(func() {
 			if a.ml == l && cell.wsGen == gen {
 				cell.wsOnline = false
+				if err != nil && ctx.Err() == nil {
+					cell.wsStatusTxt = "弹幕未连接"
+				} else {
+					cell.wsStatusTxt = ""
+				}
 			}
 		})
 	}()
@@ -1285,7 +1314,7 @@ func (a *app) liveView(c *ui.Context) {
 
 	// Begin/end each cell's independent nativeSurface for this frame.
 	modalBlock := a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.hubUI.open ||
-		a.picViewer.open || a.liveModalOpen() || (a.dragTrack.on && !a.split.on)
+		a.picViewer.open || a.liveModalOpen() || (a.dragTrack.on && !a.split.on) || l.drag.on
 	for i := range l.cells {
 		cell := &l.cells[i]
 		cell.surface.begin(a.win)
@@ -1308,6 +1337,7 @@ func (a *app) liveView(c *ui.Context) {
 	}
 
 	root := ui.Box(c.Key("live-root")).Fill()
+	l.drag.watch(root)
 	if !hasNativeHole {
 		root.Background(pal.bg)
 	}
@@ -1329,6 +1359,9 @@ func (a *app) liveView(c *ui.Context) {
 			})
 		})
 	})
+	if l.drag.settle() {
+		c.Invalidate()
+	}
 }
 
 func (a *app) liveTopBar(c *ui.Context, l *liveApp) {
@@ -1478,6 +1511,9 @@ func (a *app) liveStageRow(c *ui.Context, l *liveApp) {
 	ui.Row(c.Key("live-stage-row")).Grow(1).MinWidth(0).MinHeight(0).Padding(6).Gap(6).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c.Key("live-grid-wrap")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 			a.liveGridStage(c, l)
+			if l.drag.on {
+				a.liveStageDropZones(c, l)
+			}
 		})
 
 		if l.chatOpen {
@@ -1502,6 +1538,7 @@ func (a *app) liveStageRow(c *ui.Context, l *liveApp) {
 				Width:        304,
 				Title:        title,
 				Connected:    cell.wsOnline,
+				StatusText:   cell.wsStatusTxt,
 				OnClose:      func() { l.chatOpen = false },
 				List:         &cell.chatList,
 				Items:        cell.messages,
@@ -1585,12 +1622,8 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 	isMax := l.maximizedSlot == slotIdx
 	hasRoom := cell.hasRoom()
 
-	borderCol := pal.cardBorder
-	if focused && vis > 1 {
-		borderCol = pal.accent
-	}
 	paneKey := fmt.Sprintf("live-cell-%d", slotIdx)
-	pane := ui.Column(c.Key(paneKey)).Fill().Radius(10).Clip().Border(onOff(focused && vis > 1, float32(2), 1), borderCol)
+	pane := ui.Column(c.Key(paneKey)).Fill().Radius(10).Clip().Border(1, pal.hairline)
 	if cell.surface.off || !nativePlayer(cell.pl.vp) {
 		pane.Background(pal.raised)
 	}
@@ -1641,12 +1674,13 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 			}
 
 			pCol := livePlatformColor(cell.platform)
-			ui.Box(c).Height(18).PaddingX(5).Radius(4).Center().Background(pCol.Alpha(0.16)).Children(func() {
-				ui.Text(c, tl(livePlatformLabel(cell.platform))).FontSize(10).FontWeight(700).TextColor(pCol).SingleLine()
+			ui.Box(c).Size(22, 20).Radius(5).Center().Shrink(0).Background(pCol.Alpha(0.16)).
+				Tooltip(tl(livePlatformLabel(cell.platform))).Children(func() {
+				ui.Icon(c, livePlatformIcon(cell.platform)).Size(12.5, 12.5).TextColor(pCol)
 			})
 
 			rawText(c, cell.displayTitle()).FontSize(12).FontWeight(600).TextColor(pal.strong).
-				SingleLine().Grow(1).Shrink(1).MinWidth(0)
+				SingleLine().Grow(1).Shrink(1).MinWidth(32)
 
 			// Subscribe quick button if not yet in follows
 			if _, subbed := l.isChannelSubscribed(cell.platform, cell.roomID); !subbed {
@@ -1667,13 +1701,13 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 				a.liveCellQualityMenu(c, l, slotIdx, paneKey)
 			}
 
-			// Line menu trigger (shown directly in single-pane / maximized header; in multi-pane compact header when <=2 panes)
-			if len(cell.plan.Lines) > 1 && (vis <= 2 || isMax) {
+			// Line menu trigger (shown directly in single-pane / maximized header)
+			if len(cell.plan.Lines) > 1 && (vis == 1 || isMax) {
 				a.liveCellLineMenu(c, l, slotIdx, paneKey)
 			}
 
 			// Mute & Volume popover
-			a.liveCellVolumeControl(c, l, slotIdx, paneKey, effMuted, vis <= 2 || isMax)
+			a.liveCellVolumeControl(c, l, slotIdx, paneKey, effMuted, vis == 1 || isMax)
 
 			// Reload stream
 			if iconButton(c.Key(paneKey+"-reload"), iconRefresh, 13, pal.muted, "刷新画面").
@@ -2170,4 +2204,201 @@ func (a *app) liveSplitFeed() ([]hub.Item, bool, string) {
 		})
 	}
 	return items, l.checking, l.err
+}
+
+// --- Drag-to-Partition Spatial Drop Overlay ---
+
+type liveDropKind uint8
+
+const (
+	liveDropSlot0 liveDropKind = iota
+	liveDropSlot1
+	liveDropSlot2
+	liveDropSlot3
+	liveDropSplitLeft  // 1x1 -> 1x2, move existing #1 to #2, open dragged in #1
+	liveDropSplitRight // 1x1 -> 1x2, keep #1, open dragged in #2
+	liveDropSub1Plus2  // expand to 1+2, open dragged in #3 (or #2 if empty)
+	liveDropQuad4      // expand to 2x2, open dragged in #4 (or #3 if empty)
+)
+
+func (a *app) liveApplyDrop(kind liveDropKind, d liveChanDrag) {
+	l := a.ensureLive()
+	if !livepkg.IsLivePlatform(d.Platform) || strings.TrimSpace(d.RoomID) == "" {
+		return
+	}
+	l.maximizedSlot = -1
+
+	switch kind {
+	case liveDropSlot0:
+		a.liveOpenRoomInSlot(0, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+
+	case liveDropSlot1:
+		if l.layout == liveLayout1x1 {
+			l.layout = liveLayout1x2
+		}
+		a.liveOpenRoomInSlot(1, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+
+	case liveDropSlot2:
+		if l.layout.visibleCount() < 3 {
+			l.layout = liveLayout1Plus2
+		}
+		a.liveOpenRoomInSlot(2, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+
+	case liveDropSlot3:
+		l.layout = liveLayout2x2
+		a.liveOpenRoomInSlot(3, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+
+	case liveDropSplitLeft:
+		// Shift active #1 stream to right pane (#2), switch to 1x2, and open dragged stream on left (#1).
+		c0 := &l.cells[0]
+		oldHas := c0.hasRoom()
+		oldPlat, oldRoom, oldTitle, oldAnchor, oldCover, oldChanID := c0.platform, c0.roomID, c0.title, c0.anchor, c0.coverURL, c0.channelID
+		l.layout = liveLayout1x2
+		if oldHas && !(oldPlat == d.Platform && strings.EqualFold(oldRoom, d.RoomID)) {
+			a.liveOpenRoomInSlot(1, oldPlat, oldRoom, oldTitle, oldAnchor, oldCover, oldChanID)
+		}
+		a.liveOpenRoomInSlot(0, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+
+	case liveDropSplitRight:
+		l.layout = liveLayout1x2
+		a.liveOpenRoomInSlot(1, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+
+	case liveDropSub1Plus2:
+		l.layout = liveLayout1Plus2
+		target := 2
+		if !l.cells[1].hasRoom() {
+			target = 1
+		}
+		a.liveOpenRoomInSlot(target, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+
+	case liveDropQuad4:
+		l.layout = liveLayout2x2
+		target := 3
+		for _, idx := range []int{1, 2, 3} {
+			if !l.cells[idx].hasRoom() {
+				target = idx
+				break
+			}
+		}
+		a.liveOpenRoomInSlot(target, d.Platform, d.RoomID, d.Title, d.Name, d.Cover, d.ChanID)
+	}
+}
+
+func (a *app) liveDropZoneCard(c *ui.Context, l *liveApp, key string, kind liveDropKind, icon *ui.SVG, title, subtitle string) ui.Element {
+	zone := ui.Column(c.Key(key)).Center().Gap(6).Padding(12).Radius(12)
+	v, over := ui.DragOver[liveChanDrag](zone)
+	l.drag.see(v, over)
+	if dropped, ok := ui.Drop[liveChanDrag](zone); ok {
+		a.liveApplyDrop(kind, dropped)
+	}
+	pCol := livePlatformColor(l.drag.cur.Platform)
+	if !livepkg.IsLivePlatform(l.drag.cur.Platform) {
+		pCol = pal.accent
+	}
+	bgAlpha := float32(0.76)
+	bdCol := pal.hairline
+	bdW := float32(1)
+	if over {
+		bgAlpha = 0.92
+		bdCol = pal.accent
+		bdW = 2
+	}
+	zone.Background(pal.bg.Alpha(bgAlpha)).Border(bdW, bdCol)
+	zone.Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			if icon != nil {
+				ui.Icon(c, icon).Size(16, 16).TextColor(onOff(over, pal.accent, pal.muted))
+			}
+			ui.Text(c, tl(title)).FontSize(13.5).FontWeight(600).TextColor(onOff(over, pal.strong, pal.text)).SingleLine()
+		})
+		if subtitle != "" {
+			rawText(c, subtitle).FontSize(11.5).TextColor(onOff(over, pCol, pal.faint)).SingleLine()
+		}
+	})
+	return zone
+}
+
+func (a *app) liveSlotDropSubtitle(l *liveApp, slotIdx int) string {
+	if slotIdx >= 0 && slotIdx < len(l.cells) && l.cells[slotIdx].hasRoom() {
+		return firstNonEmptyStr(l.cells[slotIdx].anchor, l.cells[slotIdx].title)
+	}
+	return "空闲分区"
+}
+
+func (a *app) liveStageDropZones(c *ui.Context, l *liveApp) {
+	overlay := ui.Column(c.Key("live-drop-overlay")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		Padding(10).Gap(10).ZIndex(60).Background(ui.RGBA(6, 8, 14, 0.42))
+
+	overlay.Children(func() {
+		switch {
+		case l.layout == liveLayout1x1 && !l.cells[0].hasRoom():
+			a.liveDropZoneCard(c, l, "drop-main-empty", liveDropSlot0, iconLive1x1,
+				"放入主画面播放", firstNonEmptyStr(l.drag.cur.Name, l.drag.cur.RoomID)).Fill()
+
+		case l.layout == liveLayout1x1:
+			// Smart 4-zone spatial partitioner on 1x1: Left split | Center replace | Right split + 1+2 sub-pane!
+			ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Stretch).Children(func() {
+				a.liveDropZoneCard(c, l, "drop-1x1-left", liveDropSplitLeft, iconLive1x2,
+					"左半屏分屏", "自动开启 1x2 左右双屏").Grow(3)
+				a.liveDropZoneCard(c, l, "drop-1x1-replace", liveDropSlot0, iconLive1x1,
+					"替换主画面 #1", a.liveSlotDropSubtitle(l, 0)).Grow(4)
+				ui.Column(c).Grow(3).Gap(10).AlignItems(ui.Stretch).Children(func() {
+					a.liveDropZoneCard(c, l, "drop-1x1-right", liveDropSplitRight, iconLive1x2,
+						"右半屏分屏", "开启 1x2 双屏同看").Grow(1)
+					a.liveDropZoneCard(c, l, "drop-1x1-sub", liveDropSub1Plus2, iconLive1Plus2,
+						"主副三屏 (1+2)", "开启右侧副屏分区").Grow(1)
+				})
+			})
+
+		case l.layout == liveLayout1x2:
+			ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Stretch).Children(func() {
+				a.liveDropZoneCard(c, l, "drop-1x2-0", liveDropSlot0, iconLive1x2,
+					"放入左画面 #1", a.liveSlotDropSubtitle(l, 0)).Grow(1)
+				a.liveDropZoneCard(c, l, "drop-1x2-1", liveDropSlot1, iconLive1x2,
+					"放入右画面 #2", a.liveSlotDropSubtitle(l, 1)).Grow(1)
+			})
+			ui.Row(c).Height(74).Gap(10).AlignItems(ui.Stretch).Children(func() {
+				a.liveDropZoneCard(c, l, "drop-1x2-to1p2", liveDropSub1Plus2, iconLive1Plus2,
+					"扩展为主副三屏 (1+2)", "放入第 3 分区").Grow(1)
+				a.liveDropZoneCard(c, l, "drop-1x2-to2x2", liveDropQuad4, iconLive2x2,
+					"扩展为四宫格 (2x2)", "开启四分屏同看").Grow(1)
+			})
+
+		case l.layout == liveLayout2x1:
+			a.liveDropZoneCard(c, l, "drop-2x1-0", liveDropSlot0, iconLive2x1,
+				"放入上画面 #1", a.liveSlotDropSubtitle(l, 0)).Grow(1)
+			a.liveDropZoneCard(c, l, "drop-2x1-1", liveDropSlot1, iconLive2x1,
+				"放入下画面 #2", a.liveSlotDropSubtitle(l, 1)).Grow(1)
+			a.liveDropZoneCard(c, l, "drop-2x1-to2x2", liveDropQuad4, iconLive2x2,
+				"扩展为四宫格 (2x2)", "放入新分区").Height(68)
+
+		case l.layout == liveLayout1Plus2:
+			ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Stretch).Children(func() {
+				a.liveDropZoneCard(c, l, "drop-1p2-0", liveDropSlot0, iconLive1Plus2,
+					"放入主画面 #1", a.liveSlotDropSubtitle(l, 0)).Grow(1)
+				ui.Column(c).Grow(1).Gap(10).AlignItems(ui.Stretch).Children(func() {
+					a.liveDropZoneCard(c, l, "drop-1p2-1", liveDropSlot1, iconLive1Plus2,
+						"放入右上副屏 #2", a.liveSlotDropSubtitle(l, 1)).Grow(1)
+					a.liveDropZoneCard(c, l, "drop-1p2-2", liveDropSlot2, iconLive1Plus2,
+						"放入右下副屏 #3", a.liveSlotDropSubtitle(l, 2)).Grow(1)
+				})
+			})
+			a.liveDropZoneCard(c, l, "drop-1p2-to2x2", liveDropSlot3, iconLive2x2,
+				"扩展为四宫格 (2x2) · 放入画面 #4", "自动切换四分屏").Height(68)
+
+		default: // 2x2 quad grid
+			ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Stretch).Children(func() {
+				a.liveDropZoneCard(c, l, "drop-2x2-0", liveDropSlot0, iconLive2x2,
+					"画面 #1（左上）", a.liveSlotDropSubtitle(l, 0)).Grow(1)
+				a.liveDropZoneCard(c, l, "drop-2x2-1", liveDropSlot1, iconLive2x2,
+					"画面 #2（右上）", a.liveSlotDropSubtitle(l, 1)).Grow(1)
+			})
+			ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Stretch).Children(func() {
+				a.liveDropZoneCard(c, l, "drop-2x2-2", liveDropSlot2, iconLive2x2,
+					"画面 #3（左下）", a.liveSlotDropSubtitle(l, 2)).Grow(1)
+				a.liveDropZoneCard(c, l, "drop-2x2-3", liveDropSlot3, iconLive2x2,
+					"画面 #4（右下）", a.liveSlotDropSubtitle(l, 3)).Grow(1)
+			})
+		}
+	})
 }

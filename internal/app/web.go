@@ -760,6 +760,7 @@ func (a *app) finishLogin(gen int, confirmed bool) {
 		a.signedIn = true
 		a.toast = "已登录"
 		a.loadAccount()
+		a.liveReloadPlatformCells("douyin")
 		go a.c.RefreshGuard()
 	})
 }
