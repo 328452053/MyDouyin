@@ -34,13 +34,20 @@ func (d *mp4Sound) Read(samples []float32) (int, error) {
 	n, err := d.AudioDecoder.Read(samples)
 	d.frame += int64(n / d.Channels())
 	if err != nil {
-		if !errors.Is(err, io.EOF) || d.frame < d.Len()-sampleRate/4 {
+		if !errors.Is(err, io.EOF) || d.shortEOF() {
 			d.failed.Store(true)
 		} else {
 			d.ended.Store(true)
 		}
 	}
 	return n, err
+}
+
+func (d *mp4Sound) shortEOF() bool {
+	if d.proxy != nil && d.proxy.failed.Load() {
+		return true
+	}
+	return splitShortEOF(d.frame, d.Len())
 }
 
 func (d *mp4Sound) SetPosition(frame int64) error {

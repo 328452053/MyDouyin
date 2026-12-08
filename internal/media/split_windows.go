@@ -63,6 +63,8 @@ type splitAudio struct {
 	// detection until the window shows again and vp seeks to s.p's position.
 	parked      bool
 	parkedEnded bool
+	audioEnded  bool      // s.p fired OnEnd for a non-looping stream (#398)
+	tailSince   time.Time // when video reached its end while waiting for s.p to finish (#398)
 	wakeUntil   time.Time
 	endOff      func()
 
@@ -73,10 +75,12 @@ type splitAudio struct {
 }
 
 const (
-	splitStall    = 200 * time.Millisecond // the picture stands this long: it waits
-	splitResync   = 400 * time.Millisecond // the sound is this far off: it seeks
-	splitSettle   = 2 * time.Second        // after a seek, the sound gets this to start
-	splitMaxNudge = 0.08                   // the most the sound plays off speed to catch up
+	splitStall     = 200 * time.Millisecond // the picture stands this long: it waits
+	splitEndMargin = 500 * time.Millisecond // near video end: do not pause audio on a still last frame (#398)
+	splitTailMax   = 3 * time.Second        // upper bound for draining trailing audio after video ends (#398)
+	splitResync    = 400 * time.Millisecond // the sound is this far off: it seeks
+	splitSettle    = 2 * time.Second        // after a seek, the sound gets this to start
+	splitMaxNudge  = 0.08                   // the most the sound plays off speed to catch up
 	// splitMute is how long the sound may stand while the picture plays
 	// before the stream's own sound takes over (restoreNative). A segment
 	// audio.ts waits on can take 20–45 s, through the upstream's timeouts,
@@ -101,17 +105,25 @@ func (s *splitAudio) attachEnd(l *Live) {
 
 func (l *Live) onSplitAudioEnd(s *splitAudio) {
 	l.mu.Lock()
-	if l.closed || l.split != s || !s.parked || l.paused {
+	if l.closed || l.split != s || l.paused {
 		l.mu.Unlock()
 		return
 	}
-	if l.loop {
-		s.seek(0, time.Now())
-		s.p.Play()
+	if s.parked {
+		if l.loop {
+			s.seek(0, time.Now())
+			s.p.Play()
+			l.mu.Unlock()
+			return
+		}
+		s.parkedEnded = true
+		s.audioEnded = true
 		l.mu.Unlock()
 		return
 	}
-	s.parkedEnded = true
+	if !l.loop {
+		s.audioEnded = true
+	}
 	l.mu.Unlock()
 }
 
@@ -164,18 +176,36 @@ func (s *splitAudio) exitParkedLocked(l *Live, now time.Time, dur time.Duration)
 	return target
 }
 
+// drainingTailLocked reports whether split audio is still playing trailing
+// dialogue after the muted video track reached its end (#398).
+func (s *splitAudio) drainingTailLocked(l *Live, now time.Time) bool {
+	if s == nil || s.p == nil || s.parked || l.paused || l.loop {
+		return false
+	}
+	if s.audioEnded || !s.p.Playing() || s.failed() {
+		return false
+	}
+	if s.tailSince.IsZero() {
+		s.tailSince = now
+	}
+	return now.Sub(s.tailSince) < splitTailMax
+}
+
 // syncLocked, from Live.Sync, starts the sound once the proxy split the
 // stream, and keeps it with the picture, which is at v.
 func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
+	s.syncVideoLocked(l, v, 0, false, false, time.Now())
+}
+
+func (s *splitAudio) syncVideoLocked(l *Live, v, vDur time.Duration, vEnded, vBuffering bool, now time.Time) {
 	if s.p == nil {
 		s.dec = &splitDecoder{split: s.split, base: s.base}
 		s.p = audio.NewPlayer(s.dec)
 		s.p.SetPreservesPitch(true)
 		s.p.SetVolume(l.splitVolumeLocked())
 		s.speed = 0
-		s.attachEnd(l)
 	}
-	now := time.Now()
+	s.attachEnd(l)
 	if s.split != nil {
 		s.split.setPlayhead(v)
 	}
@@ -196,7 +226,42 @@ func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
 			s.wakeUntil = time.Time{}
 		}
 	}
-	if l.paused || l.seeking || l.hasPending || now.Sub(s.lastVAt) > splitStall {
+	if l.paused || l.seeking || l.hasPending {
+		s.tailSince = time.Time{}
+		if s.p.Playing() {
+			s.p.Pause()
+		}
+		s.playAt = time.Time{}
+		return
+	}
+	nearVideoEnd := l.vod && !l.loop && !vBuffering &&
+		(vEnded || (vDur > splitEndMargin && v >= vDur-splitEndMargin))
+	if vEnded && l.vod && !l.loop {
+		if s.tailSince.IsZero() {
+			s.tailSince = now
+		}
+		if s.audioEnded || !s.p.Playing() {
+			return
+		}
+		// Let split audio finish trailing dialogue at the user's speed instead
+		// of pausing on the still last frame or seeking back to v (#398).
+		if a := s.p.Position(); a != s.lastA {
+			s.lastA, s.lastAAt = a, now
+		}
+		s.setSpeed(l.speed)
+		return
+	}
+	s.tailSince = time.Time{}
+	if now.Sub(s.lastVAt) > splitStall {
+		if nearVideoEnd {
+			if s.p.Playing() {
+				if a := s.p.Position(); a != s.lastA {
+					s.lastA, s.lastAAt = a, now
+				}
+				s.setSpeed(l.speed)
+			}
+			return
+		}
 		if s.p.Playing() {
 			s.p.Pause()
 		}
@@ -208,6 +273,9 @@ func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
 	}
 	d := v - s.p.Position()
 	if !s.p.Playing() {
+		if s.audioEnded && l.vod && !l.loop {
+			return
+		}
 		if s.mp4 != nil && s.mp4.ended.Load() && v >= s.p.Duration()-splitResync {
 			return // the sound finished before the video looped
 		}
@@ -233,6 +301,12 @@ func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
 		log.Printf("split: the sound stood %v while the picture played, at %v: Media Foundation plays the stream's own", splitMute, v.Round(time.Second))
 		return
 	}
+	if nearVideoEnd && d < 0 {
+		// Near the end, never pull audio backward when it slightly leads the
+		// video clock, or trailing syllables would repeat or stall (#398).
+		s.setSpeed(l.speed)
+		return
+	}
 	// Behind, once it sounds, it skips ahead in what is open, which is
 	// quick; ahead, it opens again, and gets time to start.
 	sounds := now.Sub(s.lastAAt) < 100*time.Millisecond
@@ -247,6 +321,8 @@ func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
 func (s *splitAudio) seek(v time.Duration, now time.Time) {
 	VideoDiagf("split sound to %v from %v", v, s.p.Position())
 	s.resumed.sought()
+	s.audioEnded = false
+	s.tailSince = time.Time{}
 	s.p.Seek(v)
 	s.seekAt = now
 	s.lastA, s.lastAAt = s.p.Position(), time.Time{}
@@ -544,10 +620,21 @@ func (d *splitDecoder) decode(dst []float32) (int, error) {
 		d.hist = append(d.hist[:0], d.hist[2*over:]...)
 		d.histAt += int64(over)
 	}
-	if err != nil && (!errors.Is(err, io.EOF) || d.decNext < d.Len()-sampleRate/4) {
+	if err != nil && (!errors.Is(err, io.EOF) || splitShortEOF(d.decNext, d.Len())) {
 		d.failed.Store(true)
 	}
 	return n, err
+}
+
+// splitShortEOF reports whether an audio EOF arrived far enough before the
+// container's declared length to indicate a truncated stream rather than a
+// shorter audio track (e.g. a trailing video hold frame) (#398).
+func splitShortEOF(got, total int64) bool {
+	if total <= 0 {
+		return false
+	}
+	tol := max(int64(sampleRate/4), min(int64(2*sampleRate), total/4))
+	return got < total-tol
 }
 
 // prime decodes the sound's first frames, which tells it plays, and goes
