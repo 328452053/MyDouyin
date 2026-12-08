@@ -3725,7 +3725,6 @@ var enText = map[string]string{
 	"当前章节未解锁，无法听书":                      "This chapter is locked and cannot be read aloud",
 	"请先在设置中填写自定义 TTS 接口地址":              "Set a custom TTS API URL in Settings first",
 	"下一章未解锁，已停止听书":                      "Next chapter is locked; stopped reading aloud",
-
 	// MyBili's right click (#361)
 	"开关评论区":     "Toggle comments",
 	"返回上一页":     "Go back",
@@ -3763,4 +3762,28 @@ var enText = map[string]string{
 	"同步加入书架失败：登录态已过期，请重新登录": "Failed to sync shelf addition: session expired; please sign in again",
 	"同步移出书架失败：%s":           "Failed to sync shelf removal: %s",
 	"同步移出书架失败：登录态已过期，请重新登录": "Failed to sync shelf removal: session expired; please sign in again",
+
+	// 番茄小说批量缓存、TXT 导出与阅读快捷键
+	"番茄小说阅读":         "Fanqie Reader",
+	"打开/收起目录":        "Toggle table of contents",
+	"添加/移除快速书签":      "Toggle quick bookmark",
+	"听书播放/暂停":        "Read aloud play / pause",
+	"书内查找":           "Find in book",
+	"缓存全部":           "Cache all",
+	"缓存中 %d/%d · 取消": "Caching %d/%d · Cancel",
+	"缓存中 · 取消":       "Caching · Cancel",
+	"导出 TXT":         "Export TXT",
+	"TXT 文本":         "TXT Files",
+	"已有另一本书正在缓存，请先完成或取消":                      "Another book is already caching; wait or cancel it first",
+	"离线缓存已关闭，请先在设置中调高缓存上限":                    "Offline cache is disabled; raise the cache limit in Settings first",
+	"预计需要约 %s，超过当前缓存上限 %s，较早章节可能会被自动清理":       "Estimated ~%s exceeds the %s cache limit; older chapters may be evicted",
+	"已取消缓存（已缓存 %d/%d 章）":                      "Caching canceled (%d/%d chapters cached)",
+	"缓存中断（成功 %d，失败 %d）：%s":                    "Caching stopped (%d cached, %d failed): %s",
+	"暂无可缓存的章节":                                "No chapters to cache",
+	"缓存完成：新下载 %d 章，已有 %d 章，跳过锁定 %d 章，失败 %d 章": "Cached: %d downloaded, %d existing, %d locked skipped, %d failed",
+	"缓存完成：新下载 %d 章，已有 %d 章":                   "Cached: %d downloaded, %d existing",
+	"离线缓存已关闭，暂无可导出的章节":                        "Offline cache is disabled; no chapters to export",
+	"暂无已缓存的章节，请先点击「缓存全部」":                     "No cached chapters yet; click \"Cache all\" first",
+	"导出 TXT 失败：%s":                            "Failed to export TXT: %s",
+	"已导出 %d 章":                                "Exported %d chapters",
 }

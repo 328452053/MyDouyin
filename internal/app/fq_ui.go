@@ -1057,6 +1057,8 @@ func (a *app) fqDetailHero(c *ui.Context, f *fqApp, d *fqDetailState, sum fq.Boo
 						a.fqToggleShelf(sum, chTotal)
 					}
 
+					a.fqDetailBatchActions(c, f, d, sum)
+
 					// Wave 3 Hongguo short-drama adaptation seam
 					det := fq.BookDetail{BookSummary: sum}
 					if d.detail != nil {

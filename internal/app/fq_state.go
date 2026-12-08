@@ -669,6 +669,7 @@ type fqApp struct {
 	hgLink    fqHGLinkState
 	tts       fqTTSState
 	shelfSync fqShelfSyncState
+	batch     fqBatchState
 }
 
 func newFQApp(cfg fq.Config) *fqApp {

@@ -627,6 +627,7 @@ func (a *app) fqSuspend() {
 func (a *app) fqClose() {
 	a.fqSuspend()
 	if a.fq != nil {
+		a.fqCancelBatchCache()
 		if a.fq.imgHTTP != nil {
 			a.fq.imgHTTP.CloseIdleConnections()
 		}

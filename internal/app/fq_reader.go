@@ -1480,48 +1480,72 @@ func (a *app) fqReaderView(c *ui.Context) {
 	// Keyboard shortcuts when global modals are closed and the reader owns the
 	// window (main pane, or zoomed split side pane). Skip in unzoomed split
 	// side pane so reader shortcuts never steal keys from the main pane.
+	// Use OnWindowShortcut because fqReaderView renders inside fqView's Box
+	// subtree while focus may sit elsewhere or nowhere.
 	nb := fqReaderNeighbors(f, rd)
 	if !a.fqReaderModalBlocked() && (!a.fqBeside() || a.split.zoomed) {
-		c.OnWindowShortcut(ui.Cmd, ui.KeyF, func() {
-			a.fqReaderOpenSearch()
-		})
 		inputActive := f.inputFocused(c) || c.FocusTakesText()
-		drawerBlocking := rd.tocOpen || rd.bookmarksOpen
-		if !inputActive && !drawerBlocking && rd.chapter != nil {
-			if paged {
-				c.OnWindowShortcut(0, ui.KeyLeft, func() { a.fqReaderStepPage(-1) })
-				c.OnWindowShortcut(0, ui.KeyPageUp, func() { a.fqReaderStepPage(-1) })
-				c.OnWindowShortcut(0, ui.KeyRight, func() { a.fqReaderStepPage(1) })
-				c.OnWindowShortcut(0, ui.KeyPageDown, func() { a.fqReaderStepPage(1) })
-				c.OnWindowShortcut(0, ui.KeySpace, func() { a.fqReaderStepPage(1) })
-			} else {
-				c.OnWindowShortcut(0, ui.KeyLeft, func() {
-					if nb.prevID != "" {
-						a.fqOpenChapter(rd.sourceID, rd.bookID, nb.prevID, nb.prevOrder)
-					}
-				})
-				c.OnWindowShortcut(0, ui.KeyRight, func() {
-					if nb.nextID != "" {
-						a.fqOpenChapter(rd.sourceID, rd.bookID, nb.nextID, nb.nextOrder)
-					}
-				})
-				c.OnWindowShortcut(0, ui.KeyPageUp, func() {
-					rd.scroll.Y = max(float32(0), rd.scroll.Y-rd.pageStep)
-				})
-				c.OnWindowShortcut(0, ui.KeyPageDown, func() {
-					rd.scroll.Y = min(rd.scroll.MaxY, rd.scroll.Y+rd.pageStep)
+		for _, k := range a.bound(actFQFind).combos {
+			if !inputActive || k.mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 {
+				c.OnWindowShortcut(k.mods, k.key, func() {
+					a.fqReaderOpenSearch()
 				})
 			}
-			c.OnWindowShortcut(0, ui.KeyBracketLeft, func() {
+		}
+		bindFQ := func(id keyActionID, noRepeat bool, fn func()) {
+			for _, k := range a.bound(id).combos {
+				c.OnWindowShortcut(k.mods, k.key, func() {
+					if !noRepeat || !c.ShortcutRepeated() {
+						fn()
+					}
+				})
+			}
+		}
+		if !inputActive && !rd.bookmarksOpen {
+			bindFQ(actFQTOC, true, func() { a.fqReaderOpenTOC() })
+		}
+		drawerBlocking := rd.tocOpen || rd.bookmarksOpen
+		if !inputActive && !drawerBlocking && rd.chapter != nil {
+			prevChapter := func() {
 				if nb.prevID != "" {
 					a.fqOpenChapter(rd.sourceID, rd.bookID, nb.prevID, nb.prevOrder)
 				}
-			})
-			c.OnWindowShortcut(0, ui.KeyBracketRight, func() {
+			}
+			nextChapter := func() {
 				if nb.nextID != "" {
 					a.fqOpenChapter(rd.sourceID, rd.bookID, nb.nextID, nb.nextOrder)
 				}
-			})
+			}
+			if paged {
+				if !a.fqShortcutBound(keyCombo{0, ui.KeyLeft}) {
+					c.OnWindowShortcut(0, ui.KeyLeft, func() { a.fqReaderStepPage(-1) })
+				}
+				if !a.fqShortcutBound(keyCombo{0, ui.KeyRight}) {
+					c.OnWindowShortcut(0, ui.KeyRight, func() { a.fqReaderStepPage(1) })
+				}
+				if !a.fqShortcutBound(keyCombo{0, ui.KeySpace}) {
+					c.OnWindowShortcut(0, ui.KeySpace, func() { a.fqReaderStepPage(1) })
+				}
+				bindFQ(actFQPrevPage, false, func() { a.fqReaderStepPage(-1) })
+				bindFQ(actFQNextPage, false, func() { a.fqReaderStepPage(1) })
+			} else {
+				if !a.fqShortcutBound(keyCombo{0, ui.KeyLeft}) {
+					c.OnWindowShortcut(0, ui.KeyLeft, prevChapter)
+				}
+				if !a.fqShortcutBound(keyCombo{0, ui.KeyRight}) {
+					c.OnWindowShortcut(0, ui.KeyRight, nextChapter)
+				}
+				bindFQ(actFQPrevPage, false, func() {
+					rd.scroll.Y = max(float32(0), rd.scroll.Y-rd.pageStep)
+				})
+				bindFQ(actFQNextPage, false, func() {
+					rd.scroll.Y = min(rd.scroll.MaxY, rd.scroll.Y+rd.pageStep)
+				})
+			}
+			bindFQ(actFQPrevChapter, true, prevChapter)
+			bindFQ(actFQNextChapter, true, nextChapter)
+			bindFQ(actFQBookmark, true, func() { a.fqReaderToggleQuickBookmark() })
+			bindFQ(actFQTTSToggle, true, func() { a.fqTTSToggle() })
 		}
 	}
 
@@ -2960,5 +2984,6 @@ func (f *fqApp) fqReaderInputFocused(c *ui.Context) bool {
 	if f == nil {
 		return false
 	}
-	return c.Focused(f.reader.searchBox) || c.Focused(f.reader.bmNoteBox)
+	return (f.reader.searchOpen && c.Focused(f.reader.searchBox)) ||
+		(f.reader.bookmarksOpen && c.Focused(f.reader.bmNoteBox))
 }
