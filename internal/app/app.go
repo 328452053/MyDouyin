@@ -459,9 +459,11 @@ type app struct {
 	volumeHeld  bool         // the volume slider pressed: it stays open while the drag strays
 	pip         *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn       bool
-	pipRatio    float64 // the width/height of the picture 小窗 was last shaped to (fitPip), 0 for none yet
-	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
-	seeThrough  float64 // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	pipRatio    float64   // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
+	pipShape    string    // 小窗方向, a pipShapes value: "" follows the picture (#371)
+	pipNavAt    time.Time // 小窗's last wheel or ↑/↓ step (pipStep)
+	alwaysOnTop bool      // 窗口置顶: session-only, resets to false on restart
+	seeThrough  float64   // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
 	// minimizeToTray hides the window in the tray as it is minimized, and
 	// trayKeepsPlaying keeps what plays playing there (#362).
 	minimizeToTray, trayKeepsPlaying bool
@@ -671,14 +673,14 @@ type app struct {
 	newLiveHub           func(livehub.Config) (*livehub.Hub, error)
 	newLiveService       func(livehub.Config, *livehub.Hub) liveService
 	openLiveStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
-	fqFontSize           int                                  // default 18 (13..32)
-	fqLineHeightPct      int                                  // default 175 (130..240 -> 1.30..2.40)
-	fqPageWidth          int                                  // default 760 (520..1200)
-	fqPaperTheme         string                               // "", "follow", "paper", "sepia", "green", "night"
-	fqPageMode           string                               // "", "scroll", "paged"
-	fqCacheLimitMB       int                                  // default 100 (0..2048); paired with fqCacheLimitSet
-	fqCacheLimitSet      bool                                 // true once explicitly configured (keeps 0 distinct from default)
-	fqRecordHistoryOff   bool                                 // inverted so zero-value app records reading history
+	fqFontSize           int    // default 18 (13..32)
+	fqLineHeightPct      int    // default 175 (130..240 -> 1.30..2.40)
+	fqPageWidth          int    // default 760 (520..1200)
+	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
+	fqPageMode           string // "", "scroll", "paged"
+	fqCacheLimitMB       int    // default 100 (0..2048); paired with fqCacheLimitSet
+	fqCacheLimitSet      bool   // true once explicitly configured (keeps 0 distinct from default)
+	fqRecordHistoryOff   bool   // inverted so zero-value app records reading history
 	fqSidecarURL         string
 	fqSidecarAllowRemote bool
 	fqSidecarChapterPath string
@@ -1666,11 +1668,13 @@ const pipMinSide = 135
 // fitPip shapes 小窗 to a picture w×h as it shows, and again as another of
 // another shape plays or a live stream's size comes (#252): a portrait
 // picture gets a portrait window, not a landscape one with bars beside it,
-// and resizing keeps that shape.
+// and resizing keeps that shape. 小窗方向 fixed to 竖屏 or 横屏 (#371)
+// keeps 9:16 or 16:9 whatever plays, the picture contained in it.
 func (a *app) fitPip(w, h int) {
 	if w <= 0 || h <= 0 {
 		return
 	}
+	w, h = pipFrame(a.pipShape, w, h)
 	r := float64(w) / float64(h)
 	if math.Abs(r-a.pipRatio) < 0.01 {
 		return
@@ -1684,6 +1688,39 @@ func (a *app) fitPip(w, h int) {
 	a.pip.SetMinimumSize(onOff(w >= h, pipMinSide*16/9, pipMinSide), onOff(w >= h, pipMinSide, pipMinSide*16/9))
 	a.pip.SetAspectRatio(r)
 	a.pip.SetContentSize(nw, nh)
+}
+
+// pipShapes are 小窗方向's choices, in the order its button goes through
+// them (#371).
+var pipShapes = []struct{ value, label string }{{"", "自动"}, {"portrait", "竖屏"}, {"landscape", "横屏"}}
+
+// pipFrame is the shape 小窗 takes for a picture w×h: its own, or 9:16 or
+// 16:9 as 小窗方向 fixes it.
+func pipFrame(shape string, w, h int) (int, int) {
+	switch shape {
+	case "portrait":
+		return 9, 16
+	case "landscape":
+		return 16, 9
+	}
+	return w, h
+}
+
+// setPipShape picks 小窗方向, 小窗 reshaped as its next frame shows.
+func (a *app) setPipShape(shape string) {
+	a.pipShape, a.pipRatio = shape, 0
+	a.redraw()
+}
+
+// pipStep is 小窗's wheel and ↑/↓ (#371): step, its 上一个 or 下一个,
+// at most once in 400 ms, as the main window's wheel steps, a
+// trackpad's swipe once.
+func (a *app) pipStep(step func(int), d int) {
+	if now := a.clockNow(); now.Sub(a.pipNavAt) >= 400*time.Millisecond {
+		a.pipNavAt = now
+		step(d)
+		a.redraw()
+	}
 }
 
 // pipFit is the size 小窗 of cw×ch takes for a picture w×h: its longer side

@@ -4047,4 +4047,13 @@ var enText = map[string]string{
 	"系统下载文件夹：%s":      "System Downloads folder: %s",
 	"下载位置已改为 %s":      "Downloads now go to %s",
 	"下载位置已恢复为系统下载文件夹": "Downloads go to the system Downloads folder again",
+
+	// 小窗方向 (#371)
+	"竖屏":      "Portrait",
+	"横屏":      "Landscape",
+	"小窗方向":    "Mini player orientation",
+	"小窗方向选择":  "Mini player orientation",
+	"小窗方向：%s": "Mini player orientation: %s",
+	"小窗方向：自动跟随视频 / 固定竖屏 / 固定横屏，点一下切换":          "Mini player orientation: follow the video / portrait / landscape. Click to switch",
+	"自动跟随视频横竖；固定后换视频不再翻转窗口，画面加黑边完整显示，小窗底栏也能切换": "Auto follows each video's shape. Fixed, the window no longer flips between videos and the picture is letterboxed. Also switchable from the mini player's bar",
 }

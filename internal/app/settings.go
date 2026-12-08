@@ -75,6 +75,7 @@ type settings struct {
 	SubTranslate     *bool         `json:"subTranslate,omitempty"`    // nil or true translates non-Chinese subtitles to Chinese
 	SubtitleSize     float32       `json:"subtitleSize,omitempty"`    // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough       float64       `json:"seeThrough,omitempty"`      // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
+	PipShape         string        `json:"pipShape,omitempty"`        // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
 	CloseToTray      bool          `json:"closeToTray,omitempty"`     // 关闭窗口时缩到托盘 rather than quit
 	MinimizeToTray   bool          `json:"minimizeToTray,omitempty"`  // 最小化窗口时缩到托盘 (#362)
 	TrayKeepsPlaying bool          `json:"trayPlaying,omitempty"`     // 缩到托盘时继续播放 rather than pause (#362)
@@ -215,6 +216,7 @@ func (s settings) equal(other settings) bool {
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
+		s.PipShape == other.PipShape &&
 		s.CloseToTray == other.CloseToTray &&
 		s.MinimizeToTray == other.MinimizeToTray &&
 		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
@@ -336,6 +338,9 @@ func (a *app) loadSettings(file string) {
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
+	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
+		a.pipShape = s.PipShape
+	}
 	a.closeToTray = s.CloseToTray
 	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
@@ -487,6 +492,7 @@ func (a *app) current() settings {
 		SubTranslate:     subTr,
 		SubtitleSize:     a.subSize,
 		SeeThrough:       a.seeThrough,
+		PipShape:         a.pipShape,
 		CloseToTray:      a.closeToTray,
 		MinimizeToTray:   a.minimizeToTray,
 		TrayKeepsPlaying: a.trayKeepsPlaying,
@@ -1081,6 +1087,18 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 			row("缩到托盘时继续播放", "关闭或最小化到托盘后不暂停，适合听音乐", func() {
 				ui.Switch(c.Key("trayKeepsPlaying"), &a.trayKeepsPlaying).Label(tl("缩到托盘时继续播放"))
+			})
+			row("小窗方向", "自动跟随视频横竖；固定后换视频不再翻转窗口，画面加黑边完整显示，小窗底栏也能切换", func() {
+				labels, cur := make([]string, len(pipShapes)), ""
+				for i, p := range pipShapes {
+					labels[i] = p.label
+					if p.value == a.pipShape {
+						cur = p.label
+					}
+				}
+				seg("pipShape", "小窗方向选择", cur, labels, func(v string) {
+					a.setPipShape(pipShapes[slices.Index(labels, v)].value)
+				})
 			})
 			row("透明度", "窗口置顶和小窗时生效，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
 				tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6

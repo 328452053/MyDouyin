@@ -704,9 +704,18 @@ func (a *app) seekBy() func(d time.Duration) {
 	return nil
 }
 
+// pipActs are the player's keys 小窗 takes as well as the seek keys (#371):
+// those for what it plays and shows, not those opening a panel or going
+// full screen in the main window, minimized behind it.
+var pipActs = map[keyActionID]bool{
+	actVolumeUp: true, actVolumeDown: true, actSpeedUp: true, actSpeedDown: true, actSpeedReset: true,
+	actClear: true, actDanmaku: true, actAutoNext: true, actHGNextDrama: true,
+}
+
 // playerKeys registers the keys of the player showing unless blocked, as by
-// a dialog or a text field, and ends a held → once it is let go of.
-func (a *app) playerKeys(c *ui.Context, blocked bool) {
+// a dialog or a text field, and ends a held → once it is let go of. In 小窗
+// (pip) it registers pipActs alone.
+func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	seek := a.seekBy()
 	if a.fwd.held && !anyKeyDown(c, a.bound(actSeekForward).combos) {
 		switch {
@@ -737,7 +746,9 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	default:
 		return
 	}
-	c.OnShortcut(ui.Shift, ui.KeySlash, func() { a.openSettings(settingsKeys) })
+	if !pip {
+		c.OnShortcut(ui.Shift, ui.KeySlash, func() { a.openSettings(settingsKeys) })
+	}
 	if s != nil && len(s.photos()) > 1 { // the seek keys go through a 图文 post's pictures
 		for id, d := range map[keyActionID]int{actSeekBack: -1, actSeekForward: 1} {
 			for _, k := range a.bound(id).combos {
@@ -761,7 +772,7 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 		if s != nil && isLocalVideo(s.v) && (in == scopeDouyin || in == scopeDouyinOnly) {
 			active = localKeys[id]
 		}
-		if run == nil || !active {
+		if run == nil || !active || pip && !pipActs[id] {
 			continue
 		}
 		for _, k := range a.bound(id).combos {
