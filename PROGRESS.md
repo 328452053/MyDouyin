@@ -1,5 +1,21 @@
 # PROGRESS
 
+## 第五波回归修复：Windows 后台省电与回环直连、TV 短视频单容器舞台与客厅伴侣 5G 发现的已知局限（2026-12-08，#372 #258 #267 #265 #373）
+
+- **做了什么**：
+  - **Windows 最小化/托盘省电停视频解码与还原对齐（#372，mygo `b8242a09`、MyDouyin `ad847db`）**：`mfEngine` 仅在 `unseenGrace`（`2s`）内维持 `100ms` `OnVideoStreamTick`，超过 `2s` 无 `Frame()` 取帧即进入 `dormant` 省电态并退出后台 tick 协程；音画合一单流由 MF 内部继续播声音、还原首帧通过 `SetPlaybackRate(rate*1.001) → SetPlaybackRate(rate)` 解除 MFT 1fps 关键帧丢弃态；音画拆轨纯画面流在 `dormant` 时直接 `enginePause` 并切到 `splitAudio` 音频主时钟推进进度、循环与结束检测，还原窗口时立即将视频引擎 `Seek` 到当前音频位置。
+  - **Windows 系统代理下 MF 回环直连加固与诊断（#258，mygo `b8242a09`、MyDouyin `ad847db`）**：`IMFMediaEngine` 与 `IMFSourceReader` 的回环属性存储同时写入 `MFNETSOURCE_PROXYLOCATORFACTORY`、`MFNETSOURCE_PROXYSETTINGS = MFNET_PROXYSETTING_NONE`、`MFNETSOURCE_PROXYRERUNAUTODETECTION = 1` 与 `MFNETSOURCE_PROXYBYPASSFORLOCAL = 1`，补齐 `QueryInterface` `AddRef` 与代理回调计数；`MF server not found` 日志新增实际交给 MF 的回环 URL、`localProxy` 监听地址及代理定位器回调次数。
+  - **Android TV 短视频单容器舞台与首帧封面生命周期（#267、#265，`ff26920`）**：拆除 `ShortFeedScreen` 横竖双分支（`Row` / `Box`），统一为单 `Box` + `shortStageLayout` 自适应几何（消除 `640×360dp` 等低逻辑宽度屏幕挤压与横竖切条销毁重建 `SurfaceView`）；`ActionDock`、`SideDrawer`、`PlaybackOptionsPanel` 移出 `AnimatedVisibility` 直接渲染在舞台之上、锁定背景焦点并带 3 帧焦点重试；切条/切集瞬间 `prepareSwitch` 立即停掉旧流音画，首帧前铺纯黑底 + `alpha = 1f` 不透明封面，监听 `onRenderedFirstFrame`（带 `>= 150ms` 播放推进兜底）撤除封面并刷新 `requestTransparentRegion` 打孔。
+  - **客厅伴侣 5G 同频发现回退与 TV 手动地址配对（#373，`be4f049`）**：桌面端 mDNS 改为遍历活跃组播网卡逐一监听；`Discover` 在 `350ms` 内未收到广播/组播响应时自动对本机前 2 个掩码 `>= /24` 的私有局域网段单播探测 `:43219`；桌面端「设置 → 客厅伴侣服务」展示本机局域网 `地址 <IP>:<端口>`；TV 端「桌面 / NAS 伴侣」新增「手动输入地址」面板（支持仅填 `IP` 自动单播查端口或填 `IP:端口` 直连）。
+- **验证到哪一步**：
+  - MSI（Win11 `22621`，Intel Arc + RTX 4070 Laptop）实测 1080p60 后台 `GPU Engine(*engtype_VideoDecode*)` 占用从旧版 `13.0%–13.5%` 降至 `0%`；还原后单流 60fps 源出帧 `[45, 60, 61]` fps、拆轨 30fps 源首帧延迟 `17ms` 且出帧 `[30, 30, 30]` fps；回环 HLS 打开触发 `directProxyLocator` 回调 5 次并正常出帧，`mygo/ui/video` 10/10 与 `internal/media` 定向 9/9 单测全绿。
+  - Mac 本机全仓 `go vet`、Windows 交叉编译、`go test -short . ./internal/...`、`internal/companion` 与 `internal/core` `-race` 单测，以及 `tv/android` `:app:compileDebugKotlin` + `testDebugUnitTest`（109 项 JUnit 单测）全绿。
+- **已知局限**：
+  - **#258 Win11 26H2 (`26300`) + Mihomo 现场未直接复现**：MSI 为 `22621`，未在 `26300` 开启 Mihomo 系统代理下端到端复测；若仍触发 `0xc00d0035`，新版 `MF server not found` 日志可直接从回环 URL、监听端口与 `locator_calls` 计数分辨拦截位置。
+  - **#372 拆轨还原首帧 1–2 帧过渡**：`Live.Sync()` 在还原后的第 2 帧触发 `vp.Seek(audioPos)`，叠加约 `17ms` seek 落地，总计约 `33ms` 对齐画面，音频全程不中断。
+  - **#267 / #265 未在海信 VIDAA 投影仪真机与模拟器真流上点按**：本次未重编 `libmydouyin_core.so` 进模拟器跑真流，UI 渲染与 `SurfaceView` 打孔刷新待打包 APK 后在模拟器及海信 VIDAA Android 11 真机复核。
+  - **#373 彻底 AP 客户端隔离限制**：若路由器在 5G 频段连无线客户端之间的单播 UDP/TCP 一并隔离，自动单播回退与手动输入地址仍会被路由器阻断，需关闭路由器 AP 隔离或改走有线/跨频段；自动单播回退不扫 `/16` 宽网段与 Tailscale `100.64.0.0/10`（此类网络用「手动输入地址」填完整 `IP:端口` 直连）。
+
 ## MyLive 交互整理与虎牙原生扫码的已知局限（2026-12-08）
 
 - **做了什么**：顶栏只留布局与全局静音，右侧按 `topRightX` 让出主题/置顶/账号/设置，窄窗口布局按钮只留图标；「弹幕」「互动」「分屏」移出顶栏（分屏本在品牌菜单）。每格底栏改成与 B 站直播同款渐变条、鼠标静止 2.5 秒自动隐藏：左侧播放、弹、弹幕设置，右侧线路、适应/铺满、小窗、网页全屏、互动（最右下角，三态：开到本格 / 切到本格 / 收起）。格子画面双击放大（单屏时网页全屏）、滚轮调本格音量、右键菜单；多宫格焦点格描边，「与 #1 主画面互换」不重新缓冲；所有布局都能开本格音量滑块；`1x2/2x1` 不再丢线路按钮。MyLive 接入小窗（滚轮/↑↓ 在有直播的格子间切换）。快捷键 H/Y/J/Space 走通用 `playerKeys`，X 互动、Enter 互动并聚焦输入框、B 本格弹幕、P 小窗、Shift+=/- 调本格音量。账号入口按焦点格平台直达并在登录成功后自动关窗，锁定画质可点去扫码，B 站只读互动栏有「去登录」。左栏点主播优先填空闲格；订阅/分组删除改为二次确认；「返回订阅」与 Esc 清空搜索词。虎牙扫码改为 Go 直接调 `udblgn.huya.com` 的 `getQrId → getQrImg → tryQrLogin`，不再从隐藏 WebView 截二维码。
