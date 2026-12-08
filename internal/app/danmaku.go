@@ -1211,17 +1211,26 @@ func (a *app) danmakuSettingsButton(c *ui.Context, key string, open *bool, onOpe
 					a.setDanmakuStyle(st)
 				}
 			})
+			var overBars func() // where danmakuBand places the comments: B站's and 人人's wide pictures
+			if a.mode == modeBili || a.mode == modeRenren {
+				overBars = func() {
+					if dmToggle(c, key+"-over-bars", "占上方黑边", "弹幕占用画面上方黑边", a.dmOverBars).Clicked() {
+						a.dmOverBars = !a.dmOverBars
+					}
+				}
+			}
 			for _, r := range []struct {
 				key, title, label string
 				v                 *float32
 				lo, hi, step      float64
 				text              func(float32) string
+				extra             func() // beside the value
 			}{
-				{"-opacity", "不透明度", "弹幕不透明度", &st.Opacity, dmMinOpacity, 1, 0.05, dmPercent},
-				{"-area", "显示区域", "弹幕显示区域", &st.Area, dmMinArea, 1, 0.05, dmPercent},
+				{"-opacity", "不透明度", "弹幕不透明度", &st.Opacity, dmMinOpacity, 1, 0.05, dmPercent, nil},
+				{"-area", "显示区域", "弹幕显示区域", &st.Area, dmMinArea, 1, 0.05, dmPercent, overBars},
 			} {
 				ui.Column(c.Key(key + r.key)).Gap(5).Children(func() {
-					dmSliderTitle(c, r.title, r.text(*r.v))
+					dmSliderTitle(c, r.title, r.text(*r.v), r.extra)
 					v := float64(*r.v)
 					if dmSlider(c, key+r.key, r.label, &v, r.lo, r.hi, r.step) {
 						*r.v = float32(v)
@@ -1230,7 +1239,7 @@ func (a *app) danmakuSettingsButton(c *ui.Context, key string, open *bool, onOpe
 				})
 			}
 			ui.Column(c.Key(key + "-speed")).Gap(5).Children(func() {
-				dmSliderTitle(c, "速度", strconv.FormatFloat(st.Speed, 'f', -1, 64)+"x")
+				dmSliderTitle(c, "速度", strconv.FormatFloat(st.Speed, 'f', -1, 64)+"x", nil)
 				if dmSlider(c, key+"-speed", "弹幕速度", &st.Speed, dmMinSpeed, dmMaxSpeed, 0.05) {
 					a.setDanmakuStyle(st)
 				}
@@ -1276,10 +1285,13 @@ func dmToggle(c *ui.Context, key, text, label string, on bool) ui.Element {
 func dmPercent(v float32) string { return strconv.Itoa(int(math.Round(float64(v)*100))) + "%" }
 
 // dmSliderTitle is a slider's title in the danmaku popover, its value at the right.
-func dmSliderTitle(c *ui.Context, title, value string) {
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
+func dmSliderTitle(c *ui.Context, title, value string, extra func()) {
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 		ui.Text(c, tl(title)).FontSize(11.5).FontWeight(600).TextColor(vid.muted).Grow(1)
 		ui.Text(c, tl(value)).FontSize(11.5).TextColor(vid.text)
+		if extra != nil {
+			extra()
+		}
 	})
 }
 

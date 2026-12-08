@@ -231,3 +231,20 @@ func TestDanmakuMergeTextCount(t *testing.T) {
 		t.Fatalf("width %v, want %v", w, want)
 	}
 }
+
+// Bullet comments keep to the picture, out of the black bars above and
+// below it, unless 占上方黑边 is on (#349): then they fly from the stage's
+// top edge, still clear of the bar under the picture.
+func TestDanmakuBandOverTopBar(t *testing.T) {
+	t.Parallel()
+	vp := &fakeHGVideoPlayer{} // 720x1280
+	stage := ui.Rect{W: 360, H: 1000}
+	a := &app{}
+	if top, h := a.danmakuBand(vp, stage); top != 180 || h != 640 {
+		t.Fatalf("band %v+%v, want the picture's 180+640", top, h)
+	}
+	a.dmOverBars = true
+	if top, h := a.danmakuBand(vp, stage); top != 0 || h != 820 {
+		t.Fatalf("band %v+%v, want 0+820: the top bar and the picture", top, h)
+	}
+}

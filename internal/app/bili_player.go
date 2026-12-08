@@ -1947,7 +1947,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		a.biliTick(bp, at, dur)
 
 		if !a.clear && !a.pipOn { // 小窗 flies them meanwhile
-			top, height := biliPictureBand(bp.pl.vp, bounds)
+			top, height := a.danmakuBand(bp.pl.vp, bounds)
 			ui.Box(c.Key("bili-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, "bili-danmaku-layer", !bp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
 					if overBar || bp.hud.overlayHovered {
@@ -2008,6 +2008,17 @@ func (a *app) biliMiniProgress(c *ui.Context, bp *biliPlayer, dur time.Duration,
 			p.Fill(r, ui.RGBA(255, 255, 255, 0.25), 0)
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * f, H: r.H}, accent, 0)
 		})
+}
+
+// danmakuBand is the rows of a stage bullet comments fly in: the picture's
+// (biliPictureBand), or with 占上方黑边 (#349) from the stage's top edge to
+// the picture's foot, so that the bar above the picture takes them first.
+func (a *app) danmakuBand(vp videoPlayer, stage ui.Rect) (top, height float32) {
+	top, height = biliPictureBand(vp, stage)
+	if a.dmOverBars {
+		return 0, top + height
+	}
+	return top, height
 }
 
 // biliPictureBand is the rows of a stage the video's picture takes, fitted

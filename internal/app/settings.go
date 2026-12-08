@@ -42,6 +42,7 @@ type settings struct {
 	DanmakuArea      float32       `json:"danmakuArea,omitempty"`
 	DanmakuMerge     *bool         `json:"danmakuMerge,omitempty"`     // nil or true folds repeats into one, as 来了×12
 	DanmakuMergeText bool          `json:"danmakuMergeText,omitempty"` // the count as 来了(12) in the comment's white (#349)
+	DanmakuOverBars  bool          `json:"danmakuOverBars,omitempty"`  // comments take the black bar above the picture (#349)
 	DanmakuBlock     []string      `json:"danmakuBlock,omitempty"`     // words whose bullet comments are not shown
 	Quality          string        `json:"quality"`                    // "" or 智能 for Douyin's pick
 	LiveQuality      string        `json:"liveQuality,omitempty"`      // "" or 智能 for live default
@@ -178,6 +179,7 @@ func (s settings) equal(other settings) bool {
 		s.DanmakuArea == other.DanmakuArea &&
 		eqBoolPtr(s.DanmakuMerge, other.DanmakuMerge, true) &&
 		s.DanmakuMergeText == other.DanmakuMergeText &&
+		s.DanmakuOverBars == other.DanmakuOverBars &&
 		slices.Equal(s.DanmakuBlock, other.DanmakuBlock) &&
 		s.Quality == other.Quality &&
 		s.LiveQuality == other.LiveQuality &&
@@ -287,6 +289,7 @@ func (a *app) loadSettings(file string) {
 	})
 	a.dmMergeOff = s.DanmakuMerge != nil && !*s.DanmakuMerge
 	a.dmMergeText = s.DanmakuMergeText
+	a.dmOverBars = s.DanmakuOverBars
 	a.setDanmakuBlock(s.DanmakuBlock)
 	a.orbit.theme = s.Theme
 	a.mode = parseAppMode(s.Mode)
@@ -439,6 +442,7 @@ func (a *app) current() settings {
 		DanmakuArea:      dm.Area,
 		DanmakuMerge:     dmMerge,
 		DanmakuMergeText: a.dmMergeText,
+		DanmakuOverBars:  a.dmOverBars,
 		DanmakuBlock:     a.dmBlock,
 		Quality:          a.quality,
 		LiveQuality:      a.liveQuality,

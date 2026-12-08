@@ -404,6 +404,7 @@ type app struct {
 	dmStyle        danmakuStyle       // bullet-comment speed, font size, stroke, opacity
 	dmMergeOff     bool               // repeats each shown, rather than folded into one as 来了×12
 	dmMergeText    bool               // a folded one's count as 来了(12) in its own white, not a pill (#349)
+	dmOverBars     bool               // comments fly from the stage's top, over the black bar above a wide picture (#349)
 	dmBlock        []string           // words whose bullet comments are not shown, kept on this computer
 	dmBlockText    string             // the blocked word being written in the settings
 	dmBlockBox     ui.Handle
