@@ -482,6 +482,17 @@ func ExposeProxy(ctx context.Context, source string, opts StreamOptions, vod boo
 	return localProxy.registerOptions(ctx, source, opts, vod)
 }
 
+// ExposeCoreProxy exposes an HTTP(S) media stream for core API clients such as
+// Android TV Media3. VOD streams delegate to ExposeProxy passthrough, while
+// live streams keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
+func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
+	if vod {
+		return ExposeProxy(ctx, source, opts, true)
+	}
+	opts.passthrough = false
+	return localProxy.registerOptions(ctx, source, opts, false)
+}
+
 // muxedForExternal is opts with its DASH or SABR tracks muxed into one fMP4
 // stream; false when opts has neither or a live SABR, which muxes not.
 func muxedForExternal(opts StreamOptions) (StreamOptions, bool) {
