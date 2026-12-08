@@ -516,6 +516,13 @@ func TestModeLogosTransparentCorners(t *testing.T) {
 				t.Fatalf("%s corner (%d,%d) alpha = %d, want 0 (transparent rounded corner)", asset.name, pt[0], pt[1], alpha)
 			}
 		}
+		for _, pt := range [][2]int{{14, 14}, {114, 14}, {14, 114}, {114, 114}} {
+			r, g, b, a := img.At(pt[0], pt[1]).RGBA()
+			r8, g8, b8, a8 := r>>8, g>>8, b>>8, a>>8
+			if a8 < 240 || r8 < 196 || g8 < 204 || b8 < 216 {
+				t.Fatalf("%s cushion pixel (%d,%d) = rgba(%d,%d,%d,%d), want porcelain silver-white squircle base", asset.name, pt[0], pt[1], r8, g8, b8, a8)
+			}
+		}
 	}
 }
 
