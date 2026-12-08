@@ -569,6 +569,17 @@ func (a *app) liveReloadPlatformCells(p livepkg.Platform) {
 	}
 }
 
+func (a *app) liveAuthShowsWebView() bool {
+	if a.mode != modeLive || a.ml == nil || !a.ml.auth.open {
+		return false
+	}
+	l := a.ml
+	plat := l.auth.platform
+	dyVerify := plat == livepkg.PlatformDouyin && a.loginOpen && a.login.verify && a.web.v != nil
+	fullWeb := (plat == livepkg.PlatformHuya || plat == livepkg.PlatformDouyu) && l.auth.showFullWeb && l.auth.wv != nil
+	return dyVerify || fullWeb
+}
+
 func (a *app) liveDialogs(c *ui.Context) {
 	l := a.ml
 	if l == nil || !l.auth.open {

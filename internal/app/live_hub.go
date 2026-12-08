@@ -944,6 +944,9 @@ func (a *app) liveSubmitInput() {
 		return
 	}
 	fallback := l.inputPlatform
+	if fallback == "" {
+		fallback = l.platformFilter
+	}
 	parsed := livepkg.ParseInput(raw, fallback)
 	if parsed.OK && livepkg.IsLivePlatform(parsed.Platform) && parsed.Platform != livepkg.PlatformDouyu {
 		a.liveCommitParsedInput(parsed, true)
@@ -1371,6 +1374,9 @@ func (l *liveApp) filteredChannels() []livepkg.Channel {
 	}
 
 	q := strings.ToLower(strings.TrimSpace(l.searchQuery))
+	if q == "" && !l.discoverOpen && !livepkg.IsDirectLinkOrCommand(l.rawInput) {
+		q = strings.ToLower(strings.TrimSpace(l.rawInput))
+	}
 	out := make([]livepkg.Channel, 0, len(all))
 	for _, ch := range all {
 		if !livepkg.IsLivePlatform(ch.Platform) {
@@ -1430,8 +1436,8 @@ func (l *liveApp) isChannelPlaying(ch livepkg.Channel) bool {
 
 func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 	ui.Column(c.Key("live-sidebar")).Width(288).Shrink(0).Background(pal.raised).Children(func() {
-		// 1. Unified Live Search + Smart Link/Command Bar
-		ui.Column(c.Key("live-add-sec")).Padding(10, 12, 8, 12).Gap(6).Children(func() {
+		// 1. Single Unified Live Search / Subscription Filter / Paste Link Bar
+		ui.Column(c.Key("live-add-sec")).Padding(10, 10, 8, 10).Gap(6).Children(func() {
 			focused := c.Focused(l.inputBox)
 			isLink := livepkg.IsDirectLinkOrCommand(l.rawInput)
 			ui.Row(c.Key("live-smart-bar")).Height(34).Padding(0, 4, 0, 10).Gap(6).Radius(8).AlignItems(ui.Center).
@@ -1439,10 +1445,13 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).Children(func() {
 				ui.Icon(c, onOff(isLink, iconLink, iconSearch)).Size(13, 13).TextColor(pal.faint)
 				in := ui.TextInputBase(c.Key("live-smart-input"), &l.rawInput).Bind(&l.inputBox).Grow(1).MinWidth(0).
-					Placeholder(tl("搜全网主播 / 粘贴链接 / 口令")).FontSize(12.5).Label(tl("智能直播间输入框"))
+					Placeholder(tl("搜全网直播 / 筛订阅 / 粘贴链接")).FontSize(12).Label(tl("智能直播间输入框"))
 				if in.Changed() {
 					l.pendingRoomID = ""
 					l.inputHint = ""
+					if strings.TrimSpace(l.rawInput) == "" {
+						l.discoverOpen = false
+					}
 				}
 				if in.Submitted() {
 					a.liveSubmitInput()
@@ -1450,20 +1459,11 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				if l.rawInput != "" {
 					if iconButton(c.Key("live-smart-clear"), iconClose, 11, pal.muted, "清空输入").Clicked() {
 						l.rawInput = ""
+						l.searchQuery = ""
+						l.discoverOpen = false
 						l.pendingRoomID = ""
 						l.inputHint = ""
 					}
-				}
-				optBtn := ui.ButtonBase(c.Key("live-add-opts-btn")).Size(24, 24).Radius(6).Center().FocusRing(false).
-					Label(tl("高级添加选项")).Tooltip(tl("指定平台、备注名与分组"))
-				if l.addOptsOpen || optBtn.Hovered() {
-					optBtn.Background(pal.hover)
-				}
-				optBtn.Children(func() {
-					ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(onOff(l.addOptsOpen, pal.accent, pal.muted))
-				})
-				if optBtn.Clicked() {
-					l.addOptsOpen = !l.addOptsOpen
 				}
 
 				busy := l.resolving || l.discoverBusy
@@ -1478,46 +1478,6 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 					a.liveSubmitInput()
 				}
 			})
-
-			if l.addOptsOpen {
-				ui.Column(c.Key("live-add-opts")).Gap(6).Padding(4, 0, 2, 0).Children(func() {
-					ui.Row(c).Gap(4).Wrap().Children(func() {
-						liveFilterChip(c, "in-plat:auto", nil, "自动", l.inputPlatform == "", pal.accent, func() {
-							l.inputPlatform = ""
-						})
-						for _, p := range livePlatforms {
-							plat := p
-							liveFilterChip(c, "in-plat:"+string(plat), livePlatformLogo(plat), livePlatformLabel(plat), l.inputPlatform == plat, livePlatformColor(plat), func() {
-								l.inputPlatform = plat
-							})
-						}
-					})
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Row(c).Grow(1).MinWidth(0).Height(28).PaddingX(8).Radius(6).AlignItems(ui.Center).
-							Background(pal.searchTint).Border(1, pal.searchBorder).Children(func() {
-							ui.TextInputBase(c.Key("live-custom-name"), &l.customName).Bind(&l.nameBox).Grow(1).MinWidth(0).
-								Placeholder(tl("备注名（可选）")).FontSize(12).Label(tl("主播备注名"))
-						})
-						groups := l.follows.Groups()
-						opts := []string{"自动分组"}
-						for _, g := range groups {
-							if g != "全部" {
-								opts = append(opts, g)
-							}
-						}
-						sel := l.inputGroup
-						if sel == "" || sel == liveAutoGroupValue {
-							sel = "自动分组"
-						}
-						trSelect(c.Key("live-add-group"), &sel, opts).Width(96).Height(28).FontSize(12)
-						if sel == "自动分组" {
-							l.inputGroup = liveAutoGroupValue
-						} else {
-							l.inputGroup = sel
-						}
-					})
-				})
-			}
 
 			if l.pendingRoomID != "" {
 				ui.Row(c.Key("live-pending-plat")).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
@@ -1538,9 +1498,8 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 
 		ui.Box(c).Height(1).Background(pal.hairline)
 
-		// 2. Filter Bar: Platform Icon Pills, Group Pills / Search Header
+		// 2. Single Filter Bar: Official Platform Pills + Group Pills
 		ui.Column(c.Key("live-filter-sec")).Padding(8, 10).Gap(7).Children(func() {
-			// Platform filter pills with recognizable brand icons
 			ui.Row(c.Key("live-plat-pills")).Gap(3.5).Wrap().Children(func() {
 				liveFilterChip(c, "pf:all", nil, "全部", l.platformFilter == "", pal.accent, func() {
 					l.platformFilter = ""
@@ -1581,37 +1540,20 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				return
 			}
 
-			sFocused := c.Focused(l.searchBox)
-			ui.Row(c.Key("live-sub-search-row")).Height(30).Padding(0, 6, 0, 10).Gap(6).Radius(7).AlignItems(ui.Center).
-				Background(onOff(sFocused, pal.searchFocus, pal.searchTint)).
-				Border(1, onOff(sFocused, pal.focusBorder, pal.searchBorder)).Children(func() {
-				ui.Icon(c, iconSearch).Size(12, 12).TextColor(pal.faint)
-				subIn := ui.TextInputBase(c.Key("live-sub-search"), &l.searchQuery).Bind(&l.searchBox).Grow(1).MinWidth(0).
-					Placeholder(tl("筛选订阅（回车搜全网）")).FontSize(12).Label(tl("筛选关注主播"))
-				if subIn.Submitted() && strings.TrimSpace(l.searchQuery) != "" {
-					a.liveRunSearch(l.searchQuery)
-				}
-				if l.searchQuery != "" {
-					if iconButton(c.Key("live-sub-search-clear"), iconClose, 11, pal.muted, "清除筛选").Clicked() {
-						l.searchQuery = ""
-					}
-				}
-			})
-
-			// Multi-row Group pills + custom group add/rename/delete
+			// Compact single-row Group pills + custom group add/rename/delete
 			groups := l.follows.Groups()
 			customSet := map[string]bool{}
 			for _, cg := range l.follows.CustomGroups() {
 				customSet[cg] = true
 			}
-			ui.Row(c.Key("live-group-pills")).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("live-group-pills")).Gap(3.5).Wrap().AlignItems(ui.Center).Children(func() {
 				for _, g := range groups {
 					grp := g
 					if l.renamingGroup == grp && grp != "全部" {
-						ui.Row(c.Key("grp-ren:"+grp)).Width(92).Height(22).PaddingX(6).Radius(5).AlignItems(ui.Center).
-							Background(pal.searchFocus).Border(1, pal.accent).Children(func() {
+						ui.Row(c.Key("grp-ren:"+grp)).Width(88).Height(22).PaddingX(6).Radius(5).AlignItems(ui.Center).
+							Background(pal.searchFocus).Border(1, pal.focusBorder).Children(func() {
 							in := ui.TextInputBase(c.Key("grp-ren-in:"+grp), &l.renameGroupValue).Bind(&l.renameGroupBox).
-								Grow(1).MinWidth(0).FontSize(11.5).Label(tl("重命名分组"))
+								Grow(1).MinWidth(0).FontSize(11).Label(tl("重命名分组"))
 							if in.Submitted() {
 								a.liveRenameGroup(grp, l.renameGroupValue)
 								l.renamingGroup = ""
@@ -1620,13 +1562,13 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 						continue
 					}
 					active := l.groupFilter == grp || (l.groupFilter == "" && grp == "全部")
-					ui.Row(c.Key("grp-pill:"+grp)).Height(22).Padding(0, onOff(customSet[grp] && active, float32(4), 8), 0, 8).Gap(3).
+					ui.Row(c.Key("grp-pill:"+grp)).Height(22).Padding(0, onOff(customSet[grp] && active, float32(4), 6.5), 0, 6.5).Gap(2.5).
 						Radius(11).AlignItems(ui.Center).
 						Background(onOff(active, pal.accent.Alpha(0.16), pal.pillBg)).
 						Border(1, onOff(active, pal.accent.Alpha(0.55), pal.pillBorder)).Children(func() {
 						btn := ui.ButtonBase(c.Key("grp-sel:" + grp)).Height(20).Center().FocusRing(false).Label(tl(grp))
 						btn.Children(func() {
-							ui.Text(c, tl(grp)).FontSize(11.5).FontWeight(onOff(active, 600, 500)).
+							ui.Text(c, tl(grp)).FontSize(11).FontWeight(onOff(active, 600, 500)).
 								TextColor(onOff(active, pal.accent, pal.text)).SingleLine()
 						})
 						if btn.Clicked() {
@@ -1730,20 +1672,24 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 			channels := l.filteredChannels()
 			if len(channels) == 0 {
 				ui.Column(c.Key("live-chan-empty")).Grow(1).Center().Padding(20).Gap(8).Children(func() {
+					activeFilterKw := strings.TrimSpace(l.searchQuery)
+					if activeFilterKw == "" && !livepkg.IsDirectLinkOrCommand(l.rawInput) {
+						activeFilterKw = strings.TrimSpace(l.rawInput)
+					}
 					emptyTitle := "还没有关注主播"
 					emptySub := "在上方输入主播/游戏名直接搜索全网直播，或粘贴直播间链接即可开看"
 					if l.onlyLive {
 						emptyTitle = "暂无正在开播的主播"
 						emptySub = "点击上方「仅看开播」可查看全部已关注主播"
-					} else if strings.TrimSpace(l.searchQuery) != "" || l.platformFilter != "" || (l.groupFilter != "" && l.groupFilter != "全部") {
+					} else if activeFilterKw != "" || l.platformFilter != "" || (l.groupFilter != "" && l.groupFilter != "全部") {
 						emptyTitle = "没有匹配的订阅直播间"
 						emptySub = "按回车可直接在虎牙、斗鱼、B站、抖音搜索该关键词"
 					}
 					ui.Text(c, tl(emptyTitle)).FontSize(13.5).FontWeight(600).TextColor(pal.muted).TextAlign(ui.Center)
 					ui.Text(c, tl(emptySub)).FontSize(12).TextColor(pal.faint).TextAlign(ui.Center).MaxLines(3)
-					if strings.TrimSpace(l.searchQuery) != "" {
+					if activeFilterKw != "" {
 						if ui.Button(c.Key("live-empty-search-all"), tl("搜索全网直播")).Clicked() {
-							a.liveRunSearch(l.searchQuery)
+							a.liveRunSearch(activeFilterKw)
 						}
 					}
 				})
@@ -1931,16 +1877,22 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 	isReplay := st.State == livepkg.StateReplay
 
 	if l.editingChanID == ch.ID {
-		ui.Column(c.Key("chan-edit:"+ch.ID)).Margin(2, 0).Padding(8, 10).Gap(6).Radius(8).
-			Background(pal.popover).Border(1, pal.accent).Children(func() {
-			ui.Row(c).Height(28).PaddingX(8).Radius(6).AlignItems(ui.Center).Background(pal.searchTint).Border(1, pal.searchBorder).Children(func() {
-				in := ui.TextInputBase(c.Key("chan-edit-in:"+ch.ID), &l.editingChanName).Bind(&l.editingChanBox).
-					Grow(1).MinWidth(0).Placeholder(tl("主播备注名")).FontSize(12).Label(tl("编辑主播备注"))
-				if in.Submitted() {
-					a.liveSaveChannelEdit(l, ch.ID)
-				}
+		ui.Column(c.Key("chan-edit:"+ch.ID)).Margin(2, 0).Padding(8, 10).Gap(7).Radius(9).
+			Background(pal.popover).Border(1, pal.cardBorder).Children(func() {
+			ui.Row(c).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+				livePlatformBadge(c, ch.Platform, 22)
+				inFocused := c.Focused(l.editingChanBox)
+				ui.Row(c).Grow(1).MinWidth(0).Height(28).PaddingX(8).Radius(6).AlignItems(ui.Center).
+					Background(onOff(inFocused, pal.searchFocus, pal.searchTint)).
+					Border(1, onOff(inFocused, pal.focusBorder, pal.searchBorder)).Children(func() {
+					in := ui.TextInputBase(c.Key("chan-edit-in:"+ch.ID), &l.editingChanName).Bind(&l.editingChanBox).
+						Grow(1).MinWidth(0).Placeholder(tl("主播备注名")).FontSize(12).Label(tl("编辑主播备注"))
+					if in.Submitted() {
+						a.liveSaveChannelEdit(l, ch.ID)
+					}
+				})
 			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Height(26).Gap(5).AlignItems(ui.Center).Children(func() {
 				var grps []string
 				for _, g := range l.follows.Groups() {
 					if g != "全部" {
@@ -1950,12 +1902,28 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 				if len(grps) == 0 {
 					grps = []string{"综合"}
 				}
-				trSelect(c.Key("chan-edit-grp:"+ch.ID), &l.editingChanGroup, grps).Grow(1).Height(26).FontSize(11.5)
-				if ui.Button(c.Key("chan-edit-save:"+ch.ID), tl("保存")).Clicked() {
-					a.liveSaveChannelEdit(l, ch.ID)
+				trSelect(c.Key("chan-edit-grp:"+ch.ID), &l.editingChanGroup, grps).Width(104).Shrink(1).MinWidth(0).Height(26).FontSize(11.5)
+				ui.Spacer(c)
+
+				cancelBtn := ui.ButtonBase(c.Key("chan-edit-cancel:"+ch.ID)).Height(26).PaddingX(10).Radius(6).Center().
+					Shrink(0).FocusRing(false).Background(pal.pillBg).Border(1, pal.pillBorder).Label(tl("取消"))
+				if cancelBtn.Hovered() {
+					cancelBtn.Background(pal.pillHoverBg)
 				}
-				if ui.Button(c.Key("chan-edit-cancel:"+ch.ID), tl("取消")).Clicked() {
+				cancelBtn.Children(func() {
+					ui.Text(c, tl("取消")).FontSize(11.5).TextColor(pal.text).SingleLine()
+				})
+				if cancelBtn.Clicked() {
 					l.editingChanID = ""
+				}
+
+				saveBtn := ui.ButtonBase(c.Key("chan-edit-save:"+ch.ID)).Height(26).PaddingX(11).Radius(6).Center().
+					Shrink(0).FocusRing(false).Background(pal.accent).Label(tl("保存"))
+				saveBtn.Children(func() {
+					ui.Text(c, tl("保存")).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
+				})
+				if saveBtn.Clicked() {
+					a.liveSaveChannelEdit(l, ch.ID)
 				}
 			})
 		})

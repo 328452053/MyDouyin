@@ -1136,6 +1136,66 @@ func TestMyLiveTwoColumnQRFirstAuthDialog(t *testing.T) {
 	}
 }
 
+func TestMyLiveInlineEditBoundsUnifiedFilterAndBrandMenuKeepsVideo(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	env.a.switchMode(modeLive)
+	env.settle()
+	l := env.a.ml
+
+	ch1, _, err := l.follows.Add(livepkg.Channel{Platform: livepkg.PlatformDouyu, RoomID: "6135669", Name: "甜星kitty", Group: "娱乐", RemarkLocked: true, GroupLocked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch2, _, err := l.follows.Add(livepkg.Channel{Platform: livepkg.PlatformHuya, RoomID: "441195", Name: "胖炸", Group: "LOL", RemarkLocked: true, GroupLocked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Unified single search bar filters subscribed channels live without a second input box.
+	l.rawInput = "胖炸"
+	env.tt.Frame()
+	filtered := l.filteredChannels()
+	if len(filtered) != 1 || filtered[0].ID != ch2.ID {
+		t.Fatalf("unified rawInput live filter = %+v, want only 胖炸", filtered)
+	}
+	l.rawInput = ""
+	env.tt.Frame()
+
+	// 2. Inline channel edit card stays strictly inside the 288px left sidebar without right-edge overflow.
+	l.editingChanID = ch1.ID
+	l.editingChanName = ch1.Name
+	l.editingChanGroup = ch1.Group
+	env.tt.Frame()
+	for _, btnLabel := range []string{"取消", "保存"} {
+		r, ok := env.tt.Find(btnLabel)
+		if !ok {
+			t.Fatalf("missing %s button in inline channel edit card", btnLabel)
+		}
+		if r.X < 0 || r.X+r.W > 280 {
+			t.Fatalf("inline edit button %s overflowed sidebar bounds: rect=%+v (sidebar width=288)", btnLabel, r)
+		}
+	}
+	if err := env.tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	env.tt.Frame()
+	if l.editingChanID != "" {
+		t.Fatal("editingChanID should clear on 取消")
+	}
+
+	// 3. Opening top-left mode dropdown (brandMenuOpen) MUST NOT blank active video surfaces!
+	env.a.liveSetLayout(liveLayout1x2)
+	env.a.livePlayChannelInSlot(0, ch1)
+	env.a.livePlayChannelInSlot(1, ch2)
+	env.settle()
+
+	env.a.brandMenuOpen = true
+	env.tt.Frame()
+	if l.cells[0].surface.off || l.cells[1].surface.off {
+		t.Fatalf("brandMenuOpen blanked live video surfaces: c0.off=%v c1.off=%v", l.cells[0].surface.off, l.cells[1].surface.off)
+	}
+}
+
 func makeLiveStagePoster(hexBg1, hexBg2 string) ([]byte, error) {
 	parseHex := func(h string) (uint8, uint8, uint8) {
 		var r, g, b uint8
@@ -1315,6 +1375,36 @@ func TestMyLiveQuadScreenshot(t *testing.T) {
 	}
 	if err := os.WriteFile(outPath, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
+	}
+
+	if editPath := os.Getenv("MYLIVE_EDIT_SHOT"); editPath != "" {
+		env.a.ml.editingChanID = added[0].ID
+		env.a.ml.editingChanName = added[0].Name
+		env.a.ml.editingChanGroup = added[0].Group
+		env.tt.Frame()
+		var ebuf bytes.Buffer
+		if err := png.Encode(&ebuf, env.tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(editPath, ebuf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env.a.ml.editingChanID = ""
+		env.tt.Frame()
+	}
+
+	if menuPath := os.Getenv("MYLIVE_MENU_SHOT"); menuPath != "" {
+		env.a.brandMenuOpen = true
+		env.tt.Frame()
+		var mbuf bytes.Buffer
+		if err := png.Encode(&mbuf, env.tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(menuPath, mbuf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env.a.brandMenuOpen = false
+		env.tt.Frame()
 	}
 
 	if loginPath := os.Getenv("MYLIVE_LOGIN_SHOT"); loginPath != "" {

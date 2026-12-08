@@ -99,15 +99,15 @@ func (a *app) view(c *ui.Context) {
 	defer a.mainVideo.end()
 	switch a.mode {
 	case modeHongguo:
-		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.hgModalOpen() || a.picViewer.open
+		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.hgModalOpen() || a.picViewer.open
 	case modeBili:
-		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.biliModalOpen() || a.picViewer.open
+		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.biliModalOpen() || a.picViewer.open
 	case modeYouTube:
-		a.mainVideo.off = !a.ytPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.ytModalOpen() || a.picViewer.open
+		a.mainVideo.off = !a.ytPlaying() || a.settingsOpen || a.upd.dialogOpen || a.ytModalOpen() || a.picViewer.open
 	case modeRenren:
-		a.mainVideo.off = !a.rrPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.rrModalOpen() || a.picViewer.open
+		a.mainVideo.off = !a.rrPlaying() || a.settingsOpen || a.upd.dialogOpen || a.rrModalOpen() || a.picViewer.open
 	case modeTVBox:
-		a.mainVideo.off = !(a.tvPlaying() || a.tvLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.tvModalOpen() || a.picViewer.open
+		a.mainVideo.off = !(a.tvPlaying() || a.tvLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.tvModalOpen() || a.picViewer.open
 	case modeFanqie:
 		a.mainVideo.off = true
 	case modeLive:

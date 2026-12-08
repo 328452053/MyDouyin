@@ -3955,6 +3955,7 @@ var enText = map[string]string{
 	"请输入主播/游戏名搜索，或粘贴链接 / 口令":                                "Search a streamer or game, or paste a link / share text",
 	"点击平台直达房号，或查看下方搜索结果":                                    "Pick a platform for this room ID, or browse search results below",
 	"搜全网主播 / 粘贴链接 / 口令":                                     "Search streamers / paste link / room ID",
+	"搜全网直播 / 筛订阅 / 粘贴链接":                                    "Search live / filter / paste link",
 	"清空输入":                                                  "Clear input",
 	"解析并打开直播间":                                              "Resolve and open live room",
 	"搜索四平台直播或打开链接":                                          "Search 4 platforms or open link",

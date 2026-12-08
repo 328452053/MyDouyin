@@ -1313,8 +1313,11 @@ func (a *app) liveView(c *ui.Context) {
 	a.liveEnsureActiveLoaded()
 
 	// Begin/end each cell's independent nativeSurface for this frame.
-	modalBlock := a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.hubUI.open ||
-		a.picViewer.open || a.liveModalOpen() || (a.dragTrack.on && !a.split.on) || l.drag.on
+	// AVPlayerLayer sits below MyGo's UI canvas and only above WebKit WebViews,
+	// so pure UI overlays (brandMenu, drag drop-zones, QR auth card) render
+	// cleanly over live video without blanking any playing cell.
+	modalBlock := a.settingsOpen || a.upd.dialogOpen || a.hubUI.open ||
+		a.picViewer.open || a.liveAuthShowsWebView() || (a.dragTrack.on && !a.split.on)
 	for i := range l.cells {
 		cell := &l.cells[i]
 		cell.surface.begin(a.win)
