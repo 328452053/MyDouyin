@@ -3734,4 +3734,10 @@ var enText = map[string]string{
 	"在 B 站视频画面上按一下鼠标右键":   "One right click on a Bilibili video's picture",
 	"B 站画面右键双击":           "Bilibili: right double-click the picture",
 	"设了双击时，单击会稍等片刻确认不是双击": "With a double-click action set, a single click waits a moment to tell them apart",
+
+	// 弹幕设置's sliders (#349)
+	"弹幕字号":   "Danmaku size",
+	"弹幕不透明度": "Danmaku opacity",
+	"弹幕显示区域": "Danmaku area",
+	"弹幕速度":   "Danmaku speed",
 }

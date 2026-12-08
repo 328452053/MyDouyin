@@ -41,9 +41,17 @@ type danmakuStyle struct {
 	Size    float32 // font size in DIPs (12..32)
 	Weight  int     // font weight: dmWeightBold (700) or dmWeightNormal (500)
 	Stroke  string  // dmStrokeThick, dmStrokeThin, dmStrokeShadow, dmStrokeNone
-	Opacity float32 // group opacity (0.3..1.0)
-	Area    float32 // display height fraction (0.25..1.0)
+	Opacity float32 // group opacity (dmMinOpacity..1.0)
+	Area    float32 // display height fraction (dmMinArea..1.0)
 }
+
+// The sliders' ends (#349): what 弹幕设置 offers past its old steps.
+const (
+	dmMinSize, dmMaxSize   = 12, 32
+	dmMinSpeed, dmMaxSpeed = 0.5, 2
+	dmMinOpacity           = 0.1
+	dmMinArea              = 0.1
+)
 
 var defaultDanmakuStyle = danmakuStyle{
 	Speed:   1,
@@ -60,19 +68,6 @@ type dmChoice[T comparable] struct {
 }
 
 var (
-	dmSpeedChoices = []dmChoice[float64]{
-		{0.5, "0.5x"},
-		{0.75, "0.75x"},
-		{1, "1x"},
-		{1.25, "1.25x"},
-		{1.5, "1.5x"},
-	}
-	dmSizeChoices = []dmChoice[float32]{
-		{15, "小"},
-		{18, "标准"},
-		{21, "大"},
-		{25, "超大"},
-	}
 	dmWeightChoices = []dmChoice[int]{
 		{dmWeightBold, "粗体"},
 		{dmWeightNormal, "常规"},
@@ -83,30 +78,18 @@ var (
 		{dmStrokeShadow, "45°投影"},
 		{dmStrokeNone, "无"},
 	}
-	dmOpacityChoices = []dmChoice[float32]{
-		{1, "100%"},
-		{0.85, "85%"},
-		{0.75, "75%"},
-		{0.55, "55%"},
-	}
-	dmAreaChoices = []dmChoice[float32]{
-		{0.25, "1/4屏"},
-		{0.5, "半屏"},
-		{0.75, "3/4屏"},
-		{1, "满屏"},
-	}
 )
 
 func normalizeDanmakuStyle(s danmakuStyle) danmakuStyle {
 	if math.IsNaN(s.Speed) || math.IsInf(s.Speed, 0) || s.Speed <= 0 {
 		s.Speed = defaultDanmakuStyle.Speed
 	} else {
-		s.Speed = max(0.5, min(2, s.Speed))
+		s.Speed = max(dmMinSpeed, min(dmMaxSpeed, s.Speed))
 	}
 	if s.Size <= 0 {
 		s.Size = defaultDanmakuStyle.Size
 	} else {
-		s.Size = max(12, min(32, s.Size))
+		s.Size = max(dmMinSize, min(dmMaxSize, s.Size))
 	}
 	switch {
 	case s.Weight <= 0, s.Weight >= 600:
@@ -122,12 +105,12 @@ func normalizeDanmakuStyle(s danmakuStyle) danmakuStyle {
 	if s.Opacity <= 0 {
 		s.Opacity = defaultDanmakuStyle.Opacity
 	} else {
-		s.Opacity = max(0.3, min(1, s.Opacity))
+		s.Opacity = max(dmMinOpacity, min(1, s.Opacity))
 	}
 	if s.Area <= 0 {
 		s.Area = defaultDanmakuStyle.Area
 	} else {
-		s.Area = max(0.25, min(1, s.Area))
+		s.Area = max(dmMinArea, min(1, s.Area))
 	}
 	return s
 }
@@ -1176,8 +1159,9 @@ func (a *app) danmakuSettingsButton(c *ui.Context, key string, open *bool, onOpe
 				a.setDanmakuStyle(st)
 			})
 			ui.Column(c.Key(key + "-size")).Gap(5).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Text(c, tl("字号")).FontSize(11.5).FontWeight(600).TextColor(vid.muted).Grow(1)
+					ui.Text(c, strconv.Itoa(int(st.Size))).FontSize(11.5).TextColor(vid.text)
 					bold := st.Weight >= dmWeightBold
 					if dmToggle(c, key+"-bold", "粗体", "字重：粗体", bold).Clicked() {
 						if bold {
@@ -1188,22 +1172,35 @@ func (a *app) danmakuSettingsButton(c *ui.Context, key string, open *bool, onOpe
 						a.setDanmakuStyle(st)
 					}
 				})
-				dmOptionButtons(c, key+"-size", "字号", dmSizeChoices, st.Size, func(v float32) {
-					st.Size = v
+				size := float64(st.Size)
+				if dmSlider(c, key+"-size", "弹幕字号", &size, dmMinSize, dmMaxSize, 1) {
+					st.Size = float32(size)
 					a.setDanmakuStyle(st)
+				}
+			})
+			for _, r := range []struct {
+				key, title, label string
+				v                 *float32
+				lo, hi, step      float64
+				text              func(float32) string
+			}{
+				{"-opacity", "不透明度", "弹幕不透明度", &st.Opacity, dmMinOpacity, 1, 0.05, dmPercent},
+				{"-area", "显示区域", "弹幕显示区域", &st.Area, dmMinArea, 1, 0.05, dmPercent},
+			} {
+				ui.Column(c.Key(key + r.key)).Gap(5).Children(func() {
+					dmSliderTitle(c, r.title, r.text(*r.v))
+					v := float64(*r.v)
+					if dmSlider(c, key+r.key, r.label, &v, r.lo, r.hi, r.step) {
+						*r.v = float32(v)
+						a.setDanmakuStyle(st)
+					}
 				})
-			})
-			dmOptionRow(c, key+"-opacity", "不透明度", dmOpacityChoices, st.Opacity, func(v float32) {
-				st.Opacity = v
-				a.setDanmakuStyle(st)
-			})
-			dmOptionRow(c, key+"-area", "显示区域", dmAreaChoices, st.Area, func(v float32) {
-				st.Area = v
-				a.setDanmakuStyle(st)
-			})
-			dmOptionRow(c, key+"-speed", "速度", dmSpeedChoices, st.Speed, func(v float64) {
-				st.Speed = v
-				a.setDanmakuStyle(st)
+			}
+			ui.Column(c.Key(key + "-speed")).Gap(5).Children(func() {
+				dmSliderTitle(c, "速度", strconv.FormatFloat(st.Speed, 'f', -1, 64)+"x")
+				if dmSlider(c, key+"-speed", "弹幕速度", &st.Speed, dmMinSpeed, dmMaxSpeed, 0.05) {
+					a.setDanmakuStyle(st)
+				}
 			})
 			ui.Text(c, tl("倍速播放时自动保持弹幕阅读速度")).FontSize(11).TextColor(vid.faint)
 			ui.Row(c.Key(key + "-filter")).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -1238,6 +1235,39 @@ func dmToggle(c *ui.Context, key, text, label string, on bool) ui.Element {
 	return b.Children(func() {
 		ui.Text(c, tl(text)).FontSize(11).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, white, vid.muted)).SingleLine()
 	})
+}
+
+func dmPercent(v float32) string { return strconv.Itoa(int(math.Round(float64(v)*100))) + "%" }
+
+// dmSliderTitle is a slider's title in the danmaku popover, its value at the right.
+func dmSliderTitle(c *ui.Context, title, value string) {
+	ui.Row(c).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tl(title)).FontSize(11.5).FontWeight(600).TextColor(vid.muted).Grow(1)
+		ui.Text(c, tl(value)).FontSize(11.5).TextColor(vid.text)
+	})
+}
+
+// dmSlider is a slider of the danmaku popover (#349), drawn for its dark
+// look; it reports a change to *v.
+func dmSlider(c *ui.Context, key, label string, v *float64, lo, hi, step float64) bool {
+	const knob, track = 12, 4
+	sl := ui.SliderBase(c.Key(key+"-slider"), v, lo, hi).FillWidth().Height(knob + 8).PaddingX(knob / 2).Step(step).
+		FocusRing(false).Label(tl(label))
+	f := float32((*v - lo) / (hi - lo))
+	accent := vid.accent
+	sl.Draw(func(p *ui.Painter, r ui.Rect) {
+		left, right := r.X+knob/2, r.X+r.W-knob/2
+		y := r.Y + (r.H-track)/2
+		x := left + (right-left)*f
+		p.Fill(ui.Rect{X: left - track/2, Y: y, W: right - left + track, H: track}, ui.RGBA(255, 255, 255, 0.22), track/2)
+		p.Fill(ui.Rect{X: left - track/2, Y: y, W: x - left + track/2, H: track}, accent, track/2)
+		p.Fill(ui.Rect{X: x - knob/2, Y: r.Y + (r.H-knob)/2, W: knob, H: knob}, white, knob/2)
+	})
+	if !sl.Changed() {
+		return false
+	}
+	*v = math.Round(*v*100) / 100 // 0.75, not 0.7500000000000001
+	return true
 }
 
 func dmOptionRow[T comparable](c *ui.Context, key, title string, choices []dmChoice[T], cur T, onPick func(T)) {
