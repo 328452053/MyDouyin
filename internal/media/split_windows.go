@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
 )
 
 // splitSource is the timeline of a split stream's audio.ts: a VOD HLS
@@ -56,6 +57,14 @@ type splitAudio struct {
 	stalled bool
 	// resumed watches the sound come back after a long pause (#347).
 	resumed resumeWatch
+
+	// parked is true while the video-only MF engine is dormant/paused for
+	// unseen power-saving (#372): s.p drives the clock, looping, and end
+	// detection until the window shows again and vp seeks to s.p's position.
+	parked      bool
+	parkedEnded bool
+	wakeUntil   time.Time
+	endOff      func()
 }
 
 const (
@@ -78,6 +87,78 @@ func (s *splitAudio) state() splitState {
 	return s.split.current()
 }
 
+func (s *splitAudio) attachEnd(l *Live) {
+	if s.p == nil || s.endOff != nil {
+		return
+	}
+	s.endOff = s.p.OnEnd(func() { l.onSplitAudioEnd(s) })
+}
+
+func (l *Live) onSplitAudioEnd(s *splitAudio) {
+	l.mu.Lock()
+	if l.closed || l.split != s || !s.parked || l.paused {
+		l.mu.Unlock()
+		return
+	}
+	if l.loop {
+		s.seek(0, time.Now())
+		s.p.Play()
+		l.mu.Unlock()
+		return
+	}
+	s.parkedEnded = true
+	l.mu.Unlock()
+}
+
+func (l *Live) onVideoUnseen(vp *ui.VideoPlayer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || l.vp != vp || l.split == nil || l.paused || l.seeking || l.hasPending {
+		return
+	}
+	if l.split.state() != splitOn || l.split.p == nil {
+		return
+	}
+	l.split.enterParkedLocked(l, time.Now())
+}
+
+// enterParkedLocked switches a split-audio stream to audio-master mode while
+// the video-only MF engine is dormant/paused (#372).
+func (s *splitAudio) enterParkedLocked(l *Live, now time.Time) {
+	s.parked = true
+	s.wakeUntil = time.Time{}
+	s.attachEnd(l)
+	s.setSpeed(l.speed)
+	if s.split != nil {
+		s.split.setPlayhead(s.p.Position())
+	}
+	if !s.p.Playing() && !s.parkedEnded {
+		if l.loop {
+			s.seek(0, now)
+			s.p.Play()
+		} else if (s.mp4 != nil && s.mp4.ended.Load()) || (s.p.Duration() > 0 && s.p.Position() >= s.p.Duration()-splitResync) {
+			s.parkedEnded = true
+		} else {
+			s.p.Play()
+		}
+	}
+}
+
+// exitParkedLocked hands clock leadership back to the restored video engine
+// and returns the audio position the video should seek to immediately (#372).
+func (s *splitAudio) exitParkedLocked(l *Live, now time.Time, dur time.Duration) time.Duration {
+	s.parked = false
+	wasEnded := s.parkedEnded
+	s.parkedEnded = false
+	target := s.p.Position()
+	if wasEnded && !l.loop && dur > 0 {
+		target = max(target, dur-time.Millisecond)
+	}
+	s.lastV, s.lastVAt = target, now
+	s.wakeUntil = now.Add(1500 * time.Millisecond)
+	return target
+}
+
 // syncLocked, from Live.Sync, starts the sound once the proxy split the
 // stream, and keeps it with the picture, which is at v.
 func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
@@ -87,6 +168,7 @@ func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
 		s.p.SetPreservesPitch(true)
 		s.p.SetVolume(l.splitVolumeLocked())
 		s.speed = 0
+		s.attachEnd(l)
 	}
 	now := time.Now()
 	if s.split != nil {
@@ -94,6 +176,20 @@ func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
 	}
 	if v != s.lastV {
 		s.lastV, s.lastVAt = v, now
+	}
+	if !s.wakeUntil.IsZero() {
+		if l.paused || l.seeking || l.hasPending {
+			s.wakeUntil = time.Time{}
+		} else if now.Before(s.wakeUntil) {
+			if d := v - s.p.Position(); d >= -splitResync && d <= splitResync {
+				s.wakeUntil = time.Time{}
+			} else {
+				s.setSpeed(l.speed)
+				return
+			}
+		} else {
+			s.wakeUntil = time.Time{}
+		}
 	}
 	if l.paused || l.seeking || l.hasPending || now.Sub(s.lastVAt) > splitStall {
 		if s.p.Playing() {
@@ -159,6 +255,10 @@ func (s *splitAudio) setSpeed(r float64) {
 }
 
 func (s *splitAudio) close() {
+	if s.endOff != nil {
+		s.endOff()
+		s.endOff = nil
+	}
 	if s.p != nil {
 		s.p.Close()
 	}
@@ -218,6 +318,8 @@ func openDASHSplit(original, base string, release func(), opts StreamOptions, p 
 	l := newLive(vp, release, true, opts)
 	l.split = &splitAudio{split: p, dec: dec, p: audio.NewPlayer(dec), native: original}
 	l.split.p.SetPreservesPitch(true)
+	l.split.attachEnd(l)
+	video.OnUnseen(vp, func() { l.onVideoUnseen(vp) })
 	vp.SetVolume(l.volumeLocked()) // l is not shared yet
 	return l
 }

@@ -869,3 +869,44 @@ func TestExposeCoreProxyRemuxesLiveFLVAndPassthroughsVOD(t *testing.T) {
 		t.Fatal("ExposeCoreProxy vod did not preserve passthrough bytes")
 	}
 }
+
+func TestMFServerNotFoundLogIncludesURLAndListenAddr(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.ts\n#EXT-X-ENDLIST\n"))
+	}))
+	defer srv.Close()
+
+	pu, rel, err := localProxy.registerOptions(t.Context(), srv.URL+"/live.m3u8", StreamOptions{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rel()
+
+	var buf lockedBuffer
+	prevWriter := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevWriter) })
+
+	prevLogged := serverNotFoundLogged.Swap(false)
+	t.Cleanup(func() { serverNotFoundLogged.Store(prevLogged) })
+
+	route := localProxy.routeOf(pu)
+	route.logMFPlaybackFailure("video: Media Foundation could not play the video (error 4, 0xc00d0035)")
+
+	got := buf.String()
+	for _, want := range []string{
+		"MF playback failure:",
+		"0xc00d0035",
+		"MF server not found:",
+		"url=" + pu,
+		"listen=" + localProxy.listenAddr(),
+		"requests=0",
+		"system_proxy=(",
+		"locator_calls=",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log missing %q:\n%s", want, got)
+		}
+	}
+}

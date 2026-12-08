@@ -357,19 +357,25 @@ func (l *Live) Sync() {
 		return
 	}
 	pending, needPos := l.hasPending, l.seeking || l.split != nil || l.heldCheck
+	wasParked := l.split != nil && l.split.parked
 	vp := l.unlockPinned()
 	defer l.unpin()
 	err := vp.Err()
 	if l.restoreNative(vp, err) {
 		return // the next frame syncs the player it opened
 	}
+	unseen := video.Unseen(vp)
 	ready := pending && (vp.Ready() || vp.Duration() > 0)
 	var (
 		pos      time.Duration
+		dur      time.Duration
 		pictures uint64
 	)
 	if needPos {
 		pos, pictures = vp.Position(), vp.PictureCount()
+	}
+	if wasParked && !unseen {
+		dur = vp.Duration()
 	}
 	now := time.Now()
 
@@ -419,7 +425,17 @@ func (l *Live) Sync() {
 	if l.split != nil {
 		switch l.split.state() {
 		case splitOn:
-			l.split.syncLocked(l, pos)
+			switch {
+			case unseen && !l.paused && !l.seeking && !l.hasPending && l.split.p != nil:
+				l.split.enterParkedLocked(l, now)
+			case !unseen && l.split.parked:
+				target := l.split.exitParkedLocked(l, now, dur)
+				if seekTo < 0 && !l.hasPending && !l.seeking {
+					seekTo = target
+				}
+			default:
+				l.split.syncLocked(l, pos)
+			}
 		case splitOff:
 			// Media Foundation plays the sound, as the proxy now serves it.
 			splitDone, l.split = l.split, nil
@@ -446,6 +462,16 @@ func (l *Live) Position() time.Duration {
 		at := l.pendingSeek
 		l.mu.Unlock()
 		return at
+	}
+	if l.split != nil && l.split.parked && l.split.p != nil {
+		pos, ended := l.split.p.Position(), l.split.parkedEnded
+		if !ended {
+			l.mu.Unlock()
+			return pos
+		}
+		vp := l.unlockPinned()
+		defer l.unpin()
+		return max(pos, vp.Duration())
 	}
 	vp := l.unlockPinned()
 	defer l.unpin()
@@ -491,6 +517,9 @@ func (l *Live) Pause() {
 	if l.split != nil {
 		// Here, not in Sync: a window out of sight may build no frame
 		// till the video plays again.
+		l.split.parked = false
+		l.split.parkedEnded = false
+		l.split.wakeUntil = time.Time{}
 		l.split.resumed.pause(time.Now())
 		if l.split.p != nil {
 			l.split.p.Pause()
@@ -575,9 +604,17 @@ func (l *Live) Seek(at time.Duration) {
 		l.mu.Unlock()
 		return
 	}
-	if l.split != nil && l.split.mp4 != nil {
-		l.split.p.Pause()
-		l.split.seek(at, now)
+	if l.split != nil && l.split.p != nil && (l.split.mp4 != nil || l.split.parked) {
+		if l.split.parked {
+			l.split.parkedEnded = false
+			l.split.seek(at, now)
+			if !l.paused {
+				l.split.p.Play()
+			}
+		} else {
+			l.split.p.Pause()
+			l.split.seek(at, now)
+		}
 	}
 	pending := !ready && dur == 0
 	if pending {
@@ -601,6 +638,10 @@ func (l *Live) Frame() (ui.VideoFrame, error) {
 	if !l.lockOpen() {
 		return ui.VideoFrame{}, io.EOF
 	}
+	if l.vod && l.split != nil && l.split.parked && l.split.parkedEnded && !l.loop {
+		l.mu.Unlock()
+		return ui.VideoFrame{}, io.EOF
+	}
 	vod := l.vod
 	vp := l.unlockPinned()
 	defer l.unpin()
@@ -619,6 +660,11 @@ func (l *Live) SetLoop(loop bool) {
 		return
 	}
 	l.loop = loop
+	if loop && l.split != nil && l.split.parked && l.split.parkedEnded && !l.paused && l.split.p != nil {
+		l.split.parkedEnded = false
+		l.split.seek(0, time.Now())
+		l.split.p.Play()
+	}
 	vp := l.unlockPinned()
 	defer l.unpin()
 	vp.SetLoop(loop)
@@ -649,6 +695,20 @@ func (l *Live) UntilEnd() time.Duration {
 		l.mu.Unlock()
 		return time.Hour
 	}
+	if l.split != nil && l.split.parked && l.split.p != nil {
+		if l.split.parkedEnded {
+			l.mu.Unlock()
+			return 0
+		}
+		pos := l.split.p.Position()
+		vp := l.unlockPinned()
+		defer l.unpin()
+		dur := vp.Duration()
+		if dur <= 0 {
+			return time.Hour
+		}
+		return max(0, dur-pos)
+	}
 	vp := l.unlockPinned()
 	defer l.unpin()
 	dur := vp.Duration()
@@ -657,6 +717,8 @@ func (l *Live) UntilEnd() time.Duration {
 	}
 	return max(0, dur-vp.Position())
 }
+
+func mfDirectProxyCalls() uint64 { return video.DirectProxyCalls() }
 
 func (l *Live) UsePixels() error { return nil }
 

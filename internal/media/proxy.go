@@ -127,6 +127,7 @@ type proxyRoute struct {
 	// Optional one-shot cached playlist from preflight probe so the first
 	// Media Foundation request does not fetch the .m3u8 a second time.
 	mu                 sync.Mutex
+	playerURL          string // loopback URL handed to Media Foundation, for 0xc00d0035 diagnostics (#258)
 	hevcRemux          *tsFMP4Plan
 	avcVariants        map[string]bool
 	avcProbeGeneration map[string]string
@@ -149,6 +150,25 @@ type proxyRoute struct {
 	headRest io.ReadCloser
 }
 
+func (r *proxyRoute) setPlayerURL(u string) {
+	if r == nil || u == "" {
+		return
+	}
+	r.mu.Lock()
+	r.playerURL = u
+	r.mu.Unlock()
+}
+
+func (r *proxyRoute) loggedPlayerURL() string {
+	r.mu.Lock()
+	u := r.playerURL
+	r.mu.Unlock()
+	if u != "" {
+		return u
+	}
+	return "<unknown>"
+}
+
 func (r *proxyRoute) logMFPlaybackFailure(message string) {
 	diag := " general_level_idc=unobserved rewrite=unobserved"
 	switch {
@@ -163,16 +183,18 @@ func (r *proxyRoute) logMFPlaybackFailure(message string) {
 	// has it without MYDOUYIN_VIDEO_DIAG (#52).
 	log.Print(line)
 	if strings.Contains(message, "0xc00d0035") {
-		// NS_E_SERVER_NOT_FOUND on every video of a machine (#193, #258): did
-		// Media Foundation reach the proxy at all, and what proxy would its
-		// network source go through, as the system's settings say. Once a run.
-		serverNotFoundOnce.Do(func() {
-			log.Printf("MF server not found: the stream's proxy got %d requests; system proxy: %s", r.requests.Load(), systemProxyShape())
-		})
+		// NS_E_SERVER_NOT_FOUND on every video of a machine (#193, #258): log
+		// the exact loopback URL handed to MF, the proxy listen address, how
+		// many requests reached the route, system proxy shape, and proxy
+		// locator callback count. Once a run.
+		if serverNotFoundLogged.CompareAndSwap(false, true) {
+			log.Printf("MF server not found: url=%s listen=%s requests=%d system_proxy=(%s) locator_calls=%d",
+				r.loggedPlayerURL(), localProxy.listenAddr(), r.requests.Load(), systemProxyShape(), mfDirectProxyCalls())
+		}
 	}
 }
 
-var serverNotFoundOnce sync.Once
+var serverNotFoundLogged atomic.Bool
 
 func (r *proxyRoute) takeHeadRest() io.ReadCloser {
 	r.mu.Lock()
@@ -359,10 +381,22 @@ func (p *streamProxy) ensureStarted() error {
 			p.err = err
 			return
 		}
+		p.mu.Lock()
 		p.addr = ln.Addr().String()
+		p.mu.Unlock()
 		go p.serve(ln)
 	})
 	return p.err
+}
+
+func (p *streamProxy) listenAddr() string {
+	p.mu.RLock()
+	addr := p.addr
+	p.mu.RUnlock()
+	if addr == "" {
+		return "<stopped>"
+	}
+	return addr
 }
 
 func (p *streamProxy) serve(ln net.Listener) {
@@ -661,7 +695,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				routeCancel()
 			})
 		}
-		return fmt.Sprintf("http://%s/s/%s/stream.m3u8", addr, token), release, nil
+		u := fmt.Sprintf("http://%s/s/%s/stream.m3u8", addr, token)
+		route.setPlayerURL(u)
+		return u, release, nil
 	}
 
 	if opts.SABR != nil {
@@ -690,7 +726,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				routeCancel()
 			})
 		}
-		return fmt.Sprintf("http://%s/s/%s/stream.m3u8", addr, token), release, nil
+		u := fmt.Sprintf("http://%s/s/%s/stream.m3u8", addr, token)
+		route.setPlayerURL(u)
+		return u, release, nil
 	}
 
 	fallbackExt := ".mp4"
@@ -978,7 +1016,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			routeCancel()
 		})
 	}
-	return fmt.Sprintf("http://%s/s/%s/stream%s", addr, token, ext), release, nil
+	u := fmt.Sprintf("http://%s/s/%s/stream%s", addr, token, ext)
+	route.setPlayerURL(u)
+	return u, release, nil
 }
 
 // routeOf returns the route proxyURL names, if it is still registered.
