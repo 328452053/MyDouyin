@@ -1904,6 +1904,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			hp.qualityOpen || hp.speedOpen || hp.volumeOpen || hp.subtitleOpen || hp.dmSettingsOpen || overBar || overOverlay
 		epKey := hp.epKey(hp.epIdx)
 		wantControls, hideIn := hp.hud.wantClear(epKey, now, px, py, over, pinned, quiet)
+		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)
 		}

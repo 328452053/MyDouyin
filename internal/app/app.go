@@ -284,6 +284,22 @@ func (a *app) setClear(on bool) {
 	}
 }
 
+// syncWindowButtons hides the window's minimize, maximize and close buttons
+// until the pointer comes over them while a player shows picture-only, in
+// 清屏 (#350): as the cursor hides over the still picture, or leaves the
+// corner, so do they. Only Windows draws them itself; elsewhere mygo leaves
+// the system's.
+func (a *app) syncWindowButtons() {
+	hide := a.clear && a.clearStage
+	if a.buttonsHide == hide {
+		return
+	}
+	a.buttonsHide = hide
+	if a.win != nil {
+		a.win.SetWindowButtonsAutoHide(hide)
+	}
+}
+
 // app is read and changed on the main thread: by the view, and by goroutines through post.
 type app struct {
 	win                 *mygo.Window
@@ -338,6 +354,8 @@ type app struct {
 	picksIDs     sync.Map                 // video IDs already shown in sidebar 精选 (race-free lookup from orbit pager)
 	orbit        orbitState               // 引力场 state (orbit.go)
 	winBg        string                   // the window's background color, as last set (view)
+	clearStage   bool                     // a player showed in this frame, which 清屏 leaves picture-only (view, #350)
+	buttonsHide  bool                     // the window's buttons hide until hovered, as last set (syncWindowButtons)
 	img          *images                  // covers and avatars
 	imgFailShown bool                     // a TikTok picture's failure was told once (imageFailed)
 	emoji        map[string]string        // Douyin's emoji by name, as [微笑], once a text asked for them (emojiSpans)

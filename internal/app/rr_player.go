@@ -1831,6 +1831,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		pinned := rp.paused || rp.dragging || rp.loading || rp.errMsg != "" ||
 			rp.qualityOpen || rp.speedOpen || rp.volumeOpen || rp.subtitleOpen || rp.dmSettingsOpen || overBar || overOverlay
 		wantControls, hideIn := rp.hud.want(rp.stageKey(), now, px, py, over, pinned)
+		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)
 		}
