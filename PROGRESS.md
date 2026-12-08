@@ -9,6 +9,7 @@
   - 斗鱼仍走隐藏 WebView 截二维码，没改；若斗鱼也出不来码，可照虎牙改成原生接口。
   - 网页全屏下格子标题栏兼作拖窗区，右上角互动栏展开时 Windows 标题栏三键可能压在互动栏头部，没在 Windows 真机看过。
   - 「与主画面互换」只在格子标题栏按钮和右键菜单，没做拖拽标题栏互换。
+
 ## Android TV 番茄小说（MyFanqie）的已知局限（2026-12-08，#374）
 
 - **做法**：内核新增第九个 TV 模式 `fanqie`（`internal/core/mode_fanqie.go`），直接用桌面的 `internal/fq`，数据放在 `Douyin/fanqie`（和桌面同样的目录结构，但在电视本机）。频道依次是推荐、书架、最近在读、排行；搜索走 `fq.Service.Search`。书的详情页把目录当成唯一一条线路的选集；加入书架走 `Interact` 的 collect。另加两个接口：`GET /api/v1/fanqie/chapter`（不带 item 时从上次读到的那一章、那一段开始）和 `POST /api/v1/fanqie/progress`。进度写进 `fanqie-shelf.json`，同时按桌面 `fqRecordHubProgress` 的格式写进 hub，所以「继续观看 · 七端同步」里会出现这本书；桌面自定义书源的条目（`src:` 开头）在 TV 历史里滤掉。电视端新加 `RemoteState.Reader` 和 `ui/ReaderScreen.kt`：→ ↓ 频道下、OK 单击翻到下一页，← ↑ 频道上翻到上一页；翻过章末进下一章（下一章已预取），翻过章首回到上一章的最后一页；长按 OK 或按菜单键打开字号、上一章/下一章、目录、退出的面板；字号存在电视本机。触屏上点左三分之一往前翻、点右三分之一往后翻、点中间打开面板。
