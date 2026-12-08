@@ -32,10 +32,10 @@ class TouchPlaybackTest {
 
     @Test
     fun swipeUpAdvancesAndSwipeDownGoesBack() {
-        assertEquals(1, shortFeedSwipeStep(-92f, 40f))
-        assertEquals(-1, shortFeedSwipeStep(92f, 40f))
-        assertNull(shortFeedSwipeStep(-21f, 40f))
-        assertNull(shortFeedSwipeStep(21f, 40f))
+        assertEquals(1, swipeStep(-92f, 40f))
+        assertEquals(-1, swipeStep(92f, 40f))
+        assertNull(swipeStep(-21f, 40f))
+        assertNull(swipeStep(21f, 40f))
     }
 
     @Test

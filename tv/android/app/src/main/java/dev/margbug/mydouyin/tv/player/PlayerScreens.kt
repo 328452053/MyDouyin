@@ -308,7 +308,11 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
             .padding(bottom = if (showPanel) 180.dp else if (chrome) 132.dp else 16.dp, start = 16.dp, end = 16.dp))
         if (!showPanel && vm.remote is RemoteState.LongPlayer && !lock.locked) {
-            Box(Modifier.matchParentSize().pointerInput(pb) {
+            // On live, a swipe up or down changes channel as ↑↓ do (#352).
+            val swipe = if (state.live) Modifier.verticalSwipeSteps(session?.sessionId) { step ->
+                vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP))
+            } else Modifier
+            Box(Modifier.matchParentSize().then(swipe).pointerInput(pb) {
                 detectTapGestures(onTap = { chrome = !chrome }, onDoubleTap = { pb.togglePlayPause() })
             })
         }
@@ -352,7 +356,7 @@ private fun TouchLongControls(vm: AppViewModel, s: PlaySession, modifier: Modifi
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { PillButton(if (pb.isPlaying) "暂停" else "播放", pb::togglePlayPause, Modifier.heightIn(min = 48.dp)) }
             if (s.isLive && vm.liveList != null) {
-                item { PillButton("频道列表", { vm.onKey(KeyInput(RemoteKey.UP)) }, Modifier.heightIn(min = 48.dp)) }
+                item { PillButton("频道列表", { vm.onKey(KeyInput(RemoteKey.LEFT)) }, Modifier.heightIn(min = 48.dp)) }
             }
             items(drawerTabs(s)) { tab ->
                 val text = when (tab) {
@@ -407,9 +411,9 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
             }
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 if (s.isLive) {
-                    KeyHint("OK / ↑", "频道列表") { vm.onKey(KeyInput(RemoteKey.UP)) }
-                    KeyHint("CH±", "换台")
-                    KeyHint("↓ / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    if ((vm.liveList?.flat?.size ?: 0) > 1) KeyHint("↑ ↓", "换台")
+                    KeyHint("OK / ← →", "频道列表") { vm.onKey(KeyInput(RemoteKey.LEFT)) }
+                    KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
                 } else {
                     KeyHint("← →", "快退快进 · 按住加速")
                     KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放") { vm.onKey(KeyInput(RemoteKey.PLAY_PAUSE)) }

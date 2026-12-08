@@ -240,10 +240,25 @@ internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, on
     }
 }
 
-internal fun shortFeedSwipeStep(dragPx: Float, thresholdPx: Float): Int? = when {
+/** A swipe up of [thresholdPx] or more is the next item (+1), down the one before (-1). */
+internal fun swipeStep(dragPx: Float, thresholdPx: Float): Int? = when {
     dragPx <= -thresholdPx -> 1
     dragPx >= thresholdPx -> -1
     else -> null
+}
+
+/** Vertical swipes as [swipeStep]s: the short feed's videos, live channels (#352). */
+@Composable
+internal fun Modifier.verticalSwipeSteps(key: Any?, onStep: (Int) -> Unit): Modifier {
+    val step by rememberUpdatedState(onStep)
+    return pointerInput(key) {
+        var distance = 0f
+        val threshold = 40.dp.toPx()
+        detectVerticalDragGestures(
+            onDragStart = { distance = 0f },
+            onDragEnd = { swipeStep(distance, threshold)?.let(step) },
+        ) { _, delta -> distance += delta }
+    }
 }
 
 @Composable
@@ -254,15 +269,7 @@ internal fun Modifier.shortFeedTouchGestures(
     onStep: (Int) -> Unit,
 ): Modifier {
     val tap by rememberUpdatedState(onTap)
-    val step by rememberUpdatedState(onStep)
-    return pointerInput(sessionId) {
-        var distance = 0f
-        val threshold = 40.dp.toPx()
-        detectVerticalDragGestures(
-            onDragStart = { distance = 0f },
-            onDragEnd = { shortFeedSwipeStep(distance, threshold)?.let(step) },
-        ) { _, delta -> distance += delta }
-    }.pointerInput(pb, sessionId) {
+    return verticalSwipeSteps(sessionId, onStep).pointerInput(pb, sessionId) {
         var boosted = false
         detectTapGestures(
             onTap = { tap() },
