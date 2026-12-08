@@ -14,20 +14,26 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 var (
-	tacMaterial = mustHex("b0b1a8ac34e66efa95c7f4157cf8b6ba33dfc2075e41fb964f2e12dcaa")
-	litePlayKey = mustHex("bf56792c145e706d1dd26c04feba6a8c")
-	mpayFileKey = []byte("a0QnjTaA9YicRj7H")
-	mpayEPKey   = []byte("MZe3GV3txvMOKb1p")
+	tacMaterial     = mustHex("b0b1a8ac34e66efa95c7f4157cf8b6ba33dfc2075e41fb964f2e12dcaa")
+	litePlayKey     = mustHex("bf56792c145e706d1dd26c04feba6a8c")
+	liteDurationKey = []byte("jkq1hsksjxg4mf2y")
+	mpayFileKey     = []byte("a0QnjTaA9YicRj7H")
+	mpayEPKey       = []byte("MZe3GV3txvMOKb1p")
 )
 
 const (
 	tacAppPrefix     = "com.ximalaya.ting.lite!1.3.24!3.4.10.3!"
 	historyMergeSalt = "23627d1451047b8d257a96af5db359538f081d651df75b4aa169508547208159"
+	activityMaterial = "q35435432sadks2i3546p2ndkcaqiwurhqfebt4kn"
+	rewardSalt       = "0ab3443b71834b33be675af744d76ef0aaa74cd2b60c4b67"
+
+	quotaFreshnessWindow = 180 * time.Second
 )
 
 func mustHex(s string) []byte {
@@ -141,6 +147,10 @@ func tacPlayPageAttrs(uid string) string {
 	return "b=lite&s=play&u=" + uid
 }
 
+func tacRewardAttrs(uid string) string {
+	return "b=lite&s=lite_time_reward&u=" + uid
+}
+
 func buildTACTicket(uid, deviceID, attrs string, now time.Time) string {
 	var uuid [16]byte
 	_, _ = rand.Read(uuid[:])
@@ -173,14 +183,27 @@ func buildTACTicketWithUUID(uid, deviceID, attrs string, now time.Time, uuid [16
 	return "TAC" + base64.RawURLEncoding.EncodeToString(raw)
 }
 
-func encryptBaseInfoRequest(trackID string) (string, error) {
-	reqPayload, err := json.Marshal(struct {
+func encryptBaseInfoRequest(trackID string, reward *Quota, now time.Time) (string, error) {
+	var req struct {
 		Device  string `json:"device"`
 		TrackID string `json:"trackId"`
-	}{
-		Device:  "android",
-		TrackID: strings.TrimSpace(trackID),
-	})
+		A1      string `json:"a1,omitempty"`
+		A2      string `json:"a2,omitempty"`
+		A3      string `json:"a3,omitempty"`
+	}
+	req.Device = "android"
+	req.TrackID = strings.TrimSpace(trackID)
+	if reward != nil {
+		// XMPlus a1: a newly provisioned device reports the unlimited flag
+		// "1", anything else reports its remaining listen seconds.
+		req.A1 = strconv.Itoa(reward.RemainingSeconds)
+		if reward.NewDevice {
+			req.A1 = "1"
+		}
+		req.A2 = strconv.FormatInt(now.UnixMilli(), 10)
+		req.A3 = "0"
+	}
+	reqPayload, err := json.Marshal(&req)
 	if err != nil {
 		return "", err
 	}
@@ -189,6 +212,43 @@ func encryptBaseInfoRequest(trackID string) (string, error) {
 		return "", err
 	}
 	return wrapBase64Lines(base64.URLEncoding.EncodeToString(ct), 76), nil
+}
+
+// decryptQuotaCipher decodes the AES-ECB fields of the lite listen-time
+// endpoints. The plaintext is "<value>|<millis timestamp>" and is only valid
+// within quotaFreshnessWindow of now.
+func decryptQuotaCipher(encoded string, now time.Time) (string, bool) {
+	ct, err := decodeBase64Flex(encoded)
+	if err != nil {
+		return "", false
+	}
+	plain, err := aesECBDecrypt(liteDurationKey, ct)
+	if err != nil {
+		return "", false
+	}
+	text := strings.TrimSpace(string(plain))
+	div := strings.LastIndexByte(text, '|')
+	if div < 0 {
+		return "", false
+	}
+	stamp, err := strconv.ParseInt(strings.TrimSpace(text[div+1:]), 10, 64)
+	if err != nil {
+		return "", false
+	}
+	diff := now.UnixMilli() - stamp
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff >= quotaFreshnessWindow.Milliseconds() {
+		return "", false
+	}
+	return text[:div], true
+}
+
+func signRewardClaim(requestID, uid string, tsMillis int64) string {
+	input := requestID + "&" + uid + "&" + strconv.FormatInt(tsMillis, 10) + "&" + rewardSalt
+	sum := md5.Sum([]byte(input))
+	return hex.EncodeToString(sum[:])
 }
 
 func decryptBaseInfoPayload(encoded string) ([]byte, error) {
@@ -279,7 +339,11 @@ func buildMpayDownloadURL(domain, apiVersion, fileID, ep, listenerUID string, du
 	return upgradeCDNHTTPS(u), nil
 }
 
-func signHistoryMerge(params map[string]string) string {
+// signSortedParams is Ximalaya's canonical form signature: sorted keys joined
+// as "k=v&", the endpoint salt appended, the whole string lowercased, then
+// MD5 hex. The history merge and lite activity endpoints share this scheme
+// with different salts.
+func signSortedParams(params map[string]string, salt string) string {
 	keys := make([]string, 0, len(params))
 	for k := range params {
 		keys = append(keys, k)
@@ -293,7 +357,7 @@ func signHistoryMerge(params map[string]string) string {
 		buf.WriteString(params[k])
 		buf.WriteByte('&')
 	}
-	buf.WriteString(historyMergeSalt)
+	buf.WriteString(salt)
 
 	b := buf.Bytes()
 	for i, c := range b {
@@ -303,4 +367,12 @@ func signHistoryMerge(params map[string]string) string {
 	}
 	sum := md5.Sum(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func signHistoryMerge(params map[string]string) string {
+	return signSortedParams(params, historyMergeSalt)
+}
+
+func signActivityParams(params map[string]string) string {
+	return signSortedParams(params, activityMaterial)
 }

@@ -28,10 +28,12 @@ const (
 )
 
 var (
-	ErrNeedLogin   = errors.New("xm: login required")
-	ErrVIPRequired = errors.New("xm: paid or vip authorization required")
-	ErrQRExpired   = errors.New("xm: qr code expired")
-	ErrNoPlayURL   = errors.New("xm: no playable audio stream")
+	ErrNeedLogin         = errors.New("xm: login required")
+	ErrVIPRequired       = errors.New("xm: paid or vip authorization required")
+	ErrQRExpired         = errors.New("xm: qr code expired")
+	ErrNoPlayURL         = errors.New("xm: no playable audio stream")
+	ErrInsufficientQuota = errors.New("xm: insufficient listen time quota")
+	ErrRewardRejected    = errors.New("xm: listen time reward rejected")
 )
 
 type Config struct {
@@ -196,6 +198,9 @@ type PlaySource struct {
 	Format      string
 	DurationSec int
 	IsTrial     bool
+	// RequiresQuota marks playback authorized by lite listen-time: the caller
+	// debits the consumed seconds through ReportListen.
+	RequiresQuota bool
 }
 
 type Comment struct {
@@ -265,6 +270,14 @@ type Service interface {
 	ResolvePlay(ctx context.Context, trackID string) (PlaySource, error)
 	TrackComments(ctx context.Context, trackID string, page int) (CommentPage, error)
 	TrackManuscript(ctx context.Context, trackID string) (string, error)
+
+	Quota(ctx context.Context) (Quota, error)
+	ReportListen(ctx context.Context, seconds int) error
+	// Maintain runs the once-per-day listen-time upkeep (see Maintain); it
+	// is a cheap no-op once today's pass has completed for the account.
+	Maintain(ctx context.Context) (MaintainReport, error)
+	// MaintainDue reports whether today's pass is still owed.
+	MaintainDue() bool
 
 	QRStart(ctx context.Context) (QRCode, error)
 	QRPoll(ctx context.Context, qrID string) (QRPollResult, error)

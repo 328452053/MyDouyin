@@ -1311,14 +1311,29 @@ func (c *Client) ResolvePlay(ctx context.Context, trackID string) (PlaySource, e
 	var vipErr error
 
 	if sess.LoggedIn() {
-		if src, err := c.resolvePlayBaseInfo(ctx, id, sess); err == nil && src.URL != "" {
+		if src, err := c.resolvePlayBaseInfo(ctx, id, sess, nil); err == nil && src.URL != "" {
 			return c.completePlaySource(ctx, src)
 		} else if errors.Is(err, ErrVIPRequired) {
+			// Paid content the account is not entitled to: the lite app trades
+			// listen-time for authorization, so top the balance up and retry
+			// baseInfo with the quota parameters attached.
 			vipErr = err
+			quota, qerr := c.ensureQuota(ctx, sess)
+			switch {
+			case qerr != nil:
+				vipErr = qerr
+			case !quota.NewDevice && quota.RemainingSeconds <= 0:
+				vipErr = ErrInsufficientQuota
+			default:
+				if src, rerr := c.resolvePlayBaseInfo(ctx, id, sess, &quota); rerr == nil && src.URL != "" {
+					src.RequiresQuota = true
+					return c.completePlaySource(ctx, src)
+				}
+			}
 		}
 		if src, err := c.resolvePlayMpay(ctx, id, sess); err == nil && src.URL != "" {
 			return c.completePlaySource(ctx, src)
-		} else if errors.Is(err, ErrVIPRequired) {
+		} else if errors.Is(err, ErrVIPRequired) && vipErr == nil {
 			vipErr = err
 		}
 	}
@@ -1368,8 +1383,8 @@ func inferAudioFormat(quality, rawURL string) string {
 	return "m4a"
 }
 
-func (c *Client) resolvePlayBaseInfo(ctx context.Context, trackID string, sess Session) (PlaySource, error) {
-	encReq, err := encryptBaseInfoRequest(trackID)
+func (c *Client) resolvePlayBaseInfo(ctx context.Context, trackID string, sess Session, reward *Quota) (PlaySource, error) {
+	encReq, err := encryptBaseInfoRequest(trackID, reward, c.now())
 	if err != nil {
 		return PlaySource{}, err
 	}
@@ -1420,31 +1435,49 @@ func (c *Client) resolvePlayBaseInfo(ctx context.Context, trackID string, sess S
 	}
 
 	var ti struct {
-		TrackID      flexString `json:"trackId"`
-		Duration     flexInt64  `json:"duration"`
-		IsPaid       flexBool   `json:"isPaid"`
-		IsFree       flexBool   `json:"isFree"`
-		IsAuthorized *flexBool  `json:"isAuthorized"`
-		IsTrial      flexBool   `json:"isTrial"`
+		TrackID      flexString      `json:"trackId"`
+		Duration     flexInt64       `json:"duration"`
+		IsPaid       flexBool        `json:"isPaid"`
+		IsFree       flexBool        `json:"isFree"`
+		IsAuthorized *flexBool       `json:"isAuthorized"`
+		IsTrial      flexBool        `json:"isTrial"`
+		PlayURLList  json.RawMessage `json:"playUrlList"`
 	}
-	if rawTI := unwrapJSON(payload.TrackInfo); len(rawTI) > 0 {
+	rawTI := unwrapJSON(payload.TrackInfo)
+	if len(rawTI) > 0 {
 		_ = json.Unmarshal(rawTI, &ti)
 	}
-	if bool(ti.IsTrial) || (bool(ti.IsPaid) && !bool(ti.IsFree) && ti.IsAuthorized != nil && !bool(*ti.IsAuthorized)) {
-		return PlaySource{}, ErrVIPRequired
-	}
-
 	type playEntry struct {
 		Type string `json:"type"`
 		URL  string `json:"url"`
 	}
 	var list []playEntry
-	if rawList := unwrapJSON(payload.PlayURLList); len(rawList) > 0 {
+	// The live response nests playUrlList inside trackInfo; some shapes put
+	// it at the top level instead, so accept both.
+	rawList := unwrapJSON(ti.PlayURLList)
+	if len(rawList) == 0 {
+		rawList = unwrapJSON(payload.PlayURLList)
+	}
+	if len(rawList) > 0 {
 		if err := json.Unmarshal(rawList, &list); err != nil {
 			return PlaySource{}, err
 		}
 	}
+	// A trial flag is rejected unconditionally like XMPlus: trial URLs are
+	// only the sample stream, never the full track.
+	if bool(ti.IsTrial) {
+		return PlaySource{}, ErrVIPRequired
+	}
+	// The server's listen-time grant shows up as real URLs, not as
+	// isAuthorized: a quota-requested paid track still reports
+	// isAuthorized=false while playUrlList carries the full stream list.
+	// Only when nothing playable came back does the paid flag mean the
+	// account needs entitlement (verified against the live API).
 	if len(list) == 0 {
+		authorized := ti.IsAuthorized != nil && bool(*ti.IsAuthorized)
+		if bool(ti.IsPaid) && !bool(ti.IsFree) && !authorized {
+			return PlaySource{}, ErrVIPRequired
+		}
 		return PlaySource{}, ErrNoPlayURL
 	}
 
@@ -1511,7 +1544,10 @@ func (c *Client) resolvePlayMpay(ctx context.Context, trackID string, sess Sessi
 	if err := unmarshalDataOrRoot(env, &payload); err != nil {
 		return PlaySource{}, err
 	}
-	if (payload.IsAuthorized != nil && !bool(*payload.IsAuthorized)) || bool(payload.IsPreview) || bool(payload.IsTrial) {
+	// XMPlus requires isAuthorized to be explicitly true before trusting the
+	// paid metadata; a missing flag is not authorization.
+	mpayAuthorized := payload.IsAuthorized != nil && bool(*payload.IsAuthorized)
+	if !mpayAuthorized || bool(payload.IsPreview) || bool(payload.IsTrial) {
 		return PlaySource{}, ErrVIPRequired
 	}
 	if strings.TrimSpace(payload.FileID) == "" || strings.TrimSpace(payload.EP) == "" {

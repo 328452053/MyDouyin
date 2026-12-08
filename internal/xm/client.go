@@ -114,6 +114,11 @@ var originPolicies = map[string]originPolicy{
 		ret:       retMobileZero,
 		userAgent: DefaultWebUserAgent,
 		decide: func(_, path string) (bool, map[string]string) {
+			if strings.HasPrefix(path, "/lite-earn/") {
+				// XMPlus sends the welfare endpoints no explicit user agent; an
+				// empty value omits the header entirely.
+				return true, map[string]string{"User-Agent": ""}
+			}
 			return !strings.HasPrefix(path, "/m-revision/"), nil
 		},
 	},
@@ -141,6 +146,11 @@ type Client struct {
 	qrMu        sync.Mutex
 	qrSessions  map[string]qrAttempt
 	nowFn       func() time.Time
+
+	quotaMu      sync.Mutex
+	quotaCached  *Quota
+	quotaUID     string
+	rewardReqIDs map[string]struct{}
 }
 
 func New(cfg Config) *Client {

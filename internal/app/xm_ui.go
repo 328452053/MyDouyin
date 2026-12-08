@@ -30,6 +30,8 @@ const (
 	xmTrackPageSize   = 200
 	xmCheckpointEvery = 15 * time.Second
 	xmMaxContentW     = 1480
+	xmListenFlushSec  = 60
+	xmListenMaxTickDt = 5 * time.Second
 	xmCardMinW        = 156
 	xmCardGap         = 18
 	xmPlayerBarH      = 76
@@ -262,6 +264,14 @@ type xmPlayerState struct {
 	loadGen      int
 	cancel       context.CancelFunc
 
+	// Lite listen-time ledger: listenAcc accumulates speed-weighted played
+	// seconds not yet reported, listenDebt holds seconds whose report failed
+	// and must be retried, listenLastTick is the wall clock of the previous
+	// xmTick. All three are main-thread only; failures re-enter through a.post.
+	listenAcc      float64
+	listenDebt     int
+	listenLastTick time.Time
+
 	queue          []xm.Track
 	queueIdx       int
 	queueAlbumID   string
@@ -335,6 +345,8 @@ type xmApp struct {
 	img   *images
 	root  xmRootKind
 	stack []*xmPage
+
+	maintaining bool
 
 	searchBox     ui.Handle
 	searchFieldEl ui.Element
@@ -526,6 +538,7 @@ func (a *app) xmEnsureActiveLoaded() {
 	}
 	x.signedIn = x.svc.LoggedIn()
 	x.session = x.svc.CurrentSession()
+	a.xmEnsureMaintain()
 	a.xmEnsureHotWords()
 
 	pl := &x.player
@@ -552,6 +565,36 @@ func (a *app) xmEnsureActiveLoaded() {
 	case xmRootSub:
 		a.xmEnsureSubLoaded(false)
 	}
+}
+
+// xmEnsureMaintain kicks the once-per-day listen-time upkeep in the
+// background when the account is signed in and a pass is still owed. The
+// client itself records the day per account, so repeated activation of the
+// ximalaya module does not repeat the pass.
+func (a *app) xmEnsureMaintain() {
+	x := a.xm
+	if x == nil || x.svc == nil || x.maintaining || !x.signedIn {
+		return
+	}
+	if !x.svc.MaintainDue() {
+		return
+	}
+	x.maintaining = true
+	svc := x.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		rep, err := svc.Maintain(ctx)
+		cancel()
+		a.post(func() {
+			x.maintaining = false
+			switch {
+			case err == nil && rep.ToppedUp:
+				a.toast = fmt.Sprintf("听时余额已补足：%d 分钟", rep.BalanceAfter/60)
+			case err != nil && errors.Is(err, xm.ErrRewardRejected):
+				a.toast = "听时领取被服务端拒绝，明天自动重试"
+			}
+		})
+	}()
 }
 
 func (a *app) xmSelectRoot(root xmRootKind) {
@@ -1600,6 +1643,18 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 		return
 	}
 	pl := &x.player
+	// Flush the outgoing track's un-reported listen seconds before they mix
+	// with the next track's ledger. The report is fire-and-forget: losing a
+	// few seconds on a failed switch-time report beats threading debt
+	// bookkeeping across tracks.
+	if flush := int(pl.listenAcc) + pl.listenDebt; flush > 0 && x.svc != nil {
+		svc := x.svc
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = svc.ReportListen(ctx, flush)
+			cancel()
+		}()
+	}
 	if pl.cancel != nil {
 		pl.cancel()
 		pl.cancel = nil
@@ -1650,6 +1705,9 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 	pl.lastPos = max(0, resume)
 	pl.lastDur = time.Duration(max(0, tr.DurationSec)) * time.Second
 	pl.lastReportAt = time.Time{}
+	pl.listenAcc = 0
+	pl.listenDebt = 0
+	pl.listenLastTick = time.Time{}
 
 	if x.manuscriptOpen && x.manuscript.trackID != tr.ID {
 		a.xmLoadManuscript(tr.ID, true)
@@ -1780,6 +1838,10 @@ func xmFriendlyPlayErr(err error) string {
 		return "该集需要登录后收听"
 	case errors.Is(err, xm.ErrNoPlayURL):
 		return "未获取到可播放的音频地址"
+	case errors.Is(err, xm.ErrInsufficientQuota):
+		return "免费听时已用完且领取失败，请稍后再试"
+	case errors.Is(err, xm.ErrRewardRejected):
+		return "听时领取被服务端拒绝，请稍后再试"
 	default:
 		return err.Error()
 	}
@@ -1995,7 +2057,29 @@ func (a *app) xmTick() {
 	_ = pl.position()
 	_ = pl.duration()
 
-	if aud.Ended() && !pl.ended {
+	// Lite listen-time metering, wall-clock based so seeks never mint
+	// billable seconds: only playback of quota-authorized content accrues,
+	// weighted by playback speed. The dt cap keeps tick gaps (machine sleep,
+	// frames paused) from being debited as listening time; real listening
+	// across such a gap is under-counted, never over-counted.
+	now := time.Now()
+	if !pl.paused && aud.Playing() && pl.source.RequiresQuota && !pl.listenLastTick.IsZero() {
+		dt := now.Sub(pl.listenLastTick)
+		if dt > xmListenMaxTickDt {
+			dt = xmListenMaxTickDt
+		}
+		if dt > 0 {
+			pl.listenAcc += dt.Seconds() * a.rateOf(modeXimalaya)
+		}
+	}
+	pl.listenLastTick = now
+
+	ended := aud.Ended() && !pl.ended
+	if ended || pl.listenAcc >= xmListenFlushSec {
+		a.xmFlushListen(x)
+	}
+
+	if ended {
 		pl.ended = true
 		dur := pl.duration()
 		if dur > 0 {
@@ -2008,12 +2092,35 @@ func (a *app) xmTick() {
 	}
 
 	if !pl.paused && aud.Playing() {
-		now := time.Now()
 		if pl.lastReportAt.IsZero() || now.Sub(pl.lastReportAt) >= xmCheckpointEvery {
 			pl.lastReportAt = now
 			a.xmCheckpoint(false)
 		}
 	}
+}
+
+// xmFlushListen reports the accrued listen seconds plus any debt left over
+// from a failed report. The seconds leave the ledger before the report
+// flies; a failure posts them back into listenDebt on the main thread so
+// the next flush retries them instead of losing or double-counting them.
+func (a *app) xmFlushListen(x *xmApp) {
+	pl := &x.player
+	whole := int(pl.listenAcc)
+	total := whole + pl.listenDebt
+	if total <= 0 || x.svc == nil {
+		return
+	}
+	pl.listenAcc -= float64(whole)
+	pl.listenDebt = 0
+	svc := x.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := svc.ReportListen(ctx, total)
+		cancel()
+		if err != nil {
+			a.post(func() { pl.listenDebt += total })
+		}
+	}()
 }
 
 func (a *app) xmCheckpoint(forceCloud bool) {

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -203,13 +204,15 @@ type fakeXMService struct {
 	manuscripts map[string]string
 	comments    map[string][]xm.Comment
 
-	session     xm.Session
-	qrPolls     []xm.QRPollResult
-	qrStarts    int
-	subs        []xm.Album
-	history     []xm.HistoryEntry
-	reported    []xm.HistoryEntry
-	mediaClient *http.Client
+	session       xm.Session
+	qrPolls       []xm.QRPollResult
+	qrStarts      int
+	subs          []xm.Album
+	history       []xm.HistoryEntry
+	reported      []xm.HistoryEntry
+	mediaClient   *http.Client
+	listenReports []int
+	listenErr     error
 }
 
 func newFakeXMService() *fakeXMService {
@@ -573,6 +576,30 @@ func (f *fakeXMService) ReportHistory(_ context.Context, entry xm.HistoryEntry) 
 	f.history = slices.DeleteFunc(f.history, func(h xm.HistoryEntry) bool { return h.AlbumID == entry.AlbumID })
 	f.history = append([]xm.HistoryEntry{entry}, f.history...)
 	return nil
+}
+
+func (f *fakeXMService) Quota(context.Context) (xm.Quota, error) { return xm.Quota{}, nil }
+
+func (f *fakeXMService) Maintain(context.Context) (xm.MaintainReport, error) {
+	return xm.MaintainReport{Skipped: true}, nil
+}
+
+func (f *fakeXMService) MaintainDue() bool { return false }
+
+func (f *fakeXMService) ReportListen(_ context.Context, seconds int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listenErr != nil {
+		return f.listenErr
+	}
+	f.listenReports = append(f.listenReports, seconds)
+	return nil
+}
+
+func (f *fakeXMService) listenCalls() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.listenReports)
 }
 
 func (f *fakeXMService) MediaClient() *http.Client { return f.mediaClient }
@@ -940,4 +967,227 @@ func TestMyXimalayaSubscriptionAuthAndHubResume(t *testing.T) {
 	waitXM(t, a, tt, "cli xm search loaded", func() bool {
 		return a.mode == modeXimalaya && a.xm != nil && a.xm.top() != nil && a.xm.top().kind == xmPageSearch && a.xm.top().search.albums.loaded
 	})
+}
+
+func startXMQuotaPlayback(t *testing.T, a *app, tt *ui.Tester, svc *fakeXMService, tracker *fakeXMAudioTracker, trackID string) *fakeXMAudioPlayer {
+	t.Helper()
+	a.switchMode(modeXimalaya)
+	waitXM(t, a, tt, "recommend feed", func() bool { return a.xm != nil && a.xm.feedLoaded })
+	a.xmOpenTrackStream(xm.Album{ID: "1001", Title: "三体全集有声剧"}, xm.Track{ID: trackID, AlbumID: "1001", Title: "第N集"}, 0, false)
+	waitXM(t, a, tt, "quota track playing", func() bool {
+		return a.xm.player.audio != nil && !a.xm.player.loading && a.xm.player.track.ID == trackID
+	})
+	svc.mu.Lock()
+	wantQuota := svc.playSources[trackID].RequiresQuota
+	svc.mu.Unlock()
+	if a.xm.player.source.RequiresQuota != wantQuota {
+		t.Fatalf("player.source.RequiresQuota = %v, want %v", a.xm.player.source.RequiresQuota, wantQuota)
+	}
+	return tracker.last()
+}
+
+// xmTickAged simulates one xmTick after the given wall-clock time passed,
+// backdating the tick baseline instead of sleeping.
+func xmTickAged(a *app, age time.Duration) {
+	pl := &a.xm.player
+	pl.listenLastTick = time.Now().Add(-age)
+	a.xmTick()
+}
+
+func waitXMListenReports(t *testing.T, a *app, tt *ui.Tester, svc *fakeXMService, n int) {
+	t.Helper()
+	waitXM(t, a, tt, fmt.Sprintf("%d listen reports", n), func() bool {
+		return len(svc.listenCalls()) >= n
+	})
+}
+
+func TestMyXimalayaListenQuotaMetering(t *testing.T) {
+	quotaTrack := func() xm.PlaySource {
+		return xm.PlaySource{TrackID: "90001", URL: "https://aod.cos.tx.xmcdn.com/90001.m4a", Quality: "m4a_128", Format: "m4a", DurationSec: 600, RequiresQuota: true}
+	}
+	agedStep := xmListenMaxTickDt + time.Second
+
+	t.Run("threshold flush weighs speed and paused time never accrues", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = quotaTrack()
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		aud := startXMQuotaPlayback(t, a, tt, svc, tracker, "90001")
+		if !aud.Playing() {
+			t.Fatal("fake audio not playing")
+		}
+		pl := &a.xm.player
+
+		// Seed the wall-clock baseline, then 12 ticks at the capped 5s step
+		// accrue exactly 60s and flush once.
+		a.xmTick()
+		for i := 0; i < 12; i++ {
+			xmTickAged(a, agedStep)
+		}
+		waitXMListenReports(t, a, tt, svc, 1)
+		if got := svc.listenCalls(); len(got) != 1 || got[0] != 60 {
+			t.Fatalf("listen reports = %v, want exactly one debit of 60s", got)
+		}
+		if int(pl.listenAcc)+pl.listenDebt != 0 {
+			t.Fatalf("unreported seconds after clean flush: acc=%v debt=%d, want 0", pl.listenAcc, pl.listenDebt)
+		}
+
+		// Paused wall time must not accrue.
+		a.xmSetPaused(true)
+		a.xmTick()
+		before := pl.listenAcc
+		for i := 0; i < 3; i++ {
+			xmTickAged(a, agedStep)
+		}
+		if pl.listenAcc != before {
+			t.Fatalf("paused listenAcc %v -> %v, want unchanged", before, pl.listenAcc)
+		}
+		a.xmSetPaused(false)
+
+		// 2x playback debits content seconds, not wall seconds.
+		a.xmSetSpeed(2)
+		a.xmTick()
+		before = pl.listenAcc
+		for i := 0; i < 5; i++ {
+			xmTickAged(a, agedStep)
+		}
+		if gained := pl.listenAcc - before; gained != 50 {
+			t.Fatalf("2x listenAcc gain = %v over 25 wall seconds, want 50 content seconds", gained)
+		}
+		xmTickAged(a, agedStep)
+		waitXMListenReports(t, a, tt, svc, 2)
+		got := svc.listenCalls()
+		if len(got) != 2 || got[1] != 60 {
+			t.Fatalf("second flush = %v, want [60 60] (60 content seconds at 2x)", got)
+		}
+		if sum := got[0] + got[1]; sum != 120 {
+			t.Fatalf("total debited = %d, want 120", sum)
+		}
+	})
+
+	t.Run("failed flush posts the seconds back as debt", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = quotaTrack()
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		startXMQuotaPlayback(t, a, tt, svc, tracker, "90001")
+		pl := &a.xm.player
+
+		svc.mu.Lock()
+		svc.listenErr = errors.New("network down")
+		svc.mu.Unlock()
+		a.xmTick()
+		for i := 0; i < 12; i++ {
+			xmTickAged(a, agedStep)
+		}
+		waitXM(t, a, tt, "listen debt written back", func() bool { return pl.listenDebt == 60 })
+		if got := svc.listenCalls(); len(got) != 0 {
+			t.Fatalf("failed reports must not be recorded, got %v", got)
+		}
+		if int(pl.listenAcc) != 0 {
+			t.Fatalf("listenAcc = %v after failed flush, want 0 (seconds live in debt)", pl.listenAcc)
+		}
+
+		svc.mu.Lock()
+		svc.listenErr = nil
+		svc.mu.Unlock()
+		for i := 0; i < 12; i++ {
+			xmTickAged(a, agedStep)
+		}
+		waitXMListenReports(t, a, tt, svc, 1)
+		if got := svc.listenCalls(); len(got) != 1 || got[0] != 120 {
+			t.Fatalf("retry flush = %v, want one debit of 120s (60 debt + 60 new)", got)
+		}
+		if pl.listenDebt != 0 {
+			t.Fatalf("listenDebt = %d after successful retry, want 0", pl.listenDebt)
+		}
+	})
+
+	t.Run("free playback never reports a second", func(t *testing.T) {
+		svc := newFakeXMService()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		aud := startXMQuotaPlayback(t, a, tt, svc, tracker, "90001")
+		pl := &a.xm.player
+		if pl.source.RequiresQuota {
+			t.Fatal("default 90001 source must not require quota")
+		}
+
+		a.xmTick()
+		for i := 0; i < 20; i++ {
+			xmTickAged(a, agedStep)
+		}
+		if pl.listenAcc != 0 || pl.listenDebt != 0 {
+			t.Fatalf("free playback ledger: acc=%v debt=%d, want both zero", pl.listenAcc, pl.listenDebt)
+		}
+		aud.setEnded(true)
+		a.xmTick()
+		drainXMPosts(a)
+		if got := svc.listenCalls(); len(got) != 0 {
+			t.Fatalf("free playback reported %v, want no ReportListen calls at all", got)
+		}
+	})
+
+	t.Run("track switch flushes the outgoing track once", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = quotaTrack()
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		startXMQuotaPlayback(t, a, tt, svc, tracker, "90001")
+		pl := &a.xm.player
+
+		a.xmTick()
+		for i := 0; i < 5; i++ {
+			xmTickAged(a, agedStep)
+		}
+		if int(pl.listenAcc) != 25 {
+			t.Fatalf("listenAcc = %v before switch, want 25 whole seconds", pl.listenAcc)
+		}
+		a.xmOpenTrackStream(xm.Album{ID: "1001"}, xm.Track{ID: "90002", AlbumID: "1001", Title: "下一集"}, 0, false)
+		if pl.listenAcc != 0 || pl.listenDebt != 0 || !pl.listenLastTick.IsZero() {
+			t.Fatalf("ledger not reset on switch: acc=%v debt=%d lastTick=%v", pl.listenAcc, pl.listenDebt, pl.listenLastTick)
+		}
+		waitXMListenReports(t, a, tt, svc, 1)
+		if got := svc.listenCalls(); len(got) != 1 || got[0] != 25 {
+			t.Fatalf("switch flush = %v, want one debit of the 25 accrued seconds", got)
+		}
+	})
+
+	t.Run("track end flushes the remainder", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = quotaTrack()
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		aud := startXMQuotaPlayback(t, a, tt, svc, tracker, "90001")
+
+		a.xmTick()
+		for i := 0; i < 5; i++ {
+			xmTickAged(a, agedStep)
+		}
+		aud.setEnded(true)
+		a.xmTick()
+		waitXMListenReports(t, a, tt, svc, 1)
+		if got := svc.listenCalls(); len(got) != 1 || got[0] != 25 {
+			t.Fatalf("end-of-track flush = %v, want one debit of 25s", got)
+		}
+	})
+}
+
+func drainXMPosts(a *app) {
+	for {
+		select {
+		case fn := <-a.posted:
+			fn()
+		default:
+			return
+		}
+	}
 }

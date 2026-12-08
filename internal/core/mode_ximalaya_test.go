@@ -1,11 +1,15 @@
 package core
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"douyin/internal/xm"
 )
@@ -223,5 +227,233 @@ func TestParseOpenXimalayaLinks(t *testing.T) {
 		if !ok || got != want {
 			t.Errorf("parseOpen(%q) = %+v %v, want %+v", in, got, ok, want)
 		}
+	}
+}
+
+// fakeCoreXMService is a minimal xm.Service double for listen-quota metering
+// tests: playback resolves to fake CDN URLs, quota flags are configurable,
+// and ReportListen debits are recorded.
+type fakeCoreXMService struct {
+	mu            sync.Mutex
+	quotaTracks   map[string]bool
+	listenReports []int
+	cdnBase       string
+}
+
+func (f *fakeCoreXMService) HomeChannels(context.Context) ([]xm.HomeChannel, error) {
+	return nil, nil
+}
+func (f *fakeCoreXMService) HomeFeed(context.Context, int, int) (xm.HomeFeed, error) {
+	return xm.HomeFeed{}, nil
+}
+func (f *fakeCoreXMService) Categories(context.Context) ([]xm.Category, error) { return nil, nil }
+func (f *fakeCoreXMService) CategoryAlbums(context.Context, int, int, int, int) (xm.AlbumPage, error) {
+	return xm.AlbumPage{}, nil
+}
+func (f *fakeCoreXMService) RankBoards(context.Context) ([]xm.RankBoard, error) { return nil, nil }
+func (f *fakeCoreXMService) RankAlbums(context.Context, int, int) ([]xm.Album, error) {
+	return nil, nil
+}
+func (f *fakeCoreXMService) HotWords(context.Context) ([]string, error) { return nil, nil }
+func (f *fakeCoreXMService) SearchAlbums(context.Context, string, int, int) (xm.AlbumPage, error) {
+	return xm.AlbumPage{}, nil
+}
+func (f *fakeCoreXMService) SearchTracks(context.Context, string, int, int) (xm.TrackPage, error) {
+	return xm.TrackPage{}, nil
+}
+func (f *fakeCoreXMService) AlbumDetail(_ context.Context, albumID string) (xm.Album, error) {
+	return xm.Album{ID: albumID, Title: "三体（全集）", TrackCount: 2}, nil
+}
+func (f *fakeCoreXMService) AlbumTracks(_ context.Context, albumID string, page, pageSize int, ascending bool) (xm.TrackPage, error) {
+	return xm.TrackPage{
+		Items: []xm.Track{
+			{ID: "9001", AlbumID: albumID, Title: "第一集 科学边界", OrderNo: 1, DurationSec: 1200},
+			{ID: "9002", AlbumID: albumID, Title: "第二集 台球", OrderNo: 2, DurationSec: 1350},
+		},
+		Page: page, TotalCount: 2, MaxPage: 1, Ascending: ascending,
+	}, nil
+}
+func (f *fakeCoreXMService) TrackInfo(_ context.Context, trackID string) (xm.Track, error) {
+	return xm.Track{ID: trackID, AlbumID: "12580785", Title: "单集 " + trackID, DurationSec: 1200}, nil
+}
+func (f *fakeCoreXMService) ResolvePlay(_ context.Context, trackID string) (xm.PlaySource, error) {
+	f.mu.Lock()
+	quota := f.quotaTracks[trackID]
+	f.mu.Unlock()
+	return xm.PlaySource{
+		TrackID:       trackID,
+		URL:           f.cdnBase + "/ok/xm-" + trackID + ".m4a",
+		Quality:       "m4a_64",
+		Format:        "m4a",
+		DurationSec:   1200,
+		RequiresQuota: quota,
+	}, nil
+}
+func (f *fakeCoreXMService) TrackComments(context.Context, string, int) (xm.CommentPage, error) {
+	return xm.CommentPage{}, nil
+}
+func (f *fakeCoreXMService) TrackManuscript(context.Context, string) (string, error) { return "", nil }
+func (f *fakeCoreXMService) Quota(context.Context) (xm.Quota, error)                 { return xm.Quota{}, nil }
+func (f *fakeCoreXMService) ReportListen(_ context.Context, seconds int) error {
+	f.mu.Lock()
+	f.listenReports = append(f.listenReports, seconds)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeCoreXMService) Maintain(context.Context) (xm.MaintainReport, error) {
+	return xm.MaintainReport{Skipped: true}, nil
+}
+func (f *fakeCoreXMService) MaintainDue() bool { return false }
+func (f *fakeCoreXMService) listenCalls() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.listenReports)
+}
+func (f *fakeCoreXMService) QRStart(context.Context) (xm.QRCode, error) { return xm.QRCode{}, nil }
+func (f *fakeCoreXMService) QRPoll(context.Context, string) (xm.QRPollResult, error) {
+	return xm.QRPollResult{Status: xm.QRWaiting}, nil
+}
+func (f *fakeCoreXMService) ImportCookie(context.Context, string) (xm.Session, error) {
+	return xm.Session{}, nil
+}
+func (f *fakeCoreXMService) Logout(context.Context) error { return nil }
+func (f *fakeCoreXMService) LoggedIn() bool               { return true }
+func (f *fakeCoreXMService) CurrentSession() xm.Session   { return xm.Session{UID: "u1"} }
+func (f *fakeCoreXMService) Subscriptions(context.Context) ([]xm.Album, error) {
+	return nil, nil
+}
+func (f *fakeCoreXMService) IsSubscribed(string) bool { return false }
+func (f *fakeCoreXMService) SetSubscribed(context.Context, xm.Album, bool) error {
+	return nil
+}
+func (f *fakeCoreXMService) History(context.Context, int, int) ([]xm.HistoryEntry, error) {
+	return nil, nil
+}
+func (f *fakeCoreXMService) ReportHistory(context.Context, xm.HistoryEntry) error { return nil }
+func (f *fakeCoreXMService) MediaClient() *http.Client                            { return http.DefaultClient }
+func (f *fakeCoreXMService) Trim()                                                {}
+func (f *fakeCoreXMService) Close() error                                         { return nil }
+
+func TestModeXimalayaListenQuotaMetering(t *testing.T) {
+	cdn := fakeCDN(t)
+	fake := &fakeCoreXMService{quotaTracks: map[string]bool{"9001": true}, cdnBase: cdn.URL}
+	swap(t, &newXMService, func(xm.Config) xm.Service { return fake })
+
+	c := startCore(t, Config{})
+	report := func(id string, episodeIndex int, positionSec int, finished bool) {
+		t.Helper()
+		if st := call(t, c, "POST", "/api/v1/play/progress", ProgressReport{
+			Source:       ModeXimalaya,
+			ID:           id,
+			EpisodeIndex: episodeIndex,
+			PositionSec:  positionSec,
+			DurationSec:  1200,
+			Finished:     finished,
+		}, nil); st != http.StatusOK {
+			t.Fatalf("progress status = %d", st)
+		}
+	}
+	waitReports := func(n int) []int {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if got := fake.listenCalls(); len(got) >= n {
+				return got
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %d listen reports, got %v", n, fake.listenCalls())
+		return nil
+	}
+
+	// EpisodeIndex 0 is quota track 9001; the first report only sets the
+	// metering baseline, and positive steps under 60s accrue as listening.
+	meteringState := func() (string, int, int) {
+		t.Helper()
+		lm := c.modes[ModeXimalaya].loaded()
+		xmMode, ok := lm.(*ximalayaMode)
+		if !ok || xmMode == nil {
+			t.Fatalf("loaded adapter = %T, want *ximalayaMode", lm)
+		}
+		xmMode.mu.Lock()
+		defer xmMode.mu.Unlock()
+		return xmMode.listenTrack, xmMode.listenLastPos, xmMode.listenAcc
+	}
+
+	playAndFetch(t, c, PlayRequest{Source: ModeXimalaya, ID: "12580785", EpisodeIndex: 0})
+	report("12580785", 0, 10, false)
+	report("12580785", 0, 40, false)
+	if track, lastPos, acc := meteringState(); track != "9001" || lastPos != 40 || acc != 30 {
+		t.Fatalf("metering after +30s step = (%q, pos %d, acc %d), want (9001, 40, 30)", track, lastPos, acc)
+	}
+	if got := fake.listenCalls(); len(got) != 0 {
+		t.Fatalf("30 accrued seconds must wait for the flush threshold, got %v", got)
+	}
+
+	// The second +30s step reaches 60s and flushes exactly once.
+	report("12580785", 0, 70, false)
+	if got := waitReports(1); len(got) != 1 || got[0] != 60 {
+		t.Fatalf("listen reports = %v, want one debit of 60s", got)
+	}
+	if _, _, acc := meteringState(); acc != 0 {
+		t.Fatalf("listenAcc = %d after flush, want 0", acc)
+	}
+
+	// A jump of 60s or more is a seek, not listening time: +100s counts
+	// nothing, the earlier +30s step does.
+	report("12580785", 0, 100, false)
+	report("12580785", 0, 200, false)
+	if _, lastPos, acc := meteringState(); lastPos != 200 || acc != 30 {
+		t.Fatalf("metering after seek jump = (pos %d, acc %d), want (200, 30)", lastPos, acc)
+	}
+	report("12580785", 0, 230, false)
+	if got := waitReports(2); len(got) != 2 || got[1] != 60 {
+		t.Fatalf("second flush = %v, want [60 60] (30 leftover + 30 new)", got)
+	}
+
+	// A rewind resets the position baseline without erasing the accrual;
+	// Finished then flushes the partial remainder.
+	report("12580785", 0, 100, false)
+	if _, lastPos, acc := meteringState(); lastPos != 100 || acc != 0 {
+		t.Fatalf("metering after rewind = (pos %d, acc %d), want (100, 0)", lastPos, acc)
+	}
+	report("12580785", 0, 140, false)
+	report("12580785", 0, 1200, true) // finished: the final jump is a seek, only the +40 counted
+	if got := waitReports(3); len(got) != 3 || got[2] != 40 {
+		t.Fatalf("finished flush = %v, want remainder debit of 40s", got)
+	}
+
+	// EpisodeIndex 1 is free content: playback of it never debits a second.
+	report("12580785", 1, 10, false)
+	report("12580785", 1, 200, false)
+	if got := fake.listenCalls(); len(got) != 3 {
+		t.Fatalf("non-quota playback reported, calls = %v", got)
+	}
+
+	// Back on the quota track the ledger restarts from the new baseline, so a
+	// first big jump counts nothing either.
+	report("12580785", 0, 10, false)
+	report("12580785", 0, 70, false)
+	if got := fake.listenCalls(); len(got) != 3 {
+		t.Fatalf("60s jump after re-baseline must not count, calls = %v", got)
+	}
+
+	lm := c.modes[ModeXimalaya].loaded()
+	xmMode, ok := lm.(*ximalayaMode)
+	if !ok || xmMode == nil {
+		t.Fatalf("loaded adapter = %T, want *ximalayaMode", lm)
+	}
+	xmMode.mu.Lock()
+	track, lastPos, acc := xmMode.listenTrack, xmMode.listenLastPos, xmMode.listenAcc
+	quota9001, quota9002 := xmMode.quotaTracks["9001"], xmMode.quotaTracks["9002"]
+	xmMode.mu.Unlock()
+	if track != "9001" || lastPos != 70 {
+		t.Fatalf("metering baseline = (%q, %d), want (9001, 70)", track, lastPos)
+	}
+	if acc != 0 {
+		t.Fatalf("listenAcc = %d, want 0 (60s jump counted nothing)", acc)
+	}
+	if !quota9001 || quota9002 {
+		t.Fatalf("quotaTracks: 9001=%v 9002=%v, want true/false", quota9001, quota9002)
 	}
 }

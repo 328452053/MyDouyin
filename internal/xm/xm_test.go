@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,6 +234,12 @@ func TestMpaywsaVIPResolutionUsesListenerUIDAndRejectsTrials(t *testing.T) {
 			inner := `{"trackInfo":{"trackId":4455,"duration":600,"isPaid":true,"isFree":false,"isAuthorized":false,"isTrial":true},"playUrlList":[]}`
 			b64 := base64.URLEncoding.EncodeToString(encryptTestAESECB(t, playKey, []byte(inner)))
 			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": b64})
+		case r.URL.Path == "/lite-mobile/audi/func/v1/config":
+			data := map[string]string{
+				"newDevice":               encryptQuotaField(t, "false", time.Now()),
+				"availableListenDuration": encryptQuotaField(t, "7200", time.Now()),
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": data})
 		case strings.HasPrefix(r.URL.Path, "/mobile/track/pay/4455/"):
 			mpayXTK = r.Header.Get("x-tk")
 			fileID := base64.StdEncoding.EncodeToString(encryptTestAESECB(t, fileKey, []byte("group5/M01/paid/episode4455.m4a")))
@@ -628,5 +635,389 @@ func TestLocalSubscriptionsHomeFallbackAndHistorySignature(t *testing.T) {
 	wantSig := hex.EncodeToString(wantSum[:])
 	if gotHistorySig != wantSig {
 		t.Fatalf("history signature = %q, want %q", gotHistorySig, wantSig)
+	}
+}
+
+func encryptQuotaField(t *testing.T, value string, stamp time.Time) string {
+	t.Helper()
+	plain := fmt.Sprintf("%s|%d", value, stamp.UnixMilli())
+	ct := encryptTestAESECB(t, []byte("jkq1hsksjxg4mf2y"), []byte(plain))
+	return base64.StdEncoding.EncodeToString(ct)
+}
+
+func TestQueryQuotaParsesEncryptedBalance(t *testing.T) {
+	const wantUID = "778899"
+
+	type configReply struct {
+		newDevice     bool
+		durationSec   int
+		omitDuration  bool
+		wantRemaining int
+		wantNewDevice bool
+	}
+	scenarios := map[string]configReply{
+		"normal":       {newDevice: false, durationSec: 5400, wantRemaining: 5400, wantNewDevice: false},
+		"new-device":   {newDevice: true, durationSec: 7200, wantRemaining: 7200, wantNewDevice: true},
+		"fresh-device": {newDevice: true, omitDuration: true, wantRemaining: 0, wantNewDevice: true},
+	}
+
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			var gotBody map[string]string
+			var gotPath string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/revision/user/basic":
+					_, _ = io.WriteString(w, `{"ret":200,"data":{"uid":778899,"nickName":"听时用户"}}`)
+				case r.URL.Path == "/lite-mobile/audi/func/v1/config":
+					gotPath = r.URL.Path
+					if ct := r.Header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
+						t.Errorf("config Content-Type = %q, want JSON (XMPlus posts JSON here)", ct)
+					}
+					if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+						t.Errorf("decode config JSON body: %v", err)
+					}
+					data := map[string]string{
+						"newDevice": encryptQuotaField(t, strconv.FormatBool(sc.newDevice), time.Now()),
+					}
+					if !sc.omitDuration {
+						data["availableListenDuration"] = encryptQuotaField(t, strconv.Itoa(sc.durationSec), time.Now())
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": data})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			c := xm.New(xm.Config{
+				ProfileDir: t.TempDir(),
+				Client:     srv.Client(),
+				BaseURLs:   allHostsMap(srv.URL),
+			})
+			if _, err := c.ImportCookie(t.Context(), "1&_token="+wantUID+"&quota_sec"); err != nil {
+				t.Fatal(err)
+			}
+
+			q, err := c.Quota(t.Context())
+			if err != nil {
+				t.Fatalf("Quota: %v", err)
+			}
+			if q.RemainingSeconds != sc.wantRemaining || q.NewDevice != sc.wantNewDevice {
+				t.Fatalf("Quota = %+v, want remaining=%d newDevice=%v", q, sc.wantRemaining, sc.wantNewDevice)
+			}
+
+			if gotPath == "" {
+				t.Fatal("config endpoint never called")
+			}
+			// uid is signed but never sent in the body, matching XMPlus.
+			if _, leaked := gotBody["uid"]; leaked {
+				t.Errorf("config body leaked uid: %v", gotBody)
+			}
+			if gotBody["deviceId"] == "" || gotBody["timestamp"] == "" {
+				t.Errorf("config body missing deviceId/timestamp: %v", gotBody)
+			}
+			canon := "deviceId=" + gotBody["deviceId"] + "&timestamp=" + gotBody["timestamp"] +
+				"&uid=" + wantUID + "&q35435432sadks2i3546p2ndkcaqiwurhqfebt4kn"
+			lower := []byte(canon)
+			for i, b := range lower {
+				if b >= 'A' && b <= 'Z' {
+					lower[i] = b + ('a' - 'A')
+				}
+			}
+			sigSum := md5.Sum(lower)
+			wantSig := hex.EncodeToString(sigSum[:])
+			if gotBody["signature"] != wantSig {
+				t.Errorf("config signature = %q, want %q", gotBody["signature"], wantSig)
+			}
+		})
+	}
+}
+
+func TestResolvePlayQuotaFlowClaimsAndRetriesWithRewardParams(t *testing.T) {
+	playKey, _ := hex.DecodeString("bf56792c145e706d1dd26c04feba6a8c")
+	const wantUID = "665544"
+	const trackID = "77881234"
+
+	var mu sync.Mutex
+	configCalls := 0
+	var baseInfoPayloads []string
+	var welfareBody []byte
+	var welfareUA, welfareCookie string
+	var welfarePath string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/revision/user/basic":
+			_, _ = io.WriteString(w, `{"ret":200,"data":{"uid":665544,"nickName":"非会员听友","isVip":false}}`)
+		case r.URL.Path == "/fmobile-track/fmobile/track/v2/baseInfo":
+			var reqBody struct {
+				Data string `json:"data"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
+				t.Errorf("decode baseInfo body: %v", err)
+			}
+			clean := strings.ReplaceAll(reqBody.Data, "\n", "")
+			ct, err := base64.URLEncoding.DecodeString(clean)
+			if err != nil {
+				t.Errorf("decode baseInfo base64: %v", err)
+				return
+			}
+			plain := string(decryptTestAESECB(t, playKey, ct))
+			baseInfoPayloads = append(baseInfoPayloads, plain)
+
+			var inner string
+			if strings.Contains(plain, `"a1"`) {
+				encURL := base64.StdEncoding.EncodeToString(encryptTestAESECB(t, playKey, []byte("http://aod.cos.tx.xmcdn.com/group8/M00/quota128.m4a")))
+				// Mirrors the real server: the listen-time grant ships the
+				// URL list while isAuthorized still reports false.
+				inner = `{"trackInfo":{"trackId":77881234,"duration":1200,"isPaid":true,"isFree":false,"isAuthorized":false,"playUrlList":[{"type":"m4a_128","url":"` + encURL + `"}]}}`
+			} else {
+				inner = `{"trackInfo":{"trackId":77881234,"duration":1200,"isPaid":true,"isFree":false,"isAuthorized":false},"playUrlList":[]}`
+			}
+			b64 := base64.URLEncoding.EncodeToString(encryptTestAESECB(t, playKey, []byte(inner)))
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": b64})
+		case r.URL.Path == "/lite-mobile/audi/func/v1/config":
+			configCalls++
+			balance := 0
+			if configCalls >= 2 {
+				balance = 7200
+			}
+			data := map[string]string{
+				"newDevice":               encryptQuotaField(t, "false", time.Now()),
+				"availableListenDuration": encryptQuotaField(t, strconv.Itoa(balance), time.Now()),
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": data})
+		case strings.HasPrefix(r.URL.Path, "/lite-earn/ting/welfare/rewardDuration/ts-"):
+			welfarePath = r.URL.Path
+			welfareUA = r.Header.Get("User-Agent")
+			welfareCookie = r.Header.Get("Cookie")
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read welfare body: %v", err)
+			}
+			welfareBody = body
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": map[string]any{"success": true}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := xm.New(xm.Config{
+		ProfileDir: t.TempDir(),
+		Client:     srv.Client(),
+		BaseURLs:   allHostsMap(srv.URL),
+	})
+	if _, err := c.ImportCookie(t.Context(), "1&_token="+wantUID+"&novip_sec"); err != nil {
+		t.Fatal(err)
+	}
+
+	src, err := c.ResolvePlay(t.Context(), trackID)
+	if err != nil {
+		t.Fatalf("ResolvePlay: %v", err)
+	}
+	if src.URL != "https://aod.cos.tx.xmcdn.com/group8/M00/quota128.m4a" {
+		t.Fatalf("PlaySource.URL = %q", src.URL)
+	}
+	if !src.RequiresQuota {
+		t.Fatal("RequiresQuota = false, want true for quota-authorized playback")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(baseInfoPayloads) != 2 {
+		t.Fatalf("baseInfo calls = %d, want 2 (plain then quota retry)", len(baseInfoPayloads))
+	}
+	if strings.Contains(baseInfoPayloads[0], `"a1"`) {
+		t.Errorf("first baseInfo request must not carry reward params: %s", baseInfoPayloads[0])
+	}
+	var retry map[string]any
+	if err := json.Unmarshal([]byte(baseInfoPayloads[1]), &retry); err != nil {
+		t.Fatalf("decode retry payload: %v", err)
+	}
+	if retry["a1"] != "7200" {
+		t.Errorf("a1 = %v, want \"7200\" (remaining seconds as string)", retry["a1"])
+	}
+	a2, _ := retry["a2"].(string)
+	if a2 == "" {
+		t.Errorf("a2 missing or not a string: %v", retry["a2"])
+	} else if ms, err := strconv.ParseInt(a2, 10, 64); err != nil || ms < 1700000000000 {
+		t.Errorf("a2 = %q, want millisecond timestamp string", a2)
+	}
+	if retry["a3"] != "0" {
+		t.Errorf("a3 = %v, want \"0\"", retry["a3"])
+	}
+
+	if configCalls != 2 {
+		t.Errorf("config calls = %d, want 2 (initial balance 0, post-claim 7200)", configCalls)
+	}
+	if welfarePath == "" {
+		t.Fatal("welfare reward endpoint never called")
+	}
+	if welfareUA != "" {
+		t.Errorf("welfare User-Agent = %q, want omitted (XMPlus sends no explicit UA)", welfareUA)
+	}
+	if !strings.Contains(welfareCookie, "1&_token="+wantUID+"&novip_sec") {
+		t.Errorf("welfare missing Lite cookie: %q", welfareCookie)
+	}
+
+	var claim struct {
+		RequestID string `json:"requestId"`
+		UID       int64  `json:"uid"`
+		Ts        int64  `json:"ts"`
+		Signature string `json:"signature"`
+		Ticket    string `json:"ticket"`
+	}
+	if err := json.Unmarshal(welfareBody, &claim); err != nil {
+		t.Fatalf("decode welfare body: %v", err)
+	}
+	if claim.UID != 665544 {
+		t.Errorf("claim uid = %d, want 665544 as a number", claim.UID)
+	}
+	if claim.RequestID == "" {
+		t.Error("claim requestId empty")
+	}
+	sigInput := claim.RequestID + "&" + wantUID + "&" + strconv.FormatInt(claim.Ts, 10) + "&0ab3443b71834b33be675af744d76ef0aaa74cd2b60c4b67"
+	sigSum := md5.Sum([]byte(sigInput))
+	if claim.Signature != hex.EncodeToString(sigSum[:]) {
+		t.Errorf("claim signature = %q, want md5 of %q", claim.Signature, sigInput)
+	}
+	if !strings.HasSuffix(welfarePath, strconv.FormatInt(claim.Ts, 10)) {
+		t.Errorf("welfare path %q does not end with the body ts %d", welfarePath, claim.Ts)
+	}
+	if !strings.HasPrefix(claim.Ticket, "TAC") {
+		t.Errorf("claim ticket missing TAC prefix: %q", claim.Ticket)
+	}
+	rawTAC, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(claim.Ticket, "TAC"))
+	if err != nil {
+		t.Fatalf("decode claim ticket: %v", err)
+	}
+	wantSuffix := "com.ximalaya.ting.lite!1.3.24!3.4.10.3!b=lite&s=lite_time_reward&u=" + wantUID
+	if !strings.HasSuffix(string(rawTAC), wantSuffix) {
+		t.Errorf("claim ticket does not end with reward attrs %q", wantSuffix)
+	}
+}
+
+func TestReportListenDebitsSecondsAndRejectsInvalidInput(t *testing.T) {
+	const wantUID = "332211"
+	var mu sync.Mutex
+	var reportBody map[string]string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/revision/user/basic":
+			_, _ = io.WriteString(w, `{"ret":200,"data":{"uid":332211,"nickName":"扣时用户"}}`)
+		case r.URL.Path == "/lite-mobile/audi/func/v1/report":
+			if err := json.NewDecoder(r.Body).Decode(&reportBody); err != nil {
+				t.Errorf("decode report JSON body: %v", err)
+			}
+			data := map[string]string{
+				"newDevice":               encryptQuotaField(t, "false", time.Now()),
+				"availableListenDuration": encryptQuotaField(t, "7140", time.Now()),
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": data})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := xm.New(xm.Config{
+		ProfileDir: t.TempDir(),
+		Client:     srv.Client(),
+		BaseURLs:   allHostsMap(srv.URL),
+	})
+	if err := c.ReportListen(t.Context(), 60); err != nil {
+		t.Fatalf("signed-out ReportListen must be a no-op, got %v", err)
+	}
+	if _, err := c.Quota(t.Context()); !errors.Is(err, xm.ErrNeedLogin) {
+		t.Fatalf("signed-out Quota err = %v, want ErrNeedLogin", err)
+	}
+
+	if _, err := c.ImportCookie(t.Context(), "1&_token="+wantUID+"&debit_sec"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ReportListen(t.Context(), 0); err == nil {
+		t.Fatal("ReportListen(0) accepted, want error without a request")
+	}
+	if err := c.ReportListen(t.Context(), 60); err != nil {
+		t.Fatalf("ReportListen(60): %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if reportBody == nil {
+		t.Fatal("report endpoint never called")
+	}
+	if got := reportBody["duration"]; got != "60" {
+		t.Errorf("report duration = %q, want 60", got)
+	}
+	if _, leaked := reportBody["uid"]; leaked {
+		t.Errorf("report body leaked uid: %v", reportBody)
+	}
+	if reportBody["signature"] == "" {
+		t.Error("report body missing signature")
+	}
+}
+
+func TestResolvePlayInsufficientQuotaWithoutRewards(t *testing.T) {
+	playKey, _ := hex.DecodeString("bf56792c145e706d1dd26c04feba6a8c")
+	const trackID = "77889900"
+
+	var mu sync.Mutex
+	claims := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/revision/user/basic":
+			_, _ = io.WriteString(w, `{"ret":200,"data":{"uid":112233,"nickName":"零听时用户"}}`)
+		case r.URL.Path == "/fmobile-track/fmobile/track/v2/baseInfo":
+			inner := `{"trackInfo":{"trackId":77889900,"duration":900,"isPaid":true,"isFree":false,"isAuthorized":false},"playUrlList":[]}`
+			b64 := base64.URLEncoding.EncodeToString(encryptTestAESECB(t, playKey, []byte(inner)))
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": b64})
+		case r.URL.Path == "/lite-mobile/audi/func/v1/config":
+			data := map[string]string{
+				"newDevice":               encryptQuotaField(t, "false", time.Now()),
+				"availableListenDuration": encryptQuotaField(t, "0", time.Now()),
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": data})
+		case strings.HasPrefix(r.URL.Path, "/lite-earn/ting/welfare/rewardDuration/ts-"):
+			claims++
+			// The reward never increases the balance: success but no growth.
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "data": map[string]any{"success": true}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := xm.New(xm.Config{
+		ProfileDir: t.TempDir(),
+		Client:     srv.Client(),
+		BaseURLs:   allHostsMap(srv.URL),
+	})
+	if _, err := c.ImportCookie(t.Context(), "1&_token=112233&zero_sec"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := c.ResolvePlay(t.Context(), trackID)
+	if !errors.Is(err, xm.ErrInsufficientQuota) {
+		t.Fatalf("ResolvePlay err = %v, want ErrInsufficientQuota", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if claims == 0 {
+		t.Fatal("no reward claim attempted")
+	}
+	if claims > 1 {
+		t.Errorf("claims = %d, want 1: a reward that does not grow the balance stops the loop", claims)
 	}
 }

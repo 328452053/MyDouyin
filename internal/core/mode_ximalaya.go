@@ -38,6 +38,20 @@ type ximalayaMode struct {
 	rankBoards   []xm.RankBoard
 	activeTracks map[string]string
 	lastReport   map[string]time.Time
+
+	// Lite listen-time ledger: quotaTracks remembers which tracks ResolvePlay
+	// authorized through listen-time. listenTrack/listenLastPos/listenLastAt
+	// hold the metering baseline of the track currently being reported on,
+	// and listenAcc the consumed seconds not yet debited.
+	quotaTracks   map[string]bool
+	listenTrack   string
+	listenLastPos int
+	listenLastAt  time.Time
+	listenAcc     int
+
+	// maintainRunning guards the once-per-day upkeep goroutine so rapid
+	// playback requests never overlap two passes.
+	maintainRunning bool
 }
 
 func newXimalayaMode(e *env) (adapter, error) {
@@ -47,6 +61,7 @@ func newXimalayaMode(e *env) (adapter, error) {
 		bundles:      newAdaptCache[xmAlbumBundle](16),
 		activeTracks: map[string]string{},
 		lastReport:   map[string]time.Time{},
+		quotaTracks:  map[string]bool{},
 	}, nil
 }
 
@@ -433,6 +448,8 @@ func xmError(err error) error {
 		return ErrNeedLogin("需要登录喜马拉雅")
 	case errors.Is(err, xm.ErrVIPRequired):
 		return ErrNeedLogin("该声音需要喜马拉雅 VIP 或已购账号才能收听完整版")
+	case errors.Is(err, xm.ErrInsufficientQuota):
+		return ErrUpstream(errors.New("免费听时已用完且领取失败"))
 	case errors.Is(err, xm.ErrQRExpired):
 		return errBadRequest("二维码已过期，请刷新重试")
 	}
@@ -703,10 +720,41 @@ func (x *ximalayaMode) Play(ctx context.Context, scope *PlayScope, req PlayReque
 
 	x.setActiveTrack(bundle.Album.ID, track.ID)
 
+	// Once-per-day listen-time upkeep, best-effort in the background: the
+	// client records the day per account, so repeated playback does not
+	// repeat the pass. It must never block or fail playback.
+	if x.svc.MaintainDue() {
+		x.mu.Lock()
+		owed := !x.maintainRunning
+		x.maintainRunning = true
+		x.mu.Unlock()
+		if owed {
+			go func() {
+				mctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+				_, _ = x.svc.Maintain(mctx)
+				cancel()
+				x.mu.Lock()
+				x.maintainRunning = false
+				x.mu.Unlock()
+			}()
+		}
+	}
+
 	playSrc, err := x.svc.ResolvePlay(ctx, track.ID)
 	if err != nil {
 		return PlaySession{}, xmError(err)
 	}
+	// Record the quota flag for every resolve, not only quota ones: the same
+	// track can lose its listen-time authorization (another account signs
+	// in, or the account turns VIP), and a stale flag would debit paid
+	// listening time for playback the server never traded quota for.
+	x.mu.Lock()
+	if playSrc.RequiresQuota {
+		x.quotaTracks[track.ID] = true
+	} else {
+		delete(x.quotaTracks, track.ID)
+	}
+	x.mu.Unlock()
 	if playSrc.URL == "" {
 		return PlaySession{}, ErrUpstream(errors.New("未获取到音频播放地址"))
 	}
@@ -860,7 +908,11 @@ func (x *ximalayaMode) Hot(ctx context.Context) ([]string, error) {
 	return x.svc.HotWords(ctx)
 }
 
-const xmReportEvery = 15 * time.Second
+const (
+	xmReportEvery      = 15 * time.Second
+	xmListenFlushSec   = 60
+	xmListenMaxStepSec = 60
+)
 
 func (x *ximalayaMode) Report(ctx context.Context, p ProgressReport) error {
 	if p.PositionSec <= 0 {
@@ -897,6 +949,44 @@ func (x *ximalayaMode) Report(ctx context.Context, p ProgressReport) error {
 	}
 
 	now := time.Now()
+
+	// Lite listen-time metering for quota-authorized tracks. ProgressReport
+	// carries only positions, so consumed seconds are approximated: a
+	// positive position step under xmListenMaxStepSec counts as listening
+	// (reports only arrive while playback progresses), a bigger jump is a
+	// seek and not counted, and a rewind or track switch resets the
+	// baseline. Pauses and playback speed cannot be told apart here — the
+	// known limit of position-based metering on this path.
+	x.mu.Lock()
+	flush := 0
+	if x.listenTrack != trackID {
+		// The previous track's leftover seconds leave the ledger with it;
+		// the report below is fire-and-forget like every report on this path.
+		flush = x.listenAcc
+		x.listenAcc = 0
+		x.listenTrack = trackID
+		x.listenLastPos = p.PositionSec
+		x.listenLastAt = now
+	} else if x.quotaTracks[trackID] {
+		if delta := p.PositionSec - x.listenLastPos; delta > 0 && delta < xmListenMaxStepSec {
+			x.listenAcc += delta
+		}
+		x.listenLastPos = p.PositionSec
+		x.listenLastAt = now
+	}
+	if x.listenAcc >= xmListenFlushSec || (p.Finished && x.listenAcc > 0) {
+		flush += x.listenAcc
+		x.listenAcc = 0
+	}
+	x.mu.Unlock()
+	if flush > 0 {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = x.svc.ReportListen(ctx, flush)
+			cancel()
+		}()
+	}
+
 	key := albumID + "/" + trackID
 	x.mu.Lock()
 	last := x.lastReport[key]
