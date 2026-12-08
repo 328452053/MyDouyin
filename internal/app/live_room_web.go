@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,13 +66,142 @@ func (chat *liveRoomView) closeWeb() {
 	}
 }
 
-// Guest HTTP responses omit the message cursor. Keep the official, isolated
-// push connection for viewers who have no signed-in session.
+// signGuestLiveStub spins up a short-lived ephemeral WebView at
+// https://live.douyin.com/robots.txt with webmssdk.es5.js, computes
+// frontierSign({"X-MS-STUB": stub})["X-Bogus"], and destroys the WebView
+// immediately upon return.
+func (a *app) signGuestLiveStub(ctx context.Context, stub string) (string, error) {
+	if strings.TrimSpace(stub) == "" {
+		return "", errors.New("dy: empty live ws stub")
+	}
+	var (
+		wv   *mygo.WebView
+		page *mygo.Page
+		err  error
+	)
+	a.call(func() {
+		if a.win == nil || ctx.Err() != nil {
+			return
+		}
+		wv, err = a.win.NewWebView(mygo.WebViewOptions{
+			Page: mygo.PageOptions{
+				Untrusted:       true,
+				Session:         mygo.NewEphemeralSession(),
+				UserAgentSuffix: safariUA,
+			},
+		})
+		if err != nil {
+			return
+		}
+		page = wv.Page()
+		page.SetAudioMuted(true)
+		page.LoadHTML(liveFrontierSignPage, "https://live.douyin.com/robots.txt")
+	})
+	if wv != nil {
+		defer a.post(func() {
+			wv.Destroy()
+		})
+	}
+	if err != nil {
+		return "", err
+	}
+	if page == nil {
+		return "", errors.New("dy: guest live signer unavailable")
+	}
+
+	sctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	js := `const ac = window.byted_acrawler || window.BDMS;
+if (!ac || typeof ac.frontierSign !== "function") return "";
+const res = ac.frontierSign({ "X-MS-STUB": ` + strconv.Quote(stub) + ` });
+return (res && res["X-Bogus"]) ? String(res["X-Bogus"]) : "";`
+
+	for sctx.Err() == nil {
+		if val, eerr := page.EvalContext(sctx, js); eerr == nil {
+			if sig, ok := val.(string); ok && strings.TrimSpace(sig) != "" {
+				return strings.TrimSpace(sig), nil
+			}
+		}
+		select {
+		case <-sctx.Done():
+		case <-time.After(80 * time.Millisecond):
+		}
+	}
+	if err := sctx.Err(); err != nil {
+		return "", err
+	}
+	return "", errors.New("dy: frontierSign timed out")
+}
+
+// Guest HTTP responses omit the message cursor. Connect in pure Go via
+// LiveConnectWS after a one-shot webmssdk frontierSign (destroying the WebView
+// immediately), falling back to the isolated room WebView if webmssdk fails.
 func (a *app) readGuestLiveRoom(ctx context.Context, chat *liveRoomView) {
+	if a.c != nil && chat != nil && chat.room != nil && (chat.room.RoomID != "" || chat.room.WebRID != "") {
+		var (
+			mu      sync.Mutex
+			pending []dy.LiveMessage
+			notify  = make(chan struct{}, 1)
+		)
+		drain := func() []dy.LiveMessage {
+			mu.Lock()
+			defer mu.Unlock()
+			if len(pending) == 0 {
+				return nil
+			}
+			out := pending
+			pending = nil
+			return out
+		}
+		stopWS, err := a.c.LiveConnectWS(ctx, dy.LiveWSConfig{
+			RoomID: chat.room.RoomID,
+			WebRID: chat.room.WebRID,
+			Sign: func(sctx context.Context, _, _, stub string) (string, error) {
+				return a.signGuestLiveStub(sctx, stub)
+			},
+		}, func(msgs []dy.LiveMessage) {
+			if len(msgs) == 0 {
+				return
+			}
+			mu.Lock()
+			if len(pending) < 256 {
+				pending = append(pending, msgs...)
+			}
+			mu.Unlock()
+			select {
+			case notify <- struct{}{}:
+			default:
+			}
+		})
+		if err == nil {
+			defer stopWS()
+			a.readLiveRoom(ctx, chat, func(call context.Context) ([]dy.LiveMessage, time.Duration, error) {
+				if out := drain(); len(out) > 0 {
+					return out, 20 * time.Millisecond, nil
+				}
+				select {
+				case <-notify:
+					return drain(), 20 * time.Millisecond, nil
+				case <-time.After(400 * time.Millisecond):
+					return drain(), 20 * time.Millisecond, nil
+				case <-call.Done():
+					return nil, 20 * time.Millisecond, call.Err()
+				}
+			})
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
+	a.readGuestLiveRoomWebView(ctx, chat)
+}
+
+func (a *app) readGuestLiveRoomWebView(ctx context.Context, chat *liveRoomView) {
 	rules, err := livePageRules()
 	var page *mygo.Page
 	a.call(func() {
-		if a.liveChat != chat || ctx.Err() != nil {
+		if a.win == nil || a.liveChat != chat || ctx.Err() != nil {
 			return
 		}
 		if err == nil {
