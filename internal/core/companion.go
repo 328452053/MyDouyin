@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"douyin/internal/companion"
+	"douyin/internal/fq"
 	"douyin/internal/hub"
 	"douyin/internal/live"
 )
@@ -374,6 +375,13 @@ func (c *Core) importFiles(files []companion.File) (int, error) {
 			n++
 			continue
 		}
+		if rel == "Douyin/fanqie/fanqie-shelf.json" {
+			if err := c.importFanqieShelf(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
+				return n, err
+			}
+			n++
+			continue
+		}
 		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
 			return n, err
 		}
@@ -421,6 +429,17 @@ func (c *Core) importDesktopSettings(raw []byte) error {
 	}
 	b, _ := json.Marshal(patch)
 	_, err := c.applySettings(b)
+	return err
+}
+
+// importFanqieShelf merges desktop Fanqie shelf and reading progress into the
+// TV's fanqie-shelf.json without discarding newer TV-local reading progress.
+func (c *Core) importFanqieShelf(shelfPath string, raw []byte) error {
+	st, err := fq.NewStore(filepath.Dir(shelfPath), nil)
+	if err != nil {
+		return err
+	}
+	_, _, err = st.ImportJSON(raw)
 	return err
 }
 

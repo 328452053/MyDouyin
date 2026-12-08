@@ -418,21 +418,24 @@ fun SettingsPane(vm: AppViewModel) {
             item { SettingRow("TikTok 地区", s.tiktokRegion) { set { it.copy(tiktokRegion = cycle(listOf("US", "JP", "GB", "SG", "TW", "KR", "DE"), it.tiktokRegion)) } } }
             item { SettingRow("默认启动平台", vm.modeInfo(s.defaultMode).label) { set { it.copy(defaultMode = cycle(Mode.entries, it.defaultMode)) } } }
             item { SettingsHeader("账号") }
-            items(Mode.entries.filter { it != Mode.TVBOX && it != Mode.FANQIE }, key = { "acct-${it.id}" }) { m -> // MyTV and MyFanqie have no account
+            items(accountSettingsModes(), key = { "acct-${it.id}" }) { m -> // MyTV has no account
                 val st = vm.auth.modes[m.id]
                 val info = vm.modeInfo(m)
                 val signedIn = st?.signedIn ?: info.signedIn
                 val action = when {
                     signedIn -> listOfNotNull("已登录", st?.account?.takeIf { it.isNotBlank() }, "管理").joinToString(" · ")
                     m == Mode.LIVE -> "未导入 · 用手机导入虎牙/斗鱼 Cookie"
+                    !isTv && WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
+                    !modeSupportsQrLogin(m) -> "未登录 · 手机导入 / 桌面伴侣"
                     isTv -> "未登录 · OK 扫码"
-                    WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
                     else -> "未登录 · 扫码登录"
                 }
                 SettingRow(info.label, action) {
                     when {
                         signedIn -> vm.openAccount(m)
                         m == Mode.LIVE -> vm.openPhoneRemote()
+                        !isTv && WebLoginSite.forMode(m) != null -> vm.startLogin(m, preferWeb = true)
+                        !modeSupportsQrLogin(m) -> vm.openPhoneRemote(m)
                         else -> vm.startLogin(m, preferWeb = !isTv)
                     }
                 }
@@ -526,6 +529,8 @@ private fun ReleaseNotes(notes: String) {
 }
 
 private fun onOff(v: Boolean) = if (v) "开" else "关"
+
+internal fun accountSettingsModes(): List<Mode> = Mode.entries.filter { it != Mode.TVBOX }
 
 @Composable
 private fun SettingsHeader(text: String) {

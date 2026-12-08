@@ -144,6 +144,7 @@ var sessionFiles = map[Mode]string{
 	ModeYouTube:  "Douyin/youtube-session.json",
 	ModeDouyin:   "Douyin/cookies.json",
 	ModeTikTok:   "TikTok/cookies.json",
+	ModeFanqie:   "Douyin/fanqie/fanqie-session.json",
 	ModeXimalaya: "Douyin/ximalaya-session.json",
 }
 

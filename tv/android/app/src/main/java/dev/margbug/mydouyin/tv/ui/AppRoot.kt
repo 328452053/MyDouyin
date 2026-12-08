@@ -385,7 +385,10 @@ private fun AccountModal(vm: AppViewModel) {
 
 @Composable
 private fun PhoneRemoteModal(vm: AppViewModel) {
-    ModalFrame("手机扫码助手", vm::closeModal) {
+    val loginMode = vm.phoneRemoteLoginMode
+    val loginLabel = loginMode?.let { vm.modeInfo(it).label }
+    val title = if (loginLabel != null) "登录 $loginLabel" else "手机扫码助手"
+    ModalFrame(title, vm::closeModal) {
         when {
             vm.remoteWebUrl.isEmpty() -> Text("内核没有开启局域网助手", color = TvColors.textDim)
             !phoneCanReach(vm.remoteWebUrl) -> Text(
@@ -396,9 +399,19 @@ private fun PhoneRemoteModal(vm: AppViewModel) {
             else -> Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 QrCode(vm.remoteWebUrl, 200.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("用手机相机扫码（同一 Wi-Fi），无需装 App：", style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
-                    listOf("输入中文搜索词，电视直接出结果", "粘贴 BV 号、YouTube 链接、抖音分享口令直达播放", "粘贴 TVBox 订阅、网盘、直播源、代理地址", "导入各平台登录").forEach {
-                        Text("· $it", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                    if (loginLabel != null) {
+                        Text("$loginLabel 暂不支持直接扫码，可用以下两种方式登录：", style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
+                        listOf(
+                            "手机扫码打开遥控页 → 切到「导入登录」→ 选择「$loginLabel」粘贴 Cookie",
+                            "或在左侧「桌面伴侣」一键同步电脑上已登录的账号",
+                        ).forEach {
+                            Text("· $it", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                        }
+                    } else {
+                        Text("用手机相机扫码（同一 Wi-Fi），无需装 App：", style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
+                        listOf("输入中文搜索词，电视直接出结果", "粘贴 BV 号、YouTube 链接、抖音分享口令直达播放", "粘贴 TVBox 订阅、网盘、直播源、代理地址", "导入各平台登录").forEach {
+                            Text("· $it", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                        }
                     }
                     Text(vm.remoteWebUrl, style = MaterialTheme.typography.labelSmall, color = TvColors.textFaint)
                     Text(
@@ -409,7 +422,21 @@ private fun PhoneRemoteModal(vm: AppViewModel) {
                 }
             }
         }
-        if (vm.remoteWebUrl.isNotEmpty()) PillButton("重新获取地址", vm::refreshRemoteUrl)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (loginMode != null) {
+                PillButton("去桌面伴侣同步", {
+                    vm.closeModal()
+                    vm.showPage(Page.COMPANION)
+                }, selected = true)
+                if (WebLoginSite.forMode(loginMode) != null) {
+                    PillButton("网页登录", {
+                        vm.closeModal()
+                        vm.startLogin(loginMode, preferWeb = true)
+                    })
+                }
+            }
+            if (vm.remoteWebUrl.isNotEmpty()) PillButton("重新获取地址", vm::refreshRemoteUrl)
+        }
     }
 }
 
@@ -477,8 +504,13 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
     }
     val isTv = LocalIsTv.current
     val webLogin = !isTv && WebLoginSite.forMode(vm.mode) != null
+    val loginLabel = when {
+        webLogin -> "网页登录"
+        !modeSupportsQrLogin(vm.mode) -> "登录 ${vm.modeInfo(vm.mode).label}"
+        else -> "扫码登录"
+    }
     val (label, action) = when (error.action) {
-        dev.margbug.mydouyin.tv.core.ErrorAction.LOGIN -> (if (webLogin) "网页登录" else "扫码登录") to { vm.startLogin(vm.mode, preferWeb = !isTv) }
+        dev.margbug.mydouyin.tv.core.ErrorAction.LOGIN -> loginLabel to { vm.startLogin(vm.mode, preferWeb = !isTv) }
         dev.margbug.mydouyin.tv.core.ErrorAction.PROXY -> "用手机填写代理" to { vm.openPhoneRemote() }
         dev.margbug.mydouyin.tv.core.ErrorAction.COMPANION -> "连接桌面伴侣" to { vm.showPage(Page.COMPANION) }
         else -> "重试" to retry

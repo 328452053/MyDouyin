@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv.ui
 
+import dev.margbug.mydouyin.tv.core.Mode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,5 +26,18 @@ class PhoneRemoteTest {
         )
         assertNull(decodeDataImageBase64("https://passport.ximalaya.com/qr"))
         assertNull(decodeDataImageBase64("data:image/png;base64,"))
+    }
+
+    @Test
+    fun fanqieAccountEntryAppearsAndRoutesNonQrModesToPhoneOrCompanion() {
+        val modes = accountSettingsModes()
+        assertTrue(Mode.FANQIE in modes)
+        assertFalse(Mode.TVBOX in modes)
+        assertFalse(modeSupportsQrLogin(Mode.FANQIE))
+        assertFalse(modeSupportsQrLogin(Mode.TIKTOK))
+        assertFalse(modeSupportsQrLogin(Mode.LIVE))
+        assertTrue(modeSupportsQrLogin(Mode.BILI))
+        assertTrue(modeSupportsQrLogin(Mode.DOUYIN))
+        assertTrue(modeSupportsQrLogin(Mode.XIMALAYA))
     }
 }

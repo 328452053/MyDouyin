@@ -19,6 +19,10 @@ class WebLoginTest {
             assertTrue(site.allowsNavigation(site.cookieUrl))
         }
         assertTrue(WebLoginSite.DOUYIN.allowsNavigation("https://sso.douyin.com/verify"))
+        assertTrue(WebLoginSite.FANQIE.allowsNavigation("https://fanqienovel.com/main/writer/login"))
+        assertTrue(WebLoginSite.FANQIE.allowsNavigation("https://www.fanqienovel.com/"))
+        assertTrue(WebLoginSite.FANQIE.allowsNavigation("https://sso.fanqienovel.com/verify"))
+        assertEquals("https://fanqienovel.com/", WebLoginSite.FANQIE.cookieUrl)
         assertTrue(WebLoginSite.XIMALAYA.allowsNavigation("https://passport.ximalaya.com/page/web/login"))
         assertTrue(WebLoginSite.XIMALAYA.allowsNavigation("https://www.ximalaya.com/my/subscribed"))
         assertFalse(WebLoginSite.DOUYIN.allowsNavigation("https://www.tiktok.com/login"))
@@ -26,8 +30,12 @@ class WebLoginTest {
         assertFalse(WebLoginSite.TIKTOK.allowsNavigation("https://faketiktok.com/"))
         assertFalse(WebLoginSite.TIKTOK.allowsNavigation("https://example.test@www.tiktok.com/"))
         assertFalse(WebLoginSite.TIKTOK.allowsNavigation("http://www.tiktok.com/"))
+        assertFalse(WebLoginSite.FANQIE.allowsNavigation("https://fanqienovel.com.example.test/"))
+        assertFalse(WebLoginSite.FANQIE.allowsNavigation("https://fakefanqienovel.com/"))
+        assertFalse(WebLoginSite.FANQIE.allowsNavigation("http://fanqienovel.com/main/writer/login"))
         assertFalse(WebLoginSite.XIMALAYA.allowsNavigation("https://ximalaya.com.example.test/"))
         assertFalse(WebLoginSite.XIMALAYA.allowsNavigation("http://www.ximalaya.com/"))
+        assertEquals(WebLoginSite.FANQIE, WebLoginSite.forMode(Mode.FANQIE))
         assertEquals(WebLoginSite.XIMALAYA, WebLoginSite.forMode(Mode.XIMALAYA))
         assertNull(WebLoginSite.forMode(Mode.BILI))
     }
@@ -37,11 +45,15 @@ class WebLoginTest {
         val guestCookies = "ttwid=guest; sessionid=; 1&_token=; broken; =empty"
         assertNull(WebLoginSite.DOUYIN.cookiesForImport(guestCookies))
         assertNull(WebLoginSite.TIKTOK.cookiesForImport(guestCookies))
+        assertNull(WebLoginSite.FANQIE.cookiesForImport(guestCookies))
         assertNull(WebLoginSite.XIMALAYA.cookiesForImport(guestCookies))
         assertNull(WebLoginSite.DOUYIN.cookiesForImport("sid_tt=session"))
         assertNotNull(WebLoginSite.DOUYIN.cookiesForImport("sessionid=session"))
         for (name in listOf("sessionid", "sessionid_ss", "sid_tt")) {
             assertNotNull(WebLoginSite.TIKTOK.cookiesForImport("$name=session"))
+        }
+        for (name in listOf("sessionid", "sessionid_ss", "sid_tt", "sid_guard", "sid_ucp_v1", "ssid_ucp_v1", "tt_sessionid", "uid_tt", "uid_tt_ss")) {
+            assertNotNull(WebLoginSite.FANQIE.cookiesForImport("$name=session"))
         }
         for (name in listOf("1&_token", "1%26_token", "_token")) {
             assertNotNull(WebLoginSite.XIMALAYA.cookiesForImport("$name=334455%26secret"))
@@ -56,6 +68,7 @@ class WebLoginTest {
             for ((site, session) in listOf(
                 WebLoginSite.DOUYIN to "sessionid",
                 WebLoginSite.TIKTOK to "sessionid_ss",
+                WebLoginSite.FANQIE to "sid_tt",
                 WebLoginSite.XIMALAYA to "1&_token",
             )) {
                 server.enqueue(MockResponse().setBody("""{"signedIn":true,"account":"test account","canImport":true}"""))

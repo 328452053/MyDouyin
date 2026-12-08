@@ -6,12 +6,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Mode picker lays out all 9 modes (including the last, Mode.FANQIE) eagerly in centered rows (#385). */
+/** Mode picker lays out all modes (including Mode.FANQIE and the last mode) eagerly in centered rows (#385). */
 class ModePickerTest {
     @Test
     fun tvViewportsFitAllModesInTwoCenteredRowsWithinViewportWidth() {
         val modes = Mode.entries
-        assertEquals(Mode.FANQIE, modes.last())
+        assertTrue(Mode.FANQIE in modes)
         for (viewportWidth in listOf(640.dp, 853.dp, 960.dp)) {
             val available = viewportWidth - 16.dp
             val rows = modePickerRows(modes, available)
@@ -19,7 +19,7 @@ class ModePickerTest {
             assertEquals("viewport=$viewportWidth row0", 5, rows[0].size)
             assertEquals("viewport=$viewportWidth row1", modes.size - 5, rows[1].size)
             assertEquals("viewport=$viewportWidth flatten", modes, rows.flatten())
-            assertEquals("viewport=$viewportWidth last mode present", Mode.FANQIE, rows.last().last())
+            assertEquals("viewport=$viewportWidth last mode present", modes.last(), rows.last().last())
             val maxRowWidth = rows.maxOf { row ->
                 MODE_PICKER_CARD_WIDTH.value * row.size + MODE_PICKER_H_SPACING.value * (row.size - 1)
             }

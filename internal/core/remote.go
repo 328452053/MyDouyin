@@ -184,6 +184,10 @@ func parseOpen(text string) (openTarget, bool) {
 			return openTarget{Source: ModeTikTok, ID: m[1], URL: raw}, true
 		}
 		return openTarget{Source: ModeTikTok, URL: raw}, true
+	case host == "fanqienovel.com" || strings.HasSuffix(host, ".fanqienovel.com"):
+		if len(segs) >= 2 && segs[0] == "page" && reXMNum.MatchString(segs[1]) {
+			return openTarget{Source: ModeFanqie, ID: segs[1], URL: raw}, true
+		}
 	case host == "ximalaya.com" || strings.HasSuffix(host, ".ximalaya.com") || host == "xmly.com" || strings.HasSuffix(host, ".xmly.com"):
 		return parseXimalayaOpen(u, segs, raw), true
 	}

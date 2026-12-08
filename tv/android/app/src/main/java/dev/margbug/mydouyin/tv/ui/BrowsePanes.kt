@@ -45,6 +45,7 @@ import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.Shelf
+import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -203,7 +204,17 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
         // at once: a TV loads more only as focus nears the end, which one card never asks for (#377).
         if (page.hasMore && items.size < 6) LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id) }
         if (items.isEmpty()) {
-            StatusMessage("这里还没有内容")
+            if (mode == Mode.FANQIE && tab.id == "shelf" && !vm.isSignedIn(Mode.FANQIE)) {
+                StatusMessage(
+                    "书架还是空的。登录番茄小说账号可同步云端书架与阅读进度。",
+                    actionLabel = if (!isTv && WebLoginSite.forMode(Mode.FANQIE) != null) "网页登录" else "登录番茄小说",
+                    onAction = { vm.startLogin(Mode.FANQIE, preferWeb = !isTv) },
+                    secondLabel = "桌面伴侣同步",
+                    onSecond = { vm.showPage(Page.COMPANION) },
+                )
+            } else {
+                StatusMessage("这里还没有内容")
+            }
             return@Column
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {

@@ -1,5 +1,20 @@
 # PROGRESS
 
+## Android TV 番茄小说账号登录、客厅伴侣同步与云端书架闭环的已知局限（2026-12-08，#394）
+
+- **做了什么**：
+  - **TV 端账号入口与网页登录**：解除 `SettingsPane` 对 `Mode.FANQIE` 的排除，在侧边栏（`Rail.kt`）补齐当前模式账号入口、在番茄空书架补齐未登录引导按钮；`WebLoginSite` 新增 `FANQIE`（登录页 `https://fanqienovel.com/main/writer/login`，Cookie 域 `https://fanqienovel.com/`）；纯遥控器电视端（`isTv == true`）点击无原生扫码接口的模式（番茄小说、TikTok）直接弹出手机扫码辅助登录弹窗（指引手机导入 Cookie、桌面伴侣一键同步或外接鼠标网页登录），并在收到 `auth.updated` 后自动关闭并刷新；伴侣配对与同步完成后同步刷新 `auth`、模式状态与全部频道缓存。
+  - **手机扫码助手（`/remote`）**：补齐番茄小说 Cookie 导入下拉项、搜索标签，以及 `fanqienovel.com/page/<bookID>` 链接直达识别。
+  - **Go Core 番茄认证持久化与云端书架/进度闭环**：新增 `fq.FileSecretStore`（`0600` 原子写入，退出登录自动清理文件），接入 `fanqieMode` 与 `sessionFiles[ModeFanqie]`；实现 `Info`、`Auth`、`ImportAuth`、`Logout`，导入后校验会话并自动同步云端书架与阅读进度，访问书架频道带 60s 冷却自动拉云端书架，保存阅读进度时异步上报云端。
+  - **桌面客厅伴侣导出与 TV 无损合并导入**：桌面端 `companionExport` 纳入 `Douyin/fanqie/fanqie-shelf.json` 并从钥匙串（单测走注入钩子，不触发系统弹窗）导出 `Douyin/fanqie/fanqie-session.json`；TV 端 `importFiles` 对 `fanqie-session.json` 按 `0600` 原子落盘、对 `fanqie-shelf.json` 走 `fq.Store.ImportJSON` 时间戳无损合并。
+- **验证到哪一步**：
+  - `gofmt -l` 全部变更 Go 文件输出为空；`go vet . ./internal/...`、`GOOS=windows GOARCH=amd64 go vet`、`GOOS=windows GOARCH=arm64 go vet` 全绿；`go test -short . ./internal/...` 全包通过（含新增 `TestFileSecretStore`、`TestFanqieAuthImportCloudShelfProgressAndRemote`、`TestCompanionSyncFanqieSessionAndLosslessShelfMerge`、`TestCompanionExportIncludesFanqieSessionAndShelf`）。
+  - Android TV `./gradlew compileDebugKotlin testDebugUnitTest --no-daemon`（116/116 通过，含新增 `WebLoginSite.FANQIE` 与 `PhoneRemoteTest` 用例，并同步修正基线 10 模式下的 `ModePickerTest` 末尾枚举断言）与 `-Papi22=true compileDebugKotlin --no-daemon` 双包全绿，随后已彻底清理 Gradle/Kotlin/adb 守护进程。
+- **已知局限**：
+  - **真实已登录番茄账号端到端未实测**：云端书架拉取、云端阅读进度合并与异步上报仅通过本地 mock 服务验证，尚需真实已登录番茄账号走通一次实机联调。
+  - **纯遥控器 TV 端无官方原生扫码接口**：番茄小说未开放 TV 扫码登录协议，纯电视遥控场景依赖手机扫码助手导入 Cookie、桌面伴侣一键同步或外接鼠标使用内置网页登录。
+  - **真机/模拟器 UI 与遥控器焦点未目视走查**：本次未重编 `libmydouyin_core.so` 安装到 Android TV 模拟器或真机上做端到端视觉与焦点验证。
+
 ## 第五波回归修复：Windows 后台省电与回环直连、TV 短视频单容器舞台与客厅伴侣 5G 发现的已知局限（2026-12-08，#372 #258 #267 #265 #373）
 
 - **做了什么**：

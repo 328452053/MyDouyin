@@ -9,12 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/companion"
 	"douyin/internal/dy"
+	"douyin/internal/fq"
 	"douyin/internal/hub"
 	"douyin/internal/yt"
 )
@@ -131,6 +134,7 @@ var companionFiles = map[string][]string{
 		"Douyin/settings.json",
 		"Douyin/live-follows.json",
 		"Douyin/ximalaya-subs.json",
+		"Douyin/fanqie/fanqie-shelf.json",
 		"Douyin/tvbox/tvbox-state.json",
 		"Douyin/tvbox/tvbox-favorites.json",
 		"Douyin/tvbox/tvbox-history.json",
@@ -150,6 +154,20 @@ var companionFiles = map[string][]string{
 	},
 }
 
+const companionFanqieSessionPath = "Douyin/fanqie/fanqie-session.json"
+
+// companionFanqieSessionFn reads the desktop's persisted Fanqie web session
+// JSON for companion export. Swapped in tests so unit tests never trigger OS
+// keychain prompts.
+var companionFanqieSessionFn = readDesktopFanqieSession
+
+func readDesktopFanqieSession() (string, error) {
+	if testing.Testing() {
+		return "", fq.ErrSecretNotFound
+	}
+	return newFQKeychainSecretStore(mygo.Secrets).Get(fq.AuthSecretKey)
+}
+
 func companionExport(_ context.Context, parts []string) (companion.Export, error) {
 	root, err := os.UserConfigDir()
 	if err != nil {
@@ -163,6 +181,13 @@ func companionExport(_ context.Context, parts []string) (companion.Export, error
 				continue // not signed in there, or never set up
 			}
 			out.Files = append(out.Files, companion.File{Path: rel, Data: b})
+		}
+		if part == companion.PartSessions && companionFanqieSessionFn != nil {
+			if raw, err := companionFanqieSessionFn(); err == nil && strings.TrimSpace(raw) != "" {
+				if encoded, err := fq.EncodeFileSecret(fq.AuthSecretKey, raw); err == nil {
+					out.Files = append(out.Files, companion.File{Path: companionFanqieSessionPath, Data: encoded})
+				}
+			}
 		}
 	}
 	return out, nil

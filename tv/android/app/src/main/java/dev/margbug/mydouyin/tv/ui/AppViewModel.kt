@@ -496,6 +496,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 modes = modes.map { if (it.id == event.mode) it.copy(signedIn = event.signedIn, needsLogin = !event.signedIn && it.needsLogin) else it }
                 if (event.signedIn) showToast("${event.mode.fallbackLabel} 已登录 ${event.account}")
                 if (login?.mode == event.mode && event.signedIn) closeLogin()
+                if (phoneRemoteLoginMode == event.mode && event.signedIn) closeModal()
                 viewModelScope.launch { refreshAuth() }
                 invalidateMode(event.mode)
             }
@@ -678,6 +679,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun invalidateMode(m: Mode) {
         feeds.keys.filter { it.startsWith("${m.id}/") }.forEach(feeds::remove)
         if (m == mode && page == Page.FEED) channelId?.let { ensureFeed(m, it) }
+    }
+
+    private fun invalidateAllModes() {
+        feeds.clear()
+        if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
     }
 
     /** Card focus drives the hero header after 400 ms so fast scrolling never flickers it. */
@@ -1176,6 +1182,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { c.authStatus() }.onSuccess { auth = it }
     }
 
+    fun isSignedIn(m: Mode = mode): Boolean = auth.modes[m.id]?.signedIn ?: modeInfo(m).signedIn
+
+    fun accountName(m: Mode = mode): String = auth.modes[m.id]?.account.orEmpty()
+
     fun startLogin(m: Mode = mode, preferWeb: Boolean = false) {
         val c = client ?: return
         if (webLogin?.importing == true) return
@@ -1183,6 +1193,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (site != null) {
             closeLogin()
             webLogin = WebLoginUi(site)
+            return
+        }
+        if (!modeSupportsQrLogin(m)) {
+            closeWebLogin()
+            closeLogin()
+            openPhoneRemote(m)
             return
         }
 
@@ -1293,7 +1309,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openPhoneRemote() {
+    var phoneRemoteLoginMode by mutableStateOf<Mode?>(null)
+        private set
+
+    fun openPhoneRemote(loginMode: Mode? = null) {
+        phoneRemoteLoginMode = loginMode
         intent(UiIntent.OpenModal(ModalKind.PHONE_REMOTE))
         refreshRemoteUrl()
     }
@@ -1303,7 +1323,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = client ?: return
         viewModelScope.launch { runCatching { c.health() }.onSuccess { if (it.remoteWebUrl.isNotEmpty()) remoteWebUrl = it.remoteWebUrl } }
     }
-    fun closeModal() = intent(UiIntent.CloseModal)
+    fun closeModal() {
+        phoneRemoteLoginMode = null
+        intent(UiIntent.CloseModal)
+    }
 
     // ---------------------------------------------------------------- companion
 
@@ -1354,7 +1377,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         showToast("已与「${r.peerName}」配对，正在同步…")
                         runCatching { c.companionSync() }
                         refreshCompanion()
+                        refreshAuth()
                         loadModes()
+                        invalidateAllModes()
                         refreshSources()
                     } else {
                         pairing = p.copy(code = "", busy = false, error = "配对码不对，请看电脑上的 6 位数字")
@@ -1370,7 +1395,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.companionSync() }.onSuccess {
                 showToast("已同步桌面配置、登录与观看记录")
                 refreshCompanion()
+                refreshAuth()
                 loadModes()
+                invalidateAllModes()
                 refreshSources()
             }.onFailure(::showError)
         }
@@ -1581,3 +1608,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         CoreRuntime.stop()
     }
 }
+
+/** Modes with a direct QR / device-code login flow on TV; others use phone cookie import or companion sync. */
+internal fun modeSupportsQrLogin(mode: Mode): Boolean =
+    mode != Mode.TVBOX && mode != Mode.LIVE && mode != Mode.TIKTOK && mode != Mode.FANQIE
