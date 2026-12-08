@@ -1620,7 +1620,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		row.Children(func() {
 			a.biliStage(c, b, bp, false)
 			if bp.drawerOpen {
-				a.theaterSide(c, "bili-theater-drawer", sideW(winW), func() { a.biliDrawer(c, b, bp, sideW(winW), false) })
+				a.theaterSide(c, "bili-theater-drawer", a.biliDrawerSideW(winW), func() { a.biliDrawer(c, b, bp, a.biliDrawerSideW(winW), false) })
 			}
 		})
 		return
@@ -1635,7 +1635,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 			})
 			// Right sidebar: 详情 / 选集 / 评论 / 推荐 / 弹幕 on one tab line (#295).
 			if bp.drawerOpen {
-				a.biliDrawer(c, b, bp, sideW(winW), true)
+				a.biliDrawer(c, b, bp, a.biliDrawerSideW(winW), true)
 			}
 		})
 		return
@@ -1663,7 +1663,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 
 		// Right Sidebar Column: UP Card / Bangumi Card -> 选集 / 评论 / 相关推荐 / 弹幕
 		if bp.drawerOpen {
-			a.biliDrawer(c, b, bp, sideW(winW), false)
+			a.biliDrawer(c, b, bp, a.biliDrawerSideW(winW), false)
 		}
 	})
 }
@@ -2149,7 +2149,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	}
 	hasPrev, hasNext, hasMulti := bp.episodeNav()
 	winW, _ := a.roomSize(c)
-	fit := a.fitFor(c, bp.pl.vp, w, biliBarBase, a.drawerPanel(&bp.drawerOpen, sideW(winW)))
+	fit := a.fitFor(c, bp.pl.vp, w, biliBarBase, a.drawerPanel(&bp.drawerOpen, a.biliDrawerSideW(winW)))
 	// 收起栏 / 展开栏 only in 网页全屏 and 全屏, as YouTube's (#296): elsewhere the
 	// panel's × closes it and the bar under the video opens it again.
 	show := fitBar(w-fit.width(), biliBarBase, []float32{
@@ -2683,6 +2683,9 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 	}
 	drawer := a.panelWidth(ui.Column(c.Key("bili-drawer")).MinHeight(0).Radius(12).Clip(), sideW)
 	drawer.Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
+		if !a.commentsBelow {
+			sideResizer(c, "bili-drawer-resizer", "侧栏宽度分隔条", &a.biliDrawerW, sideW)
+		}
 		if !immersive {
 			a.biliClassicDrawerHead(c, b, bp)
 			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
@@ -3246,6 +3249,27 @@ func (a *app) biliRightDo(bp *biliPlayer, act biliRightAction) {
 		a.biliStopLive()
 		b.stack, b.root = nil, biliRootHome
 		a.biliEnsureActiveLoaded()
+	}
+}
+
+// biliDrawerSideW is how wide a video's side panel is in a window winW
+// wide: as its edge was dragged (#349), short of taking the video's
+// theaterVideoW, else sideW's, which follows the window.
+func (a *app) biliDrawerSideW(winW float32) float32 {
+	if a.biliDrawerW <= 0 {
+		return sideW(winW)
+	}
+	return max(commentsMinW, min(a.biliDrawerW, commentsMaxW, winW-48-theaterVideoW))
+}
+
+// biliToggleDrawer opens or closes the side panel of the video or live room
+// playing, as 展开栏 / 收起栏 does (#349).
+func (a *app) biliToggleDrawer() {
+	switch {
+	case a.biliPlaying() && a.bili.player != nil:
+		a.bili.player.drawerOpen = !a.bili.player.drawerOpen
+	case a.biliLivePlaying() && a.bili.live != nil:
+		a.bili.live.drawerOpen = !a.bili.live.drawerOpen
 	}
 }
 

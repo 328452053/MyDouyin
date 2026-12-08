@@ -3747,6 +3747,8 @@ var enText = map[string]string{
 	"合并计数显示为同色括号": "Show merged counts as plain (12)",
 	"合并计数样式":      "Merged count style",
 	"彩色角标「来了×12」，或同色括号「来了(12)」": "A colored badge, \"wow×12\", or plain in the comment's color, \"wow(12)\"",
-	"占上方黑边":      "Use top bar",
-	"弹幕占用画面上方黑边": "Danmaku also fly over the black bar above the picture",
+	"占上方黑边":           "Use top bar",
+	"弹幕占用画面上方黑边":      "Danmaku also fly over the black bar above the picture",
+	"打开/收起侧栏（评论、选集等）": "Open/close the side panel (comments, parts, …)",
+	"侧栏宽度分隔条":         "Side panel width divider",
 }

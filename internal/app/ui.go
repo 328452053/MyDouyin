@@ -3623,12 +3623,20 @@ func (a *app) commentsSideW(winW, room float32) float32 {
 // sideW's. It reports whether it is pressed, as the panel then follows the
 // pointer rather than slides.
 func (a *app) commentsResizer(c *ui.Context, panelW float32) bool {
-	strip := ui.Box(c.Key("comments-resizer")).Absolute().Left(0).Top(0).Bottom(0).Width(8).ZIndex(10).
-		Cursor(ui.CursorResizeEW).Label(tl("评论区宽度分隔条"))
+	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", &a.commentsW, panelW)
+}
+
+// sideResizer is the strip along the left edge of a panel beside the video,
+// panelW wide, that the pointer drags to size it, its width kept in *w
+// between commentsMinW and commentsMaxW; a double click sets *w to 0, the
+// default's. It reports whether it is pressed.
+func sideResizer(c *ui.Context, key, label string, w *float32, panelW float32) bool {
+	strip := ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Bottom(0).Width(8).ZIndex(10).
+		Cursor(ui.CursorResizeEW).Label(tl(label))
 	if strip.DoubleClicked() {
-		a.commentsW = 0
+		*w = 0
 	} else if dx, _, ok := strip.Dragged(); ok && dx != 0 {
-		a.commentsW = min(max(panelW-dx, commentsMinW), commentsMaxW)
+		*w = min(max(panelW-dx, commentsMinW), commentsMaxW)
 	}
 	return strip.Pressed()
 }
