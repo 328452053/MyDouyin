@@ -221,7 +221,7 @@ type fixedKey struct{ name, what string }
 // windowKeys are the keys view registers on the window, with ⌘ (Ctrl off
 // macOS): 切换模式, 置顶, 透明度 and 缩放.
 var windowKeys = []keyCombo{
-	{ui.Cmd, ui.Key1}, {ui.Cmd, ui.Key2}, {ui.Cmd, ui.Key3}, {ui.Cmd, ui.Key4}, {ui.Cmd, ui.Key5}, {ui.Cmd, ui.Key6}, {ui.Cmd, ui.Key7}, {ui.Cmd, ui.Key8},
+	{ui.Cmd, ui.Key1}, {ui.Cmd, ui.Key2}, {ui.Cmd, ui.Key3}, {ui.Cmd, ui.Key4}, {ui.Cmd, ui.Key5}, {ui.Cmd, ui.Key6}, {ui.Cmd, ui.Key7}, {ui.Cmd, ui.Key8}, {ui.Cmd, ui.Key9},
 	{ui.Cmd | ui.Shift, ui.KeyT}, {ui.Cmd | ui.Shift, ui.KeyBracketLeft}, {ui.Cmd | ui.Shift, ui.KeyBracketRight},
 	{ui.Cmd, ui.KeyEqual}, {ui.Cmd | ui.Shift, ui.KeyEqual}, {ui.Cmd, ui.KeyMinus}, {ui.Cmd, ui.Key0},
 }
@@ -273,8 +273,15 @@ var keyGroups = []struct {
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
 	{"哔哩哔哩", []fixedKey{{"F5", "刷新首页、动态等当前列表或搜索结果"}}, []keyActionID{actBiliDrawer}},
 	{"番茄小说阅读", nil, []keyActionID{actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage, actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind}},
+	{"聚合直播", []fixedKey{
+		{"1 / 2 / 3 / 4", "独听对应画面（其他画面静音，再按恢复）"},
+		{"M", "当前选中画面静音 / 恢复声音"},
+		{"R", "重新连接当前选中画面直播流"},
+		{"Tab", "依次切换当前选中的多屏画面"},
+		{"F5", "立即刷新全部关注主播开播状态"},
+	}, nil},
 	{"窗口", []fixedKey{
-		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6 / ⌘7 / ⌘8", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8"), "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频 / MyTV / 番茄小说"},
+		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6 / ⌘7 / ⌘8 / ⌘9", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 / 9"), "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频 / MyTV / 番茄小说 / 聚合直播"},
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
@@ -816,6 +823,8 @@ func (a *app) playPause(blocked, shortVideoBlocked bool) func() {
 		return a.rrTogglePlay
 	case a.tvPlaying() || a.tvLivePlaying():
 		return a.tvTogglePlay
+	case a.mode == modeLive && a.livePlaying():
+		return a.liveToggleFocusedPlay
 	}
 	return nil
 }
@@ -849,7 +858,7 @@ func (a *app) liveShowing() bool {
 	if s := a.shownVideo(); s != nil && s.v.Live != nil {
 		return true
 	}
-	return a.biliLivePlaying() || a.tvLivePlaying()
+	return a.biliLivePlaying() || a.tvLivePlaying() || (a.mode == modeLive && a.livePlaying())
 }
 
 // albumShowing reports whether the player showing shows a 图文 post,

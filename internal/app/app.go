@@ -30,6 +30,7 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	"douyin/internal/live/livehub"
 	"douyin/internal/media"
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
@@ -608,6 +609,7 @@ type app struct {
 	rr            *rrApp
 	tv            *tvApp
 	fq            *fqApp
+	ml            *liveApp
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -665,6 +667,9 @@ type app struct {
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
 	newTVService         func(tvbox.Config) tvbox.Service
 	newFQService         func(fq.Config) (*fq.Service, error) // test hook for lazy Fanqie novel service creation
+	newLiveHub           func(livehub.Config) (*livehub.Hub, error)
+	newLiveService       func(livehub.Config, *livehub.Hub) liveService
+	openLiveStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	fqFontSize           int                                  // default 18 (13..32)
 	fqLineHeightPct      int                                  // default 175 (130..240 -> 1.30..2.40)
 	fqPageWidth          int                                  // default 760 (520..1200)
@@ -1534,6 +1539,7 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.ytApplyVolume(a.sound(modeYouTube))
 	a.rrApplyVolume(a.sound(modeRenren))
 	a.tvApplyVolume(a.sound(modeTVBox))
+	a.liveApplyVolume()
 }
 
 // setLoudnessNorm turns 音量均衡 on or off for every stream, open or not.
@@ -2553,6 +2559,10 @@ func (a *app) escape() {
 	}
 	if a.mode == modeFanqie {
 		a.fqEscape()
+		return
+	}
+	if a.mode == modeLive {
+		a.liveEscape()
 		return
 	}
 	if a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.moreOpen || a.shareOpen {
@@ -3801,6 +3811,8 @@ func (a *app) syncAwake() {
 	case (a.tvPlaying() || a.tvLivePlaying()) && a.tv.player != nil:
 		vp := a.tv.player.pl.vp
 		on, display = vp != nil && vp.Playing(), true
+	case a.mode == modeLive && a.liveAnyCellPlaying():
+		on, display = true, true
 	}
 	if sp, ok := a.sidePlayback(); !on && ok && sp.vp != nil && sp.vp.Playing() { // 分屏's side plays on
 		on, display = true, true
@@ -4504,6 +4516,7 @@ func Run() error {
 			a.rrClose()
 			a.tvClose()
 			a.fqClose()
+			a.liveClose()
 			a.stopCompanion()
 			a.keepWatched()
 			if a.hub != nil {
@@ -4556,6 +4569,9 @@ func Run() error {
 		case modeFanqie:
 			a.ensureFQ()
 			a.fqEnsureActiveLoaded()
+		case modeLive:
+			a.ensureLive()
+			a.liveEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)
