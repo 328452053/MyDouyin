@@ -75,6 +75,8 @@ type settings struct {
 	SubtitleSize     float32       `json:"subtitleSize,omitempty"`    // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough       float64       `json:"seeThrough,omitempty"`      // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	CloseToTray      bool          `json:"closeToTray,omitempty"`     // 关闭窗口时缩到托盘 rather than quit
+	MinimizeToTray   bool          `json:"minimizeToTray,omitempty"`  // 最小化窗口时缩到托盘 (#362)
+	TrayKeepsPlaying bool          `json:"trayPlaying,omitempty"`     // 缩到托盘时继续播放 rather than pause (#362)
 	BlurAction       string        `json:"blurAction,omitempty"`      // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays     bool          `json:"keepOverlays,omitempty"`    // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	ClearScreen      bool          `json:"clearScreen,omitempty"`     // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
@@ -212,6 +214,8 @@ func (s settings) equal(other settings) bool {
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
+		s.MinimizeToTray == other.MinimizeToTray &&
+		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
 		s.BlurAction == other.BlurAction &&
 		s.BiliRightClick == other.BiliRightClick &&
 		s.BiliRightDouble == other.BiliRightDouble &&
@@ -330,6 +334,7 @@ func (a *app) loadSettings(file string) {
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
+	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
 		a.blurAction = s.BlurAction
 	}
@@ -479,6 +484,8 @@ func (a *app) current() settings {
 		SubtitleSize:     a.subSize,
 		SeeThrough:       a.seeThrough,
 		CloseToTray:      a.closeToTray,
+		MinimizeToTray:   a.minimizeToTray,
+		TrayKeepsPlaying: a.trayKeepsPlaying,
 		BlurAction:       a.blurAction,
 		BiliRightClick:   string(a.biliRight[0]),
 		BiliRightDouble:  string(a.biliRight[1]),
@@ -1048,8 +1055,14 @@ func (a *app) settingsBody(c *ui.Context) {
 					a.blurAction, a.blurResume, a.blurPip = blurActions[slices.Index(labels, v)].value, nil, false
 				})
 			})
-			row("关闭窗口时缩到托盘", "暂停视频并保留托盘图标，右键托盘退出", func() {
+			row("关闭窗口时缩到托盘", "保留托盘图标，点图标回到窗口，右键托盘退出", func() {
 				ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label(tl("关闭窗口时缩到托盘"))
+			})
+			row("最小化窗口时缩到托盘", "最小化时也收进托盘；在托盘里不再按「切走窗口时」处理", func() {
+				ui.Switch(c.Key("minimizeToTray"), &a.minimizeToTray).Label(tl("最小化窗口时缩到托盘"))
+			})
+			row("缩到托盘时继续播放", "关闭或最小化到托盘后不暂停，适合听音乐", func() {
+				ui.Switch(c.Key("trayKeepsPlaying"), &a.trayKeepsPlaying).Label(tl("缩到托盘时继续播放"))
 			})
 			row("透明度", "窗口置顶和小窗时生效，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
 				tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6

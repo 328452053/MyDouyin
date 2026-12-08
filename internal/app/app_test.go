@@ -238,6 +238,49 @@ func TestCloseToTray(t *testing.T) {
 	}
 }
 
+// #362: 缩到托盘时继续播放 keeps the video playing as the window goes to
+// the tray, where 切走窗口时 no longer pauses it; 最小化窗口时缩到托盘 leaves
+// a window 小窗 minimized alone. Both are kept across a restart.
+func TestTrayKeepsPlaying(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 3)}})
+	a.loadSettings(file)
+	tt := newTester(a)
+	tt.Frame()
+
+	a.closeToTray, a.trayKeepsPlaying, a.blurAction = true, true, blurPause
+	if !a.keepInTray() || a.paused {
+		t.Fatalf("closed to the tray, keeping on: kept %v, paused %v", a.closeToTray, a.paused)
+	}
+	a.inTray = true // as hideToTray leaves it
+	a.leftApp()
+	if a.paused {
+		t.Fatal("in the tray, 切走窗口时 paused the video")
+	}
+	a.inTray = false
+
+	a.minimizeToTray = true
+	a.pipOn = true
+	a.minimizedToTray() // 小窗 minimized the window
+	if a.inTray || a.paused {
+		t.Fatalf("小窗's minimize: in the tray %v, paused %v", a.inTray, a.paused)
+	}
+	a.pipOn = false
+
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(file)
+	if !next.minimizeToTray || !next.trayKeepsPlaying {
+		t.Fatalf("read back: minimize to tray %v, keep playing %v", next.minimizeToTray, next.trayKeepsPlaying)
+	}
+
+	a.trayKeepsPlaying = false
+	if !a.keepInTray() || !a.paused {
+		t.Fatal("closed to the tray, keeping off: the video plays on")
+	}
+}
+
 // ⌘= and ⌘- step 界面大小 up and down, ⌘0 puts it back, and the view lays
 // out in the zoomed size; the choice is kept across a restart (#37).
 func TestUIScale(t *testing.T) {

@@ -461,6 +461,11 @@ type app struct {
 	pipRatio    float64 // the width/height of the picture 小窗 was last shaped to (fitPip), 0 for none yet
 	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
 	seeThrough  float64 // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	// minimizeToTray hides the window in the tray as it is minimized, and
+	// trayKeepsPlaying keeps what plays playing there (#362).
+	minimizeToTray, trayKeepsPlaying bool
+	inTray                           bool          // the window is hidden in the tray (hideToTray)
+	awayStop                         chan struct{} // ends following the video while no frame does (followAway)
 	// closeToTray keeps the app in the tray when the window closes (#33);
 	// quitting is set once a quit is under way, which closes it all the same.
 	closeToTray bool
@@ -3908,15 +3913,19 @@ const minimizedTick = 250 * time.Millisecond
 // (#153): the sound Windows plays apart from the picture keeps with it and
 // starts again as it loops, rather than falling silent until the window
 // shows and seeking there, and 连播 moves on as the video ends, not as
-// the window shows again.
+// the window shows again. A window in the tray is followed too (hideToTray).
 func (a *app) followWhileMinimized(w *mygo.Window) {
-	var stop chan struct{}
-	w.OnMinimize(func() {
-		if stop != nil {
-			return
-		}
-		stop = make(chan struct{})
-		go func(stop chan struct{}) {
+	w.OnMinimize(func() { a.followAway(true) })
+	w.OnRestore(func() { a.followAway(a.inTray) })
+}
+
+// followAway starts following the video with no frame to do it, or stops.
+func (a *app) followAway(on bool) {
+	switch {
+	case on && a.awayStop == nil:
+		stop := make(chan struct{})
+		a.awayStop = stop
+		go func() {
 			t := time.NewTicker(minimizedTick)
 			defer t.Stop()
 			for {
@@ -3927,14 +3936,11 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 					a.post(a.followVideo)
 				}
 			}
-		}(stop)
-	})
-	w.OnRestore(func() {
-		if stop != nil {
-			close(stop)
-			stop = nil
-		}
-	})
+		}()
+	case !on && a.awayStop != nil:
+		close(a.awayStop)
+		a.awayStop = nil
+	}
 }
 
 // followVideo does for the video showing what its stage does each frame:
@@ -4489,6 +4495,7 @@ func Run() error {
 		})
 		a.win.OnFocus(a.cameBack)
 		a.followWhileMinimized(a.win)
+		a.win.OnMinimize(func() { a.post(a.minimizedToTray) }) // out of the minimize's own messages
 		a.win.OnClosed(func() {
 			stopReleases()
 			a.hgClose()
