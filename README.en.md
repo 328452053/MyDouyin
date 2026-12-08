@@ -22,11 +22,11 @@
 
 **Open-source native 8-in-1 video & novel desktop client (macOS / Windows)**
 
-**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS 13 Ventura or later (Apple Silicon / Intel)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok), **MyBili** (bilibili), **MyYouTube** (YouTube), **MyRenren** (Renren Video), **MyTV** (TVBox subscriptions, OpenList / WebDAV drives, and live TV that you add yourself), and **MyFanqie** (Fanqie Novel desktop reader with direct free-chapter reading, read-aloud TTS, split side-pane reading, and declarative custom book sources) inside one window without Electron, Android emulators, FFmpeg binaries, or Node/Deno/yt-dlp. Domestic platforms connect directly, and overseas platforms go through a separate proxy.
+**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS 13 Ventura or later (Apple Silicon / Intel)** and **Windows 10/11 (x64 / ARM64)**. It combines **MyDouyin** (Douyin), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok), **MyBili** (bilibili), **MyYouTube** (YouTube), **MyRenren** (Renren Video), **MyTV** (TVBox subscriptions, OpenList / WebDAV drives, and live TV that you add yourself), and **MyFanqie** (Fanqie Novel desktop reader with direct free-chapter reading, read-aloud TTS, split side-pane reading, and declarative custom book sources) inside one window without Electron, Android emulators, FFmpeg binaries, or Node/Deno/yt-dlp. Domestic platforms connect directly, and overseas platforms go through a separate proxy.
 
 [简体中文](README.md) · **English**
 
-[![Latest Release](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=latest&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS 13+ Apple Silicon | Intel](https://img.shields.io/badge/macOS%2013%2B-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=latest&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS 13+ Apple Silicon | Intel](https://img.shields.io/badge/macOS%2013%2B-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64 | ARM64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64%20%7C%20ARM64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
@@ -47,12 +47,12 @@
 
 ## What is MyDouyin?
 
-**MyDouyin** is an open-source native desktop client for **macOS 13 Ventura or later (Apple Silicon / Intel)** and **Windows 10/11 (x64)** that integrates **Douyin**, **Hongguo Short Dramas** (红果短剧), **TikTok**, **bilibili**, **YouTube**, **Renren Video** (人人视频), **TVBox** sources, and **Fanqie Novel** (番茄小说) inside one lightweight window. Built with Go and [MyGo](https://github.com/egoist/mygo), it draws its UI natively, decodes video through OS hardware pipelines, and renders novels with native typography and read-aloud TTS instead of wrapping Chromium/Electron, running Android emulators, or shelling out to external tools.
+**MyDouyin** is an open-source native desktop client for **macOS 13 Ventura or later (Apple Silicon / Intel)** and **Windows 10/11 (x64 / ARM64)** that integrates **Douyin**, **Hongguo Short Dramas** (红果短剧), **TikTok**, **bilibili**, **YouTube**, **Renren Video** (人人视频), **TVBox** sources, and **Fanqie Novel** (番茄小说) inside one lightweight window. Built with Go and [MyGo](https://github.com/egoist/mygo), it draws its UI natively, decodes video through OS hardware pipelines, and renders novels with native typography and read-aloud TTS instead of wrapping Chromium/Electron, running Android emulators, or shelling out to external tools.
 
 | Property | Specification |
 | --- | --- |
 | **Eight modes in one** | `MyDouyin` (`Cmd+1`), `MyHongguo` (`Cmd+2`), `MyTikTok` (`Cmd+3`), `MyBili` (`Cmd+4`), `MyYouTube` (`Cmd+5`), `MyRenren` (`Cmd+6`), `MyTV` (`Cmd+7`), and `MyFanqie` (`Cmd+8`), switching cleanly with isolated state |
-| **Supported platforms** | macOS 13 or later (Apple Silicon / arm64 and Intel / x86_64), Windows 10 / 11 (x64); the Android TV app reads MyFanqie novels too (pages turn with the remote) |
+| **Supported platforms** | macOS 13 or later (Apple Silicon / arm64 and Intel / x86_64), Windows 10 / 11 (x64 and ARM64); the Android TV app reads MyFanqie novels too (pages turn with the remote) |
 | **Playback and streaming** | Across the seven video modes: native AVFoundation on macOS (zero persistent disk cache); native Media Foundation + D3D11 GPU textures on Windows (no FFmpeg); built-in Hongguo streaming CENC decryption, bilibili DASH-to-HLS local bridge, pure-Go YouTube SABR adaptive streaming (no Node/Deno/yt-dlp), Renren Video direct Alibaba Cloud CDN preference with automatic failover, and MyTV pure-Go MKV / TS remuxing with m3u8 ad filtering |
 | **Subtitles and danmaku** | TikTok WebVTT subtitle overlay with automatic Chinese translation, YouTube bilingual subtitles and chapters, bilibili segmented long-video danmaku and AI subtitles, Douyin and Hongguo live danmaku, Renren Video all/curated danmaku list with timestamp jump, and MyTV same-name SRT / ASS subtitles from drives plus online subtitle search |
 | **Novel reading and TTS** | MyFanqie reads free Fanqie chapters directly without login (paid content stays locked), with 5 paper themes, scroll and paged modes, split side-pane reading, Hongguo drama cross-links, WOFF/TTF fallback fonts, offline caching and TXT export, declarative JSON custom book sources, and offline system or OpenAI-compatible `/v1/audio/speech` read-aloud TTS |
@@ -206,7 +206,7 @@ MyTV ships with no content. On first entry, open **片源管理 (Sources)** and 
 
 ## MyFanqie mode: direct free novel reading, TTS, split-pane reader, and custom sources
 
-MyFanqie is the eighth mode in the brand switcher (`Cmd+8` / `Ctrl+8`). It targets the **macOS 13+ (Apple Silicon / Intel)** and **Windows 10/11 (x64)** desktop client; the Android TV app has For You, Shelf, Recently read, Charts and a full-screen reader (← → turn pages, the next chapter opens at a chapter's end, and the paragraph you stopped at is kept). The floating left rail provides **Shelf, Store, Charts, and History** (`书架、书城、榜单、历史`), while reading records and search also integrate with unified cross-mode Hub history and search.
+MyFanqie is the eighth mode in the brand switcher (`Cmd+8` / `Ctrl+8`). It targets the **macOS 13+ (Apple Silicon / Intel)** and **Windows 10/11 (x64 / ARM64)** desktop client; the Android TV app has For You, Shelf, Recently read, Charts and a full-screen reader (← → turn pages, the next chapter opens at a chapter's end, and the paragraph you stopped at is kept). The floating left rail provides **Shelf, Store, Charts, and History** (`书架、书城、榜单、历史`), while reading records and search also integrate with unified cross-mode Hub history and search.
 
 MyFanqie reads free chapters directly; paid chapters, paid stories, and paid publications remain locked and paid authentication is never bypassed. Custom book sources and the optional external HTTP Sidecar are supplied by the user.
 
@@ -244,9 +244,15 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 
 4. When a newer release ships, click the update pill in the top-right corner to view release notes and install the signed delta update automatically.
 
-### Windows 10 / 11 (x64)
+### Windows 10 / 11 (x64 / ARM64)
 
-1. Download `mydouyin-setup-<version>-amd64.exe` (or the portable archive `mydouyin-<version>-windows-amd64.tar.gz`) from [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest).
+1. Download the installer or portable archive for your CPU architecture from [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest) (or the Cloudflare R2 mirror `https://dl.imclawd.tech/mydouyin/`):
+   - **x64 (Intel / AMD)**: `mydouyin-setup-<version>-amd64.exe` or `mydouyin-<version>-windows-amd64.tar.gz`
+   - **ARM64 (Snapdragon / ARM)**: `mydouyin-setup-<version>-arm64.exe` or `mydouyin-<version>-windows-arm64.tar.gz`
+   - Or run the one-line PowerShell installer (auto-detects x64 / ARM64):
+     ```powershell
+     irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
+     ```
 2. Run directly to play videos across all seven video modes and render HEIC covers with **no FFmpeg, yt-dlp, or Windows Store HEIF extension required** (MyFanqie handles novel reading natively without extra codecs). Hongguo serves HEVC (H.265) video only; on a PC without an HEVC decoder, click **一键安装** (One-click install) in the player to add Microsoft's free HEVC Video Extension. Windows N and KN editions need the **Media Feature Pack** under **Settings › Apps › Optional features**.
 3. If Windows SmartScreen warns on first launch, choose **More info › Run anyway** and verify checksums against `SHA256SUMS` if desired.
 
@@ -284,9 +290,9 @@ go run .
 go test ./...
 ```
 
-- **macOS (builds `darwin/arm64`, `darwin/amd64`, and `windows/amd64` releases)**: Run `./scripts/build-release.sh`. It builds from a clean Git archive and keeps only the latest 1 `build.noindex/release-*` directory by default (run `./scripts/build-release.sh --prune-only --keep 0` after uploading to free disk space).
+- **macOS (builds `darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`, and `linux/amd64` releases)**: Run `./scripts/build-release.sh`. It builds from a clean Git archive and keeps only the latest 1 `build.noindex/release-*` directory by default (run `./scripts/build-release.sh --prune-only --keep 0` after uploading to free disk space).
 - **Publish to Cloudflare R2 update feed and GitHub Releases**: Run `./scripts/publish-release.sh` (uploads versioned binaries to `https://dl.imclawd.tech/mydouyin/` first, then `no-cache` manifests, and mirrors the release to GitHub Releases).
-- **Windows (PowerShell 7)**: Run `./scripts/build-windows.ps1`, which also prunes old `build.noindex/release-*` directories automatically.
+- **Windows (PowerShell 7)**: Run `./scripts/build-windows.ps1` (auto-detects the host `amd64` or `arm64` architecture by default, or pass `-Arch amd64`, `-Arch arm64`, or `-Arch all`), which also prunes old `build.noindex/release-*` directories automatically.
 
 ## FAQ
 
@@ -296,7 +302,7 @@ Yes. Open **Settings** (the gear at the top right of the window) and pick **Engl
 
 ### Is there a desktop client for Hongguo Short Dramas without using an Android emulator?
 
-Yes. MyDouyin includes a native **MyHongguo** mode that runs directly on macOS (Apple Silicon / Intel) and Windows 10/11 (x64) without Android emulators or screen mirroring. Click the top-left brand pill or press `Cmd+2` / `Ctrl+2` to browse Dual-Wing Orbit, Discover, Rankings, Filters, New Releases, Search, series details, danmaku, comments, and local episode resume.
+Yes. MyDouyin includes a native **MyHongguo** mode that runs directly on macOS (Apple Silicon / Intel) and Windows 10/11 (x64 / ARM64) without Android emulators or screen mirroring. Click the top-left brand pill or press `Cmd+2` / `Ctrl+2` to browse Dual-Wing Orbit, Discover, Rankings, Filters, New Releases, Search, series details, danmaku, comments, and local episode resume.
 
 ### What works without signing in?
 

@@ -22,11 +22,11 @@
 
 **开源原生八合一视频与小说桌面客户端（macOS / Windows）**
 
-**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内集成 **抖音（MyDouyin）**、**红果短剧（MyHongguo）**、**TikTok（MyTikTok）**、**哔哩哔哩（MyBili）**、**YouTube（MyYouTube）**、**人人视频（MyRenren）**、**TVBox 影视（MyTV）** 与 **番茄小说（MyFanqie）** 八种模式，原生支持 **macOS 13 Ventura 及以上（Apple Silicon / Intel）** 与 **Windows 10/11（x64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg、Node/Deno 或 yt-dlp，打开即可通过系统硬件解码观看六大视频平台内容以及你自己添加的 TVBox 订阅、OpenList / WebDAV 网盘与直播源，并免登录直读番茄小说免费章节（支持听书朗读、分栏阅读与自定义声明式书源）。国内平台直连，海外平台走代理，互不干扰。
+**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内集成 **抖音（MyDouyin）**、**红果短剧（MyHongguo）**、**TikTok（MyTikTok）**、**哔哩哔哩（MyBili）**、**YouTube（MyYouTube）**、**人人视频（MyRenren）**、**TVBox 影视（MyTV）** 与 **番茄小说（MyFanqie）** 八种模式，原生支持 **macOS 13 Ventura 及以上（Apple Silicon / Intel）** 与 **Windows 10/11（x64 / ARM64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg、Node/Deno 或 yt-dlp，打开即可通过系统硬件解码观看六大视频平台内容以及你自己添加的 TVBox 订阅、OpenList / WebDAV 网盘与直播源，并免登录直读番茄小说免费章节（支持听书朗读、分栏阅读与自定义声明式书源）。国内平台直连，海外平台走代理，互不干扰。
 
 **简体中文** · [English](README.en.md)
 
-[![最新版本](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS 13+ Apple Silicon | Intel](https://img.shields.io/badge/macOS%2013%2B-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS 13+ Apple Silicon | Intel](https://img.shields.io/badge/macOS%2013%2B-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64 | ARM64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64%20%7C%20ARM64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
@@ -47,12 +47,12 @@
 
 ## MyDouyin 八模式桌面客户端是什么
 
-**MyDouyin** 是一款运行在 macOS 13 Ventura 及以上（Apple Silicon / Intel）与 Windows 10/11（x64）上的开源原生桌面客户端，把 **抖音**、**红果短剧**、**TikTok**、**哔哩哔哩**、**YouTube**、**人人视频**、**TVBox 影视** 与 **番茄小说** 收拢进同一个轻量化窗口。界面由 Go 与原生图形框架 [MyGo](https://github.com/egoist/mygo) 直接绘制，视频统一走系统原生硬件解码管线，小说提供原生排版阅读与听书朗读，不常驻 Chromium / Electron，也不需要安卓模拟器或外部脚本工具链。
+**MyDouyin** 是一款运行在 macOS 13 Ventura 及以上（Apple Silicon / Intel）与 Windows 10/11（x64 / ARM64）上的开源原生桌面客户端，把 **抖音**、**红果短剧**、**TikTok**、**哔哩哔哩**、**YouTube**、**人人视频**、**TVBox 影视** 与 **番茄小说** 收拢进同一个轻量化窗口。界面由 Go 与原生图形框架 [MyGo](https://github.com/egoist/mygo) 直接绘制，视频统一走系统原生硬件解码管线，小说提供原生排版阅读与听书朗读，不常驻 Chromium / Electron，也不需要安卓模拟器或外部脚本工具链。
 
 | 属性 | 说明 |
 | --- | --- |
 | **八模式一体** | `MyDouyin`（`⌘1`）、`MyHongguo`（`⌘2`）、`MyTikTok`（`⌘3`）、`MyBili`（`⌘4`）、`MyYouTube`（`⌘5`）、`MyRenren`（`⌘6`）、`MyTV`（`⌘7`）、`MyFanqie`（`⌘8`），单窗秒切且状态互不干扰 |
-| **支持系统** | macOS 13 及以上（Apple Silicon / arm64 与 Intel / x86_64）、Windows 10 / 11（x64）；Android TV 版也能读番茄小说（遥控器翻页） |
+| **支持系统** | macOS 13 及以上（Apple Silicon / arm64 与 Intel / x86_64）、Windows 10 / 11（x64 与 ARM64）；Android TV 版也能读番茄小说（遥控器翻页） |
 | **视频解码与流媒体** | 7 种视频模式：macOS 原生 AVFoundation（零写盘硬解）；Windows 原生 Media Foundation + D3D11 GPU 纹理（无需 FFmpeg）；内置红果流式 CENC 解密、B 站 DASH→HLS 本地桥接、YouTube 纯 Go SABR 自适应流解析（无需 Node/Deno/yt-dlp）、人人视频阿里云 CDN 优先自动容灾，以及 MyTV 的 MKV / TS 纯 Go 转封装与 m3u8 插播广告过滤 |
 | **字幕与弹幕** | TikTok WebVTT 多语言字幕自动译中、YouTube 中英双语字幕与章节跳转、B 站长视频分段弹幕与 AI 字幕、抖音/红果实时弹幕，人人视频全部/精选弹幕列表与时间点跳转，以及 MyTV 网盘同名 SRT / ASS 字幕与在线字幕搜索 |
 | **小说阅读与听书** | MyFanqie 免登录直读番茄免费章节（付费内容保持锁定），提供 5 种纸张主题、滚动/翻页双模式、分栏伴读、红果短剧联动、WOFF/TTF 回退字体、离线缓存与 TXT 导出、声明式 JSON 自定义书源，以及系统离线语音 / OpenAI 兼容 `/v1/audio/speech` 听书朗读 |
@@ -206,7 +206,7 @@ MyTV 自己不带影片。第一次进入时，在「片源管理」里添加订
 
 ## 番茄小说模式（MyFanqie）：免登录读免费章节、听书、分栏与自定义书源
 
-MyFanqie 是品牌切换菜单中的第八个模式（`⌘8` / `Ctrl+8` 进入），面向 **macOS 13+（Apple Silicon / Intel）** 与 **Windows 10/11（x64）** 桌面端；Android TV 版提供推荐、书架、最近在读、排行与全屏阅读器（遥控器左右键翻页，翻到章末自动进下一章，记住读到哪一段）。左侧悬浮导航轨提供 **书架、书城、榜单、历史** 四个入口，阅读记录与搜索同时接入全局跨模式历史与全来源搜索。
+MyFanqie 是品牌切换菜单中的第八个模式（`⌘8` / `Ctrl+8` 进入），面向 **macOS 13+（Apple Silicon / Intel）** 与 **Windows 10/11（x64 / ARM64）** 桌面端；Android TV 版提供推荐、书架、最近在读、排行与全屏阅读器（遥控器左右键翻页，翻到章末自动进下一章，记住读到哪一段）。左侧悬浮导航轨提供 **书架、书城、榜单、历史** 四个入口，阅读记录与搜索同时接入全局跨模式历史与全来源搜索。
 
 MyFanqie 仅直读免费章节；付费章节、付费故事与付费出版物保持锁定，不绕过任何付费鉴权。自定义书源与可选外部 HTTP Sidecar 均由用户自行配置。
 
@@ -244,9 +244,15 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 
 4. 后续有新版本发布时，应用自动检查 Cloudflare R2 更新源，窗口右上角出现更新胶囊后点击即可查看更新日志、下载签名增量包并自动重启完成升级。
 
-### Windows 10 / 11（x64）安装步骤
+### Windows 10 / 11（x64 / ARM64）安装步骤
 
-1. 直接下载安装程序 `mydouyin-setup-<版本>-amd64.exe` 或免安装压缩包 `mydouyin-<版本>-windows-amd64.tar.gz`（Cloudflare 加速源 `https://dl.imclawd.tech/mydouyin/`，或前往 [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest)）。
+1. 直接下载对应架构的安装程序或免安装压缩包（Cloudflare 加速源 `https://dl.imclawd.tech/mydouyin/`，或前往 [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest)）：
+   - **x64（Intel / AMD 处理器）**：`mydouyin-setup-<版本>-amd64.exe` 或 `mydouyin-<版本>-windows-amd64.tar.gz`
+   - **ARM64（骁龙等 ARM 处理器）**：`mydouyin-setup-<版本>-arm64.exe` 或 `mydouyin-<版本>-windows-arm64.tar.gz`
+   - 也可以在 PowerShell 中一行安装（脚本会自动识别 x64 / ARM64 架构）：
+     ```powershell
+     irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
+     ```
 2. 直接运行即可播放各模式视频并显示 HEIC 封面，**无需安装 FFmpeg、yt-dlp 或微软商店 HEIF 扩展**。红果短剧只提供 HEVC(H.265) 视频，没装 HEVC 解码器的电脑在播放时点「一键安装」即可装上微软官方免费的 HEVC 视频扩展。若使用 Windows N / KN 精简版，请先在「设置 › 应用 › 可选功能」中安装 Media Feature Pack。
 3. 首次运行若触发 Windows SmartScreen 拦截，点击「更多信息 › 仍要运行」；如需校验文件完整性，可比对附带的 `SHA256SUMS`。
 
@@ -311,9 +317,9 @@ go run .
 go test ./...
 ```
 
-- **macOS 构建跨平台发布包（默认同时输出 `darwin/arm64`、`darwin/amd64` 与 `windows/amd64`）**：运行 `./scripts/build-release.sh`。脚本从干净 Git 快照构建，`build.noindex/release-*` 默认仅保留最新 1 份，上传后可执行 `./scripts/build-release.sh --prune-only --keep 0` 释放磁盘空间。
+- **macOS 构建跨平台发布包（默认同时输出 `darwin/arm64`、`darwin/amd64`、`windows/amd64`、`windows/arm64` 与 `linux/amd64`）**：运行 `./scripts/build-release.sh`。脚本从干净 Git 快照构建，`build.noindex/release-*` 默认仅保留最新 1 份，上传后可执行 `./scripts/build-release.sh --prune-only --keep 0` 释放磁盘空间。
 - **一键双发到 Cloudflare R2 更新源与 GitHub Releases**：运行 `./scripts/publish-release.sh`（复用本机 `wrangler` 与 `gh`，自动先传大文件再传 `no-cache` 清单；如需只发 R2 可加 `--r2-only`）。
-- **Windows 本地构建（PowerShell 7）**：运行 `./scripts/build-windows.ps1`，默认同样自动清理旧产物并仅保留最新 1 份。
+- **Windows 本地构建（PowerShell 7）**：运行 `./scripts/build-windows.ps1`（默认按本机架构自动选择 `amd64` 或 `arm64`，也可传 `-Arch amd64`、`-Arch arm64` 或 `-Arch all`），同样自动清理旧产物并仅保留最新 1 份。
 
 ### Linux（社区实验性适配）从源码编译与运行
 
@@ -349,7 +355,7 @@ MYDOUYIN_PREFER_H264=1 ./mydouyin-linux
 
 ### 红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？
 
-MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 macOS（Apple Silicon / Intel）和 Windows 10/11（x64）上，不需要安装安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 `⌘2` / `Ctrl+2` 即可进入红果短剧模式，支持双星引力场、发现、榜单、分类、上新、搜索、剧集详情、弹幕、评论与断点续播。
+MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 macOS（Apple Silicon / Intel）和 Windows 10/11（x64 / ARM64）上，不需要安装安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 `⌘2` / `Ctrl+2` 即可进入红果短剧模式，支持双星引力场、发现、榜单、分类、上新、搜索、剧集详情、弹幕、评论与断点续播。
 
 ### 如何让所有视频默认以 2 倍速播放？
 
