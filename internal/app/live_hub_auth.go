@@ -246,6 +246,9 @@ func (a *app) liveCloseAuthDialog() {
 	a.ml.auth.pasteOpen = false
 	a.ml.auth.showFullWeb = false
 	a.ml.auth.errMsg = ""
+	if a.ml.discoverOpen && a.ml.discoverNeedLogin && a.ml.discoverKeyword != "" && a.livePlatformLoggedIn(a.ml, livepkg.PlatformDouyin) {
+		a.liveRunSearch(a.ml.discoverKeyword)
+	}
 }
 
 func (a *app) liveDestroyAuthWebView() {
@@ -569,15 +572,24 @@ func (a *app) liveReloadPlatformCells(p livepkg.Platform) {
 	}
 }
 
+func (a *app) liveAuthUsesDouyinWeb() bool {
+	return a.mode == modeLive && a.ml != nil && a.ml.auth.open && a.ml.auth.platform == livepkg.PlatformDouyin
+}
+
 func (a *app) liveAuthShowsWebView() bool {
-	if a.mode != modeLive || a.ml == nil || !a.ml.auth.open {
+	if a.mode != modeLive || a.ml == nil {
+		return false
+	}
+	if a.loginOpen && a.login.verify && a.web.v != nil {
+		return true
+	}
+	if !a.ml.auth.open {
 		return false
 	}
 	l := a.ml
 	plat := l.auth.platform
-	dyVerify := plat == livepkg.PlatformDouyin && a.loginOpen && a.login.verify && a.web.v != nil
 	fullWeb := (plat == livepkg.PlatformHuya || plat == livepkg.PlatformDouyu) && l.auth.showFullWeb && l.auth.wv != nil
-	return dyVerify || fullWeb
+	return fullWeb
 }
 
 func (a *app) liveDialogs(c *ui.Context) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -290,13 +291,16 @@ type liveApp struct {
 	editingChanGroup string
 
 	// Cross-platform live search results (Huya + Douyu + Bilibili + Douyin)
-	discoverOpen    bool
-	discoverBusy    bool
-	discoverGen     int
-	discoverKeyword string
-	discoverErr     string
-	discoverResults []livepkg.SearchRoom
-	discoverList    ui.ListState
+	discoverOpen       bool
+	discoverBusy       bool
+	discoverGen        int
+	discoverKeyword    string
+	discoverErr        string
+	discoverNeedVerify bool
+	discoverNeedLogin  bool
+	discoverVerifiedKw string
+	discoverResults    []livepkg.SearchRoom
+	discoverList       ui.ListState
 
 	// Drag-to-partition state
 	drag liveChanDragTrack
@@ -464,7 +468,7 @@ func (a *app) livePlatformLoggedIn(l *liveApp, p livepkg.Platform) bool {
 	case livepkg.PlatformBili:
 		return a.bili != nil && a.bili.svc != nil && a.bili.svc.LoggedIn()
 	case livepkg.PlatformDouyin:
-		return a.signedIn
+		return a.signedIn || (a.c != nil && a.c.SignedIn())
 	default:
 		return false
 	}
@@ -529,6 +533,12 @@ func (a *app) ensureLive() *liveApp {
 		l.follows = st
 	}
 	l.initImages(a)
+	if a.c != nil && a.c.SignedIn() {
+		a.signedIn = true
+		if a.win != nil {
+			a.web.warm()
+		}
+	}
 	a.ml = l
 	return l
 }
@@ -846,13 +856,18 @@ func (a *app) liveRunSearch(keyword string) {
 	l.discoverOpen = true
 	l.discoverBusy = true
 	l.discoverErr = ""
+	l.discoverNeedVerify = false
+	l.discoverNeedLogin = false
+	if l.discoverKeyword != kw {
+		l.discoverVerifiedKw = ""
+	}
 	l.discoverKeyword = kw
 	l.discoverGen++
 	gen := l.discoverGen
 	plat := l.platformFilter
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 		rooms, err := svc.Search(ctx, kw, plat)
 		cancel()
 		a.post(func() {
@@ -860,13 +875,23 @@ func (a *app) liveRunSearch(keyword string) {
 				return
 			}
 			l.discoverBusy = false
-			if err != nil && len(rooms) == 0 {
-				l.discoverErr = err.Error()
-				l.discoverResults = nil
-				return
-			}
 			l.discoverResults = rooms
 			l.discoverList = ui.ListState{}
+
+			switch {
+			case errors.Is(err, dy.ErrVerify):
+				l.discoverNeedVerify = true
+				if a.win != nil && l.discoverVerifiedKw != kw {
+					l.discoverVerifiedKw = kw
+					a.verify(dy.SearchLiveVerifyPath(kw), func() {
+						a.liveRunSearch(kw)
+					})
+				}
+			case errors.Is(err, dy.ErrNeedLogin):
+				l.discoverNeedLogin = true
+			case err != nil && len(rooms) == 0:
+				l.discoverErr = err.Error()
+			}
 		})
 	}()
 }
@@ -1758,6 +1783,35 @@ func livePlatformIconTile(c *ui.Context, p livepkg.Platform, isLive bool) {
 	})
 }
 
+func (a *app) liveDiscoverDouyinNotice(c *ui.Context, l *liveApp) {
+	if !l.discoverNeedVerify && !l.discoverNeedLogin {
+		return
+	}
+	ui.Row(c.Key("live-disc-dy-notice")).Margin(6, 8, 0, 8).Padding(7, 9).Gap(7).Radius(8).
+		AlignItems(ui.Center).Background(pal.bg.Alpha(0.55)).Border(1, pal.cardBorder).Children(func() {
+		livePlatformBadge(c, livepkg.PlatformDouyin, 18)
+		msg := onOff(l.discoverNeedVerify, "抖音搜索需完成安全验证", "登录抖音账号后可搜索抖音直播间")
+		ui.Text(c, tl(msg)).FontSize(11.5).TextColor(pal.muted).Grow(1).Shrink(1).MinWidth(0)
+		actLbl := onOff(l.discoverNeedVerify, "立即验证", "扫码登录")
+		actBtn := ui.ButtonBase(c.Key("live-disc-dy-act")).Height(24).PaddingX(8).Radius(6).Center().
+			Shrink(0).FocusRing(false).Background(pal.accent.Alpha(0.18)).Border(1, pal.accent.Alpha(0.5)).
+			Label(tl(actLbl))
+		actBtn.Children(func() {
+			ui.Text(c, tl(actLbl)).FontSize(11).FontWeight(600).TextColor(pal.accent).SingleLine()
+		})
+		if actBtn.Clicked() {
+			kw := l.discoverKeyword
+			if l.discoverNeedVerify {
+				a.verify(dy.SearchLiveVerifyPath(kw), func() {
+					a.liveRunSearch(kw)
+				})
+			} else {
+				a.liveOpenAuthDialog(livepkg.PlatformDouyin)
+			}
+		}
+	})
+}
+
 func (a *app) liveDiscoverShelf(c *ui.Context, l *liveApp) {
 	if l.discoverBusy {
 		ui.Column(c.Key("live-disc-loading")).Grow(1).Center().Padding(20).Gap(8).Children(func() {
@@ -1766,6 +1820,7 @@ func (a *app) liveDiscoverShelf(c *ui.Context, l *liveApp) {
 		})
 		return
 	}
+	a.liveDiscoverDouyinNotice(c, l)
 	if len(l.discoverResults) == 0 {
 		ui.Column(c.Key("live-disc-empty")).Grow(1).Center().Padding(20).Gap(6).Children(func() {
 			ui.Text(c, tl("未找到相关直播间")).FontSize(13.5).FontWeight(600).TextColor(pal.muted)

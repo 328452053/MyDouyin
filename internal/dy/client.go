@@ -1805,7 +1805,7 @@ func (c *Client) searchUsers(keyword string) ([]User, bool, error) {
 		} `json:"user_list"`
 	}
 	q := "search_channel=aweme_user_web&search_source=normal_search&query_correct_type=1&is_filter_search=0&from_group_id=&offset=0&count=10&keyword=" + url.QueryEscape(keyword)
-	if err := c.getJSON("/aweme/v1/web/discover/search/", q, &r); err != nil {
+	if err := c.getJSONOrPage("/aweme/v1/web/discover/search/", q, &r); err != nil {
 		return nil, false, err
 	}
 	out := make([]User, len(r.List))

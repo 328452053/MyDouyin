@@ -432,6 +432,9 @@ func (a *app) view(c *ui.Context) {
 		if a.guestSigner.wv != nil {
 			ui.WebView(c.Key("guest-live-sign-web"), a.guestSigner.wv).Absolute().Top(0).Left(0).Size(2, 2).ZIndex(-3)
 		}
+		if a.mode == modeLive && a.web.v != nil && !a.loginOpen && !a.liveAuthUsesDouyinWeb() {
+			ui.WebView(c.Key("live-dy-sign-web"), a.web.v).Absolute().Top(0).Left(0).Size(4, 4).Opacity(0).ZIndex(-3)
+		}
 		if a.split.on {
 			a.splitView(c, content)
 			return
@@ -510,6 +513,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	if a.mode == modeLive {
 		a.liveDialogs(c)
+		if !a.liveModalOpen() {
+			a.loginPanel(c)
+		}
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	a.indicatorElsewhere(c)

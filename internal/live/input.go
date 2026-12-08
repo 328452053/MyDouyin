@@ -49,7 +49,7 @@ var (
 	shareTitleRe = regexp.MustCompile(`【([^【】]{1,28})】`)
 	shareCleanRe = regexp.MustCompile(`(?i)的(?:斗鱼|虎牙|抖音|B站)?直播间?$`)
 	prefixCmdRe  = regexp.MustCompile(`(?i)^(huya|hy|虎牙|douyu|dy|斗鱼|bilibili|bl|b站|bili|douyin|dyin|抖音)(?:直播间?|房间号?|房号)?(?:[\s:：/#]+([a-zA-Z0-9_.-]+)|([0-9][a-zA-Z0-9_.-]*))$`)
-	bareRoomIDRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,40}$`)
+	bareRoomIDRe = regexp.MustCompile(`^[0-9]{1,20}$`)
 
 	douyuURLRidRe   = regexp.MustCompile(`[?&](?:rid|roomId|room_id)=(\d+)`)
 	douyuHTMLRid1Re = regexp.MustCompile(`"rid"\s*:\s*(\d+)`)

@@ -21,6 +21,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/companion"
+	"douyin/internal/dy"
 	"douyin/internal/hub"
 	livepkg "douyin/internal/live"
 	"douyin/internal/live/livehub"
@@ -117,6 +118,7 @@ type stubLiveBackend struct {
 	canSendBili   bool
 	sentDanmaku   []string
 	searchResults []livepkg.SearchRoom
+	searchErr     error
 }
 
 func newStubLiveBackend() *stubLiveBackend {
@@ -214,7 +216,7 @@ func (s *stubLiveBackend) Search(_ context.Context, keyword string, platform liv
 			out = append(out, rm)
 		}
 	}
-	return out, nil
+	return out, s.searchErr
 }
 
 func (s *stubLiveBackend) ConnectDanmaku(ctx context.Context, platform livepkg.Platform, roomID string, onMsg func(livepkg.DanmakuMsg)) error {
@@ -1193,6 +1195,46 @@ func TestMyLiveInlineEditBoundsUnifiedFilterAndBrandMenuKeepsVideo(t *testing.T)
 	env.tt.Frame()
 	if l.cells[0].surface.off || l.cells[1].surface.off {
 		t.Fatalf("brandMenuOpen blanked live video surfaces: c0.off=%v c1.off=%v", l.cells[0].surface.off, l.cells[1].surface.off)
+	}
+}
+
+func TestMyLiveEnglishKeywordSearchesDouyinAndSurfacesVerifyNotice(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	env.backend.searchResults = []livepkg.SearchRoom{
+		{Platform: livepkg.PlatformHuya, RoomID: "31203728", Anchor: "IShowSpeed", Title: "IShowSpeed", State: livepkg.StateOffline},
+	}
+	env.backend.searchErr = dy.ErrVerify
+
+	env.a.switchMode(modeLive)
+	env.settle()
+	l := env.a.ml
+
+	// Even with PlatformDouyin filter selected, typing "ishowspeed" must run Search (not open a bogus douyin:ishowspeed room!).
+	l.platformFilter = livepkg.PlatformDouyin
+	l.rawInput = "ishowspeed"
+	env.a.liveSubmitInput()
+	env.settle()
+	if l.cells[0].hasRoom() || l.pendingRoomID != "" {
+		t.Fatalf("ishowspeed was misclassified as a room ID: cell0=%s:%s pending=%q", l.cells[0].platform, l.cells[0].roomID, l.pendingRoomID)
+	}
+	if !l.discoverOpen || !l.discoverNeedVerify || !env.tt.HasText("抖音搜索需完成安全验证") {
+		t.Fatalf("expected Douyin verify notice in discover shelf: open=%v needVerify=%v texts=%q", l.discoverOpen, l.discoverNeedVerify, env.tt.Texts())
+	}
+
+	// Once Douyin verification passes, re-running search displays IShowSpeed's live Douyin room first!
+	l.platformFilter = ""
+	env.backend.searchErr = nil
+	env.backend.searchResults = append(env.backend.searchResults, livepkg.SearchRoom{
+		Platform: livepkg.PlatformDouyin,
+		RoomID:   "882910334411",
+		Anchor:   "IShowSpeed甲亢哥",
+		Title:    "IShowSpeed China Tour Live",
+		State:    livepkg.StateLive,
+	})
+	env.a.liveRunSearch("ishowspeed")
+	env.settle()
+	if l.discoverNeedVerify || len(l.discoverResults) != 2 {
+		t.Fatalf("after verification: needVerify=%v results=%+v", l.discoverNeedVerify, l.discoverResults)
 	}
 }
 

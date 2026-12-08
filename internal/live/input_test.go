@@ -317,3 +317,22 @@ func TestResolveInputEightHopCap(t *testing.T) {
 		t.Fatalf("hops = %d, want %d", hops, maxShortLinkHops)
 	}
 }
+
+func TestParseInputStreamerKeywordsAreNotBareRoomIDs(t *testing.T) {
+	for _, kw := range []string{"ishowspeed", "IShowSpeed", "faker", "uzi", "LOL"} {
+		for _, fb := range []Platform{"", PlatformDouyin, PlatformHuya} {
+			got := ParseInput(kw, fb)
+			if got.OK || got.NeedsPlatform {
+				t.Fatalf("ParseInput(%q, %q) = %+v, want plain search keyword (OK=false, NeedsPlatform=false)", kw, fb, got)
+			}
+		}
+	}
+	num := ParseInput("660000", "")
+	if num.OK || !num.NeedsPlatform || num.RoomID != "660000" {
+		t.Fatalf("ParseInput(660000) = %+v, want numeric bare room NeedsPlatform=true", num)
+	}
+	cmd := ParseInput("hy:dank1ng", "")
+	if !cmd.OK || cmd.Platform != PlatformHuya || cmd.RoomID != "dank1ng" {
+		t.Fatalf("ParseInput(hy:dank1ng) = %+v, want Huya dank1ng", cmd)
+	}
+}
