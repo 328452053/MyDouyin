@@ -528,10 +528,12 @@ func (a *app) current() settings {
 }
 
 type settingsWriter struct {
-	mu      sync.Mutex
-	writeMu sync.Mutex
-	pending *settings
-	timer   *time.Timer
+	mu          sync.Mutex
+	writeMu     sync.Mutex
+	pending     *settings
+	path        string
+	writtenPath string
+	timer       *time.Timer
 }
 
 // saveSettings queues the latest changed settings at the end of a frame.
@@ -539,22 +541,29 @@ func (a *app) saveSettings() {
 	if a.settingsFile == "" {
 		return
 	}
+	w := &a.settingsSave
 	s := a.current()
 	if s.equal(a.saved) {
-		return
+		w.mu.Lock()
+		w.path = a.settingsFile
+		needsPathSync := w.writtenPath != "" && w.writtenPath != a.settingsFile && w.pending == nil
+		w.mu.Unlock()
+		if !needsPathSync {
+			return
+		}
 	}
 	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
 	s.KeyBindings = maps.Clone(s.KeyBindings)
 	a.saved = s
-	w := &a.settingsSave
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.path = a.settingsFile
 	w.pending = &s
 	if w.timer == nil {
-		path, win := a.settingsFile, a.win
+		win := a.win
 		var timer *time.Timer
 		timer = time.AfterFunc(1500*time.Millisecond, func() {
-			if err := w.write(path, timer); err != nil && win != nil {
+			if err := w.write("", timer); err != nil && win != nil {
 				win.Update(func() { a.toast = "设置没存上：" + err.Error() })
 			}
 		})
@@ -571,7 +580,10 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
 	w.mu.Lock()
-	if timer != nil && w.timer != timer || w.pending == nil {
+	if path == "" {
+		path = w.path
+	}
+	if timer != nil && w.timer != timer || w.pending == nil || path == "" {
 		w.mu.Unlock()
 		return nil
 	}
@@ -584,13 +596,15 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 	w.mu.Unlock()
 
 	err := writeSettings(path, s)
+	w.mu.Lock()
 	if err != nil {
-		w.mu.Lock()
 		if w.pending == nil {
 			w.pending = s
 		}
-		w.mu.Unlock()
+	} else {
+		w.writtenPath = path
 	}
+	w.mu.Unlock()
 	return err
 }
 
