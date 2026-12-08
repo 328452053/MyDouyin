@@ -1,5 +1,14 @@
 # PROGRESS
 
+## 第三波桌面跨平台修复与窗口体验的已知局限（2026-12-08，#363 #300 #329 #350 #362 #345 #310 #347）
+
+- **macOS 视频宿主层遮挡网页鼠标移动（#363、#300，`3821ced`）**：播放视频后 `internal/media/layer_darwin.go` 的全窗宿主 `NSView` 即使隐藏画面仍响应 `hitTest:`，导致 WebKit `WKMouseTrackingObserver` 丢弃全部 `mousemove` / `pointermove`，仅放行点击，触发抖音验证码 `[5014][502]`。现改用 `MyDouyinVideoHostView`（`hitTest:` 返回 `0`），未采用 JS 合成事件。`macbox` 实测播视频后弹验证面板 `isTrusted` `mousemove/pointermove` 从 `0/0` 恢复为 `20/20`，原生控件遮挡区不穿透。**尚未在真实字节验证码上复测**；后台隐藏透明签名页本就收不到真实鼠标移动，不在本次修复范围内。
+- **Windows 标题栏三键圆角背板与清屏自动隐藏（#329、#350，mygo `92140d46`、`21c74fb5`，MyDouyin `22d3740`）**：三键悬停/按下背板改为 36×28 DIP 圆角矩形（圆角 6 DIP，关闭键保留系统红色）；`Window.SetWindowButtonsAutoHide(true)` 在清屏且当前帧显示了播放器（抖音/TikTok、红果、B 站点播与直播、人人、TV）时把三键绘制为 `alpha 1` 透明像素，鼠标移入右上角立即显形。纯函数像素单测与 `TestClearScreenHidesWindowButtonsOverPlayers` 通过，**尚未在 Windows 真机核验深浅色/高 DPI 观感与 Snap Layout 悬停菜单**。
+- **最小化缩到托盘与托盘继续播放（#362，`76c0be5`）**：外观与窗口新增「最小化窗口时缩到托盘」（`minimizeToTray`）和「缩到托盘时继续播放」（`trayPlaying`）；进入托盘后「切走窗口时」自动让路，复用后台跟进计时器维持循环与连播。`macbox` 实测 `⌘M` 收进托盘继续播放并正常还原，**尚未在 Windows 真机复测托盘长时循环音频**。
+- **Wayland 长按 `→` 不进 2 倍速（#345，mygo `ea071092`）**：mygo Linux 画布此前拿到键盘焦点就调用 `gtk_im_context_focus_in`，Wayland `im-wayland` 启用 `zwp_text_input_v3` 后 Fcitx 5 把长按重复键拆成「松开 + 按下」，`ShortcutRepeated()` 恒为 `false`。现改为仅在「有键盘焦点 + 聚焦文本输入框 + 未禁输入法」时给输入法焦点。WSL Ubuntu 单测通过，**尚未在真实 Wayland + Fcitx 5 桌面实测**。
+- **Windows Media Foundation 忽略跳转与位置卡死（#310，mygo `a220c48b`）**：MSI（Windows 11 22621）上用无 Range 的流复现了 `SetCurrentTime` 返回 `S_OK` 却不跳转、不发 `SEEKED`、`Position()` 永远卡在目标秒数的同款症状。现改为在「有新画面且引擎未处于 seeking」或 `SetCurrentTime` 失败时释放卡住的目标时间，并记录 `HRESULT`、实际位置、`ready/network state`、`seekable` 范围与 `source flags`。**提报者 Windows 11 26300 上各平台源为何不可跳仍待升级后日志确认**。
+- **红果长暂停后续播头两秒无声诊断（#347，`560565e`）**：代码侧无法区分「mygo 空闲 5 秒关闭 WASAPI 输出后声卡唤醒吞字」与「暂停期预读挤出拆轨 2 MB 音频块导致重连 CDN」。拆轨暂停 10 秒以上续播 2 秒后记录一行 `split: resumed after … the picture moved … and the sound …, the sound sought N times`，待提报者复现日志定位。
+
 ## MyBili 一批体验改进的已知局限（2026-12-08，#351 #359 #360 #361 #349）
 
 - **做了什么**：F5 刷新当前列表（#351）；分享一点即复制链接，右键复制 BV 号（#359）；普通视频按本机时间线续播到上次的分 P 和秒数（#360）；画面右键单击/双击可映射到开关评论区、返回上一页、回到首页（#361）；#349 里的首页封面常驻、弹幕滑块、同色括号计数、弹幕占上方黑边、X 开关侧栏与拖拽侧栏宽度。
