@@ -72,6 +72,10 @@ type StreamOptions struct {
 	// plays no faster than 2×.
 	FastRates bool
 
+	// AudioTrack selects a specific MKV audio track number to mux into fMP4;
+	// 0 keeps the default track selection.
+	AudioTrack uint64
+
 	// Loudness is what the service says of the stream's loudness; with
 	// LoudnessNorm the player levels the stream toward LoudnessTargetLUFS.
 	Loudness     LoudnessMeta
@@ -964,7 +968,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				// A deadline of its own: a netdisk MKV's Tracks and Cues can
 				// take more than what the preflight's has left.
 				mkvCtx, mkvCancel := context.WithTimeout(ctx, mkvProbeTimeout)
-				plan, merr := newMKVPlan(mkvCtx, routeCtx, client, route.source, hdrs, route.headData, route.headTotal)
+				plan, merr := newMKVPlanWithAudio(mkvCtx, routeCtx, client, route.source, hdrs, route.headData, route.headTotal, opts.AudioTrack)
 				mkvCancel()
 				if errors.Is(merr, ErrNeedsExternalPlayer) {
 					route.dropHeadRest()
@@ -1031,6 +1035,33 @@ func (p *streamProxy) routeOf(proxyURL string) *proxyRoute {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.routes[token]
+}
+
+// MKVTracksForProxy returns the playable audio tracks, active audio track
+// number, and embedded text subtitle tracks of an active MKV loopback route.
+func MKVTracksForProxy(proxyURL string) (audio []AudioTrack, activeAudio uint64, subs []SubtitleTrack) {
+	if r := localProxy.routeOf(proxyURL); r != nil && r.mkvPlan != nil {
+		return r.mkvPlan.trackInfo()
+	}
+	return nil, 0, nil
+}
+
+// MKVSubtitleAtForProxy returns the active embedded subtitle text at at for
+// trackNum on an active MKV loopback route.
+func MKVSubtitleAtForProxy(proxyURL string, trackNum uint64, at time.Duration) string {
+	if r := localProxy.routeOf(proxyURL); r != nil && r.mkvPlan != nil {
+		return r.mkvPlan.subtitleAt(trackNum, at)
+	}
+	return ""
+}
+
+// MKVSubtitleCuesForProxy returns a copy of all embedded subtitle cues
+// collected so far for trackNum on an active MKV loopback route.
+func MKVSubtitleCuesForProxy(proxyURL string, trackNum uint64) []SubtitleCue {
+	if r := localProxy.routeOf(proxyURL); r != nil && r.mkvPlan != nil {
+		return r.mkvPlan.subtitleCues(trackNum)
+	}
+	return nil
 }
 
 func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
