@@ -332,12 +332,27 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 	itemID = strings.TrimSpace(itemID)
 
 	rd := &f.reader
-	sameBook := rd.sourceID == srcID && rd.bookID == bookID && bookID != ""
+	enteringReader := f.top() == nil || f.top().kind != fqPageReader
+	sameBook := !enteringReader && rd.sourceID == srcID && rd.bookID == bookID && bookID != ""
 	sameChapter := sameBook && rd.itemID == itemID
 
-	// Flush progress of the outgoing chapter before replacing reader state.
-	if rd.chapter != nil && rd.itemID != "" && !sameChapter {
+	// Flush progress of the outgoing chapter before replacing reader state,
+	// unless we are replacing it with an explicit cloud-progress jump.
+	if f.progressSync.suppressOutgoingCheckpoint {
+		f.progressSync.suppressOutgoingCheckpoint = false
+	} else if !enteringReader && rd.chapter != nil && rd.itemID != "" && !sameChapter {
 		a.fqReaderCheckpoint()
+	}
+	if !sameBook {
+		if rItem, rOrd, ok := a.fqProgressOnOpenBook(f, srcID, bookID, itemID, order); ok {
+			itemID = rItem
+			order = rOrd
+		}
+	} else if !sameChapter {
+		f.progressSync.banner = fqCloudProgressBanner{}
+		f.progressSync.openBaselineValid = false
+		f.progressSync.pendingAutoJump = false
+		f.progressSync.idleDirty = false
 	}
 	if !sameChapter {
 		a.fqTTSOnChapterChanging(srcID, bookID, itemID)
@@ -449,7 +464,9 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 			}
 			if saved.LastItemID == itemID && (saved.ParagraphIndex > 0 || saved.ScrollOffset > 0) {
 				rd.pendingPara = max(0, saved.ParagraphIndex)
-				rd.pendingRestoreRatio = fqClampRatio(saved.ScrollOffset)
+				if saved.ScrollOffset > 0 {
+					rd.pendingRestoreRatio = fqClampRatio(saved.ScrollOffset)
+				}
 			}
 		}
 	}
@@ -510,11 +527,16 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 				initRatio = fqClampRatio(rd.pendingRestoreRatio)
 			}
 			if a.fqRecordHistoryEnabled() && rd.bookID != "" {
-				a.fqRecordReadProgress(srcID, rd.bookID, itemID, ch.Title, effOrder, initPara, initRatio)
+				if !(f.progressSync.banner.visible && f.progressSync.banner.bookID == rd.bookID) {
+					a.fqRecordReadProgress(srcID, rd.bookID, itemID, ch.Title, effOrder, initPara, initRatio)
+				}
 			}
 			rd.lastSavedPara = initPara
 			rd.lastSavedRatio = initRatio
 			rd.dirtyProgress = false
+			if sameBook && !sameChapter {
+				a.fqProgressUploadCurrent(f, rd)
+			}
 
 			if f.svc != nil {
 				f.cacheStats = f.svc.CacheStats()
@@ -634,6 +656,7 @@ func (a *app) fqReaderEnsureTOC(refresh bool) {
 			if f.svc != nil {
 				f.cacheStats = f.svc.CacheStats()
 			}
+			a.fqProgressEvaluateActive(f)
 		})
 	}()
 }
@@ -1571,7 +1594,7 @@ func (a *app) fqReaderView(c *ui.Context) {
 	// Advance session auto-reading (scroll/paged) and keep mutual exclusion with TTS.
 	a.fqAutoReadTick(c, f, rd, nb, paged)
 
-	// Track scroll position for debounced progress checkpointing.
+	// Track scroll position for debounced local persistence and idle cloud checkpointing.
 	if rd.chapter != nil && rd.pendingPara < 0 && rd.pendingRestoreRatio < 0 {
 		now := c.Now()
 		if now.IsZero() {
@@ -1581,13 +1604,26 @@ func (a *app) fqReaderView(c *ui.Context) {
 			rd.lastObservedY = rd.scroll.Y
 			rd.lastMoveAt = now
 			rd.dirtyProgress = true
+			f.progressSync.idleDirty = true
+			f.progressSync.idleMoveAt = now
+			if f.progressSync.openBaselineValid && f.progressSync.openBaselineBookID == rd.bookID && !f.progressSync.banner.visible {
+				f.progressSync.openBaselineValid = false
+			}
 		}
 		if rd.dirtyProgress {
 			elapsed := now.Sub(rd.lastMoveAt)
 			if elapsed >= fqProgressDebounce {
-				a.fqReaderCheckpoint()
+				a.fqReaderSaveLocalProgress()
 			} else {
 				c.After(fqProgressDebounce - elapsed)
+			}
+		}
+		if f.progressSync.idleDirty {
+			elapsed := now.Sub(f.progressSync.idleMoveAt)
+			if elapsed >= fqCloudProgressIdleDebounce {
+				a.fqProgressUploadCurrent(f, rd)
+			} else {
+				c.After(fqCloudProgressIdleDebounce - elapsed)
 			}
 		}
 	}
@@ -1605,6 +1641,7 @@ func (a *app) fqReaderView(c *ui.Context) {
 		ui.Column(c.Key("fq-reader-frame")).Fill().Children(func() {
 			a.fqReaderTopBar(c, f, rd, rp, winW, leftInset, rightInset)
 			ui.Box(c).Height(1).Background(rp.hairline)
+			a.fqReaderCloudProgressBanner(c, f, rd, rp, leftInset, rightInset)
 
 			// Main chapter body region.
 			ui.Box(c.Key("fq-reader-stage")).Grow(1).MinHeight(0).Clip().Children(func() {
@@ -2294,6 +2331,7 @@ func (a *app) fqReaderTypoPopover(c *ui.Context, rd *fqReaderState, rp fqReaderP
 				}
 			})
 		})
+		a.fqReaderCloudAutoSyncRow(c, a.fq, rp)
 	})
 }
 
@@ -2982,9 +3020,9 @@ func (a *app) fqReaderEscape() bool {
 	}
 }
 
-// fqReaderCheckpoint persists the active chapter's paragraph index and scroll
-// ratio immediately if reading history is enabled and position moved.
-func (a *app) fqReaderCheckpoint() {
+// fqReaderSaveLocalProgress persists the active chapter's paragraph index and
+// scroll ratio to the local bookshelf store when the position has moved.
+func (a *app) fqReaderSaveLocalProgress() {
 	f := a.fq
 	if f == nil || f.svc == nil || !a.fqRecordHistoryEnabled() {
 		return
@@ -3006,6 +3044,16 @@ func (a *app) fqReaderCheckpoint() {
 	rd.dirtyProgress = false
 	rd.lastSavedPara = paraIdx
 	rd.lastSavedRatio = ratio
+}
+
+// fqReaderCheckpoint persists the active chapter's local reading progress and
+// flushes an incremental cloud progress upload on chapter switch, reader exit,
+// mode suspend, or app close.
+func (a *app) fqReaderCheckpoint() {
+	a.fqReaderSaveLocalProgress()
+	if f := a.fq; f != nil {
+		a.fqProgressUploadCurrent(f, &f.reader)
+	}
 }
 
 // fqReaderHasOverlay reports whether any reader drawer, popover, or search bar is open.
