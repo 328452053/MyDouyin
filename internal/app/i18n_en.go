@@ -4175,4 +4175,28 @@ var enText = map[string]string{
 	"听友":           "Listener",
 	"%d 集":         "%d eps",
 	"喜":            "X",
+
+	// MyLive 音量增益 (#386)
+	"重置为 100%": "Reset to 100%",
+
+	// 番茄小说自动阅读 (#388)
+	"自动阅读":          "Auto-read",
+	"自动阅读中":         "Auto-reading",
+	"%d 字/分":        "%d chars/min",
+	"自动阅读 · %d 字/分": "Auto-read · %d chars/min",
+	"关闭自动阅读":        "Stop auto-read",
+	"暂停自动阅读":        "Pause auto-read",
+	"继续自动阅读":        "Resume auto-read",
+	"阅读速度":          "Reading speed",
+	"自动阅读速度":        "Auto-read speed",
+	"慢":             "Slow",
+	"快":             "Fast",
+	"章末自动下一章":       "Auto-next chapter",
+	"点击正文空白处可暂停或继续":  "Click anywhere on the page to pause or resume",
+	"当前章节未解锁，无法自动阅读": "This chapter is locked; auto-read isn't available",
+	"暂无可自动阅读的正文":     "No text available for auto-read",
+	"已读完本章，自动阅读已暂停":  "Reached the end of the chapter; auto-read paused",
+	"已读完全部章节":        "Finished all chapters",
+	"下一章未解锁，已停止自动阅读": "Next chapter is locked; auto-read stopped",
+	"章节加载失败，已停止自动阅读": "Couldn't load the next chapter; auto-read stopped",
 }

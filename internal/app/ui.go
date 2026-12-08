@@ -117,6 +117,9 @@ func (a *app) view(c *ui.Context) {
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
+	if a.fq != nil && a.fq.reader.autoRead.active && a.mode != modeFanqie && !a.fqBeside() {
+		a.fqAutoReadStop()
+	}
 	if a.dragTrack.on && !a.split.on { // the drop zone goes over the picture, which would hide it
 		a.mainVideo.off = true
 	}
@@ -2580,6 +2583,36 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) ui
 // theaterVideoW is the least the video keeps beside a panel in 网页全屏: room
 // for a bar's always-shown controls and 去黑边.
 const theaterVideoW = 360
+
+// dialogCaptionSafeTop returns the top inset a centered DialogBase backdrop
+// needs so the dialog panel (and its top-right close button) sits below native
+// top-right window caption buttons (Windows/Linux minimize/maximize/close).
+func dialogCaptionSafeTop(c *ui.Context) float32 {
+	if bar := c.TitleBar(); bar.Right > 0 {
+		return max(bar.Bottom, bar.Height, float32(36)) + 8
+	}
+	if runtime.GOOS == "windows" {
+		return topBarHeight + 8
+	}
+	return 0
+}
+
+// dialogSafeSize computes a centered DialogBase panel's size and backdrop top
+// padding so the panel stays inside compact viewports and clears native
+// top-right window caption buttons.
+func dialogSafeSize(c *ui.Context, wantW, wantH, marginX, marginY float32) (panelW, panelH, topPad float32) {
+	w, h := c.Size()
+	topPad = dialogCaptionSafeTop(c)
+	availW := max(float32(160), w-marginX)
+	panelW = min(wantW, availW)
+	bottomPad := float32(0)
+	if topPad > 0 {
+		bottomPad = 16
+	}
+	availH := max(float32(160), h-max(marginY, topPad+bottomPad))
+	panelH = min(wantH, availH)
+	return panelW, panelH, topPad
+}
 
 // panelBeside tells whether theaterSide lays a panel w wide beside the video
 // in a window winW wide, rather than over it.

@@ -255,6 +255,8 @@ func (cell *liveCell) clearRoom() {
 	cell.menuOpen = ""
 }
 
+const liveMaxVolume = media.MaxVolumeGain
+
 func (cell *liveCell) applyVolume(gain float64, muted bool) {
 	if cell == nil {
 		return
@@ -264,7 +266,9 @@ func (cell *liveCell) applyVolume(gain float64, muted bool) {
 		effGain = 0
 	}
 	if cell.pl.live != nil {
-		cell.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
+		// MyLive streams carry no LoudnessMeta; enabling ScalarLeveler on them
+		// applies a static -6 dB headroom cut that halves output volume (#386).
+		cell.pl.live.SetLoudnessNorm(false)
 		cell.pl.live.SetMuted(muted)
 		cell.pl.live.SetVolume(effGain)
 	}
@@ -324,7 +328,7 @@ func (a *app) liveEffectiveCellGain(l *liveApp, slotIdx int) (float64, bool) {
 		return 0, true
 	}
 	paneGain, _ := a.sound(modeLive)
-	vol := max(0, min(1, l.cells[slotIdx].volume))
+	vol := max(0, min(liveMaxVolume, l.cells[slotIdx].volume))
 	return paneGain * vol, false
 }
 
@@ -620,7 +624,7 @@ func (a *app) liveNudgeCellVolume(slotIdx int, d float64) {
 		return
 	}
 	cell := &l.cells[slotIdx]
-	cell.volume = min(1, max(0, math.Round((cell.volume+d)*20)/20))
+	cell.volume = min(liveMaxVolume, max(0, math.Round((cell.volume+d)*20)/20))
 	if cell.volume > 0 && cell.muted {
 		cell.muted = false
 	}
@@ -914,7 +918,38 @@ func buildLiveStreamCandidates(plan livepkg.StreamPlan, minStage int, forceFlvFa
 }
 
 func (a *app) openLiveStreamDefault(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error) {
-	return a.openBiliLiveDefault(ctx, rawURL, opts, native)
+	var pl players
+	var err error
+	// Live streams have no LoudnessMeta; keep loudness levelling off at open so
+	// ScalarLeveler never starts playback with a -6 dB attenuation (#386).
+	opts.LoudnessNorm = false
+	if native {
+		pl.live, err = media.OpenNativeWithOptions(ctx, rawURL, opts, false)
+	} else {
+		pl.live, err = media.OpenLiveWithOptions(ctx, rawURL, opts)
+	}
+	if err != nil {
+		return players{}, err
+	}
+	stream := pl.live
+	stop := context.AfterFunc(ctx, func() { stream.Close() })
+	newPlayer := newStreamPlayer
+	if native {
+		newPlayer = newNativePlayer
+	}
+	vp, err := newPlayer(stream, false)
+	stop()
+	if err == nil {
+		pl.vp = vp
+		err = ctx.Err()
+	} else if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		pl.close()
+		return players{}, err
+	}
+	return pl, nil
 }
 
 func (a *app) liveLoadCellStream(slotIdx int, resetFallback bool) {
@@ -1840,7 +1875,7 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 		})
 		head.Children(func() {
 			// Slot number badge (click toggles solo audio!)
-			numBtn := ui.ButtonBase(c.Key(paneKey + "-solo")).Height(20).PaddingX(6).Gap(3).Radius(5).
+			numBtn := ui.ButtonBase(c.Key(paneKey+"-solo")).Height(20).PaddingX(6).Gap(3).Radius(5).
 				AlignItems(ui.Center).FocusRing(false).
 				Background(onOff(isSolo, pal.accent, pal.pillBg)).
 				Border(1, onOff(isSolo, pal.accent, pal.pillBorder)).
@@ -1876,7 +1911,7 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 
 			// Subscribe quick button if not yet in follows
 			if _, subbed := l.isChannelSubscribed(cell.platform, cell.roomID); !subbed {
-				subBtn := ui.ButtonBase(c.Key(paneKey + "-sub")).Height(20).PaddingX(6).Radius(5).Center().
+				subBtn := ui.ButtonBase(c.Key(paneKey+"-sub")).Height(20).PaddingX(6).Radius(5).Center().
 					FocusRing(false).Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.5)).
 					Label(tl("订阅"))
 				subBtn.Children(func() {
@@ -2091,7 +2126,7 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 				})
 			case cell.paused:
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
-					playBtn := ui.ButtonBase(c.Key(paneKey + "-center-play")).Size(52, 52).Radius(26).Center().
+					playBtn := ui.ButtonBase(c.Key(paneKey+"-center-play")).Size(52, 52).Radius(26).Center().
 						FocusRing(false).Background(ui.RGBA(0, 0, 0, 0.62)).Border(1, ui.RGBA(255, 255, 255, 0.25)).
 						Label(tl("继续播放"))
 					playBtn.Children(func() {
@@ -2357,7 +2392,7 @@ func (a *app) liveEmptyCellStage(c *ui.Context, l *liveApp, slotIdx int) {
 
 func (a *app) liveCellQualityMenu(c *ui.Context, l *liveApp, slotIdx int, paneKey string) {
 	cell := &l.cells[slotIdx]
-	btn := ui.ButtonBase(c.Key(paneKey + "-qbtn")).Height(20).PaddingX(6).Radius(5).Center().
+	btn := ui.ButtonBase(c.Key(paneKey+"-qbtn")).Height(20).PaddingX(6).Radius(5).Center().
 		FocusRing(false).Background(pal.pillBg).Border(1, pal.pillBorder).Label(tl("切换画质"))
 	btn.Children(func() {
 		rawText(c, cell.qualityShown()).FontSize(10.5).FontWeight(500).TextColor(pal.text).SingleLine()
@@ -2404,7 +2439,7 @@ func (a *app) liveCellQualityMenu(c *ui.Context, l *liveApp, slotIdx int, paneKe
 
 func (a *app) liveCellLineMenu(c *ui.Context, l *liveApp, slotIdx int, paneKey string) {
 	cell := &l.cells[slotIdx]
-	btn := ui.ButtonBase(c.Key(paneKey + "-lbtn")).Height(20).PaddingX(6).Radius(5).Center().
+	btn := ui.ButtonBase(c.Key(paneKey+"-lbtn")).Height(20).PaddingX(6).Radius(5).Center().
 		FocusRing(false).Background(pal.pillBg).Border(1, pal.pillBorder).Label(tl("切换线路"))
 	btn.Children(func() {
 		rawText(c, cell.lineShown()).FontSize(10.5).FontWeight(500).TextColor(pal.text).SingleLine()
@@ -2450,7 +2485,7 @@ func (a *app) liveCellLineMenu(c *ui.Context, l *liveApp, slotIdx int, paneKey s
 func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, slotIdx int, paneKey string, effMuted, showPct bool) {
 	cell := &l.cells[slotIdx]
 	muteLbl := onOff(effMuted, "取消静音", "静音")
-	btn := ui.ButtonBase(c.Key(paneKey + "-mute")).Size(22, 22).Radius(5).Center().FocusRing(false).
+	btn := ui.ButtonBase(c.Key(paneKey+"-mute")).Size(22, 22).Radius(5).Center().FocusRing(false).
 		Label(tl(muteLbl)).Tooltip(tl(muteLbl + " (M)"))
 	if btn.Hovered() {
 		btn.Background(pal.hover)
@@ -2469,12 +2504,16 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, slotIdx int, pane
 	}
 	volBtn := ui.ButtonBase(c.Key(paneKey + "-vol-pop")).Height(20).PaddingX(4).Radius(4).Center().
 		FocusRing(false).Label(tl("调节本窗音量"))
+	pct := int(math.Round(cell.volume * 100))
+	if effMuted {
+		pct = 0
+	}
 	volBtn.Children(func() {
-		pct := int(math.Round(cell.volume * 100))
-		if effMuted {
-			pct = 0
+		tc := pal.faint
+		if pct > 100 && !effMuted {
+			tc = pal.accent
 		}
-		ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(10).TextColor(pal.faint).SingleLine()
+		ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(10).TextColor(tc).SingleLine()
 	})
 	if volBtn.Clicked() {
 		l.focusedSlot = slotIdx
@@ -2483,19 +2522,51 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, slotIdx int, pane
 	open := cell.menuOpen == "volume"
 	ui.PopoverBase(c.Key(paneKey+"-vmenu"), volBtn, &open, func(panel ui.Element) {
 		panel.AttachTo(volBtn, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Padding(10, 12).
-			Width(168).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
+			Width(204).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
 		panel.Children(func() {
-			vol := cell.volume
-			if ui.Slider(c.Key(paneKey+"-vslider"), &vol, 0, 1).Step(0.05).FillWidth().Label(tl("画面音量")).Changed() {
-				cell.volume = vol
-				if vol > 0 && cell.muted {
-					cell.muted = false
-					if l.soloSlot >= 0 && l.soloSlot != slotIdx {
-						l.soloSlot = -1
+			ui.Column(c).Gap(6).FillWidth().Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).FillWidth().Children(func() {
+					ui.Text(c, tl("画面音量")).FontSize(11.5).TextColor(pal.muted).SingleLine()
+					ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(11.5).FontWeight(600).
+						TextColor(onOff(pct > 100 && !effMuted, pal.accent, pal.strong)).Grow(1).SingleLine()
+					if pct != 100 {
+						rst := ui.ButtonBase(c.Key(paneKey + "-vreset")).Height(20).PaddingX(6).Radius(5).Center().
+							FocusRing(false).Label(tl("重置为 100%"))
+						rst.Background(onOff(rst.Hovered(), pal.hover, pal.pillBg)).Border(1, pal.hairline)
+						rst.Children(func() {
+							ui.Text(c, "100%").FontSize(10.5).TextColor(pal.text).SingleLine()
+						})
+						if rst.Clicked() {
+							cell.volume = 1.0
+							cell.muted = false
+							l.globalMuted = false
+							if l.soloSlot >= 0 && l.soloSlot != slotIdx {
+								l.soloSlot = -1
+							}
+							a.liveApplyVolume()
+						}
 					}
+				})
+				vol := max(0, min(liveMaxVolume, cell.volume))
+				if ui.Slider(c.Key(paneKey+"-vslider"), &vol, 0, liveMaxVolume).Step(0.05).FillWidth().Label(tl("画面音量")).Changed() {
+					cell.volume = vol
+					if vol > 0 && cell.muted {
+						cell.muted = false
+						if l.soloSlot >= 0 && l.soloSlot != slotIdx {
+							l.soloSlot = -1
+						}
+					}
+					if vol > 0 {
+						l.globalMuted = false
+					}
+					a.liveApplyVolume()
 				}
-				a.liveApplyVolume()
-			}
+				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, "0%").FontSize(10).TextColor(pal.faint).SingleLine()
+					ui.Text(c, "100%").FontSize(10).TextColor(pal.faint).SingleLine()
+					ui.Text(c, "300%").FontSize(10).TextColor(pal.faint).SingleLine()
+				})
+			})
 		})
 	})
 	if !open && cell.menuOpen == "volume" {

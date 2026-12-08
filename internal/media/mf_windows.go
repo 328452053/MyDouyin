@@ -572,7 +572,7 @@ func (l *Live) SetVolume(volume float64) {
 	if !l.lockOpen() {
 		return
 	}
-	l.userVol = max(0, min(1, volume))
+	l.userVol = max(0, min(MaxVolumeGain, volume))
 	vol := l.volumeLocked()
 	vp := l.unlockPinned()
 	defer l.unpin()

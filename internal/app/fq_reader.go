@@ -312,6 +312,9 @@ type fqReaderState struct {
 
 	// Prefetch de-duplication ("sourceID:itemID" -> true)
 	prefetched map[string]bool
+
+	// Session-only auto-reading state (#388)
+	autoRead fqAutoReadState
 }
 
 // fqOpenChapter opens itemID of (sourceID, bookID) in the chapter reader.
@@ -338,6 +341,18 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 	}
 	if !sameChapter {
 		a.fqTTSOnChapterChanging(srcID, bookID, itemID)
+		if !sameBook {
+			a.fqAutoReadStop()
+		} else if rd.autoRead.active && !rd.autoRead.waitingChapter {
+			rd.autoRead.scrollFrac = 0
+			rd.autoRead.lastScrollY = 0
+			rd.autoRead.pageElapsed = 0
+			rd.autoRead.pageDuration = 0
+			rd.autoRead.chapterEndHold = 0
+			rd.autoRead.lastTickAt = time.Time{}
+			rd.autoRead.pageTrackItem = itemID
+			rd.autoRead.pageTrackIdx = 0
+		}
 	}
 
 	var refreshPara int
@@ -1236,6 +1251,7 @@ func (a *app) fqReaderOpenTOC() {
 	if rd.tocOpen {
 		rd.typoOpen = false
 		rd.bookmarksOpen = false
+		rd.autoRead.panelOpen = false
 		if toc := fqReaderActiveTOC(f, rd); toc == nil || len(toc.chapters) == 0 {
 			a.fqReaderEnsureTOC(false)
 		} else {
@@ -1278,6 +1294,7 @@ func (a *app) fqReaderOpenBookmarks() {
 	if rd.bookmarksOpen {
 		rd.tocOpen = false
 		rd.typoOpen = false
+		rd.autoRead.panelOpen = false
 		rd.reloadBookmarks(f.svc)
 	} else {
 		rd.bmNoteBox.CancelFocus()
@@ -1294,6 +1311,7 @@ func (a *app) fqReaderOpenTypo() {
 	if rd.typoOpen {
 		rd.tocOpen = false
 		rd.bookmarksOpen = false
+		rd.autoRead.panelOpen = false
 	}
 }
 
@@ -1306,6 +1324,7 @@ func (a *app) fqReaderOpenSearch() {
 	rd.searchOpen = true
 	rd.searchFocusPending = true
 	rd.typoOpen = false
+	rd.autoRead.panelOpen = false
 }
 
 func fqNeedsIndent(trimmed string) bool {
@@ -1549,6 +1568,9 @@ func (a *app) fqReaderView(c *ui.Context) {
 		}
 	}
 
+	// Advance session auto-reading (scroll/paged) and keep mutual exclusion with TTS.
+	a.fqAutoReadTick(c, f, rd, nb, paged)
+
 	// Track scroll position for debounced progress checkpointing.
 	if rd.chapter != nil && rd.pendingPara < 0 && rd.pendingRestoreRatio < 0 {
 		now := c.Now()
@@ -1610,7 +1632,11 @@ func (a *app) fqReaderView(c *ui.Context) {
 				a.fqTTSFloatingBar(c, f, rd, rp, nb, winW)
 			})
 
-			ui.Box(c).Height(1).Background(rp.hairline)
+			if paged && rd.autoRead.active && rd.autoRead.pageDuration > 0 {
+				fqAutoReadPagedProgressBar(c, rd, rp, paged)
+			} else {
+				ui.Box(c).Height(1).Background(rp.hairline)
+			}
 			a.fqReaderStatusStrip(c, f, rd, rp, nb, paged, leftInset)
 		})
 
@@ -1623,6 +1649,9 @@ func (a *app) fqReaderView(c *ui.Context) {
 		}
 		if rd.typoOpen {
 			a.fqReaderTypoPopover(c, rd, rp, rightInset)
+		}
+		if rd.autoRead.active && rd.autoRead.panelOpen {
+			a.fqReaderAutoReadPopover(c, rd, rp, winW, rightInset)
 		}
 		if rd.searchOpen {
 			a.fqReaderSearchBar(c, f, rd, rp, winW, winH, rightInset, paged)
@@ -1658,8 +1687,9 @@ func (a *app) fqReaderTopBar(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRe
 			}
 		})
 
-		// Action pills: 听书, 目录, 查找, 快速书签, 书签, 排版
+		// Action pills: 听书, 自动阅读, 目录, 查找, 快速书签, 书签, 排版
 		a.fqTTSBarButton(c, f, rd, rp, compact)
+		a.fqAutoReadBarButton(c, f, rd, rp, compact)
 		if fqReaderBarBtn(c.Key("fq-rd-btn-toc"), rp, fqIconTOC, "目录", rd.tocOpen, compact).Clicked() {
 			a.fqReaderOpenTOC()
 		}
@@ -1696,6 +1726,11 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 	if paged {
 		sc.Scrollbars(false)
 	}
+	if rd.autoRead.active {
+		sc.OnClick(func() {
+			a.fqAutoReadTogglePause()
+		})
+	}
 	var prevScrollTop float32
 	hasScrollTop := false
 	if sb := sc.Bounds(); sb.H > 0 {
@@ -1708,7 +1743,7 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 	ttsPara, ttsHighlighted := a.fqTTSHighlightPara(f, rd)
 	ttsBarOpen := a.fqTTSActiveForReader(f, rd)
 	customFont := rd.fontFamily
-	selectable := !ch.FontUnmapped
+	selectable := !ch.FontUnmapped && !rd.autoRead.active
 	indentOn := !rd.noIndent
 	paraGap := fontSize * 0.72
 	measuredAny := false
@@ -2932,6 +2967,9 @@ func (a *app) fqReaderEscape() bool {
 	case rd.typoOpen:
 		rd.typoOpen = false
 		return true
+	case rd.autoRead.panelOpen:
+		rd.autoRead.panelOpen = false
+		return true
 	case rd.bookmarksOpen:
 		rd.bookmarksOpen = false
 		rd.bmNoteBox.CancelFocus()
@@ -2976,7 +3014,7 @@ func (a *app) fqReaderHasOverlay() bool {
 		return false
 	}
 	rd := &a.fq.reader
-	return rd.searchOpen || rd.typoOpen || rd.bookmarksOpen || rd.tocOpen
+	return rd.searchOpen || rd.typoOpen || rd.autoRead.panelOpen || rd.bookmarksOpen || rd.tocOpen
 }
 
 // fqReaderInputFocused reports whether a reader text input currently holds focus.

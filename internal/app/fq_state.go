@@ -852,6 +852,7 @@ func (f *fqApp) fqNeighborChapters(sourceID, bookID, itemID string, ch *fq.Chapt
 func (a *app) fqSelectRoot(root fqRootKind) {
 	f := a.ensureFQ()
 	if top := f.top(); top != nil && top.kind == fqPageReader {
+		a.fqAutoReadStop()
 		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 	}
@@ -885,6 +886,7 @@ func (a *app) fqPop() {
 		return
 	}
 	if f.stack[len(f.stack)-1].kind == fqPageReader {
+		a.fqAutoReadStop()
 		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 	}
