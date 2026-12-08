@@ -161,8 +161,8 @@ func TestFQAuthDialogCookiePasteVerifyAndLogout(t *testing.T) {
 	if !a.fqModalOpen() || !a.fq.authUI.authOpen {
 		t.Fatalf("expected auth dialog open")
 	}
-	if !tt.HasText("网页端免费账号仅可读前 10 章") {
-		t.Fatalf("missing honest free-account note; texts=%q", tt.Texts())
+	if !tt.HasText("免费章节默认无需登录即可直接阅读") {
+		t.Fatalf("missing direct-read account note; texts=%q", tt.Texts())
 	}
 
 	// Reject control characters / non-session cookies without mutating auth.

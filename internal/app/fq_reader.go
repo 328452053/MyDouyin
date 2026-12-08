@@ -1334,6 +1334,12 @@ func fqSourceBadge(f *fqApp, rd *fqReaderState, ch *fq.ChapterContent) (label st
 	if fqNormSource(rd.sourceID) != fq.BuiltinSourceID {
 		return f.sourceLabel(rd.sourceID), true
 	}
+	if ch.SourceName == fq.SourceApp {
+		if ch.Locked {
+			return "试读", false
+		}
+		return "番茄正文", false
+	}
 	if ch.Locked {
 		return "网页试读", false
 	}
@@ -1847,7 +1853,7 @@ func (a *app) fqReaderLockedCard(c *ui.Context, rd *fqReaderState, rp fqReaderPa
 	if len(rd.trimmedParas) == 0 {
 		title = "受限章节"
 	}
-	body := "当前章节需在 App 免费阅读，网页端仅支持 SVIP 会员畅读全文"
+	body := "默认阅读通道暂不可用，当前已回退网页试读；可点击重新加载，或登录 SVIP 网页账号 / 配置外部解析"
 	if isPaid {
 		title = "付费章节"
 		body = "当前为付费章节，仅支持阅读已授权内容"

@@ -19,6 +19,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -442,4 +444,20 @@ func TestDirectoryCacheWebSnapshotInvalidatedWithAppChannel(t *testing.T) {
 		t.Fatalf("app directory chapters = %d", len(got.Chapters))
 	}
 	_ = f
+}
+
+func TestAppClientSaveProfileCreatesParentDir(t *testing.T) {
+	profilePath := filepath.Join(t.TempDir(), "nested", "dir", "fanqie-app-device.json")
+	c := newAppClient(appClientOptions{ProfilePath: profilePath})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, err := c.loadProfileLocked(); err != nil {
+		t.Fatalf("loadProfileLocked: %v", err)
+	}
+	if err := c.saveProfileLocked(); err != nil {
+		t.Fatalf("saveProfileLocked with missing parent dir: %v", err)
+	}
+	if _, err := os.Stat(profilePath); err != nil {
+		t.Fatalf("profile not written: %v", err)
+	}
 }

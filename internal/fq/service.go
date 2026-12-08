@@ -424,9 +424,9 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 }
 
 // Chapter retrieves sanitized chapter paragraphs using the chain:
-// disk cache -> (if built-in & sidecar enabled) sidecar -> Web SSR fallback.
-// Locked previews are not written to disk cache so signing in or enabling a
-// sidecar takes effect immediately.
+// disk cache -> (if built-in & sidecar enabled) sidecar -> anonymous app
+// channel -> Web SSR fallback. Locked previews are not written to disk cache
+// so signing in or enabling a sidecar takes effect immediately.
 func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, refresh bool) (*ChapterContent, error) {
 	srcID := normalizeSourceID(sourceID)
 	if srcID == BuiltinSourceID {

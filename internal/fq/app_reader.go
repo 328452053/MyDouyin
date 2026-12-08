@@ -6,6 +6,7 @@ package fq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"regexp"
@@ -115,7 +116,7 @@ func (c *appClient) fetchChapterRaw(ctx context.Context, bookID, itemID string) 
 // with a fresh device when the server throttles into empty responses.
 func (c *appClient) Chapter(ctx context.Context, bookID, itemID string) (*ChapterContent, error) {
 	raw, markup, err := c.fetchChapterRaw(ctx, bookID, itemID)
-	if errors := err; errors != nil && errors == errEmptyResponse {
+	if errors.Is(err, errEmptyResponse) {
 		c.resetDevice()
 		raw, markup, err = c.fetchChapterRaw(ctx, bookID, itemID)
 	}

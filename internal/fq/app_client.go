@@ -117,11 +117,11 @@ func (c *appClient) saveProfileLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := c.profilePath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(c.profilePath), 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(c.profilePath), 0o755); err != nil {
+	tmp := c.profilePath + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, c.profilePath)

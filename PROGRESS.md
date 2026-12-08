@@ -1,5 +1,16 @@
 # PROGRESS
 
+## 番茄小说（MyFanqie）免登录直读的已知局限（2026-12-08，#323）
+
+- **做法**：`Service.Chapter` 与 `Service.Directory` 默认优先走内置匿名 App 通道（`internal/fq/app_*.go`、`internal/sign/fq`，`2a5d67a`、`da50847`），免费章节无需扫码登录或网页 SVIP 即可直接阅读，磁盘缓存里的旧 `fanqie-web` 目录快照会自动失效重拉；通道失败或遇到付费章节时自动回退网页通道。付费章节、付费短篇与付费出版物仍保持锁定，不绕过任何付费鉴权。
+- **口径与收尾**：应用内账号弹窗、设置页、Sidecar 说明、阅读器来源角标（`番茄正文` / `试读` 与 `网页正文` / `网页试读` 区分）及回退试读提示已按「免费章节默认免登录直读，网页登录用于回退与已购/SVIP 付费内容」统一，并同步英文 `i18n` 与 `ROADMAP.md`。修复 `appClient.saveProfileLocked` 先写临时文件再 `MkdirAll` 的顺序问题，以及 `app_reader.go` 的 `errors.Is` 判断。
+- **验证到哪一步**：离线端到端假服务端测试（设备注册、密钥协商、正文加解密、付费章锁定、旧网页目录快照失效、缺父目录保存设备档案）、UI 文案/角标单测及全仓 `go test -short . ./internal/...` 通过。本次收尾未重跑 `FQ_LIVE_TEST=1` 线上联调（`2a5d67a`、`da50847` 提交记录已注明线上验证通过）。
+- **已知局限与未做项**：
+  - `app_reader.go` 将 `sale_type == "publication"` 一并判为 `paidPublication = true`，比 `app_catalog.go`（`paid_publication` 且 `book_type != 0`）更保守；免费出版书正文是否会被误标锁定尚未用真实线上样本核对，本次保留保守判定避免误放行付费书。
+  - `app_catalog.go` 获取目录失败并回退写入 `fanqie-web` 快照后，`Service.Directory` 下次仍会跳过 24h TTL 再试一次 App 通道；若 App 目录持续不可用，会增加重复回退请求。
+  - `README.md`、`README.en.md` 与 `docs/index.html` 尚未补充 MyFanqie 整节介绍与截图。
+  - 账号云端书架同步（#354）、听书 TTS（#355）、URL/Legado 书源（#353）、WebDAV 书架备份、整书离线批量缓存、TXT/EPUB 导出、阅读器快捷键自定义与 Android / TV 端尚未接入。
+
 ## Windows 长时间连播内存与线程增长的已知局限（2026-12-08，#342）
 
 - **查到什么**：MSI（Windows 11 22621，Intel Arc + RTX 4070 Laptop）桌面会话实测，原先 `mygo/ui/video` 每打开一集视频都新建一套独立的 `ID3D11Device`、`ID3D11DeviceContext` 与 `IMFDXGIDeviceManager`。`IMFMediaEngine::Shutdown()` 与 `Release()` 同步返回那一刻，Media Foundation 后台异步队列仍持有 `mgr=7, ctx=3, dev=27` 个 COM 引用，而 `e.notify` 用假引用计数（恒返回 1）当场调 `CoTaskMemFree`，压测重用该内存块时触发崩溃。对照实验确认：仅残留 1 个 `ID3D11Device` 引用就会钉死 `+17.2` 个驱动工作线程、`+40.0 MiB` 私有内存、`+110` 个句柄；残留整套引擎与设备为 `+18.2~25` 线程、`+65~90 MiB` 私有内存、`+180` 句柄，按红果每分钟切 1 集算，120 分钟正好对应报告的 `2934 线程 / 22167 句柄 / 12.4 GB`。

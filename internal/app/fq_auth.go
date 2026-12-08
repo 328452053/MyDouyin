@@ -1960,7 +1960,7 @@ func (a *app) fqAuthDialog(c *ui.Context) {
 				})
 			})
 		} else {
-			ui.Text(c, tl("网页端免费账号仅可读前 10 章，SVIP 会员登录后可网页畅读全文；凭证仅保存在本机系统钥匙串")).
+			ui.Text(c, tl("免费章节默认无需登录即可直接阅读；登录网页账号用于回退读取及已购 / SVIP 付费内容，凭证仅保存在本机系统钥匙串")).
 				FontSize(12).LineHeight(1.45).TextColor(pal.muted)
 		}
 
@@ -2155,7 +2155,7 @@ func (a *app) fqSourcesDialog(c *ui.Context) {
 }
 
 func (a *app) fqSidecarTabBody(c *ui.Context, f *fqApp, au *fqAuthUIState) {
-	ui.Text(c, tl("连接本机独立运行的 HTTP 全文服务（例如自建 GPL 侧车服务），主程序不内置第三方密钥；留空则仅使用官网网页接口")).
+	ui.Text(c, tl("连接本机独立运行的 HTTP 全文服务（例如自建 GPL 侧车服务）；留空则默认使用内置阅读通道，并在需要时回退官网网页接口")).
 		FontSize(12).LineHeight(1.45).TextColor(pal.muted)
 
 	if kerr := f.keychainUnavailableErr(); kerr != nil {
@@ -2394,7 +2394,7 @@ func (a *app) fqSettingsExtra(c *ui.Context, group func(string, func()), row fun
 	// settings in another mode does not touch the OS Keychain.
 	f := a.fq
 	group("番茄小说 · 账号与扩展", func() {
-		acctNote := "未登录，点击登录并在系统钥匙串中保存凭证"
+		acctNote := "未登录（免费章节可直接阅读），点击可保存网页账号凭证"
 		signedOrExpired := false
 		nick := ""
 		if f != nil && f.svc != nil {
@@ -2407,9 +2407,9 @@ func (a *app) fqSettingsExtra(c *ui.Context, group func(string, func()), row fun
 			case st.Authenticated && st.IsVIP:
 				acctNote = "已登录（SVIP 会员）"
 			case st.Authenticated:
-				acctNote = "已登录（免费账号，网页端仅可读前 10 章）"
+				acctNote = "已登录（免费账号，免费章节可直接阅读）"
 			default:
-				acctNote = "未登录，网页端仅可读前 10 章"
+				acctNote = "未登录（免费章节可直接阅读）"
 			}
 		}
 		row("网页账号", acctNote, func() {
