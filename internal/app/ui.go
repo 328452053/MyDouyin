@@ -2457,6 +2457,10 @@ func (a *app) pipView(c *ui.Context) {
 				}
 				ui.Text(c, tl(title)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 				a.pipShapeButton(c)
+				if iconButton(c.Key("pip-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
+					a.toggleStealth()
+					a.redraw()
+				}
 				if iconButton(c.Key("pip-back"), iconPipBack, 16, white, "回到主窗口").Clicked() {
 					a.leavePip()
 					a.redraw()
