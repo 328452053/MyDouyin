@@ -161,6 +161,15 @@ class ContractJsonTest {
         assertTrue(biliAuth.signedIn)
         assertEquals("user1", biliAuth.account)
 
+        val chapter = fixture("readChapter", ReadChapter.serializer())
+        assertEquals(listOf("落雪了。", "天黑了。"), chapter.paragraphs)
+        assertEquals(1 to 3, chapter.index to chapter.total)
+        assertEquals("7200000000000000103", chapter.nextId)
+        assertEquals(1, chapter.paragraph)
+        assertFalse(chapter.locked)
+        val sent = CoreJson.parseToJsonElement(CoreJson.encodeToString(ReadProgress.serializer(), fixture("readProgress", ReadProgress.serializer())))
+        assertEquals(fixtures["readProgress"], sent)
+
         val proxy = fixture("proxyUpdate", ProxyUpdate.serializer())
         assertEquals("http://127.0.0.1:7890", proxy.proxyUrl)
 

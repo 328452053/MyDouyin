@@ -76,6 +76,7 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
                     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(card.title, style = MaterialTheme.typography.displaySmall, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val meta = listOfNotNull(
+                            card.author.takeIf { card.source == Mode.FANQIE && it.isNotEmpty() },
                             card.score.takeIf { it.isNotEmpty() }?.let { "★ $it" },
                             det?.year?.takeIf { it.isNotEmpty() },
                             det?.area?.takeIf { it.isNotEmpty() },
@@ -110,19 +111,29 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
     val route = det.routes.firstOrNull { it.id == ui.routeId } ?: det.routes.firstOrNull()
     val episodes = route?.episodes.orEmpty()
     val resumeEp = episodes.firstOrNull { it.index == det.resumeEpisodeIndex }
+    // A book (MyFanqie) reads its chapters; it has been read when the core names a resume route.
+    val book = (det.card ?: ui.card).source == Mode.FANQIE
+    val canResume = resumeEp != null && if (book) det.resumeRouteId.isNotEmpty() else det.resumePositionSec > 0
     item("actions") {
         val modifier = if (LocalIsTv.current) Modifier.focusRestorer() else Modifier.horizontalScroll(rememberScrollState())
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier) {
-            val canResume = det.resumePositionSec > 0 && resumeEp != null
             PillButton(
-                if (canResume) "继续播放 ${resumeEp.title.ifEmpty { "第${resumeEp.index + 1}集" }} ${formatTime(det.resumePositionSec.toLong())}" else "播放",
+                when {
+                    book && canResume -> "继续阅读 ${resumeEp!!.title}"
+                    book -> "开始阅读"
+                    canResume -> "继续播放 ${resumeEp!!.title.ifEmpty { "第${resumeEp.index + 1}集" }} ${formatTime(det.resumePositionSec.toLong())}"
+                    else -> "播放"
+                },
                 { vm.playFromDetail(resumeEp?.index ?: episodes.firstOrNull()?.index ?: 0, resume = canResume) },
                 Modifier.focusRequester(play),
                 selected = true,
                 leading = "▶",
             )
-            if (canResume) PillButton("从头播放", { vm.playFromDetail(episodes.firstOrNull()?.index ?: 0, resume = false) })
-            if (det.canCollect) PillButton(if (det.collected) "已收藏" else "收藏", { vm.toggleDetailAction(InteractAction.COLLECT) }, selected = det.collected, leading = if (det.collected) "★" else "☆")
+            if (canResume) PillButton(if (book) "从第一章读" else "从头播放", { vm.playFromDetail(episodes.firstOrNull()?.index ?: 0, resume = false) })
+            if (det.canCollect) {
+                val label = if (book) (if (det.collected) "已在书架" else "加入书架") else (if (det.collected) "已收藏" else "收藏")
+                PillButton(label, { vm.toggleDetailAction(InteractAction.COLLECT) }, selected = det.collected, leading = if (det.collected) "★" else "☆")
+            }
             if (det.canFollow) {
                 val followText = if ((det.card ?: ui.card).source == Mode.LIVE) {
                     if (det.followed) "已关注" else "关注主播"
@@ -149,7 +160,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
         val groups = (episodes.size + EPISODES_PER_GROUP - 1) / EPISODES_PER_GROUP
         item("episodes") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("选集 · 共 ${episodes.size} 集")
+                SectionTitle(if (book) "目录 · 共 ${episodes.size} 章" else "选集 · 共 ${episodes.size} 集")
                 if (groups > 1) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = Modifier.focusRestorer()) {
                         items((0 until groups).toList()) { g ->
@@ -162,10 +173,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
                 val shown = episodes.drop(ui.group * EPISODES_PER_GROUP).take(EPISODES_PER_GROUP)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = Modifier.focusRestorer()) {
                     itemsIndexed(shown, key = { _, e -> e.index }) { _, ep ->
+                        val here = canResume && ep.index == det.resumeEpisodeIndex
                         PillButton(
                             ep.title.ifEmpty { "第${ep.index + 1}集" },
-                            { vm.playFromDetail(ep.index, resume = ep.index == det.resumeEpisodeIndex && det.resumePositionSec > 0) },
-                            selected = ep.index == det.resumeEpisodeIndex && det.resumePositionSec > 0,
+                            { vm.playFromDetail(ep.index, resume = here) },
+                            selected = here,
                         )
                     }
                 }

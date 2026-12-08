@@ -8,7 +8,7 @@ import (
 // Wire JSON types shared with tv/android (Models.kt), verified by
 // internal/core/contract_test.go and ContractJsonTest.kt.
 
-// Mode is one of the eight modes, by the id the contract gives it.
+// Mode is one of the nine modes, by the id the contract gives it.
 type Mode string
 
 const (
@@ -20,10 +20,11 @@ const (
 	ModeDouyin  Mode = "douyin"
 	ModeTikTok  Mode = "tiktok"
 	ModeLive    Mode = "live"
+	ModeFanqie  Mode = "fanqie"
 )
 
 // AllModes is every mode, in the order the TV shows them.
-var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive}
+var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie}
 
 // modes is every mode, in the order the TV shows them.
 var modes = AllModes
