@@ -664,10 +664,11 @@ type fqApp struct {
 	rank *fqRankState
 
 	// Wave 3 sub-states (types defined in fq_seams.go and owned by fq_reader.go / fq_auth.go / fq_hg_link.go)
-	reader fqReaderState
-	authUI fqAuthUIState
-	hgLink fqHGLinkState
-	tts    fqTTSState
+	reader    fqReaderState
+	authUI    fqAuthUIState
+	hgLink    fqHGLinkState
+	tts       fqTTSState
+	shelfSync fqShelfSyncState
 }
 
 func newFQApp(cfg fq.Config) *fqApp {
@@ -857,7 +858,10 @@ func (a *app) fqSelectRoot(root fqRootKind) {
 	f.stack = nil
 	f.root = root
 	switch root {
-	case fqRootShelf, fqRootRecent:
+	case fqRootShelf:
+		f.reloadLocal()
+		a.fqMaybeAutoSyncShelf(true)
+	case fqRootRecent:
 		f.reloadLocal()
 	case fqRootMall:
 		if sameRoot {
@@ -913,6 +917,8 @@ func (a *app) fqEnsureActiveLoaded() {
 		return
 	}
 	switch f.root {
+	case fqRootShelf:
+		a.fqMaybeAutoSyncShelf(false)
 	case fqRootMall:
 		a.fqEnsureMallLoaded()
 	case fqRootRank:
@@ -1669,6 +1675,7 @@ func (a *app) fqToggleShelf(sum fq.BookSummary, chapterTotal int) {
 	}
 	f.reloadLocal()
 	a.toast = "已加入书架"
+	a.fqOnLocalShelfAdded(f, srcID, sum.BookID)
 }
 
 func (a *app) fqRemoveFromShelf(sourceID, bookID string) {
@@ -1676,12 +1683,15 @@ func (a *app) fqRemoveFromShelf(sourceID, bookID string) {
 	if f.svc == nil || bookID == "" {
 		return
 	}
-	if err := f.svc.RemoveFromShelf(fqNormSource(sourceID), bookID); err != nil {
+	srcID := fqNormSource(sourceID)
+	prev, hadPrev := f.svc.GetShelfItem(srcID, bookID)
+	if err := f.svc.RemoveFromShelf(srcID, bookID); err != nil {
 		a.toast = "移出书架失败：" + err.Error()
 		return
 	}
 	f.reloadLocal()
 	a.toast = "已移出书架"
+	a.fqOnLocalShelfRemoved(f, srcID, prev, hadPrev)
 }
 
 func (a *app) fqStartOrResume(d *fqDetailState) {

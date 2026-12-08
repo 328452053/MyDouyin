@@ -327,6 +327,7 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 			})
 		}
 		ui.Spacer(c)
+		a.fqShelfSyncHeaderControls(c, f)
 		if fqActionPill(c, "fq-shelf-import", fqIconImport, "导入", false).Tooltip(tl("导入书架备份")).Clicked() {
 			a.fqImportShelfAction()
 		}
@@ -337,6 +338,8 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 			a.fqSelectRoot(fqRootMall)
 		}
 	})
+
+	a.fqShelfSyncBanner(c, f, inset)
 
 	if len(f.shelf) == 0 {
 		ui.Column(c.Key("fq-shelf-empty")).Grow(1).Center().Gap(12).Padding(32).Children(func() {

@@ -675,6 +675,23 @@ func (s *Service) ImportShelfJSON(data []byte) (importedItems, importedBookmarks
 	return s.store.ImportJSON(data)
 }
 
+func (s *Service) FetchCloudShelf(ctx context.Context) ([]ShelfItem, error) {
+	items, _, err := s.web.fetchCloudShelf(ctx)
+	return items, err
+}
+
+func (s *Service) SyncCloudShelf(ctx context.Context) (CloudShelfSyncResult, error) {
+	return s.syncCloudShelf(ctx)
+}
+
+func (s *Service) AddCloudShelf(ctx context.Context, bookID string) error {
+	return s.web.addCloudShelf(ctx, bookID)
+}
+
+func (s *Service) RemoveCloudShelf(ctx context.Context, bookID string) error {
+	return s.web.removeCloudShelf(ctx, bookID)
+}
+
 // --- Web Session Auth ---
 
 func (s *Service) AuthStatus() AuthStatus {

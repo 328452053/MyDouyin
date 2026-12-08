@@ -3751,4 +3751,16 @@ var enText = map[string]string{
 	"弹幕占用画面上方黑边":      "Danmaku also fly over the black bar above the picture",
 	"打开/收起侧栏（评论、选集等）": "Open/close the side panel (comments, parts, …)",
 	"侧栏宽度分隔条":         "Side panel width divider",
+
+	// 番茄小说云书架同步 (#354)
+	"同步":         "Sync",
+	"同步番茄网页云书架":  "Sync Fanqie web cloud bookshelf",
+	"上次同步：%s":    "Last synced: %s",
+	"云书架同步失败：%s": "Cloud bookshelf sync failed: %s",
+	"云书架同步失败：登录态已过期，请重新登录":  "Cloud bookshelf sync failed: session expired; please sign in again",
+	"云书架部分元数据加载失败：%s":       "Some cloud bookshelf metadata failed to load: %s",
+	"同步加入书架失败：%s":           "Failed to sync shelf addition: %s",
+	"同步加入书架失败：登录态已过期，请重新登录": "Failed to sync shelf addition: session expired; please sign in again",
+	"同步移出书架失败：%s":           "Failed to sync shelf removal: %s",
+	"同步移出书架失败：登录态已过期，请重新登录": "Failed to sync shelf removal: session expired; please sign in again",
 }
