@@ -1,6 +1,7 @@
 package dev.margbug.mydouyin.tv.player
 
 import android.os.SystemClock
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -45,7 +46,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,8 +65,10 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -122,6 +127,11 @@ import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import kotlinx.coroutines.delay
 
 private val SIDE_PANEL = 320.dp
+private val DOCK_PREFERRED_MAX = 280.dp
+private val DOCK_MIN_WIDTH = 160.dp
+private val RIGHT_PANEL_MIN_CONTENT = 240.dp
+private val SIDE_GAP = 24.dp
+private val OVERLAY_SCRIM_FADE = 48.dp
 
 internal fun fittedVideoSize(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): DpSize {
     val aspect = videoAspect.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
@@ -129,18 +139,122 @@ internal fun fittedVideoSize(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): D
     return DpSize(width, minOf(maxHeight, width / aspect))
 }
 
+internal fun shortOverscanH(maxWidth: Dp): Dp = minOf(TvDims.overscanH, maxWidth * 0.05f)
+internal fun shortOverscanV(maxHeight: Dp): Dp = minOf(TvDims.overscanV, maxHeight * 0.05f)
+
+internal data class ShortStageLayout(
+    val stageSize: DpSize,
+    val edgeH: Dp,
+    val edgeV: Dp,
+    val dockMaxWidth: Dp,
+    val rightPanelWidth: Dp,
+    val rightPanelStartPadding: Dp,
+    val rightPanelOverlapsStage: Boolean,
+)
+
+/**
+ * Unified stage & side-panel geometry for [ShortFeedScreen] across all TV/projector resolutions
+ * (including 640x360dp, 853x480dp, 960x540dp) and video aspects (9:16, 3:4, 1:1, 16:9) (#267, #265).
+ * The video always fits naturally in one centered slot, while the left dock and right panel sit in the
+ * margins on wide portrait screens and float with a dark scrim when margins are narrow.
+ */
+internal fun shortStageLayout(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): ShortStageLayout {
+    val safeW = maxWidth.coerceAtLeast(1.dp)
+    val safeH = maxHeight.coerceAtLeast(1.dp)
+    val aspect = videoAspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.4f, 2.4f) ?: (16f / 9f)
+    val stageSize = fittedVideoSize(safeW, safeH, aspect)
+    val edgeH = shortOverscanH(safeW)
+    val edgeV = shortOverscanV(safeH)
+    val sideWidth = ((safeW - stageSize.width) / 2f).coerceAtLeast(0.dp)
+
+    val dockMaxWidth = minOf(DOCK_PREFERRED_MAX, (safeW - edgeH * 2).coerceAtLeast(DOCK_MIN_WIDTH))
+
+    val nonOverlapContent = sideWidth - edgeH - SIDE_GAP
+    val rightPanelOverlapsStage = nonOverlapContent < RIGHT_PANEL_MIN_CONTENT
+    val rightPanelStartPadding = if (rightPanelOverlapsStage) OVERLAY_SCRIM_FADE else SIDE_GAP
+    val rightPanelWidth = if (rightPanelOverlapsStage) {
+        val contentW = minOf(SIDE_PANEL, (safeW * 0.45f).coerceAtLeast(RIGHT_PANEL_MIN_CONTENT))
+        minOf(safeW, contentW + edgeH + rightPanelStartPadding)
+    } else {
+        sideWidth
+    }
+
+    return ShortStageLayout(
+        stageSize = stageSize,
+        edgeH = edgeH,
+        edgeV = edgeV,
+        dockMaxWidth = dockMaxWidth,
+        rightPanelWidth = rightPanelWidth,
+        rightPanelStartPadding = rightPanelStartPadding,
+        rightPanelOverlapsStage = rightPanelOverlapsStage,
+    )
+}
+
+internal enum class ShortStageOverlay {
+    /** Active video has rendered its first frame: expose the live surface. */
+    NONE,
+    /** Switching, resolving, or buffering before first frame: show opaque cover + loading hint. */
+    LOADING,
+    /** Switch/playback failed before first frame: show opaque cover + error message. */
+    ERROR,
+}
+
+internal fun shortStageOverlay(
+    session: PlaySession?,
+    currentCardId: String?,
+    switching: Boolean,
+    renderedFirstFrame: Boolean,
+    hasError: Boolean,
+): ShortStageOverlay {
+    val cardMismatch = session != null && currentCardId != null &&
+        session.id != currentCardId && session.episodes.size <= 1
+    val waitingForVideo = switching || session == null || cardMismatch || !renderedFirstFrame
+    return when {
+        hasError && waitingForVideo -> ShortStageOverlay.ERROR
+        waitingForVideo -> ShortStageOverlay.LOADING
+        else -> ShortStageOverlay.NONE
+    }
+}
+
 /** Hardware-decoded video on a SurfaceView; Compose overlays draw above its hole. */
 @Composable
 fun PlayerSurface(pb: PlaybackController, modifier: Modifier = Modifier) {
     val player = pb.player
+    val frameReady = pb.renderedFirstFrame
+    val sessionId = pb.session?.sessionId
     AndroidView(
-        factory = { SurfaceView(it) },
+        factory = { context ->
+            SurfaceView(context).apply {
+                holder.addCallback(object : SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: SurfaceHolder) {
+                        parent?.requestTransparentRegion(this@apply)
+                        invalidate()
+                    }
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                        parent?.requestTransparentRegion(this@apply)
+                        invalidate()
+                    }
+                    override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+                })
+            }
+        },
         modifier = modifier,
-        // The short feed moves the stage when a video's orientation differs from the last one's, which makes a
-        // new SurfaceView and attaches it before this one is released: clearing whatever surface the player holds
-        // dropped the new one and left the video black with sound (#265). Clear only this view's.
-        onRelease = { view -> runCatching { player?.clearVideoSurfaceView(view) } },
-        update = { view -> player?.setVideoSurfaceView(view) },
+        // Clear only this view's surface so an older view releasing never strips a newer one (#265).
+        onRelease = { view ->
+            runCatching { pb.player?.clearVideoSurfaceView(view) }
+            view.tag = null
+        },
+        update = { view ->
+            if (view.tag !== player) {
+                player?.setVideoSurfaceView(view)
+                view.tag = player
+            }
+            // Refresh the punch-through hole once the new session's first frame arrives, even in clean-screen (#265).
+            if (frameReady && sessionId != null) {
+                view.parent?.requestTransparentRegion(view)
+                view.invalidate()
+            }
+        },
     )
 }
 
@@ -599,62 +713,59 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val root = remember { FocusRequester() }
     var cleanScreen by remember { mutableStateOf(false) }
     val coverUrl = card?.let { LocalCoverUrl.current(it) } ?: session?.cover.orEmpty()
-    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().playerPointerInput(vm)) {
+    val docked = state.phase == ShortPhase.ACTION_DOCK
+    val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
+    val options = state.phase == ShortPhase.OPTIONS && session != null
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .focusRequester(root)
+            .focusProperties { canFocus = !docked && !drawer && !options }
+            .focusable()
+            .playerPointerInput(vm),
+    ) {
         if (!vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.fillMaxSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.fillMaxSize().background(Color(0x66000000)))
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 9:16 sits centred between two side columns. Anything wider fills the screen and its panels
-        // float over its edges (#86): a column kept beside it left the video small even when cleared.
-        val aspect = pb.videoAspect.coerceIn(0.4f, 2.4f)
-        val portrait = aspect <= 1f
-        val stageW = if (portrait) minOf(maxHeight * aspect, maxWidth - SIDE_PANEL * 2) else minOf(maxHeight * aspect, maxWidth)
-        val stageH = stageW / aspect
-        val docked = state.phase == ShortPhase.ACTION_DOCK
-        val buttons = remember(session, cleanScreen, pb.speed) { shortFeedButtons(session, cleanScreen, pb.speed) }
-        val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
-        val options = state.phase == ShortPhase.OPTIONS && session != null
-        // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
-        val chrome = rememberChromeVisible(vm, pinned = docked || drawer || options)
-        val panelShown = drawer || options || (chrome && !cleanScreen)
-        val dock: @Composable () -> Unit = { if (docked) ActionDock(vm, buttons) { cleanScreen = !cleanScreen } }
-        val panel: @Composable () -> Unit = {
+            // Keep ShortVideoStage in one fixed Box slot for the whole feed session so portrait/landscape
+            // switches never tear down and recreate SurfaceView (#265), and ActionDock / PlaybackOptionsPanel
+            // always composite above the video with guaranteed width on every TV/projector resolution (#267).
+            val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect)
+            val buttons = remember(session, cleanScreen, pb.speed) { shortFeedButtons(session, cleanScreen, pb.speed) }
+            // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
+            val chrome = rememberChromeVisible(vm, pinned = docked || drawer || options)
+            val infoShown = !drawer && !options && chrome && !cleanScreen
+
+            ShortVideoStage(vm, coverUrl, Modifier.align(Alignment.Center).size(layout.stageSize))
+
+            FadingPanel(infoShown, Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+                ShortRightPanelBox(layout, scrim = layout.rightPanelOverlapsStage) {
+                    InfoPanel(vm, session, buttons)
+                }
+            }
+
+            if (docked) {
+                Box(
+                    Modifier.align(Alignment.CenterStart).fillMaxHeight()
+                        .background(Brush.horizontalGradient(listOf(Color(0xE6000000), Color(0xA6000000), Color.Transparent)))
+                        .padding(start = layout.edgeH, end = OVERLAY_SCRIM_FADE, top = layout.edgeV, bottom = layout.edgeV),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    ActionDock(vm, buttons, layout.dockMaxWidth) { cleanScreen = !cleanScreen }
+                }
+            }
+
             when {
-                drawer -> SideDrawer(vm, session)
-                options -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { PlaybackOptionsPanel(vm, session, Modifier.fillMaxWidth()) }
-                else -> InfoPanel(vm, session, buttons)
-            }
-        }
-        val stage: @Composable (Modifier) -> Unit = { modifier -> ShortVideoStage(vm, coverUrl, modifier) }
-        if (portrait) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) { dock() }
-                stage(Modifier.width(stageW).height(stageH))
-                Box(Modifier.weight(1f).fillMaxHeight().padding(end = TvDims.overscanH, start = 24.dp, top = TvDims.overscanV, bottom = TvDims.overscanV)) {
-                    FadingPanel(panelShown, Modifier.fillMaxSize()) { panel() }
+                drawer -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
+                    SideDrawer(vm, session)
+                }
+                options -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                        PlaybackOptionsPanel(vm, session, Modifier.fillMaxWidth())
+                    }
                 }
             }
-        } else {
-            Box(Modifier.fillMaxSize()) {
-                stage(Modifier.align(Alignment.Center).width(stageW).height(stageH))
-                if (docked) {
-                    Box(
-                        Modifier.align(Alignment.CenterStart).fillMaxHeight()
-                            .background(Brush.horizontalGradient(listOf(Color(0xE6000000), Color.Transparent)))
-                            .padding(start = TvDims.overscanH, end = 48.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) { dock() }
-                }
-                FadingPanel(panelShown, Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
-                    Box(
-                        Modifier.fillMaxHeight().width(SIDE_PANEL + TvDims.overscanH + 48.dp)
-                            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                            .padding(start = 48.dp, end = TvDims.overscanH, top = TvDims.overscanV, bottom = TvDims.overscanV),
-                    ) { panel() }
-                }
-            }
-        }
         }
     }
     LaunchedEffect(state.phase == ShortPhase.FEED_PLAYING || state.phase == ShortPhase.SPEED_2X) {
@@ -755,6 +866,26 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
 }
 
 @Composable
+private fun ShortRightPanelBox(
+    layout: ShortStageLayout,
+    scrim: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val bg = if (scrim) {
+        Modifier.background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xCC000000), Color(0xE6000000))))
+    } else {
+        Modifier
+    }
+    Box(
+        modifier.fillMaxHeight().width(layout.rightPanelWidth).then(bg)
+            .padding(start = layout.rightPanelStartPadding, end = layout.edgeH, top = layout.edgeV, bottom = layout.edgeV),
+    ) {
+        content()
+    }
+}
+
+@Composable
 private fun ShortVideoStage(
     vm: AppViewModel,
     coverUrl: String,
@@ -765,6 +896,7 @@ private fun ShortVideoStage(
     val pb = vm.playback
     val session = pb.session
     val card = vm.playbackQueue?.current
+    val overlay = shortStageOverlay(session, card?.id, pb.switching, pb.renderedFirstFrame, pb.error != null)
     Box(modifier) {
         if (isTv) PlayerSurface(pb, Modifier.fillMaxSize()) else TouchPlayerSurface(pb, Modifier.matchParentSize())
         val danmakuInset = if (isTv) TvDims.overscanV else 0.dp
@@ -772,9 +904,23 @@ private fun ShortVideoStage(
         val subtitleInset = if (isTv) 56.dp else if (raisedSubtitles) 144.dp else 24.dp
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter)
             .then(if (isTv) Modifier else Modifier.safeDrawingPadding()).padding(bottom = subtitleInset, start = 12.dp, end = 12.dp))
-        if (session == null || (card != null && session.id != card.id && session.episodes.size <= 1)) {
-            if (coverUrl.isNotEmpty()) Cover(coverUrl, Modifier.fillMaxSize(), alpha = 0.6f)
-            Text("加载中…", color = Color.White, modifier = Modifier.align(Alignment.Center))
+        if (overlay != ShortStageOverlay.NONE) {
+            // Solid black + full-opacity cover blocks stale frames from the previous video until the new
+            // video renders its first frame; removing it forces a redraw even in clean-screen mode (#265).
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                if (coverUrl.isNotEmpty()) Cover(coverUrl, Modifier.fillMaxSize(), alpha = 1f)
+                if (overlay == ShortStageOverlay.ERROR) {
+                    Box(Modifier.fillMaxSize().background(Color(0x88000000)))
+                } else {
+                    Text(
+                        "加载中…",
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.Center)
+                            .background(Color(0x88000000), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
         }
         if (pb.boosted) {
             Text(
@@ -969,38 +1115,64 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
     val isTv = LocalIsTv.current
     val pb = vm.playback
     val first = remember { FocusRequester() }
+    val panel = remember { FocusRequester() }
     fun picked() = vm.intent(UiIntent.PickedFromList)
+    val hasOptions = s.qualities.isNotEmpty() || !s.isLive
+    val qualityFocused = s.qualities.indexOfFirst { it.active }.coerceAtLeast(0)
+    val speedFocused = PlaybackController.SPEEDS.indexOfFirst { it == pb.speed }.coerceAtLeast(0)
     fun focusFirst(on: Boolean) = if (isTv && on) Modifier.focusRequester(first) else Modifier
-    Column(modifier.background(Color(0xE6101014), RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier
+            .background(Color(0xE6101014), RoundedCornerShape(16.dp))
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState())
+            .then(if (isTv && !hasOptions) Modifier.focusRequester(panel).focusable() else Modifier),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         if (s.qualities.isNotEmpty()) {
-            val focused = s.qualities.indexOfFirst { it.active }.coerceAtLeast(0)
             Text("画质", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 s.qualities.forEachIndexed { i, q ->
-                    PillButton(q.label, { if (!q.active) vm.switchQuality(q.id); picked() }, focusFirst(i == focused), selected = q.active)
+                    PillButton(q.label, { if (!q.active) vm.switchQuality(q.id); picked() }, focusFirst(i == qualityFocused), selected = q.active)
                 }
             }
         }
         if (!s.isLive) {
             Text("倍速", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlaybackController.SPEEDS.forEach { sp ->
-                    PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, focusFirst(s.qualities.isEmpty() && sp == pb.speed), selected = sp == pb.speed)
+                PlaybackController.SPEEDS.forEachIndexed { i, sp ->
+                    PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, focusFirst(s.qualities.isEmpty() && i == speedFocused), selected = sp == pb.speed)
                 }
             }
         }
     }
-    if (isTv) LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
+    if (isTv) LaunchedEffect(s.sessionId, hasOptions) {
+        repeat(3) {
+            withFrameNanos { }
+            if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+        if (!hasOptions) runCatching { panel.requestFocus() }
     }
 }
 
 @Composable
-private fun ActionDock(vm: AppViewModel, buttons: List<DockButton>, toggleClean: () -> Unit) {
+private fun ActionDock(
+    vm: AppViewModel,
+    buttons: List<DockButton>,
+    maxWidth: Dp,
+    toggleClean: () -> Unit,
+) {
     val first = remember { FocusRequester() }
-    // As wide as its widest button, so 「画质 1080P · 倍速 1.25×」 is not cut.
-    Column(Modifier.padding(end = 24.dp).width(IntrinsicSize.Max).widthIn(min = 160.dp).focusRestorer(first), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var hasFocus by remember { mutableStateOf(false) }
+    // As wide as its widest button, capped to the available width so 「画质 1080P · 倍速 1.25×」 is never cut.
+    Column(
+        Modifier
+            .width(IntrinsicSize.Max)
+            .widthIn(min = DOCK_MIN_WIDTH, max = maxWidth)
+            .onFocusChanged { hasFocus = it.hasFocus }
+            .focusRestorer(first),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         buttons.forEachIndexed { index, button ->
             PillButton(
                 button.text,
@@ -1011,8 +1183,11 @@ private fun ActionDock(vm: AppViewModel, buttons: List<DockButton>, toggleClean:
             )
         }
     }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
+    LaunchedEffect(buttons.size) {
+        if (buttons.isEmpty() || hasFocus) return@LaunchedEffect
+        repeat(3) {
+            withFrameNanos { }
+            if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
     }
 }

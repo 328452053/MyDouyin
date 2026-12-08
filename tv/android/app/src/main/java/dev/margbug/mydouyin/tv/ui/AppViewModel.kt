@@ -793,6 +793,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.onFailure { e ->
                 showError(e)
+                playback.failSwitch(errorOf(e).message)
                 if (playback.session == null) intent(UiIntent.ClosePlayer)
             }
         }
@@ -816,6 +817,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = playback.session ?: return
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
+        playback.prepareSwitch()
         resolve(r.copy(episodeIndex = ep.index, episodeId = ep.id), 0)
     }
 
@@ -847,6 +849,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun playQueuedCard() {
         val q = playbackQueue ?: return
         playOrigin = q.current
+        playback.prepareSwitch(q.current)
         resolve(queuedRequestFor(q.current))
     }
 
