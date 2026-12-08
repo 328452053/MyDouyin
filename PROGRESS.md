@@ -1,5 +1,12 @@
 # PROGRESS
 
+## 第四波桌面播放底层与小窗/下载/隐身体验的已知局限（2026-12-08，#310 #372 #313 #363 #366 #371 #370）
+
+- **Windows 本机回环流 `IStream` Range 读取（#310，mygo `5e105276`）**：`v0.2.96` 提报者日志确认 Windows 11 26300 上系统 Media Foundation 网络源对本机回环 HTTP 流不给 `MFMEDIASOURCE_CAN_SEEK`（`source flags 0x4, seekable none`）。现改为对回环、总长已知且支持 Range 的非清单流由 Go 直接发 Range 请求封装 `IStream` + `MFCreateMFByteStreamOnStream` 喂给引擎（含断流续读与释放即取消请求），HLS/DASH/直播流维持原网络源。MSI（Win11 22621）全量 `ui/video` 测试矩阵通过，**仍需提报者在 Windows 11 26300 真机复测（HLS 与 Source Reader 路径未改）**。
+- **Windows 窗口不可见时后台推进解码帧（#372、#313，mygo `5d176e48`）**：MF 帧服务模式仅在 `OnVideoStreamTick` 时放帧，此前只在窗口重绘 `Frame()` 中调用；MSI 实测窗口隐藏 15s 后恢复，带音轨视频前 4s 掉至 6–9fps（`#313`），音画拆轨的无声视频流（抖音/红果）画面与进度彻底冻在隐藏时刻（`#372`）。现改为播放中且 200ms 无窗口取帧时后台每 100ms 调一次 `OnVideoStreamTick`（不拷贝纹理，暂停/关闭即停），MSI 实测恢复后立即 30fps 且进度与真实时间一致。
+- **macOS 抖音内嵌页后台预热初始鼠标移动（#363，`9f3ec37`）**：吸收贡献者补丁思路，在 macOS 的 `web.page()` 确认安全 SDK 就绪后对尚未见过真实 `isTrusted` `mousemove` 的文档派发一次居中 `mousemove` 并等待 300ms（在 `warm()` 阶段提前消化耗时；用户已移动过真实光标的验证面板绝不补发）。`goja` 行为单测通过，**待真实抖音登录环境复测免闪窗效果**。
+- **自定义下载位置（#366，`722504f`）、小窗滚轮/快捷键与横竖屏固定（#371，`fb32464`）、隐身模式（#370，`bb578c9`、`4af2f4b`）**：「设置 → 通用 → 下载位置」与下载列表支持更改目录/恢复默认并在 WebDAV 备份 `keepLocal` 中隔离本机路径；小窗补齐透明滚轮接收层、常用播放/切集快捷键与「自动 / 竖屏 / 横屏」方向锁定；新增会话级「隐身模式」（抖音/TikTok/红果/B站/小窗控制栏眼睛按钮 + 全局快捷键），鼠标移出窗口 150ms（6px 边缘容差）后全透明 + 鼠标穿透 + 去阴影，移回即恢复。无头 UI 测试与单测全绿，**尚未在双平台多 DPI 真窗口下做人工走查**。
+
 ## 第三波桌面跨平台修复与窗口体验的已知局限（2026-12-08，#363 #300 #329 #350 #362 #345 #310 #347）
 
 - **macOS 视频宿主层遮挡网页鼠标移动（#363、#300，`3821ced`）**：播放视频后 `internal/media/layer_darwin.go` 的全窗宿主 `NSView` 即使隐藏画面仍响应 `hitTest:`，导致 WebKit `WKMouseTrackingObserver` 丢弃全部 `mousemove` / `pointermove`，仅放行点击，触发抖音验证码 `[5014][502]`。现改用 `MyDouyinVideoHostView`（`hitTest:` 返回 `0`），未采用 JS 合成事件。`macbox` 实测播视频后弹验证面板 `isTrusted` `mousemove/pointermove` 从 `0/0` 恢复为 `20/20`，原生控件遮挡区不穿透。**尚未在真实字节验证码上复测**；后台隐藏透明签名页本就收不到真实鼠标移动，不在本次修复范围内。
