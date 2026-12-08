@@ -3921,6 +3921,11 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 			a.openAuthorHandle(a.cur(), name, id, handle)
 		}
 	}
+	// byAuthor reports whether a commenter posted the video. An empty ID or
+	// handle never matches, so a comment missing them is never marked (#364).
+	byAuthor := func(id, handle string) bool {
+		return id != "" && id == sh.v.AuthorID || handle != "" && handle == sh.v.AuthorHandle
+	}
 	if cm.AuthorID == "" && cm.ReplyToID == "" {
 		who := cm.Author
 		if cm.ReplyTo != "" {
@@ -3930,9 +3935,15 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 	} else {
 		ui.Row(c.Key("who")).Gap(4).AlignItems(ui.Center).Children(func() {
 			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID, cm.AuthorHandle)
+			if byAuthor(cm.AuthorID, cm.AuthorHandle) {
+				biliTag(c, "作者", white, pal.accent)
+			}
 			if cm.ReplyTo != "" {
 				ui.Text(c, "▸").FontSize(nameSize).TextColor(pal.faint)
 				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID, "")
+				if byAuthor(cm.ReplyToID, "") {
+					biliTag(c, "作者", white, pal.accent)
+				}
 			}
 		})
 	}
