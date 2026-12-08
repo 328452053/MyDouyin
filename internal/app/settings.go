@@ -29,6 +29,7 @@ type settings struct {
 	AutoNext       bool          `json:"autoNext"`
 	ReverseNext    bool          `json:"reverseNext,omitempty"`  // 倒序连播 in an author's works or a 合集 (#229)
 	FollowLatest   bool          `json:"followLatest,omitempty"` // 关注 sorted 最新, the newest videos first (#227)
+	SearchVideos   bool          `json:"searchVideos,omitempty"` // 抖音 searches 视频 only, not 综合 (#358)
 	SkipLive       bool          `json:"skipLive,omitempty"`
 	SkipAds        bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
 	LoudnessNorm   bool          `json:"loudnessNorm,omitempty"` // 音量均衡
@@ -159,6 +160,7 @@ func (s settings) equal(other settings) bool {
 	return s.AutoNext == other.AutoNext &&
 		s.ReverseNext == other.ReverseNext &&
 		s.FollowLatest == other.FollowLatest &&
+		s.SearchVideos == other.SearchVideos &&
 		s.SkipLive == other.SkipLive &&
 		s.SkipAds == other.SkipAds &&
 		s.LoudnessNorm == other.LoudnessNorm &&
@@ -263,7 +265,7 @@ func (a *app) loadSettings(file string) {
 		hgDirect = *s.HGDirect
 	}
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
-	a.reverseNext, a.followLatest = s.ReverseNext, s.FollowLatest
+	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.setSkipLive(s.SkipLive)
 	a.setSkipAds(s.SkipAds)
 	a.setDanmakuStyle(danmakuStyle{
@@ -412,6 +414,7 @@ func (a *app) current() settings {
 		AutoNext:       a.autoNext,
 		ReverseNext:    a.reverseNext,
 		FollowLatest:   a.followLatest,
+		SearchVideos:   a.searchVideos,
 		SkipLive:       a.skipLive,
 		SkipAds:        a.skipAds,
 		LoudnessNorm:   a.loudnessNorm,

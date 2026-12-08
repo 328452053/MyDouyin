@@ -308,6 +308,44 @@ func TestSearchFromLiveTab(t *testing.T) {
 	}
 }
 
+// A search opens on 综合, as Douyin's own does; its select atop picks 视频,
+// which searches anew and is kept for the next search and run (#358). The
+// client is offline: every request fails at once.
+func TestSearchTab(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dt := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = dt })
+	http.DefaultTransport = &http.Transport{Proxy: func(*http.Request) (*url.URL, error) { return nil, errors.New("offline") }}
+	c, _ := dy.New()
+	a := withRoots(&app{c: c, pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 64), settingsFile: t.TempDir() + "/settings.json"})
+	a.search("庆余年")
+	if p := a.cur(); p.verifyPath != dy.SearchGeneralVerifyPath("庆余年") {
+		t.Fatalf("opened on %q", p.verifyPath)
+	}
+	tt := newTester(a)
+	tt.Frame()
+	shot(t, tt, "search-tab.png")
+	for _, label := range []string{"搜索分类", "视频"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%s: %v; %q", label, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	if p := a.cur(); !a.searchVideos || p.verifyPath != dy.SearchVerifyPath("庆余年") {
+		t.Fatalf("视频 picked: searchVideos=%v, %q", a.searchVideos, p.verifyPath)
+	}
+	a.search("猫")
+	if p := a.cur(); p.verifyPath != dy.SearchVerifyPath("猫") {
+		t.Fatalf("next search on %q", p.verifyPath)
+	}
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(a.settingsFile)
+	if !next.searchVideos {
+		t.Fatal("视频 not kept")
+	}
+}
+
 // Clicking the author opens their videos without pausing, Space still pauses
 // after it though the button has the focus, and the author on their own page
 // opens nothing. Live: their videos load in the background.

@@ -227,6 +227,8 @@ type page struct {
 	// verified, that it passed once: held back again, it is not asked again.
 	verifyPath string
 	verified   bool
+
+	query string // a Douyin search's keyword, which its 综合/视频 select searches anew (#358)
 }
 
 // stageHUD tracks auto-hide state for the video stage overlays (controls,
@@ -388,6 +390,7 @@ type app struct {
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	reverseNext    bool          // 倒序连播: in an author's works or a 合集, 连播 goes up the list (#229)
 	followLatest   bool          // 关注 sorted 最新: the newest videos first, not Douyin's order (#227)
+	searchVideos   bool          // 抖音 searches 视频 only, not 综合 (#358)
 	blurAction     string        // 切走窗口时, one of blurActions (#220)
 	blurResume     func()        // plays on what leaving the app paused, as it comes back
 	blurPip        bool          // 小窗 opened as the app was left, closed as it comes back
@@ -2985,6 +2988,31 @@ func (a *app) setFollowLatest(on bool) {
 	}
 }
 
+// searchPage is what Douyin finds for q: 综合, as Douyin's own search page
+// opens, or 视频 only while the select atop it says so (#358).
+func (a *app) searchPage(q string) *page {
+	p := &page{title: "搜索：" + q, grid: true, query: q}
+	p.restart = func() dy.Pager[dy.Video] {
+		if a.searchVideos {
+			p.verifyPath = dy.SearchVerifyPath(q)
+			return a.c.Search(q)
+		}
+		p.verifyPath = dy.SearchGeneralVerifyPath(q)
+		return a.c.SearchGeneral(q)
+	}
+	p.next = p.restart()
+	return p
+}
+
+// setSearchVideos searches 视频 only or 综合 from then on, p's search anew.
+func (a *app) setSearchVideos(p *page, on bool) {
+	if a.searchVideos == on {
+		return
+	}
+	a.searchVideos = on
+	a.refresh(p)
+}
+
 // launchPages are the roots 抖音 can open on at launch (#257), 引力场 as
 // before unless the settings pick another.
 var launchPages = []struct{ value, label string }{{"", "引力场"}, {"picks", "精选"}, {"feed", "推荐"}}
@@ -3988,7 +4016,7 @@ func (a *app) toggle() {
 	a.preloadNextVideo(a.cur())
 }
 
-// search opens the videos found for q, and the accounts above them; from
+// search opens what is found for q, and the accounts above it; from
 // Douyin's 直播 tab or a search of it, the rooms on air found for q.
 func (a *app) search(q string) {
 	if q = strings.TrimSpace(q); q != "" {
@@ -4010,7 +4038,7 @@ func (a *app) search(q string) {
 			}()
 			return
 		}
-		p := &page{title: "搜索：" + q, next: a.c.Search(q), grid: true, verifyPath: dy.SearchVerifyPath(q)}
+		p := a.searchPage(q)
 		a.open(p)
 		go func() {
 			if us, err := a.c.SearchUsers(q); err == nil {

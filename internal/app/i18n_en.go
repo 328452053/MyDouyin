@@ -1987,6 +1987,7 @@ var enText = map[string]string{
 	"刷新推荐":         "Refresh For You",
 	"综合排序":         "Recommended order",
 	"关注排序":         "Following order",
+	"搜索分类":         "Search tab",
 	"搜索你感兴趣的内容":    "Search for what interests you",
 	"搜索直播间":        "Search live rooms",
 	"%s 人在看":       "%s watching",
