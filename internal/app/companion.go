@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -22,12 +23,14 @@ import (
 // companion): its config and sign-ins, the watch history, its YouTube
 // signer, its Douyin and TikTok pages, and its TVBox engine. Off by default.
 type companionSvc struct {
-	on      bool // the setting
-	srv     *companion.Server
-	err     string
-	code    string
-	codeExp time.Time
-	fw      companionFirewall
+	on         bool // the setting
+	srv        *companion.Server
+	err        string
+	code       string
+	codeExp    time.Time
+	fw         companionFirewall
+	lanAddrs   []string
+	lanAddrsAt time.Time
 }
 
 // companionFirewall is whether Windows Firewall lets TVs reach the
@@ -316,7 +319,7 @@ func (a *app) companionRows(c *ui.Context, row func(label, note string, control 
 	})
 	devs := srv.Devices()
 	label := fmt.Sprintf("已配对 %d 台电视，在线 %d 台", len(devs), srv.Online())
-	row(label, fmt.Sprintf("端口 %d", srv.Port()), nil)
+	row(label, a.companionAddrNote(srv.Port()), nil)
 	for _, d := range devs {
 		row(d.Name, "配对于 "+d.PairedAt.Format("2006-01-02 15:04"), func() {
 			if ui.Button(c.Key("companion-forget:"+d.ID), tl("解除配对")).Clicked() {
@@ -328,4 +331,31 @@ func (a *app) companionRows(c *ui.Context, row func(label, note string, control 
 			}
 		})
 	}
+}
+
+func (a *app) companionAddrNote(port int) string {
+	if a.comp.lanAddrsAt.IsZero() || time.Since(a.comp.lanAddrsAt) >= 5*time.Second {
+		a.comp.lanAddrs = companion.LocalLANAddrs()
+		a.comp.lanAddrsAt = time.Now()
+	}
+	return companionAddressNote(a.comp.lanAddrs, port)
+}
+
+func companionAddressNote(addrs []string, port int) string {
+	const maxShown = 3
+	shown := make([]string, 0, maxShown)
+	for _, ip := range addrs {
+		ip = strings.TrimSpace(ip)
+		if ip == "" {
+			continue
+		}
+		shown = append(shown, fmt.Sprintf("%s:%d", ip, port))
+		if len(shown) >= maxShown {
+			break
+		}
+	}
+	if len(shown) == 0 {
+		return fmt.Sprintf("端口 %d", port)
+	}
+	return tl("地址") + " " + strings.Join(shown, " / ")
 }

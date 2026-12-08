@@ -548,7 +548,17 @@ private fun SettingRow(label: String, value: String, onClick: () -> Unit) {
 fun CompanionPane(vm: AppViewModel) {
     val c = vm.companion
     val pairing = vm.pairing
-    Column(Modifier.fillMaxSize().padding(top = 8.dp, end = if (LocalIsTv.current) 80.dp else 0.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    var manualOpen by remember { mutableStateOf(false) }
+    var manualInput by remember { mutableStateOf("") }
+    var manualError by remember { mutableStateOf("") }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 8.dp, end = if (LocalIsTv.current) 80.dp else 0.dp, bottom = 24.dp)
+            .focusRestorer(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         Text("桌面 / NAS 伴侣", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
         Text(
             "电脑上的 MyDouyin 打开「客厅伴侣服务」后，电视可以一键同步订阅、登录与观看记录，并把 YouTube 签名、抖音/TikTok 签名和 MyTV 引擎交给电脑来跑。电脑关机时电视照常单机使用。",
@@ -584,12 +594,49 @@ fun CompanionPane(vm: AppViewModel) {
             PairingPad(vm, pairing)
             return@Column
         }
-        PillButton(if (vm.peers == Load.Loading) "正在搜索局域网…" else "搜索局域网里的电脑", vm::discoverCompanions, leading = "⌕")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PillButton(
+                if (vm.peers == Load.Loading) "正在搜索局域网…" else "搜索局域网里的电脑",
+                {
+                    manualOpen = false
+                    vm.discoverCompanions()
+                },
+                leading = "⌕",
+            )
+            PillButton(
+                "手动输入地址",
+                {
+                    manualError = ""
+                    manualOpen = !manualOpen
+                },
+                selected = manualOpen,
+            )
+        }
+        if (manualOpen) {
+            ManualCompanionPad(
+                value = manualInput,
+                onValueChange = { manualInput = it },
+                error = manualError,
+                onError = { manualError = it },
+                onConfirm = { peer ->
+                    manualOpen = false
+                    vm.beginPairing(peer)
+                },
+                onCancel = {
+                    manualError = ""
+                    manualOpen = false
+                },
+            )
+        }
         when (val p = vm.peers) {
             null, Load.Loading -> Unit
             is Load.Failed -> Text(p.error.message, color = TvColors.danger)
             is Load.Ready -> if (p.value.isEmpty()) {
-                Text("没找到。确认电脑和电视在同一个 Wi-Fi，并已开启「客厅伴侣服务」。", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+                Text(
+                    "没找到。确认电脑和电视在同一个 Wi-Fi 且已开启「客厅伴侣服务」；若 5G Wi-Fi 下搜不到，点「手动输入地址」填写电脑显示的 IP:端口。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TvColors.textDim,
+                )
             } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(4.dp)) {
                     items(p.value, key = { "${it.host}:${it.port}" }) { peer ->

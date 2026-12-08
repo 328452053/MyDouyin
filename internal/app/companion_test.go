@@ -83,3 +83,24 @@ func TestTVSendToLivingRoomEpisode(t *testing.T) {
 		})
 	}
 }
+
+func TestCompanionAddressNote(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		addrs []string
+		port  int
+		want  string
+	}{
+		{"single LAN IP", []string{"192.168.31.88"}, 54321, "地址 192.168.31.88:54321"},
+		{"multiple capped at 3", []string{"192.168.31.88", "10.0.0.5", "172.16.1.9", "172.16.2.9"}, 54321, "地址 192.168.31.88:54321 / 10.0.0.5:54321 / 172.16.1.9:54321"},
+		{"fallback to port when no LAN IP", nil, 54321, "端口 54321"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := companionAddressNote(tc.addrs, tc.port); got != tc.want {
+				t.Fatalf("companionAddressNote(%v, %d) = %q, want %q", tc.addrs, tc.port, got, tc.want)
+			}
+		})
+	}
+}
