@@ -694,6 +694,7 @@ type app struct {
 	launchExternalPlayer func(p tvbox.ExternalPlayer, url, title string, headers map[string]string) error                     // defaults to tvbox.LaunchExternalPlayer
 	exposeStream         func(ctx context.Context, source string, opts media.StreamOptions, vod bool) (string, func(), error) // defaults to media.ExposeProxy
 	ext                  extPlayback                                                                                          // 外部播放器 for 红果 (ext_player.go)
+	cli                  cliState                                                                                             // CLI dispatch state (cli.go)
 
 	web       web  // the app's Douyin page, which logs in and writes (web.go)
 	signedIn  bool // WebKit holds a login
@@ -4427,7 +4428,8 @@ func Run() error {
 		log.Println("douyin: already running")
 		return nil
 	}
-	mygo.App.OnSecondInstance(func([]string, string) { mygo.App.Focus() })
+	var cliQueue cliInbox
+	mygo.App.OnSecondInstance(func(args []string, _ string) { cliQueue.push(args) })
 	startLog(logDir()) // after the lock: a second instance would rotate the first's log
 	c, err := dy.New()
 	if err != nil {
@@ -4644,6 +4646,8 @@ func Run() error {
 			a.hgOpenReleaseNotice(launchNotice)
 		}
 		a.resumeLaunch(os.Args[1:])
+		a.applyLaunchCLI(os.Args[1:])
+		cliQueue.attach(a)
 		a.watchUpdates()
 		if f := stallFile(); f != "" {
 			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
