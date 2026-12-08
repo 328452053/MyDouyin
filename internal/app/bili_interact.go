@@ -1004,6 +1004,7 @@ func (a *app) biliReportProgress(bp *biliPlayer, pos time.Duration, force bool) 
 			Source: hub.Bili, ID: bp.video.BVID, Title: bp.video.Title,
 			Author: bp.video.Owner.Name, Cover: bp.video.Cover,
 			Duration: bp.duration(), Progress: pos,
+			Ref: bp.currentCID(), // the part, which picks up where it was left (#360)
 		}
 		if season := bp.pgcSeasonID; bp.pgc != nil || season > 0 {
 			// A Bangumi episode goes on as its season, as B站's own history has it.

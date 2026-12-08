@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 )
 
@@ -162,7 +164,7 @@ type biliPlayer struct {
 	pgcStatus   bili.PGCUserStatus
 	pgcStatusIn bool
 	pgcStarted  bool
-	pgcHint     biliPGCHint
+	resumeHint  biliResumeHint
 	// 追番 / 追剧 sent and not yet answered (#301); pgcStatus.Follow is
 	// what the button shows.
 	pgcFollowBusy bool
@@ -619,13 +621,24 @@ func (a *app) biliOpenVideo(v bili.Video) {
 	a.biliOpenVideoAt(v, 0)
 }
 
+// biliOpenVideoAt opens v at resume; at 0, where this machine last left it
+// (#360), with 已为您定位到上次播放 over the picture.
 func (a *app) biliOpenVideoAt(v bili.Video, resume time.Duration) {
 	if strings.TrimSpace(v.BVID) == "" {
 		return
 	}
 	b := a.ensureBili()
-	a.biliReleasePlayer()
+	a.biliReleasePlayer() // records where the video playing stopped, which may be v
 	a.biliReleaseLive()
+	var hint biliResumeHint
+	if resume <= 0 {
+		if it, ok := a.hub.Get(hub.Bili, v.BVID); ok {
+			if cid, at, ok := biliVideoResume(it); ok {
+				v.CID = cmp.Or(cid, v.CID)
+				resume, hint = at, biliResumeHint{cid: v.CID, at: at, pending: true}
+			}
+		}
+	}
 
 	bp := &biliPlayer{
 		video:        v,
@@ -633,6 +646,7 @@ func (a *app) biliOpenVideoAt(v bili.Video, resume time.Duration) {
 		drawerTab:    biliDrawerTabComments,
 		activeSubIdx: -1,
 		resume:       max(0, resume),
+		resumeHint:   hint,
 		comments:     newBiliCommentFeed(v.AID),
 	}
 	p := &biliPage{
@@ -658,6 +672,21 @@ func (a *app) biliOpenVideoAt(v bili.Video, resume time.Duration) {
 	if v.AID > 0 {
 		a.biliLoadComments(bp.comments, false)
 	}
+}
+
+// biliResumeMin is how far into a video it has to have been played for
+// opening it again to pick up there: a glance at its start does not count.
+const biliResumeMin = 10 * time.Second
+
+// biliVideoResume is where a video picks up from its record on this
+// machine's timeline: its part (cid, 0 when the record predates parts) and
+// the place. ok is false when it starts over: played less than
+// biliResumeMin, or to within pgcWatchedMargin of its end.
+func biliVideoResume(it hub.Item) (cid int64, at time.Duration, ok bool) {
+	if it.Live || it.Progress < biliResumeMin || it.Duration > 0 && it.Progress >= it.Duration-pgcWatchedMargin {
+		return 0, 0, false
+	}
+	return it.Ref, it.Progress, true
 }
 
 func (a *app) biliLoadDetail(bp *biliPlayer) {
@@ -1935,7 +1964,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		a.biliStageStatusOverlay(c, bp)
 		a.stageIndicator(c)
 		a.biliSponsorOverlay(c, bp, at, wantControls)
-		a.biliPGCHintOverlay(c, bp, wantControls)
+		a.biliResumeHintOverlay(c, bp, wantControls)
 		subBottom := onOff(wantControls, float32(78), 28)
 		hasNative := bp.activeSubIdx >= 0 && len(bp.subCues) > 0
 		if !a.syncAndDrawAISubtitle(c, "bili", bp.aiSubSource(), at, bp.paused, hasNative, subBottom, bounds.H) {
