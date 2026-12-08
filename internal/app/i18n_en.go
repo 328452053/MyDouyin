@@ -3740,4 +3740,11 @@ var enText = map[string]string{
 	"弹幕不透明度": "Danmaku opacity",
 	"弹幕显示区域": "Danmaku area",
 	"弹幕速度":   "Danmaku speed",
+
+	// merged danmaku's count (#349)
+	"同色括号":        "Plain (12)",
+	"彩色角标":        "Colored badge",
+	"合并计数显示为同色括号": "Show merged counts as plain (12)",
+	"合并计数样式":      "Merged count style",
+	"彩色角标「来了×12」，或同色括号「来了(12)」": "A colored badge, \"wow×12\", or plain in the comment's color, \"wow(12)\"",
 }

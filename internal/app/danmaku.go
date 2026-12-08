@@ -246,18 +246,19 @@ type dmGroup struct {
 // dmField is where the bullet comments over a video fly: the lane each took
 // as it set off, kept as it flies.
 type dmField struct {
-	lane   map[dy.Danmaku]int // -1: blocked, folded into a repeat, or no room: not shown
-	tail   [dmLanesMax]laneTail
-	own    dy.Danmaku    // the user's last sent: shown even when the lanes are full
-	flight time.Duration // flight duration used when these lanes were computed
-	size   float32       // font size used when these lanes were computed
-	lanes  int           // active lane count used when these lanes were computed
-	merge  bool          // repeats merging when these lanes were computed
-	block  []string      // blocked words when these lanes were computed
-	group  map[dy.Danmaku]*dmGroup
-	repeat map[string]*dmGroup    // by dmFoldKey: the latest shown, which repeats fold into
-	linger time.Duration          // how long past its flight a merged comment's pill can be on screen
-	held   map[dy.Danmaku]*dmHeld // those the pointer held still, until they have flown on and gone
+	lane      map[dy.Danmaku]int // -1: blocked, folded into a repeat, or no room: not shown
+	tail      [dmLanesMax]laneTail
+	own       dy.Danmaku    // the user's last sent: shown even when the lanes are full
+	flight    time.Duration // flight duration used when these lanes were computed
+	size      float32       // font size used when these lanes were computed
+	lanes     int           // active lane count used when these lanes were computed
+	merge     bool          // repeats merging when these lanes were computed
+	mergeText bool          // and their counts in 同色括号, which are not as wide as pills
+	block     []string      // blocked words when these lanes were computed
+	group     map[dy.Danmaku]*dmGroup
+	repeat    map[string]*dmGroup    // by dmFoldKey: the latest shown, which repeats fold into
+	linger    time.Duration          // how long past its flight a merged comment's pill can be on screen
+	held      map[dy.Danmaku]*dmHeld // those the pointer held still, until they have flown on and gone
 }
 
 // dmPointer is where the pointer is over the comments' layer, when over it.
@@ -413,13 +414,27 @@ func (b *dmBadge) paint(p *ui.Painter, x, textH float32, tint ui.Color, now time
 	p.ImageRegion(b.cv.Bitmap(), ui.Rect{W: float32(b.pxW), H: float32(b.pxH)}, dst, ui.ImageOptions{Tint: tint})
 }
 
-// danmakuWidth is how wide a comment standing for n is, its count's pill with it.
+// danmakuWidth is how wide a comment standing for n is, its count with it.
 func (a *app) danmakuWidth(text string, n int) float32 {
 	w := a.danmakuText(text).w
-	if n > 1 {
+	switch {
+	case n < 2:
+	case a.dmMergeText:
+		w += dmCountGap + a.danmakuCount(n).w
+	default:
 		w += dmBadgeGap + a.danmakuBadge(n).w
 	}
 	return w
+}
+
+// dmCountGap is the room between a merged comment and its count in 同色括号.
+const dmCountGap = 2
+
+// danmakuCount is a merged comment's count in 同色括号 (#349), as pakku
+// writes it: (12) after the text, smaller, in the comment's own white and
+// outline rather than a colored pill.
+func (a *app) danmakuCount(n int) *dmShaped {
+	return a.danmakuTextSized("("+strconv.Itoa(n)+")", a.danmakuStyle().Size*0.72)
 }
 
 // danmakuRoom is how wide a comment standing for n flies in its lane: from 2
@@ -596,10 +611,10 @@ func flyDanmakuIn[D any](a *app, f *dmField, list []D, key func(D) dy.Danmaku, a
 	st := a.danmakuStyle()
 	lanes := a.dmLaneCount(h)
 	merge := !a.dmMergeOff
-	if f.flight != flightDur || f.size != st.Size || f.lanes != lanes || f.merge != merge || !slices.Equal(f.block, a.dmBlock) {
+	if f.flight != flightDur || f.size != st.Size || f.lanes != lanes || f.merge != merge || f.mergeText != a.dmMergeText || !slices.Equal(f.block, a.dmBlock) {
 		f.lane, f.group, f.repeat, f.held = nil, nil, nil, nil
 		f.tail = [dmLanesMax]laneTail{}
-		f.flight, f.size, f.lanes, f.merge, f.block = flightDur, st.Size, lanes, merge, a.dmBlock
+		f.flight, f.size, f.lanes, f.merge, f.mergeText, f.block = flightDur, st.Size, lanes, merge, a.dmMergeText, a.dmBlock
 	}
 	laneH := a.dmLaneHeight()
 	fly := func(d dy.Danmaku, l int, age time.Duration) {
@@ -994,7 +1009,14 @@ var (
 // a composited group in danmakuLayer so semi-transparent white never grays out
 // over its own black outline.
 func (a *app) danmakuText(text string) *dmShaped {
+	return a.danmakuTextSized(text, a.danmakuStyle().Size)
+}
+
+// danmakuTextSized is danmakuText at size, as a merged comment's count is
+// in 同色括号 (#349).
+func (a *app) danmakuTextSized(text string, size float32) *dmShaped {
 	st := a.danmakuStyle()
+	st.Size = size
 	key := emojiKey{text: text, size: st.Size, weight: st.Weight}
 	if shape := a.dmShapes.items[key]; shape != nil && shape.stroke == st.Stroke {
 		return shape
@@ -1110,7 +1132,18 @@ func (a *app) danmakuLayer(c *ui.Context, key string, moving bool, fly func(w, h
 					p.Stroke(hl, ui.RGBA(255, 255, 255, 0.6*st.Opacity), hl.H/2, 1)
 				}
 				p.ImageRegion(sp.cv.Bitmap(), src, dst, ui.ImageOptions{Tint: tint})
-				if f.n > 1 {
+				switch {
+				case f.n < 2:
+				case a.dmMergeText:
+					cs := a.danmakuCount(f.n)
+					csp := a.danmakuSprite(p, cs)
+					p.ImageRegion(csp.cv.Bitmap(), ui.Rect{W: float32(csp.pxW), H: float32(csp.pxH)}, ui.Rect{
+						X: sh.w + dmCountGap - dmSpritePad,
+						Y: sh.h - cs.h - dmSpritePad, // on the text's foot
+						W: float32(csp.pxW) / csp.scale,
+						H: float32(csp.pxH) / csp.scale,
+					}, ui.ImageOptions{Tint: tint})
+				default:
 					a.danmakuBadge(f.n).paint(p, sh.w, sh.h, tint, a.dmSprites.frameNow, a.dmSprites.framePass)
 				}
 			})
@@ -1207,6 +1240,9 @@ func (a *app) danmakuSettingsButton(c *ui.Context, key string, open *bool, onOpe
 				ui.Text(c, tl("过滤")).FontSize(11.5).FontWeight(600).TextColor(vid.muted).Grow(1)
 				if dmToggle(c, key+"-merge", "合并重复", "合并重复弹幕", !a.dmMergeOff).Clicked() {
 					a.dmMergeOff = !a.dmMergeOff
+				}
+				if !a.dmMergeOff && dmToggle(c, key+"-merge-text", "同色括号", "合并计数显示为同色括号", a.dmMergeText).Clicked() {
+					a.dmMergeText = !a.dmMergeText
 				}
 				block := "屏蔽词"
 				if n := len(a.dmBlock); n > 0 {
