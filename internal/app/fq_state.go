@@ -667,6 +667,7 @@ type fqApp struct {
 	reader fqReaderState
 	authUI fqAuthUIState
 	hgLink fqHGLinkState
+	tts    fqTTSState
 }
 
 func newFQApp(cfg fq.Config) *fqApp {
@@ -849,6 +850,7 @@ func (f *fqApp) fqNeighborChapters(sourceID, bookID, itemID string, ch *fq.Chapt
 func (a *app) fqSelectRoot(root fqRootKind) {
 	f := a.ensureFQ()
 	if top := f.top(); top != nil && top.kind == fqPageReader {
+		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 	}
 	sameRoot := len(f.stack) == 0 && f.root == root
@@ -878,6 +880,7 @@ func (a *app) fqPop() {
 		return
 	}
 	if f.stack[len(f.stack)-1].kind == fqPageReader {
+		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 	}
 	f.stack = f.stack[:len(f.stack)-1]

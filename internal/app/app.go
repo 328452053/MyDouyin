@@ -553,6 +553,7 @@ type app struct {
 	settingsCompOpen    bool         // collapsible 客厅电视伴侣 panel
 	settingsDAVOpen     bool         // collapsible WebDAV 云同步 panel
 	settingsSponsorOpen bool         // collapsible B 站空降助手 panel (#278)
+	settingsFQTTSOpen   bool         // collapsible 番茄小说听书 panel (#355)
 	sponsor             sponsorSettings
 	settingsFile        string      // where the settings are kept, "" not to keep them
 	dl                  dyDownloads // 抖音 and TikTok's 下载列表 (dy_download.go)
@@ -647,6 +648,7 @@ type app struct {
 	fqSidecarURL         string
 	fqSidecarAllowRemote bool
 	fqSidecarChapterPath string
+	fqTTS                fqTTSSettings
 	openTVStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native, vod bool) (players, error)
 	launchExternalPlayer func(p tvbox.ExternalPlayer, url, title string, headers map[string]string) error                     // defaults to tvbox.LaunchExternalPlayer
 	exposeStream         func(ctx context.Context, source string, opts media.StreamOptions, vod bool) (string, func(), error) // defaults to media.ExposeProxy

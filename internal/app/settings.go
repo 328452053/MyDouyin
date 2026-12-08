@@ -110,6 +110,8 @@ type settings struct {
 	FQSidecarAllowRemote bool   `json:"fqSidecarAllowRemote,omitempty"`
 	FQSidecarChapterPath string `json:"fqSidecarChapterPath,omitempty"`
 
+	FQTTS *fqTTSSettingsJSON `json:"fqTTS,omitempty"`
+
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
 	KeyBindings map[string]string `json:"keyBindings,omitempty"`
@@ -233,6 +235,7 @@ func (s settings) equal(other settings) bool {
 		strings.TrimSpace(s.FQSidecarURL) == strings.TrimSpace(other.FQSidecarURL) &&
 		s.FQSidecarAllowRemote == other.FQSidecarAllowRemote &&
 		strings.TrimSpace(s.FQSidecarChapterPath) == strings.TrimSpace(other.FQSidecarChapterPath) &&
+		eqFQTTSSettings(s.FQTTS, other.FQTTS) &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -355,6 +358,7 @@ func (a *app) loadSettings(file string) {
 	a.fqSidecarURL = strings.TrimSpace(s.FQSidecarURL)
 	a.fqSidecarAllowRemote = s.FQSidecarAllowRemote
 	a.fqSidecarChapterPath = strings.TrimSpace(s.FQSidecarChapterPath)
+	a.applyFQTTSSettings(s.FQTTS)
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -493,6 +497,7 @@ func (a *app) current() settings {
 		FQSidecarURL:         strings.TrimSpace(a.fqSidecarURL),
 		FQSidecarAllowRemote: a.fqSidecarAllowRemote,
 		FQSidecarChapterPath: strings.TrimSpace(a.fqSidecarChapterPath),
+		FQTTS:                a.exportFQTTSSettings(),
 	}
 }
 
@@ -1099,7 +1104,7 @@ func (a *app) settingsBody(c *ui.Context) {
 				a.tvAdvancedSettings(c, &rows)
 			})
 		})
-		a.fqSettingsSection(c, group, row, seg)
+		a.fqSettingsSection(c, group, row, seg, disclosure)
 
 	case settingsKeys:
 		ui.Row(c.Key("keys-search-wrap")).Height(34).PaddingX(12).Gap(8).Radius(9).Margin(0, 0, 12, 0).AlignItems(ui.Center).

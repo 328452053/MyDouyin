@@ -1451,6 +1451,7 @@ func (a *app) fqSettingsSection(
 	group func(string, func()),
 	row func(string, string, func()),
 	seg func(string, string, string, []string, func(string)),
+	disclosure func(key, title, note, pill string, pillOK bool, open *bool, body func()),
 ) {
 	group("番茄小说", func() {
 		row("默认字号", "小说正文阅读字号（13～32 px）", func() {
@@ -1556,6 +1557,7 @@ func (a *app) fqSettingsSection(
 				a.fqRecordHistoryOff = !on
 			}
 		})
+		a.fqTTSSettingsDisclosure(c, row, disclosure)
 	})
 	a.fqSettingsExtra(c, group, row)
 }

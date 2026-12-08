@@ -336,6 +336,9 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 	if rd.chapter != nil && rd.itemID != "" && !sameChapter {
 		a.fqReaderCheckpoint()
 	}
+	if !sameChapter {
+		a.fqTTSOnChapterChanging(srcID, bookID, itemID)
+	}
 
 	var refreshPara int
 	var refreshRatio float64
@@ -456,6 +459,7 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 			rd.loading = false
 			if err != nil {
 				rd.err = err.Error()
+				a.fqTTSOnChapterLoadError()
 				return
 			}
 			rd.chapter = ch
@@ -518,6 +522,7 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 				a.fqReaderEnsureTOC(false)
 			}
 			a.fqReaderPrefetchNext(f, ch)
+			a.fqTTSOnChapterLoaded(f, rd)
 		})
 	}()
 }
@@ -1578,6 +1583,7 @@ func (a *app) fqReaderView(c *ui.Context) {
 						a.fqReaderPageEdgeZones(c, rd, rp, nb, sidePad)
 					}
 				}
+				a.fqTTSFloatingBar(c, f, rd, rp, nb, winW)
 			})
 
 			ui.Box(c).Height(1).Background(rp.hairline)
@@ -1628,7 +1634,8 @@ func (a *app) fqReaderTopBar(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRe
 			}
 		})
 
-		// Action pills: 目录, 查找, 快速书签, 书签, 排版
+		// Action pills: 听书, 目录, 查找, 快速书签, 书签, 排版
+		a.fqTTSBarButton(c, f, rd, rp, compact)
 		if fqReaderBarBtn(c.Key("fq-rd-btn-toc"), rp, fqIconTOC, "目录", rd.tocOpen, compact).Clicked() {
 			a.fqReaderOpenTOC()
 		}
@@ -1674,6 +1681,8 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 
 	selColor := rp.accent.Alpha(0.28)
 	highlightActive := rd.searchOpen && !rd.searchBookMode && len(rd.matches) > 0 && len(rd.paraMatchRange) == len(rd.trimmedParas)
+	ttsPara, ttsHighlighted := a.fqTTSHighlightPara(f, rd)
+	ttsBarOpen := a.fqTTSActiveForReader(f, rd)
 	customFont := rd.fontFamily
 	selectable := !ch.FontUnmapped
 	indentOn := !rd.noIndent
@@ -1742,8 +1751,9 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 				continue
 			}
 			_, paraMarked := rd.bookmarkedParas[i]
-			row.Children(func() {
-				if paraMarked {
+			isTTSPara := ttsHighlighted && i == ttsPara
+			renderPara := func() {
+				if paraMarked && !isTTSPara {
 					ui.Box(c).Absolute().Left(-12).Top(fontSize * 0.28).Width(3).Height(fontSize * 1.05).
 						Radius(1.5).Background(rp.accent.Alpha(0.75))
 				}
@@ -1773,6 +1783,17 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 				if selectable {
 					el.Selectable().SelectionColor(selColor)
 				}
+			}
+			row.Children(func() {
+				if isTTSPara {
+					ui.Box(c.Key("fq-tts-active-para")).Padding(6, 10, 6, 12).Radius(6).
+						Background(rp.accent.Alpha(onOff[float32](rp.dark, 0.16, 0.10))).Children(func() {
+						ui.Box(c).Absolute().Left(0).Top(5).Bottom(5).Width(3).Radius(1.5).Background(rp.accent)
+						renderPara()
+					})
+					return
+				}
+				renderPara()
 			})
 		}
 
@@ -1783,6 +1804,9 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 
 		// Editorial end-of-chapter card
 		a.fqReaderEndCard(c, rd, rp, nb, ch)
+		if ttsBarOpen {
+			ui.Box(c).Height(fqTTSBarBottomMargin)
+		}
 	})
 
 	if measuredAny {
