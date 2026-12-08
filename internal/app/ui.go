@@ -112,6 +112,8 @@ func (a *app) view(c *ui.Context) {
 		a.mainVideo.off = true
 	case modeLive:
 		a.mainVideo.off = true
+	case modeXimalaya:
+		a.mainVideo.off = true
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 	}
@@ -145,9 +147,10 @@ func (a *app) view(c *ui.Context) {
 	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
 	fqInputFocused := (a.mode == modeFanqie || a.fqBeside()) && a.fq != nil && a.fq.inputFocused(c)
 	mlInputFocused := a.mode == modeLive && a.ml != nil && a.ml.inputFocused(c)
+	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox)
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
@@ -158,6 +161,7 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
 		c.OnShortcut(ui.Cmd, ui.Key8, func() { a.switchMode(modeFanqie) })
 		c.OnShortcut(ui.Cmd, ui.Key9, func() { a.switchMode(modeLive) })
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.Key0, func() { a.switchMode(modeXimalaya) })
 		for _, k := range a.bound(actCycleMode).combos {
 			if a.mode == modeLive && a.livePlaying() && k.mods == 0 && k.key == ui.KeyM {
 				continue // M mutes the focused cell while MyLive has a stream loaded
@@ -267,6 +271,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		if a.mode == modeLive {
 			a.liveView(c)
+			return
+		}
+		if a.mode == modeXimalaya {
+			a.xmView(c)
 			return
 		}
 		if chat := a.liveChat; chat != nil && chat.view != nil {
@@ -463,6 +471,9 @@ func (a *app) view(c *ui.Context) {
 	if (a.mode == modeFanqie || a.fqBeside()) && a.fq != nil && c.Focused(a.fq.searchBox) {
 		a.fqSearchList(c)
 	}
+	if a.mode == modeXimalaya && a.xm != nil && c.Focused(a.xm.searchBox) {
+		a.xmSearchList(c)
+	}
 	a.brandMenu(c, a.brandMenuLeft())
 	px, _, over := root.PointerPosition()
 	// The left edge brings back the page's dock while it is away (#331),
@@ -516,6 +527,9 @@ func (a *app) view(c *ui.Context) {
 		if !a.liveModalOpen() {
 			a.loginPanel(c)
 		}
+	}
+	if a.mode == modeXimalaya {
+		a.xmDialogs(c)
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	a.indicatorElsewhere(c)
@@ -2745,6 +2759,8 @@ func (a *app) showsPlayer() bool {
 		return false
 	case modeLive:
 		return a.livePlaying()
+	case modeXimalaya:
+		return false
 	}
 	return len(a.pages) > 0 && a.cur().plays()
 }

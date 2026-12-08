@@ -35,6 +35,7 @@ import (
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
+	"douyin/internal/xm"
 	"douyin/internal/yt"
 )
 
@@ -613,6 +614,7 @@ type app struct {
 	tv            *tvApp
 	fq            *fqApp
 	ml            *liveApp
+	xm            *xmApp
 	guestSigner   guestLiveSigner
 
 	// MyTikTok's state (platform.go, tt_web.go).
@@ -674,6 +676,8 @@ type app struct {
 	newLiveHub           func(livehub.Config) (*livehub.Hub, error)
 	newLiveService       func(livehub.Config, *livehub.Hub) liveService
 	openLiveStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	newXMService         func(xm.Config) xm.Service
+	openXMAudio          func(ctx context.Context, rawURL string, opts media.StreamOptions) (xmAudioPlayer, error)
 	fqFontSize           int    // default 18 (13..32)
 	fqLineHeightPct      int    // default 175 (130..240 -> 1.30..2.40)
 	fqPageWidth          int    // default 760 (520..1200)
@@ -1544,6 +1548,7 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.rrApplyVolume(a.sound(modeRenren))
 	a.tvApplyVolume(a.sound(modeTVBox))
 	a.liveApplyVolume()
+	a.xmApplyVolume(a.sound(modeXimalaya))
 }
 
 // setLoudnessNorm turns 音量均衡 on or off for every stream, open or not.
@@ -1868,6 +1873,7 @@ func (a *app) applyRate() {
 	a.ytApplySpeed(a.rateOf(modeYouTube))
 	a.rrApplySpeed(a.rateOf(modeRenren))
 	a.tvApplySpeed(a.rateOf(modeTVBox))
+	a.xmApplySpeed(a.rateOf(modeXimalaya))
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {
@@ -2604,6 +2610,10 @@ func (a *app) escape() {
 	}
 	if a.mode == modeLive {
 		a.liveEscape()
+		return
+	}
+	if a.mode == modeXimalaya {
+		a.xmEscape()
 		return
 	}
 	if a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.moreOpen || a.shareOpen {
@@ -3854,6 +3864,8 @@ func (a *app) syncAwake() {
 		on, display = vp != nil && vp.Playing(), true
 	case a.mode == modeLive && a.liveAnyCellPlaying():
 		on, display = true, true
+	case a.mode == modeXimalaya && a.xmActivelyPlaying():
+		on, display = true, false
 	}
 	if sp, ok := a.sidePlayback(); !on && ok && sp.vp != nil && sp.vp.Playing() { // 分屏's side plays on
 		on, display = true, true
@@ -4025,6 +4037,8 @@ func (a *app) followVideo() {
 		if tp := a.tv.player; tp != nil {
 			follow(tp.pl.vp)
 		}
+	case a.mode == modeXimalaya && a.xmPlaying():
+		a.xmTick()
 	case a.isShortVideo() && !a.paused && len(a.pages) > 0:
 		p := a.cur()
 		if !p.plays() || p.idx >= len(p.list) {
@@ -4559,6 +4573,7 @@ func Run() error {
 			a.tvClose()
 			a.fqClose()
 			a.liveClose()
+			a.xmClose()
 			a.stopCompanion()
 			a.keepWatched()
 			if a.hub != nil {
@@ -4616,6 +4631,9 @@ func Run() error {
 		case modeLive:
 			a.ensureLive()
 			a.liveEnsureActiveLoaded()
+		case modeXimalaya:
+			a.ensureXM()
+			a.xmEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

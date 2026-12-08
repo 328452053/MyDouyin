@@ -68,6 +68,8 @@ func modeHubSource(m appMode) hub.Source {
 		return hub.Fanqie
 	case modeLive:
 		return hub.Live
+	case modeXimalaya:
+		return hub.Ximalaya
 	}
 	return hub.Douyin
 }
@@ -258,6 +260,10 @@ func (a *app) hubCheckpointActive() {
 		if top := a.fq.top(); top != nil && top.kind == fqPageReader {
 			a.fqReaderCheckpoint()
 		}
+	case modeXimalaya:
+		if a.xm != nil && a.xmActivelyPlaying() {
+			a.xmCheckpoint(true)
+		}
 	}
 }
 
@@ -320,6 +326,11 @@ func (a *app) hubEnsureWatched() {
 	if dir := a.hgDir(); dir != "" {
 		if _, err := os.Stat(filepath.Join(dir, "hongguo-history.json")); err == nil {
 			seen[hub.Hongguo] = true
+		}
+		if hp := a.xmHistoryPath(); hp != "" {
+			if _, err := os.Stat(hp); err == nil {
+				seen[hub.Ximalaya] = true
+			}
 		}
 	}
 	for _, src := range hub.Sources() {
@@ -432,6 +443,10 @@ func (a *app) hubImages(src hub.Source) *images {
 		if a.ml != nil {
 			return a.ml.img
 		}
+	case hub.Ximalaya:
+		if a.xm != nil {
+			return a.xm.img
+		}
 	}
 	return a.img
 }
@@ -492,6 +507,8 @@ func (a *app) hubOpenItem(it hub.Item) {
 		a.switchMode(modeFanqie)
 	case hub.Live:
 		a.switchMode(modeLive)
+	case hub.Ximalaya:
+		a.switchMode(modeXimalaya)
 	default:
 		a.switchMode(modeDouyin)
 		if it.Live || a.c == nil {
@@ -529,6 +546,8 @@ func (a *app) hubResume(it hub.Item) {
 		a.fqHubOpen(it)
 	case hub.Live:
 		a.liveHubOpen(it)
+	case hub.Ximalaya:
+		a.xmHubOpen(it)
 	}
 }
 
@@ -589,6 +608,9 @@ func (a *app) hubOpenNative(src hub.Source, q string) {
 	case hub.Live:
 		a.switchMode(modeLive)
 		a.liveHubSearchNative(q)
+	case hub.Ximalaya:
+		a.switchMode(modeXimalaya)
+		a.xmSearch(q)
 	default:
 		a.switchMode(modeDouyin)
 		a.query = q
@@ -978,7 +1000,7 @@ const (
 )
 
 func hubPortrait(src hub.Source) bool {
-	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo || src == hub.Renren || src == hub.TVBox || src == hub.Fanqie
+	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo || src == hub.Renren || src == hub.TVBox || src == hub.Fanqie || src == hub.Ximalaya
 }
 
 func hubSourceColor(src hub.Source) ui.Color {
@@ -999,6 +1021,8 @@ func hubSourceColor(src hub.Source) ui.Color {
 		return fanqieAccent
 	case hub.Live:
 		return liveAccent
+	case hub.Ximalaya:
+		return ximalayaAccent
 	}
 	return douyinAccent
 }
