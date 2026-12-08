@@ -72,6 +72,20 @@ func (s *settings) keepLocal(from settings) {
 	if !cfg.IsZero() {
 		s.AISub = &cfg
 	}
+	var ttsCfg fqTTSSettingsJSON
+	if s.FQTTS != nil {
+		ttsCfg = *s.FQTTS
+	}
+	if from.FQTTS != nil {
+		ttsCfg.CacheDir = from.FQTTS.CacheDir
+	} else {
+		ttsCfg.CacheDir = ""
+	}
+	if ttsCfg == (fqTTSSettingsJSON{}) {
+		s.FQTTS = nil
+	} else {
+		s.FQTTS = &ttsCfg
+	}
 }
 
 // settingsBackupJSON is the settings as they are now, as a backup.

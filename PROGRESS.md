@@ -10,16 +10,21 @@
   - #349 同色括号只换计数的样式，不像 pakku 那样按重复次数放大字号；默认仍是彩色角标。占上方黑边只对 B 站、人人和分屏副栏生效，下方黑边始终留空。侧栏宽度只有点播页能拖，直播间侧栏仍随窗口。首页封面缓存加到 200 张 / 80 MB（GPU 纹理为主），没在低显存机器上量过。
   - #349 第 5 项「分 P 下载 / 全部下载」没做：`internal/media` 的 DASH 计划已有纯 Go 的音视频合流（`buildDASHMuxedInit`、`muxDASHSegmentToFMP4`），可以照 `DownloadSABR` 写一个 `DownloadDASH`，任务接进 `dyDownloadJob` 的下载列表（像红果的 `platformHongguo`）；但它是一整个功能（每任务重新取流、地址约 2 小时过期、Referer、画质随登录、分 P 批量、断点续传），要用真实 B 站 CDN 验证，留作单独一批。
 
-## 番茄小说（MyFanqie）免登录直读的已知局限（2026-12-08，#323）
+## 番茄小说（MyFanqie）功能全量补齐的已知局限（2026-12-08，#323 #353 #354 #355）
 
-- **做法**：`Service.Chapter` 与 `Service.Directory` 默认优先走内置匿名 App 通道（`internal/fq/app_*.go`、`internal/sign/fq`，`2a5d67a`、`da50847`），免费章节无需扫码登录或网页 SVIP 即可直接阅读，磁盘缓存里的旧 `fanqie-web` 目录快照会自动失效重拉；通道失败或遇到付费章节时自动回退网页通道。付费章节、付费短篇与付费出版物仍保持锁定，不绕过任何付费鉴权。
-- **口径与收尾**：应用内账号弹窗、设置页、Sidecar 说明、阅读器来源角标（`番茄正文` / `试读` 与 `网页正文` / `网页试读` 区分）及回退试读提示已按「免费章节默认免登录直读，网页登录用于回退与已购/SVIP 付费内容」统一，并同步英文 `i18n` 与 `ROADMAP.md`。修复 `appClient.saveProfileLocked` 先写临时文件再 `MkdirAll` 的顺序问题，以及 `app_reader.go` 的 `errors.Is` 判断。
-- **验证到哪一步**：离线端到端假服务端测试（设备注册、密钥协商、正文加解密、付费章锁定、旧网页目录快照失效、缺父目录保存设备档案）、UI 文案/角标单测及全仓 `go test -short . ./internal/...` 通过。本次收尾未重跑 `FQ_LIVE_TEST=1` 线上联调（`2a5d67a`、`da50847` 提交记录已注明线上验证通过）。
-- **已知局限与未做项**：
-  - `app_reader.go` 将 `sale_type == "publication"` 一并判为 `paidPublication = true`，比 `app_catalog.go`（`paid_publication` 且 `book_type != 0`）更保守；免费出版书正文是否会被误标锁定尚未用真实线上样本核对，本次保留保守判定避免误放行付费书。
-  - `app_catalog.go` 获取目录失败并回退写入 `fanqie-web` 快照后，`Service.Directory` 下次仍会跳过 24h TTL 再试一次 App 通道；若 App 目录持续不可用，会增加重复回退请求。
-  - `README.md`、`README.en.md` 与 `docs/index.html` 尚未补充 MyFanqie 整节介绍与截图。
-  - 账号云端书架同步（#354）、听书 TTS（#355）、URL/Legado 书源（#353）、WebDAV 书架备份、整书离线批量缓存、TXT/EPUB 导出、阅读器快捷键自定义与 Android / TV 端尚未接入。
+- **做法与合入范围**：
+  - **免登录直读与口径收尾（#323，`2a5d67a`、`da50847`、`c4a4ea7`）**：`Service.Chapter` 与 `Service.Directory` 默认优先走匿名 App 通道，自动失效旧 `fanqie-web` 目录快照，失败或付费章节回退网页通道；付费章节/短篇/出版物仍保持锁定。同步更新应用内文案、英文 `i18n`、角标（`番茄正文`/`试读` vs `网页正文`/`网页试读`）、`ROADMAP.md` 与 `#323` 评论，修复 `saveProfileLocked` 建目录顺序与 `app_reader.go` `errors.Is`。
+  - **基础增强（`2635eba`）**：修复分屏副栏阅读器抢占主栏快捷键（未放大时不注册窗口快捷键）；#353 安全子集接入 SSRF 防护 URL 书源导入（复用 `publicClient` DNS+dial 校验、禁 HTTPS 降级、限重定向与 4 MiB 上限，继续显式拒绝 Legado JS 书源）；WebDAV 备份可选同步 `mydouyin-fanqie-shelf.json` 与 `mydouyin-fanqie-sources.json`（合并恢复、404 向后兼容、不被动触发 `ensureFQ` 与钥匙串）；`appClient` 补齐只读 `BookDetail` 与 `Search` 回退（MIT `openfanqie` 端点）。
+  - **听书 TTS MVP（#355，`7e33934`）**：新增 `internal/fq/tts` 与 `internal/app/fq_tts.go`，支持系统离线语音（macOS `/usr/bin/say` WAV、Windows 零 CGO 隐藏 PowerShell SAPI WAV）与 OpenAI 兼容 `/v1/audio/speech`（WAV/MP3，API Key 仅存系统钥匙串，配置页明示第三方音色提示）、失败自动降级系统语音、独立 LRU 磁盘音频缓存（默认 200 MiB，WebDAV `keepLocal` 隔离本机 `cacheDir`）、段落高亮与自动滚动/翻页、下一段预合成、自动切章、`mygo/audio` 0.5x–2.0x 保调变速与 `mygo.NowPlaying`。引入纯 Go `go-mp3`（Apache-2.0），未引入 LGPL `mygo/audio/aac`。
+  - **云端书架同步（#354，`4e7de21`）**：经 `ego-browser` 实测 `fanqienovel.com` 已登录网页书架读写接口（`bookshelf/info/v:version/`、`api/bookshelf/multidetail`、`api/book/simple/info`、`bookshelf/add/v:version`、`bookshelf/delete/v:version`），clean-room 实现 `internal/fq/cloud_shelf.go` 与 `internal/app/fq_shelf_sync.go`。严格只同步内置 `fanqie` 源（自定义书源与全部书签完全隔离），保留本地阅读进度与历史，乐观增删失败回滚，顶栏显示「同步」与「上次同步：HH:MM」，报错显式提示不静默吞错。顺手修复 `auth.go` `/api/reader/user/info` 漏解析 `data.id`。
+  - **整书节流缓存、TXT 导出与阅读快捷键（`30dbde1`）**：新增 `internal/fq/batch.go` 与 `internal/app/fq_batch.go`（默认 `1.0s + 0~600ms` 抖动、每 20 章休 6s、可随时取消、连错 5 次熔断、跳过锁定与已缓存章节、原子 `.part` 导出 UTF-8 TXT）；在 `shortcuts.go` 新增 `scopeFanqie` 与 8 项可自定义阅读快捷键（默认 `[`、`]`、`PageUp`、`PageDown`、`G`、`B`、`R`、`Cmd+F`），并修复副栏放大时 `playerKeys`/`playPause` 抢键及关闭查找栏后焦点残留。
+  - **文档（`9a02581`）**：新增透明底 `docs/fanqie-icon.png`，更新 `README.md` 与 `README.en.md` 至八模式。
+- **已知局限与未验证项**：
+  - **#355 官方听书音色**：`ego-browser` 核查确认 `fanqienovel.com` 网页端无官方听书/TTS 接口（`BookShelf.js` 直接显示「浏览器暂不支持听书」）；官方服务端音色待后续协议抓包或 Sidecar 扩展。Linux 系统离线 TTS 返回 `ErrUnavailable`（可改配 OpenAI 兼容服务）。
+  - **#354 云书架实测缺口**：`ego-browser` 禁用 CDP `Network.getCookies`，未能枚举 HttpOnly Cookie，需用 Go 侧仅带 `allowedFanqieCookies` 的真实登录态复测一次；实测 `multidetail` 与 `simple/info` 均省略 `author`，新同步书籍在打开详情/目录前不显示作者；云端阅读进度（`/api/reader/book/progress`）与分组/置顶字段未纳入本次范围（测试账号为空书架/空进度）。若官网后续启用 `x-secsdk-csrf-token`，需补 `HEAD /ttwid/check/` 握手（`csrf_session_id` 已入白名单）。
+  - **出版物付费判定**：`app_reader.go` 仍保守将 `sale_type == "publication"` 判为 `paidPublication = true`；网页探测发现 `三体I`（`7475670062314032152`）在 `bookPayInfo["0"]` 为 VIP 而在 `bookPayInfo["1967"]` 免费。
+  - **目录回退缓存**：`app_catalog.go` 失败回退写入 `fanqie-web` 快照后，`Service.Directory` 下次仍跳过 24h TTL 重试 App 通道。
+  - **未做项**：`#353` Legado（阅读）JS 书源不计划内置；EPUB 导出、`docs/index.html` 官网页、MyFanqie 实机截图、`FQ_LIVE_TEST=1` 本轮复跑与 Android 平板端未做。
 
 ## Windows 长时间连播内存与线程增长的已知局限（2026-12-08，#342）
 
