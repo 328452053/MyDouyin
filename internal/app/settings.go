@@ -1244,6 +1244,9 @@ func (a *app) settingsBody(c *ui.Context) {
 				if id == actBoss {
 					desc = onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
 				}
+				if id == actStealth {
+					desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
+				}
 				if matches(g.title, act.what, desc, a.bound(id).name) {
 					acts = append(acts, id)
 				}
@@ -1263,6 +1266,9 @@ func (a *app) settingsBody(c *ui.Context) {
 						desc := ""
 						if id == actBoss {
 							desc = onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
+						}
+						if id == actStealth {
+							desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
 						}
 						row(act.what, desc, func() {
 							b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))

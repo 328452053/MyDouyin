@@ -462,6 +462,7 @@ type app struct {
 	pipRatio    float64   // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
 	pipShape    string    // 小窗方向, a pipShapes value: "" follows the picture (#371)
 	pipNavAt    time.Time // 小窗's last wheel or ↑/↓ step (pipStep)
+	stealth     stealth   // 隐身模式 (#370)
 	alwaysOnTop bool      // 窗口置顶: session-only, resets to false on restart
 	seeThrough  float64   // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
 	// minimizeToTray hides the window in the tray as it is minimized, and
@@ -1755,9 +1756,11 @@ func (a *app) showMain() {
 func (a *app) syncAlwaysOnTop() {
 	if a.win != nil {
 		a.win.SetAlwaysOnTop(a.alwaysOnTop)
-		a.win.SetOpacity(1 - onOff(a.alwaysOnTop, a.seeThrough, 0))
+		if !a.stealth.hides(a.win) { // 隐身模式 gives it back as it shows
+			a.win.SetOpacity(1 - onOff(a.alwaysOnTop, a.seeThrough, 0))
+		}
 	}
-	if a.pip != nil {
+	if a.pip != nil && !a.stealth.hides(a.pip) {
 		a.pip.SetOpacity(1 - a.seeThrough)
 	}
 }
@@ -4514,6 +4517,7 @@ func Run() error {
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 		a.quit = mygo.App.Quit
 		a.applyBossKey()
+		a.applyStealthKey()
 		if runtime.GOOS == "windows" {
 			offLock := mygo.Power.OnLockScreen(a.pauseOnScreenLock)
 			offUnlock := mygo.Power.OnUnlockScreen(func() { a.screenLocked = false })

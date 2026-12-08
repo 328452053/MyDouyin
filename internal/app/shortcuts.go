@@ -94,6 +94,7 @@ const (
 	actFQBookmark
 	actFQTTSToggle
 	actFQFind
+	actStealth
 	actCount
 	actNone keyActionID = -1
 )
@@ -211,7 +212,8 @@ var keyActions = [actCount]keyAction{
 	actSplit:     {"split", scopeWindow, "分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏", key1(ui.KeyT), nil},
 
 	// None by default: a key taken system wide is taken from every app.
-	actBoss: {"boss", scopeGlobal, "老板键", nil, nil},
+	actBoss:    {"boss", scopeGlobal, "老板键", nil, nil},
+	actStealth: {"stealth", scopeGlobal, "隐身模式", nil, nil}, // #370
 }
 
 // fixedKey is a key 快捷键 lists that cannot be bound elsewhere: one view
@@ -285,7 +287,7 @@ var keyGroups = []struct {
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
-	}, []keyActionID{actCycleMode, actSplit, actBoss}},
+	}, []keyActionID{actCycleMode, actSplit, actBoss, actStealth}},
 }
 
 // globalKeyOK reports whether k can be taken system wide: with Ctrl, Alt
@@ -508,6 +510,7 @@ func (a *app) setKeyBindings(b keyBindings) {
 	}
 	a.keys, a.keyOverrides = b, overrides
 	a.applyBossKey()
+	a.applyStealthKey()
 }
 
 // keyOwners returns every action other than id (and skip) that k triggers
@@ -538,7 +541,7 @@ func (a *app) bindKey(id keyActionID, k keyCombo) {
 	for _, other := range keyOwners(&b, id, actNone, k) {
 		rest := slices.DeleteFunc(slices.Clone(b[other].combos), func(c keyCombo) bool { return c == k })
 		for _, old := range oldKeys {
-			if other == actBoss && !globalKeyOK(old) {
+			if keyActions[other].scope == scopeGlobal && !globalKeyOK(old) {
 				continue
 			}
 			if len(keyOwners(&b, other, id, old)) == 0 && !slices.Contains(rest, old) {
@@ -585,8 +588,11 @@ func (a *app) recordKey(ev ui.InputEvent) {
 		r.note = k.label() + " 留给了「" + what + "」，换一个键"
 		return
 	}
-	if r.id == actBoss && !globalKeyOK(k) {
+	if keyActions[r.id].scope == scopeGlobal && !globalKeyOK(k) {
 		r.note = "老板键在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+		if r.id == actStealth {
+			r.note = "隐身模式在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+		}
 		return
 	}
 	b := a.snapshotBindings()

@@ -4056,4 +4056,12 @@ var enText = map[string]string{
 	"小窗方向：%s": "Mini player orientation: %s",
 	"小窗方向：自动跟随视频 / 固定竖屏 / 固定横屏，点一下切换":          "Mini player orientation: follow the video / portrait / landscape. Click to switch",
 	"自动跟随视频横竖；固定后换视频不再翻转窗口，画面加黑边完整显示，小窗底栏也能切换": "Auto follows each video's shape. Fixed, the window no longer flips between videos and the picture is letterboxed. Also switchable from the mini player's bar",
+
+	// 隐身模式 (#370)
+	"隐身模式":    "Stealth mode",
+	"关闭隐身模式":  "Turn off stealth mode",
+	"隐身模式已关闭": "Stealth mode is off",
+	"隐身模式已开启：鼠标移出窗口就隐藏，移回来就出现":               "Stealth mode is on: the window vanishes as the pointer leaves it and comes back as the pointer returns",
+	"开关隐身模式，在别的程序里也能按；隐身时鼠标移回窗口原来的位置也会出现":    "Turns stealth mode on or off, from other apps too. A hidden window also comes back as the pointer returns to where it was",
+	"隐身模式在别的程序里也生效，要带 %s、%s 或 %s，或者用 F1～F12": "Stealth mode's key works in other apps too, so it needs %s, %s or %s, or use F1–F12",
 }
