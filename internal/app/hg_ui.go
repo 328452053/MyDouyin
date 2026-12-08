@@ -679,11 +679,12 @@ func (a *app) hgNewView(c *ui.Context, h *hgApp) {
 			}
 		})
 	}
-	l := h.newResult
-	a.hgSeriesGrid(c, h, "new:"+h.newDate, l, "该日期暂无上新剧集", func() {
+	a.hgNewKindFilterBar(c, h)
+	l := a.hgBuildFilteredNewList(h)
+	a.hgSeriesGrid(c, h, a.hgNewGridKey(h), l, h.newFilter.kind.emptyText(), func() {
 		a.hgLoadNewReleases(false)
 	}, func() {
-		a.hgLoadNewReleases(len(l.items) == 0)
+		a.hgLoadNewReleases(len(h.newResult.items) == 0)
 	})
 }
 

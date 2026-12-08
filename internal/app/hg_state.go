@@ -251,6 +251,7 @@ type hgApp struct {
 	newDate   string
 	newDays   []hg.NewReleaseDay
 	newResult *hgSeriesList
+	newFilter hgNewFilterState
 
 	// Track (favorites, watch history & reservations)
 	trackTab    int  // 0 = 我的追剧, 1 = 最近观看, 2 = 我的预约
@@ -1256,6 +1257,7 @@ func (a *app) hgLoadNewReleases(reset bool) {
 	}
 	if reset {
 		l.reset()
+		h.newFilter.onReset()
 	} else if l.loading || (!l.hasMore && l.loaded) {
 		return
 	}
@@ -1295,6 +1297,7 @@ func (a *app) hgLoadNewReleases(reset bool) {
 			nextCursor := page.Cursor
 			l.hasMore = page.HasMore && nextCursor != "" && nextCursor != cursor
 			l.cursor = nextCursor
+			a.hgOnNewReleasesUpdated()
 		})
 	}()
 }

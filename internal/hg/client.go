@@ -418,6 +418,7 @@ func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 		return nil, err
 	}
 	headers := make(map[string]string, len(resp.Header))
+	captureNewReleaseContentTypes(ctx, req.URL, body)
 	for k, values := range resp.Header {
 		if strings.EqualFold(k, "Set-Cookie") || strings.EqualFold(k, "Cookie") {
 			continue
@@ -552,6 +553,7 @@ func (c *Client) ShortFilter(ctx context.Context, genre string, selected map[str
 }
 
 func (c *Client) NewReleases(ctx context.Context, date, cursor string) (NewReleasePage, error) {
+	ctx, captured := withNewReleaseCTCapture(ctx)
 	page, err := c.sdkClient().NewReleases(ctx, sdk.NewReleaseQuery{
 		Date:   date,
 		Cursor: cursor,
@@ -559,7 +561,18 @@ func (c *Client) NewReleases(ctx context.Context, date, cursor string) (NewRelea
 	if err != nil {
 		return NewReleasePage{}, err
 	}
-	return mapNewReleasePage(page, date), nil
+	res := mapNewReleasePage(page, date)
+	for i := range res.Items {
+		if res.Items[i].ContentType == 0 {
+			if ct := captured.byID[res.Items[i].ID]; ct != 0 {
+				res.Items[i].ContentType = ct
+			}
+		}
+		if res.Items[i].ContentType != 0 {
+			c.noteContentType(res.Items[i].ID, res.Items[i].ContentType)
+		}
+	}
+	return res, nil
 }
 
 func (c *Client) GetSeries(ctx context.Context, seriesID string) (Series, error) {
