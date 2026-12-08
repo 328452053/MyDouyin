@@ -853,9 +853,9 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 				if ui.Button(c.Key("track-unfav:"+s.ID), tl("取消追剧")).Clicked() {
 					a.hgSetFavorite(s, false)
 				}
-			case !e.InCloud:
+			default:
 				if ui.Button(c.Key("track-del:"+s.ID), tl("删除记录")).Clicked() {
-					a.hgRemoveHistory(s.ID)
+					a.hgRemoveHistory(s.ID, e.InCloud)
 				}
 			}
 		}

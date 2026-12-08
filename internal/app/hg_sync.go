@@ -449,7 +449,8 @@ func hgMergedFavorites(h *hgApp) []hgTrackEntry {
 }
 
 // hgMergedHistory is 最近观看: this device's history and, signed in, the
-// account's, one card a series at its newer record.
+// account's, one card a series at its newer record. An account record no
+// newer than the series' removal here stays out (#348).
 func hgMergedHistory(h *hgApp) []hgTrackEntry {
 	var out []hgTrackEntry
 	at := map[string]int{}
@@ -461,6 +462,11 @@ func hgMergedHistory(h *hgApp) []hgTrackEntry {
 	}
 	if h.auth.signedIn {
 		for _, p := range h.auth.hist {
+			if h.hist != nil {
+				if gone, hidden := h.hist.HiddenAt(p.Series.ID); hidden && !p.UpdatedAt.After(gone) {
+					continue
+				}
+			}
 			i, ok := at[p.Series.ID]
 			if ok {
 				e, _ := hgMergedProgress(h, p.Series.ID)

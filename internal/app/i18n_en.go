@@ -849,7 +849,8 @@ var enText = map[string]string{
 	"已取消追剧":       "Removed from My shows",
 	"删除观看记录失败：%s": "Couldn't delete watch record: %s",
 	"已删除观看记录":     "Watch record deleted",
-	"演员主页":        "Actor profile",
+	"已从本机的最近观看移除，红果账号里的记录不变": "Removed from Recently watched on this device; your Hongguo account keeps its record",
+	"演员主页": "Actor profile",
 	// hg_sync.go
 	"红果账号退出时没能删除登录文件：%s":  "Couldn't delete login file when signing out of Hongguo: %s",
 	"已退出红果账号":             "Signed out of Hongguo",

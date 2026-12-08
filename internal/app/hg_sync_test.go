@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -236,4 +237,75 @@ func TestHGTrackFiltersByWatchedToTheEnd(t *testing.T) {
 	a.hg.trackRev++
 	tt.Frame()
 	shows([]string{"已看完 (2)"}, []string{"手机看完"})
+}
+
+// #348: a 最近观看 card the account keeps too (its progress synced, so no
+// 仅本机) can be removed as well. It stays out after a restart, the series
+// stays in 我的追剧, and playing it again brings the card back.
+func TestHGRemoveHistoryTheAccountKeeps(t *testing.T) {
+	t.Parallel()
+	earlier := time.Now().Add(-time.Hour)
+	acct := &fakeHGAccount{loggedIn: true, account: hg.Account{BizUserID: "1"}, hist: []hg.CloudProgress{
+		{Series: hg.Series{ID: "9101", Title: "误点刷剧"}, EpisodeID: "m2", EpisodeIndex: 2, EpisodeCount: 40, Position: 9 * time.Second, UpdatedAt: earlier},
+		{Series: hg.Series{ID: "9102", Title: "追着的剧"}, EpisodeID: "f3", EpisodeIndex: 3, EpisodeCount: 40, Position: 9 * time.Second, UpdatedAt: earlier.Add(-time.Minute)},
+	}}
+	a, tt, _, _ := newHGPlayerTestEnv(t, &playerStubHGService{}, time.Minute)
+	a.newHGAccount = func(hg.Service) hgAccountAPI { return acct }
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	waitUntil(t, a, tt, "cloud history", func() bool { return a.hg.auth.histLoaded })
+	if _, err := a.hg.hist.ToggleFavorite(hg.Series{ID: "9102", Title: "追着的剧", EpisodeCount: 40}); err != nil {
+		t.Fatal(err)
+	}
+	a.hg.trackRev++
+	a.hgSelectRoot(hgRootTrack)
+	tt.Frame()
+
+	remove := func(title string) {
+		t.Helper()
+		if err := tt.Click("最近观看 (2)"); err != nil {
+			t.Fatalf("%v; texts=%q", err, tt.Texts())
+		}
+		tt.Frame()
+		if tt.HasText("仅本机") {
+			t.Fatalf("an account record shows 仅本机: %q", tt.Texts())
+		}
+		if r, ok := tt.Find(title); !ok || tt.Click("删除记录") != nil {
+			t.Fatalf("no 删除记录 for %q (%v): %q", title, r, tt.Texts())
+		}
+		tt.Frame()
+	}
+	remove("误点刷剧")
+	if !tt.HasText("最近观看 (1)") || tt.HasText("误点刷剧") {
+		t.Fatalf("removed card still listed: %q", tt.Texts())
+	}
+
+	reopened, err := hg.NewHistoryStore(filepath.Join(a.hgDir(), "hongguo-history.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.hg.hist = reopened
+	a.hgRefreshCloud()
+	waitUntil(t, a, tt, "account reread", func() bool { au := &a.hg.auth; return !au.histLoading && !au.favLoading && !au.resvLoading })
+	a.hg.trackRev++
+	tt.Frame()
+	if tt.HasText("误点刷剧") {
+		t.Fatalf("removed card back after a restart: %q", tt.Texts())
+	}
+
+	// 删除记录 on a followed series leaves it followed.
+	if err := tt.Click("删除记录"); err != nil {
+		t.Fatalf("%v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("暂无观看历史") || !reopened.IsFavorited("9102") || !tt.HasText("我的追剧 (1)") {
+		t.Fatalf("removing a followed series' card: fav=%v texts=%q", reopened.IsFavorited("9102"), tt.Texts())
+	}
+
+	_ = reopened.RecordProgress(hg.Series{ID: "9101", Title: "误点刷剧", EpisodeCount: 40}, hg.Episode{ID: "m3", Index: 3}, 4*time.Second)
+	a.hg.trackRev++
+	tt.Frame()
+	if !tt.HasText("误点刷剧") {
+		t.Fatalf("played again but not listed: %q", tt.Texts())
+	}
 }
