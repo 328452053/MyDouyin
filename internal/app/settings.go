@@ -68,6 +68,7 @@ type settings struct {
 	ExtPlayer        string        `json:"extPlayer,omitempty"`       // 外部播放器's ID, "" for the first found (#185)
 	ExtPlayerPath    string        `json:"extPlayerPath,omitempty"`   // the player program picked by hand
 	ExtPlayerArgs    string        `json:"extPlayerArgs,omitempty"`   // the options it starts with: 超分, 插帧
+	DownloadDir      string        `json:"downloadDir,omitempty"`     // 下载位置, "" for the system's Downloads (#366)
 	ProxyURL         string        `json:"proxyUrl,omitempty"`        // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion     string        `json:"tiktokRegion,omitempty"`    // e.g. "US", "JP", "GB"
 	Subtitles        *bool         `json:"subtitles,omitempty"`       // nil or true shows WebVTT subtitles on TikTok
@@ -207,6 +208,7 @@ func (s settings) equal(other settings) bool {
 		s.HGSourceReader == other.HGSourceReader &&
 		s.HGDenseGrid == other.HGDenseGrid &&
 		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
+		s.DownloadDir == other.DownloadDir &&
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
@@ -314,6 +316,7 @@ func (a *app) loadSettings(file string) {
 	a.hgSourceReader = s.HGSourceReader
 	a.hgDenseGrid = s.HGDenseGrid
 	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
+	setDownloadDir(s.DownloadDir)
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
@@ -477,6 +480,7 @@ func (a *app) current() settings {
 		ExtPlayer:        a.ext.id,
 		ExtPlayerPath:    a.ext.path,
 		ExtPlayerArgs:    a.ext.args,
+		DownloadDir:      customDownloadDir(),
 		ProxyURL:         a.proxyURL,
 		TikTokRegion:     region,
 		Subtitles:        subs,
@@ -1300,6 +1304,7 @@ func (a *app) settingsBody(c *ui.Context) {
 					}
 				})
 			})
+			a.downloadDirRow(c, row)
 			a.extPlayerRow(c, row)
 			disclosure("ext-adv", "外部播放器高级选项（4K 超分 / 插帧）", "MyTV 默认外部打开、mpv 启动参数预设", "", false, &a.settingsExtAdvOpen, func() {
 				a.extPlayerAdvRows(c, row)

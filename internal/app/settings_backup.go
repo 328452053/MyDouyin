@@ -61,6 +61,7 @@ func (s *settings) keepLocal(from settings) {
 	s.FQSidecarAllowRemote = from.FQSidecarAllowRemote
 	s.FQSidecarChapterPath = from.FQSidecarChapterPath
 	s.ExtPlayerPath = from.ExtPlayerPath
+	s.DownloadDir = from.DownloadDir
 	s.ProxyURL = from.ProxyURL
 	s.Companion = from.Companion
 	var cfg, local aisub.Config
