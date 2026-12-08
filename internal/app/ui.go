@@ -85,6 +85,9 @@ func (a *app) view(c *ui.Context) {
 		a.collectFolders = nil
 	}
 	a.tickPictureTap(c)
+	if a.spaceTap.held && !c.KeyDown(ui.KeySpace) {
+		a.spaceTap.held = false
+	}
 	if confirm := a.followConfirmation; confirm.slot != nil {
 		if left := confirm.until.Sub(a.clockNow()); left > 0 && a.signedIn && a.mode == modeDouyin && a.shownVideo() == confirm.slot {
 			c.After(left)
@@ -243,8 +246,12 @@ func (a *app) view(c *ui.Context) {
 		// which would take Space as a click; on the window, as nothing has
 		// the focus.
 		for _, k := range a.bound(actPlayPause).combos {
-			root.OnShortcut(k.mods, k.key, toggle)
-			c.OnShortcut(k.mods, k.key, toggle)
+			fn := toggle
+			if a.isShortVideo() && k.mods == 0 && k.key == ui.KeySpace {
+				fn = func() { a.pressSpacePlayPause(c) }
+			}
+			root.OnShortcut(k.mods, k.key, fn)
+			c.OnShortcut(k.mods, k.key, fn)
 		}
 	}
 	content := func() {
@@ -1479,12 +1486,25 @@ type pictureTap struct {
 
 const doubleClickWait = 250 * time.Millisecond
 
-// likeHeart is where a double click on slot's picture liked it, at, as
-// the picture's box has it.
+// spaceTap tracks Space key taps on a short video so a double tap within
+// doubleClickWait likes the video at the center of the frame while keeping
+// the pre-double-tap playback state intact (#391).
+type spaceTap struct {
+	slot    *slot
+	nav     time.Time
+	at      time.Time
+	toggled bool // true when the previous Space tap toggled playback
+	held    bool // true while Space stays held down without a key release
+}
+
+// likeHeart is where a double click or double Space on slot's picture liked it,
+// at, as the picture's box has it.
 type likeHeart struct {
-	slot *slot
-	x, y float32
-	at   time.Time
+	slot     *slot
+	x, y     float32
+	at       time.Time
+	id       uint64
+	centered bool
 }
 
 const likeHeartTime = 500 * time.Millisecond
@@ -1526,7 +1546,8 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 					a.toggle()
 				}
 				a.likeOn(s)
-				a.likeHeart = likeHeart{slot: s, x: ev.X, y: ev.Y, at: ev.Time}
+				a.likeHeartSeq++
+				a.likeHeart = likeHeart{slot: s, x: ev.X, y: ev.Y, at: ev.Time, id: a.likeHeartSeq}
 				a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time} // a third press likes too
 			case s == nil || s.v.Live != nil: // nothing a double click likes
 				a.toggle()
@@ -1557,9 +1578,48 @@ func (a *app) tickPictureTap(c *ui.Context) {
 	}
 }
 
-// drawLikeHeart shows, where a double click liked s, a heart that comes in
-// and goes.
-func (a *app) drawLikeHeart(c *ui.Context, s *slot) {
+// pressSpacePlayPause handles Space in short-video playback: a single tap
+// toggles play/pause immediately, while a second tap within doubleClickWait
+// restores the pre-tap playback state, likes the video (without unliking),
+// and bursts a centered heart animation (#391). Key auto-repeat while held is
+// ignored so holding Space never triggers a false double-tap like.
+func (a *app) pressSpacePlayPause(c *ui.Context) {
+	if c.ShortcutRepeated() || a.spaceTap.held {
+		return
+	}
+	held := c.KeyDown(ui.KeySpace)
+	s := a.shownVideo()
+	if s == nil || s.v.Live != nil {
+		a.toggle()
+		a.spaceTap = spaceTap{held: held}
+		return
+	}
+	now := c.Now()
+	tap := a.spaceTap
+	if tap.slot == s && tap.nav == a.lastNav && !tap.at.IsZero() && now.Sub(tap.at) <= doubleClickWait {
+		if tap.toggled {
+			a.toggle()
+		}
+		a.likeOn(s)
+		a.likeHeartSeq++
+		a.likeHeart = likeHeart{
+			slot:     s,
+			x:        a.pictureBounds.W / 2,
+			y:        a.pictureBounds.H / 2,
+			at:       now,
+			id:       a.likeHeartSeq,
+			centered: true,
+		}
+		a.spaceTap = spaceTap{slot: s, nav: a.lastNav, at: now, toggled: false, held: held}
+		return
+	}
+	a.toggle()
+	a.spaceTap = spaceTap{slot: s, nav: a.lastNav, at: now, toggled: true, held: held}
+}
+
+// drawLikeHeart shows, where a double click or double Space liked s, a heart
+// that comes in and goes.
+func (a *app) drawLikeHeart(c *ui.Context, s *slot, bounds ui.Rect) {
 	h := a.likeHeart
 	if h.slot != s {
 		return
@@ -1570,8 +1630,12 @@ func (a *app) drawLikeHeart(c *ui.Context, s *slot) {
 		return
 	}
 	c.After(left)
+	x, y := h.x, h.y
+	if h.centered && bounds.W > 0 && bounds.H > 0 {
+		x, y = bounds.W/2, bounds.H/2
+	}
 	const size = 88
-	ui.Box(c.Key(fmt.Sprint("like-heart:", h.at.UnixNano()))).Absolute().Left(h.x-size/2).Top(h.y-size/2).Size(size, size).PassThrough().
+	ui.Box(c.Key(fmt.Sprintf("like-heart:%d:%d", h.at.UnixNano(), h.id))).Absolute().Left(x-size/2).Top(y-size/2).Size(size, size).PassThrough().
 		Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{Scale: 0.5}, Exit: &ui.Motion{Scale: 1.3}}).
 		Children(func() {
 			ui.Icon(c, iconHeartFill).Size(size, size).TextColor(vid.accent)
@@ -1650,6 +1714,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		s := p.list[p.idx]
 		bounds := box.Bounds()
+		if bounds.W > 0 && bounds.H > 0 {
+			a.pictureBounds = bounds
+		}
 		now := c.Now()
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && (py >= bounds.H-68 || a.overVideoRotation(px, py, bounds, onOff(s.v.Live != nil, rotationLiveBottom, rotationVODBottom)))
@@ -1699,7 +1766,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 			}
 			a.slideIn(c, s, s.v.Poster, a.img, bounds.H)
-			a.drawLikeHeart(c, s)
+			a.drawLikeHeart(c, s, bounds)
 			if a.paused && s.opened() {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
 					ui.Icon(c, iconPlay).Size(60, 60).TextColor(white).Opacity(0.85)
@@ -1729,6 +1796,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 				a.loadDanmaku(s, at)
 			}
+		}
+		if !a.listen && !a.pipOn {
+			a.drawSeekBuffering(c, s, at)
 		}
 		if !s.v.IsAlbum() {
 			if s.v.Live == nil {
@@ -1875,6 +1945,22 @@ const listFade = 24
 func listFoot(c *ui.Context) {
 	ui.Box(c).Absolute().Left(0).Right(barGutter).Bottom(0).Height(listFade).ZIndex(1).
 		Gradient(pal.raised.Alpha(0), pal.raised, 180).PassThrough()
+}
+
+func (a *app) drawSeekBuffering(c *ui.Context, s *slot, at time.Duration) {
+	show, wait := a.seekBuffering(s, at, a.clockNow())
+	if wait > 0 {
+		c.After(wait)
+		return
+	}
+	if !show {
+		return
+	}
+	ui.Column(c.Key("seek-buffering")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
+		ui.Row(c).Height(34).PaddingX(16).Radius(17).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
+			ui.Text(c, tl("正在缓冲…")).FontSize(13).FontWeight(600).TextColor(white)
+		})
+	})
 }
 
 func (a *app) playbackStatus(c *ui.Context, s *slot) {

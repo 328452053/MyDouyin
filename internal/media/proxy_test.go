@@ -378,10 +378,10 @@ func TestStreamProxyCachesVODHeadAndStreamsTail(t *testing.T) {
 		t.Fatalf("HEAD + cached head range made upstream requests: hits=%d, want 1", hits.Load())
 	}
 
-	// Full GETs spanning cached head + uncached tail must stitch seamlessly:
-	// the first continues the preflight's connection, a later one (a seek
-	// back to the start) asks the upstream for the tail.
-	for i, wantHits := range []int32{1, 2} {
+	// Full GETs spanning cached head + tail: the first continues the preflight's
+	// connection and populates the route cache; a later full GET (seeking back
+	// to the start) is served entirely from memory without hitting upstream (#392).
+	for i, wantHits := range []int32{1, 1} {
 		fresp, err := http.Get(pu)
 		if err != nil {
 			t.Fatal(err)
@@ -554,20 +554,33 @@ func TestStreamProxyVideoDiagLogsReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	for range 2 {
-		resp, err := http.Get(pu)
-		if err != nil {
-			t.Fatal(err)
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+	// First read covers head + half of the tail via headRest; second read
+	// spans the full file so the cached prefix hits RAM and the uncached
+	// second half falls back to an upstream Range request.
+	halfEnd := vodHeadCacheSize + (len(payload)-vodHeadCacheSize)/2 - 1
+	req1, _ := http.NewRequest(http.MethodGet, pu, nil)
+	req1.Header.Set("Range", fmt.Sprintf("bytes=0-%d", halfEnd))
+	resp1, err := http.DefaultClient.Do(req1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	tail := strconv.Itoa(len(payload) - vodHeadCacheSize)
+	io.Copy(io.Discard, resp1.Body)
+	resp1.Body.Close()
+
+	resp2, err := http.Get(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp2.Body)
+	resp2.Body.Close()
+
+	firstTail := strconv.Itoa(halfEnd + 1 - vodHeadCacheSize)
+	secondTail := strconv.Itoa(len(payload) - (halfEnd + 1))
 	want := []string{
 		"headRest=used",
-		"bytesFromHeadRest=" + tail + " bytesFromFallback=0",
+		"bytesFromHeadRest=" + firstTail + " bytesFromFallback=0",
 		"headRest=none",
-		"bytesFromHeadRest=0 bytesFromFallback=" + tail,
+		"bytesFromHeadRest=0 bytesFromFallback=" + secondTail,
 	}
 	deadline := time.Now().Add(2 * time.Second) // a handler logs as it returns
 	for _, w := range want {
