@@ -122,6 +122,7 @@ func CLIUsage() string {
   mydouyin tv [关键词...]            切到 MyTV 并搜索（支持别名 mytv、tvbox、/tv）
   mydouyin fq [关键词...]            切到番茄小说并搜索（支持别名 fanqie、/fq）
   mydouyin live [关键词|直播间链接]   切到直播搜索或直开直播间（支持别名 mylive、/live）
+  mydouyin xm [关键词...]            切到喜马拉雅并搜索（支持别名 ximalaya、xmly、/xm）
   mydouyin search <关键词...>        打开引力场跨平台全局搜索（别名 hub）
 
 后台播放控制（不抢窗口焦点）:
@@ -251,6 +252,8 @@ func parseCLIMode(token string) (appMode, bool) {
 		return modeFanqie, true
 	case "live", "mylive", "livehub", "直播":
 		return modeLive, true
+	case "xm", "xmly", "ximalaya", "myximalaya", "喜马拉雅":
+		return modeXimalaya, true
 	default:
 		return modeDouyin, false
 	}
@@ -496,6 +499,10 @@ func (a *app) cliRunMode(cmd CLICommand) {
 				a.liveRunSearch(cmd.Query)
 			}
 		}
+	case modeXimalaya:
+		if cmd.Query != "" {
+			a.xmSearch(cmd.Query)
+		}
 	}
 }
 
@@ -629,6 +636,8 @@ func (a *app) cliStep(delta int) {
 		a.tvStepEpisode(delta)
 	case a.mode == modeLive && a.livePlaying():
 		a.liveStepPip(delta)
+	case a.mode == modeXimalaya && a.xmPlaying():
+		a.xmStepTrack(delta)
 	}
 }
 

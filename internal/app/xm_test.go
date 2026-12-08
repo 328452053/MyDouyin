@@ -597,6 +597,12 @@ func newXMTestApp(t *testing.T, svc *fakeXMService) (*app, *ui.Tester, *fakeXMSe
 	a.openHubLog()
 	tt := newTester(a)
 	tt.Frame()
+	t.Cleanup(func() {
+		a.xmClose()
+		if a.hub != nil {
+			_ = a.hub.Flush()
+		}
+	})
 	return a, tt, svc, tracker
 }
 
@@ -928,4 +934,10 @@ func TestMyXimalayaSubscriptionAuthAndHubResume(t *testing.T) {
 	if resumed == nil || resumed.Position() != 95*time.Second || !resumed.Playing() {
 		t.Fatalf("hubOpenItem resume: pos=%v playing=%v, want 95s playing", resumed.Position(), resumed.Playing())
 	}
+
+	a.switchMode(modeDouyin)
+	a.applyLaunchCLI([]string{"xm", "三体"})
+	waitXM(t, a, tt, "cli xm search loaded", func() bool {
+		return a.mode == modeXimalaya && a.xm != nil && a.xm.top() != nil && a.xm.top().kind == xmPageSearch && a.xm.top().search.albums.loaded
+	})
 }
