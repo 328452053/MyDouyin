@@ -369,34 +369,55 @@ func (a *app) biliSelectRoot(root biliRootKind) {
 		b.stack = nil
 	}
 	if b.root == root {
-		// Re-clicking active root triggers a fresh batch.
-		if b.hotFailed {
-			b.hotFailed = false
-			a.biliLoadHotSearch()
-		}
-		switch root {
-		case biliRootHome:
-			a.biliRefreshHome(b.partitionID)
-		case biliRootDynamic:
-			a.biliLoadDynamic(true)
-		case biliRootPopular:
-			a.biliLoadPopular(true)
-		case biliRootRank:
-			a.biliLoadRank(b.rankRID)
-		case biliRootPGC:
-			a.biliLoadPGCActive(true)
-		case biliRootLive:
-			a.biliLoadLiveLobby(true)
-		case biliRootMine:
-			if b.mine != nil {
-				b.mine.resetAll()
-				a.biliEnsureMineLoaded()
-			}
-		}
+		a.biliRefreshRoot(b) // re-clicking the active root fetches a fresh batch
 		return
 	}
 	b.root = root
 	a.biliEnsureActiveLoaded()
+}
+
+// biliRefreshRoot fetches the root tab showing anew, as re-clicking it does.
+func (a *app) biliRefreshRoot(b *biliApp) {
+	if b.hotFailed {
+		b.hotFailed = false
+		a.biliLoadHotSearch()
+	}
+	switch b.root {
+	case biliRootHome:
+		a.biliRefreshHome(b.partitionID)
+	case biliRootDynamic:
+		a.biliLoadDynamic(true)
+	case biliRootPopular:
+		a.biliLoadPopular(true)
+	case biliRootRank:
+		a.biliLoadRank(b.rankRID)
+	case biliRootPGC:
+		a.biliLoadPGCActive(true)
+	case biliRootLive:
+		a.biliLoadLiveLobby(true)
+	case biliRootMine:
+		if b.mine != nil {
+			b.mine.resetAll()
+			a.biliEnsureMineLoaded()
+		}
+	}
+}
+
+// biliRefreshKey is F5 (#351): the root tab or the search results showing
+// load anew. A video or a live room is not reloaded under the viewer.
+func (a *app) biliRefreshKey() {
+	b := a.bili
+	if b == nil || b.svc == nil {
+		return
+	}
+	switch top := b.top(); {
+	case top == nil:
+		a.biliRefreshRoot(b)
+	case top.kind == biliPageSearch:
+		a.biliLoadActiveSearchTab(top, true)
+	case top.kind == biliPageSpace && top.space != nil:
+		a.biliLoadSpaceVideos(top.space, true)
+	}
 }
 
 // biliOpenMineTab navigates directly to a specific personal library tab

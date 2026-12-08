@@ -1415,6 +1415,8 @@ var enText = map[string]string{
 	"从云端恢复": "Restore from cloud",
 	"恢复中…":  "Restoring…",
 	// shortcuts.go
+	"哔哩哔哩": "Bilibili",
+	"刷新首页、动态等当前列表或搜索结果": "Reload the list showing (home, following, …) or the search results",
 	"播放/暂停":            "Play/pause",
 	"后退 5 秒，按住连续后退":    "Back 5 s; hold to keep rewinding",
 	"前进 5 秒，按住 2 倍速播放": "Forward 5 s; hold to play at 2×",

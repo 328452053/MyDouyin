@@ -195,6 +195,15 @@ func (a *app) view(c *ui.Context) {
 	// A mouse's back button goes back, after the player's keys: bound to an
 	// action there (#331), the first shortcut registered takes it.
 	c.OnShortcut(0, ui.KeyBack, a.escape)
+	// F5 reloads MyBili's list showing (#351), after the player's keys so
+	// an action bound to F5 there keeps it.
+	if a.mode == modeBili && !modalOpen && !textFocused {
+		c.OnShortcut(0, ui.KeyF5, func() {
+			if !c.ShortcutRepeated() {
+				a.biliRefreshKey()
+			}
+		})
+	}
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 		if !c.ShortcutRepeated() {
 			a.toggleAlwaysOnTop()

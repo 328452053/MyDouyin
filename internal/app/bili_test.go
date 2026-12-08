@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2767,5 +2768,44 @@ func TestBiliFullScreenHidesTheSidePanel(t *testing.T) {
 	full(false, "out again")
 	if bp.drawerOpen {
 		t.Fatal("leaving 全屏 opened the side panel the user had closed")
+	}
+}
+
+// F5 loads the MyBili list showing anew (#351); over a video it leaves the
+// video playing.
+func TestBiliF5RefreshesList(t *testing.T) {
+	t.Parallel()
+	var pressed atomic.Bool // the grid loads no more on its own until F5
+	svc := &stubBiliService{
+		recommendFn: func(_ context.Context, freshIdx int) ([]bili.Video, error) {
+			if freshIdx > 1 && !pressed.Load() {
+				return nil, nil
+			}
+			return []bili.Video{{AID: int64(freshIdx), BVID: fmt.Sprintf("BV1f5batch%02d", freshIdx), CID: 1, Title: fmt.Sprintf("第 %d 批推荐", freshIdx)}}, nil
+		},
+	}
+	a, tt, _ := newBiliTestApp(t, svc)
+	a.switchMode(modeBili)
+	tt.Frame()
+	waitUntil(t, a, tt, "home loaded", func() bool { return a.bili != nil && a.bili.homeList(0).loaded })
+	if !tt.HasText("第 1 批推荐") {
+		t.Fatalf("first batch missing: %q", tt.Texts())
+	}
+
+	pressed.Store(true)
+	tt.Key(0, ui.KeyF5)
+	tt.Frame()
+	waitUntil(t, a, tt, "F5 loaded a new batch", func() bool { return tt.HasText("第 2 批推荐") })
+	if tt.HasText("第 1 批推荐") {
+		t.Fatalf("F5 kept the old batch: %q", tt.Texts())
+	}
+
+	a.biliSearch("https://www.bilibili.com/video/BV1nVs16tESg/")
+	tt.Frame()
+	p := a.bili.player
+	tt.Key(0, ui.KeyF5)
+	tt.Frame()
+	if !a.biliPlaying() || a.bili.player != p {
+		t.Fatalf("F5 over a video replaced it: playing=%v", a.biliPlaying())
 	}
 }
