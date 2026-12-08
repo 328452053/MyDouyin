@@ -59,7 +59,8 @@ func (h *hgStageHUD) want(key string, now time.Time, px, py float32, over, pinne
 
 // wantClear is want for a player that keeps 清屏 as Douyin does (#247):
 // with clear on, a new episode does not wake the controls, so auto-next
-// in 全屏 stays picture-only until the pointer moves (#330).
+// stays picture-only until the pointer moves (#330). Hongguo passes it for
+// 全屏 too (#357).
 func (h *hgStageHUD) wantClear(key string, now time.Time, px, py float32, over, pinned, clear bool) (show bool, hideIn time.Duration) {
 	if h.key != key {
 		h.key = key
@@ -1877,14 +1878,16 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, rotationVODBottom))
 		overOverlay := over && !a.clear && hp.hud.overlayHovered
-		// In 清屏 the next episode's load shows no bars: the cover and
-		// status overlay say it is loading (#330).
-		pinned := hp.paused || hp.dragging || (!a.clear && (hp.loading || hp.listLoading)) ||
+		// 清屏 and 全屏 keep the next episode picture-only: no bars woken
+		// by it, none pinned while it loads, as the cover and status overlay
+		// say it is loading (#330, #357).
+		quiet := a.clear || a.fullScreen()
+		pinned := hp.paused || hp.dragging || (!quiet && (hp.loading || hp.listLoading)) ||
 			(len(hp.episodes) == 0 && (hp.series.IsUpcoming() || hp.listLoaded)) ||
 			hp.errInfo.Kind != hg.ErrKindNone || hp.listErr.Kind != hg.ErrKindNone ||
 			hp.qualityOpen || hp.speedOpen || hp.volumeOpen || hp.subtitleOpen || hp.dmSettingsOpen || overBar || overOverlay
 		epKey := hp.epKey(hp.epIdx)
-		wantControls, hideIn := hp.hud.wantClear(epKey, now, px, py, over, pinned, a.clear)
+		wantControls, hideIn := hp.hud.wantClear(epKey, now, px, py, over, pinned, quiet)
 		if hideIn > 0 {
 			c.After(hideIn)
 		}
