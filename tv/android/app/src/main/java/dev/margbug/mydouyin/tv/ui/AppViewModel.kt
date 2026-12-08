@@ -61,6 +61,7 @@ import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.OpenAction
 import dev.margbug.mydouyin.tv.remote.RemoteMachine
 import dev.margbug.mydouyin.tv.remote.RemoteState
+import dev.margbug.mydouyin.tv.remote.ShortPhase
 import dev.margbug.mydouyin.tv.remote.Transition
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
@@ -104,6 +105,8 @@ data class FeedState(
     val filter: Map<String, String> = emptyMap(),
     val loadingMore: Boolean = false,
 )
+
+enum class ShortDrawerTab(val label: String) { EPISODES("选集"), RELATED("相关作品"), COMMENTS("评论") }
 
 data class DetailUi(val card: MediaCard, val load: Load<Detail> = Load.Loading, val routeId: String = "", val group: Int = 0)
 
@@ -291,6 +294,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefetched = HashMap<String, PlaySession>()
     var comments by mutableStateOf<Load<List<Comment>>?>(null)
         private set
+    var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
+        private set
+    var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
+        private set
+    private var relatedWorksForId: String? = null
+    private var relatedWorksJob: Job? = null
 
     // --- other panes ---
     var search by mutableStateOf(SearchUi())
@@ -436,10 +445,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             Effect.ClosePlayer -> {
                 resolveJob?.cancel()
+                relatedWorksJob?.cancel()
                 playback.close()
                 playbackQueue = null
                 liveList = null
                 comments = null
+                relatedWorks = null
+                relatedWorksForId = null
+                shortDrawerTab = ShortDrawerTab.EPISODES
                 playOrigin = null
                 prefetched.clear()
             }
@@ -807,6 +820,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     playback.open(s, request, startAtSec, playOrigin)
                     if (remote is RemoteState.ShortFeed) {
                         comments = null
+                        if (relatedWorksForId != s.id) {
+                            relatedWorksJob?.cancel()
+                            relatedWorks = null
+                            relatedWorksForId = null
+                            shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
+                        }
+                        if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
+                            loadRelatedWorks()
+                        }
                         prefetchNext()
                     }
                 }
@@ -932,6 +954,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             comments = runCatching { c.comments(s.source, s.id) }.fold({ Load.Ready(it.items) }, { Load.Failed(errorOf(it)) })
         }
+    }
+
+    fun selectShortDrawerTab(tab: ShortDrawerTab) {
+        shortDrawerTab = tab
+        when (tab) {
+            ShortDrawerTab.RELATED -> loadRelatedWorks()
+            ShortDrawerTab.COMMENTS -> if (comments == null || comments is Load.Failed) loadComments()
+            ShortDrawerTab.EPISODES -> Unit
+        }
+    }
+
+    fun openShortDrawer(tab: ShortDrawerTab) {
+        val st = remote as? RemoteState.ShortFeed ?: return
+        selectShortDrawerTab(tab)
+        if (st.phase == ShortPhase.SIDE_DRAWER) return
+        if (st.phase != ShortPhase.FEED_PLAYING) intent(UiIntent.PickedFromList)
+        onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP))
+    }
+
+    fun openRelatedWorksDrawer() = openShortDrawer(ShortDrawerTab.RELATED)
+
+    fun loadRelatedWorks(force: Boolean = false) {
+        val s = playback.session ?: return
+        if (!force && relatedWorksForId == s.id && (relatedWorks is Load.Ready || relatedWorks == Load.Loading)) return
+        val cachedDetail = detail?.load?.valueOrNull
+        val cachedCard = cachedDetail?.card ?: detail?.card
+        if (!force && cachedDetail != null && cachedCard?.source == s.source && cachedCard.id == s.id) {
+            relatedWorksForId = s.id
+            relatedWorks = Load.Ready(cachedDetail.related)
+            return
+        }
+        val c = client ?: return
+        relatedWorksJob?.cancel()
+        relatedWorksForId = s.id
+        relatedWorks = Load.Loading
+        relatedWorksJob = viewModelScope.launch {
+            val res = runCatching { c.detail(MediaCard(source = s.source, id = s.id)) }
+            ensureActive()
+            if (relatedWorksForId != s.id) return@launch
+            relatedWorks = res.fold({ Load.Ready(it.related) }, { Load.Failed(errorOf(it)) })
+        }
+    }
+
+    /** Switches the active vertical drama player straight to a related version/season card (#399). */
+    fun playRelatedCard(card: MediaCard) {
+        if (card.reservationOnly()) {
+            showToast("这部短剧还未上线")
+            return
+        }
+        val existing = playbackQueue?.cards.orEmpty()
+        val idx = existing.indexOfFirst { it.source == card.source && it.id == card.id }
+        playbackQueue = if (idx >= 0) playbackQueue?.copy(index = idx) else PlaybackQueue(listOf(card), 0, null)
+        playOrigin = card
+        shortDrawerTab = ShortDrawerTab.EPISODES
+        relatedWorksJob?.cancel()
+        relatedWorks = null
+        relatedWorksForId = null
+        comments = null
+        intent(UiIntent.PickedFromList)
+        playback.prepareSwitch(card)
+        resolve(queuedRequestFor(card))
     }
 
     fun interact(action: InteractAction) {

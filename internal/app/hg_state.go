@@ -696,6 +696,7 @@ func (a *app) hgLoadDiscover(channel string, reset bool) {
 			}
 			l.loaded = true
 			l.err = hg.ErrorInfo{}
+			prevLen := len(l.items)
 			l.appendUnique(page.Items)
 			nextCursor := page.Cursor
 			l.hasMore = page.HasMore && nextCursor != "" && nextCursor != cursor
@@ -703,8 +704,111 @@ func (a *app) hgLoadDiscover(channel string, reset bool) {
 			a.hgPrefetchDiscoverCovers(h, channel)
 			a.saveHGDiscoverCache(channel, l.items)
 			a.onHGOrbitChannelLoaded(h, channel)
+			a.hgHydrateDiscover(h, channel, l, gen, hgMissingScoreIDs(l.items[prevLen:]))
 		})
 	}()
+}
+
+const (
+	hgDiscoverHydrateBatchSize = 10
+	hgDiscoverHydrateTimeout   = 10 * time.Second
+)
+
+func hgMissingScoreIDs(items []hg.Series) []string {
+	var ids []string
+	for _, s := range items {
+		if s.ID != "" && strings.TrimSpace(s.Score) == "" {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
+// hgHydrateDiscover fills missing heat/score (and episode/category metadata) for
+// Discover items in the background via GetSeriesBatch (#400). Hongguo's Discover
+// feed omits hot_score, while multi_video_detail returns it per 10-item batch.
+func (a *app) hgHydrateDiscover(h *hgApp, channel string, l *hgSeriesList, gen int, ids []string) {
+	if h == nil || h.svc == nil || l == nil || len(ids) == 0 {
+		return
+	}
+	svc := h.svc
+	go func() {
+		for chunk := range slices.Chunk(ids, hgDiscoverHydrateBatchSize) {
+			ctx, cancel := context.WithTimeout(context.Background(), hgDiscoverHydrateTimeout)
+			got, err := svc.GetSeriesBatch(ctx, chunk)
+			cancel()
+			if err != nil || len(got) == 0 {
+				continue
+			}
+			byID := make(map[string]hg.Series, len(got))
+			for _, s := range got {
+				if s.ID != "" {
+					byID[s.ID] = s
+				}
+			}
+			if len(byID) == 0 {
+				continue
+			}
+			a.post(func() {
+				if a.hg != h || l.gen != gen {
+					return
+				}
+				changed := false
+				for i := range l.items {
+					detail, ok := byID[l.items[i].ID]
+					if !ok {
+						continue
+					}
+					merged := mergeHGDiscoverMeta(l.items[i], detail)
+					if merged.Score != l.items[i].Score ||
+						merged.EpisodeCount != l.items[i].EpisodeCount ||
+						merged.StatusText != l.items[i].StatusText ||
+						merged.Category != l.items[i].Category ||
+						merged.ReleaseStatus != l.items[i].ReleaseStatus {
+						l.items[i] = merged
+						changed = true
+					}
+				}
+				if changed {
+					a.saveHGDiscoverCache(channel, l.items)
+				}
+			})
+		}
+	}()
+}
+
+// mergeHGDiscoverMeta enriches a Discover summary card with batch detail
+// metadata without replacing existing non-empty display fields.
+func mergeHGDiscoverMeta(base, detail hg.Series) hg.Series {
+	out := base
+	if out.Score == "" && detail.Score != "" {
+		out.Score = detail.Score
+	}
+	if out.EpisodeCount == 0 && detail.EpisodeCount > 0 {
+		out.EpisodeCount = detail.EpisodeCount
+	}
+	if out.ReleaseStatus == hg.ReleaseUnknown && detail.ReleaseStatus != hg.ReleaseUnknown {
+		out.ReleaseStatus = detail.ReleaseStatus
+	}
+	if out.StatusText == "" && detail.StatusText != "" {
+		out.StatusText = detail.StatusText
+	}
+	if !out.IsUpcoming() && detail.Finished {
+		out.Finished = true
+	}
+	if out.Category == "" && detail.Category != "" {
+		out.Category = detail.Category
+	}
+	if len(out.Tags) == 0 && len(detail.Tags) > 0 {
+		out.Tags = detail.Tags
+	}
+	if len(out.Actors) == 0 && len(detail.Actors) > 0 {
+		out.Actors = detail.Actors
+	}
+	if out.ContentType == 0 && detail.ContentType != 0 {
+		out.ContentType = detail.ContentType
+	}
+	return out
 }
 
 func (a *app) hgLoadHotSearch() {

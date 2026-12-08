@@ -195,7 +195,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
     if (det.related.isNotEmpty()) {
         item("related") {
             Column {
-                SectionTitle("相关推荐")
+                SectionTitle(if (source == Mode.HONGGUO) "相关作品" else "相关推荐")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp), modifier = Modifier.focusRestorer()) {
                     items(det.related, key = { "${it.source.id}:${it.id}" }) { c ->
                         MediaCardView(c, if (c.aspect == Aspect.LANDSCAPE) Aspect.LANDSCAPE else Aspect.POSTER, onClick = { vm.openDetail(c) })

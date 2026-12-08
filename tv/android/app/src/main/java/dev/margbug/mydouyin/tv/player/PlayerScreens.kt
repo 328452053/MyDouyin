@@ -124,9 +124,11 @@ import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.LocalImageLoader
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.PillButton
+import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
 import dev.margbug.mydouyin.tv.ui.StatusMessage
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.tvPointerClick
+import dev.margbug.mydouyin.tv.ui.valueOrNull
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -1037,7 +1039,8 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             // switches never tear down and recreate SurfaceView (#265), and ActionDock / PlaybackOptionsPanel
             // always composite above the video with guaranteed width on every TV/projector resolution (#267).
             val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect)
-            val buttons = remember(session, cleanScreen, pb.speed) { shortFeedButtons(session, cleanScreen, pb.speed) }
+            val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
+            val buttons = remember(session, cleanScreen, pb.speed, relatedCount) { shortFeedButtons(session, cleanScreen, pb.speed, relatedCount) }
             // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
             val chrome = rememberChromeVisible(vm, pinned = docked || drawer || options)
             val infoShown = !drawer && !options && chrome && !cleanScreen
@@ -1140,10 +1143,13 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                                 session.source == Mode.TIKTOK && pb.cues != null -> "双语文案"
                                 else -> "评论"
                             }
-                            PillButton(label, { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }, Modifier.heightIn(min = 48.dp))
+                            PillButton(label, {
+                                vm.openShortDrawer(if (session.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS)
+                            }, Modifier.heightIn(min = 48.dp))
                         }
                     }
-                    items(shortFeedButtons(session, clean, pb.speed)) { button ->
+                    val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
+                    items(shortFeedButtons(session, clean, pb.speed, relatedCount)) { button ->
                         PillButton(
                             button.text,
                             {
@@ -1256,6 +1262,8 @@ private fun InfoPanel(vm: AppViewModel, s: PlaySession?, buttons: List<DockButto
             KeyHint("↑ ↓", if (s != null && s.episodes.size > 1) "上下集" else "上下条")
             KeyHint("按住 →", "2 倍速")
             KeyHint("→", when {
+                s?.source == Mode.HONGGUO && s.episodes.size > 1 -> "选集 / 相关作品"
+                s?.source == Mode.HONGGUO -> "相关作品 / 评论"
                 s != null && s.episodes.size > 1 -> "选集"
                 s?.source == Mode.TIKTOK -> "双语文案"
                 else -> "评论"
@@ -1279,6 +1287,19 @@ private fun ShortInfo(s: PlaySession?, fallbackAuthor: String, fallbackTitle: St
     }
 }
 
+internal fun shortDrawerTabs(session: PlaySession, hasCues: Boolean, hasRelated: Boolean): List<ShortDrawerTab> = when {
+    session.source == Mode.HONGGUO -> buildList {
+        if (session.episodes.size > 1) add(ShortDrawerTab.EPISODES)
+        add(ShortDrawerTab.RELATED)
+        add(ShortDrawerTab.COMMENTS)
+    }
+    hasRelated && !(session.source == Mode.TIKTOK && hasCues) -> buildList {
+        if (session.episodes.size > 1) add(ShortDrawerTab.EPISODES) else add(ShortDrawerTab.COMMENTS)
+        add(ShortDrawerTab.RELATED)
+    }
+    else -> emptyList()
+}
+
 @Composable
 private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
     val isTv = LocalIsTv.current
@@ -1286,22 +1307,81 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
     val panel = remember { FocusRequester() }
     val listModifier = if (isTv) Modifier.focusRestorer(first) else Modifier
     val focusManager = LocalFocusManager.current
-    // ← walks left through the episode grid; only with nothing left of the focus does it close the drawer (#222).
+    var drawerHasFocus by remember { mutableStateOf(false) }
+    var panelFocused by remember { mutableStateOf(false) }
+    val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
+    val tabs = remember(s.source, s.episodes.size, vm.playback.cues != null, relatedCount > 0) {
+        shortDrawerTabs(s, vm.playback.cues != null, s.source == Mode.HONGGUO || relatedCount > 0)
+    }
+    val activeTab = if (tabs.isNotEmpty()) {
+        vm.shortDrawerTab.takeIf { it in tabs } ?: tabs.first()
+    } else {
+        null
+    }
+    // ← walks left through the episode grid or tab row; only with nothing left of the focus does it close the drawer (#222).
     // A held ← stops at the edge instead of closing.
-    // While comments load, fail or are empty there is nothing to focus: the panel takes focus itself, else every
+    // While comments or related works load, fail or are empty there is nothing to focus: the panel takes focus itself, else every
     // key but Back went nowhere (#267).
     val leftEdgeCloses = if (isTv) {
         Modifier.onKeyEvent { e ->
             if (e.key != Key.DirectionLeft || e.type != KeyEventType.KeyDown) return@onKeyEvent false
             if (!focusManager.moveFocus(FocusDirection.Left) && e.nativeKeyEvent.repeatCount == 0) vm.intent(UiIntent.LeftDrawerEdge)
             true
+        }.onFocusChanged {
+            drawerHasFocus = it.hasFocus
+            panelFocused = it.isFocused
         }.focusRequester(panel).focusable()
     } else {
         Modifier
     }
     Column(Modifier.fillMaxSize().background(Color(0xE6101014), RoundedCornerShape(16.dp)).padding(16.dp).then(leftEdgeCloses)) {
+        if (tabs.size > 1) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 12.dp),
+                modifier = if (isTv) Modifier.focusRestorer() else Modifier,
+            ) {
+                items(tabs) { tab ->
+                    val label = when {
+                        tab == ShortDrawerTab.RELATED && relatedCount > 0 -> "${tab.label} ($relatedCount)"
+                        else -> tab.label
+                    }
+                    PillButton(
+                        label,
+                        { vm.selectShortDrawerTab(tab) },
+                        selected = tab == activeTab,
+                        onFocus = { if (it && tab != activeTab) vm.selectShortDrawerTab(tab) },
+                    )
+                }
+            }
+        }
         when {
-            s.episodes.size > 1 -> {
+            activeTab == ShortDrawerTab.RELATED -> {
+                LaunchedEffect(s.id) { vm.loadRelatedWorks() }
+                if (tabs.size <= 1) {
+                    Text("相关作品", style = MaterialTheme.typography.titleMedium, color = TvColors.text, modifier = Modifier.padding(bottom = 10.dp))
+                }
+                when (val rel = vm.relatedWorks) {
+                    null, Load.Loading -> Text("加载相关作品…", color = TvColors.textDim)
+                    is Load.Failed -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(rel.error.message, color = TvColors.textDim)
+                        PillButton("重试", { vm.loadRelatedWorks(force = true) }, if (isTv) Modifier.focusRequester(first) else Modifier)
+                    }
+                    is Load.Ready -> if (rel.value.isEmpty()) {
+                        Text("暂无相关作品", color = TvColors.textDim)
+                    } else {
+                        LazyColumn(listModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(rel.value, key = { _, it -> "${it.source.id}:${it.id}" }) { i, card ->
+                                RelatedWorkRow(
+                                    card,
+                                    if (isTv && i == 0) Modifier.focusRequester(first) else Modifier,
+                                ) { vm.playRelatedCard(card) }
+                            }
+                        }
+                    }
+                }
+            }
+            activeTab == ShortDrawerTab.EPISODES || (activeTab == null && s.episodes.size > 1) -> {
                 Text("选集 · 共 ${s.episodes.size} 集", style = MaterialTheme.typography.titleMedium, color = TvColors.text, modifier = Modifier.padding(bottom = 10.dp))
                 // The grid opens at the episode playing and focuses it: a cell scrolled out of view has no
                 // node to focus, which left the remote nowhere to go (#222).
@@ -1318,7 +1398,7 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
                     }
                 }
             }
-            s.source == Mode.TIKTOK && vm.playback.cues != null -> {
+            activeTab == null && s.source == Mode.TIKTOK && vm.playback.cues != null -> {
                 Text("双语文案", style = MaterialTheme.typography.titleMedium, color = TvColors.text, modifier = Modifier.padding(bottom = 10.dp))
                 val cues = vm.playback.cues?.all.orEmpty()
                 LazyColumn(listModifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1344,9 +1424,62 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
             }
         }
     }
-    if (isTv) LaunchedEffect(vm.comments is Load.Ready, s.sessionId) {
-        withFrameNanos { }
-        if (!first.requestFocus(FocusDirection.Enter)) panel.requestFocus()
+    if (isTv) LaunchedEffect(s.sessionId, vm.comments is Load.Ready, vm.relatedWorks is Load.Ready) {
+        if (!drawerHasFocus || panelFocused) {
+            withFrameNanos { }
+            if (!runCatching { first.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) {
+                runCatching { panel.requestFocus() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RelatedWorkRow(card: MediaCard, modifier: Modifier, onClick: () -> Unit) {
+    val accent = LocalAccent.current
+    dev.margbug.mydouyin.tv.ui.TvSurface(onClick = onClick, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Cover(
+                LocalCoverUrl.current(card),
+                Modifier.size(width = 48.dp, height = 64.dp).clip(RoundedCornerShape(6.dp)),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (card.badge.isNotEmpty() || card.score.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (card.badge.isNotEmpty()) {
+                            Text(
+                                card.badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .background(accent.copy(alpha = 0.28f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                        if (card.score.isNotEmpty()) {
+                            Text(
+                                card.score,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFFC53D),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Text(card.title, style = MaterialTheme.typography.labelLarge, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val meta = card.subtitle.ifEmpty { card.author }
+                if (meta.isNotEmpty()) {
+                    Text(meta, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 }
 
@@ -1376,6 +1509,7 @@ private fun CommentRow(c: Comment, modifier: Modifier) {
 
 internal sealed interface DockAction {
     data class Interact(val action: InteractAction) : DockAction
+    data object RelatedWorks : DockAction
     data object PlaybackOptions : DockAction
     data object ToggleClean : DockAction
 }
@@ -1396,7 +1530,7 @@ internal fun playbackOptionsText(s: PlaySession, speed: Float): String? = listOf
     if (s.isLive) null else "倍速 ${speedText(speed)}",
 ).joinToString(" · ").ifEmpty { null }
 
-internal fun shortFeedButtons(session: PlaySession?, clean: Boolean, speed: Float = 1f) = buildList {
+internal fun shortFeedButtons(session: PlaySession?, clean: Boolean, speed: Float = 1f, relatedCount: Int = 0) = buildList {
     val actions = session?.actions
     if (actions?.canLike == true) {
         val text = if (actions.likeCount > 0) "点赞 ${actions.likeCount}" else "点赞"
@@ -1404,12 +1538,17 @@ internal fun shortFeedButtons(session: PlaySession?, clean: Boolean, speed: Floa
     }
     if (actions?.canCollect == true) add(DockButton("收藏", DockAction.Interact(InteractAction.COLLECT), "★", actions.collected))
     if (actions?.canFollow == true) add(DockButton("关注", DockAction.Interact(InteractAction.FOLLOW), "+", actions.followed))
+    if (session?.source == Mode.HONGGUO || relatedCount > 0) {
+        val text = if (relatedCount > 0) "相关作品 ($relatedCount)" else "相关作品"
+        add(DockButton("相关作品", DockAction.RelatedWorks, text = text))
+    }
     session?.let { playbackOptionsText(it, speed) }?.let { add(DockButton("画质倍速", DockAction.PlaybackOptions, text = it)) }
     add(DockButton(if (clean) "显示信息" else "清屏", DockAction.ToggleClean))
 }
 
 private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
     is DockAction.Interact -> interact(action.action)
+    DockAction.RelatedWorks -> openRelatedWorksDrawer()
     DockAction.PlaybackOptions -> intent(UiIntent.OpenPlaybackOptions)
     DockAction.ToggleClean -> toggleClean()
 }
