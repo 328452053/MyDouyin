@@ -318,8 +318,9 @@ func (a *app) syncWindowButtons() {
 // app is read and changed on the main thread: by the view, and by goroutines through post.
 type app struct {
 	win                 *mygo.Window
+	splitWin            *mygo.Window // 分屏 popped out into an independent secondary window (#431)
 	mainVideo, pipVideo nativeSurface
-	splitVideo          nativeSurface // 分屏's side pane, in the main window (split.go)
+	splitVideo          nativeSurface // 分屏's side pane, in the main window or splitWin (split.go)
 	split               splitState
 	videoRotation       videoRotation
 	captureMu           sync.Mutex
@@ -2574,11 +2575,11 @@ func (a *app) escape() {
 		a.edge = modeDock{}
 		return
 	}
-	if a.split.on && a.split.menu != sideMenuNone { // the side bar's menu, before the side's full screen
+	if a.split.on && !a.split.detached && a.split.menu != sideMenuNone { // the side bar's menu, before the side's full screen
 		a.split.menu = sideMenuNone
 		return
 	}
-	if a.split.zoomed {
+	if !a.split.detached && a.split.zoomed {
 		a.split.zoomed = false
 		return
 	}
@@ -2955,6 +2956,9 @@ func (a *app) post(fn func()) {
 		fn()
 		if a.pip != nil {
 			a.pip.Invalidate()
+		}
+		if a.splitWin != nil {
+			a.splitWin.Invalidate()
 		}
 	})
 }
@@ -4183,6 +4187,9 @@ func (a *app) followVideo() {
 			s.update()
 		}
 	}
+	if sp, ok := a.sidePlayback(); ok && sp.tick != nil {
+		sp.tick()
+	}
 	switch {
 	case a.hgPlaying():
 		if hp := a.hg.player; hp != nil {
@@ -4814,6 +4821,7 @@ func Run() error {
 			}
 			a.closeAISubSession()
 			a.setPip(false)
+			a.closeSplitWindow()
 			if err := a.flushSettings(); err != nil {
 				log.Printf("settings: %v", err)
 			}
