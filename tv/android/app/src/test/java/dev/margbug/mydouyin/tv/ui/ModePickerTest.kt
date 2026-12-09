@@ -143,4 +143,32 @@ class ModePickerTest {
         assertEquals(Mode.RENREN, sanitized.primaryMode(ModeGroup.VOD_DRAMA, currentMode = Mode.HONGGUO))
         assertEquals(Mode.XIMALAYA, sanitized.primaryMode(ModeGroup.READ_LISTEN, currentMode = Mode.HONGGUO))
     }
+
+    @Test
+    fun hidingModesFiltersGroupsCollapsesMultiGroupsAndSkipsHiddenRememberedModes() {
+        val hidden = setOf(Mode.DOUYIN, Mode.FANQIE, Mode.XIMALAYA, Mode.LIVE)
+
+        // Fully hidden groups disappear; partially hidden multi-mode groups stay visible as single-mode.
+        val visibleGroups = ModeGroup.visibleGroups(hidden)
+        assertEquals(
+            listOf(
+                ModeGroup.SHORT_VIDEO,
+                ModeGroup.HONGGUO,
+                ModeGroup.VIDEO_COMMUNITY,
+                ModeGroup.VOD_DRAMA,
+            ),
+            visibleGroups,
+        )
+        assertEquals(listOf(Mode.TIKTOK), ModeGroup.SHORT_VIDEO.visibleModes(hidden))
+        assertNull(ModeGroup.SHORT_VIDEO.siblingOf(Mode.TIKTOK, hidden))
+
+        // Unaffected multi-mode groups keep sibling switching.
+        assertEquals(listOf(Mode.BILI, Mode.YOUTUBE), ModeGroup.VIDEO_COMMUNITY.visibleModes(hidden))
+        assertEquals(Mode.YOUTUBE, ModeGroup.VIDEO_COMMUNITY.siblingOf(Mode.BILI, hidden))
+
+        // Remembered hidden sub-mode falls back to the remaining visible sub-mode.
+        val mem = ModeGroupMemory().remember(Mode.DOUYIN).remember(Mode.YOUTUBE)
+        assertEquals(Mode.TIKTOK, mem.primaryMode(ModeGroup.SHORT_VIDEO, currentMode = Mode.HONGGUO, hidden = hidden))
+        assertEquals(Mode.YOUTUBE, mem.primaryMode(ModeGroup.VIDEO_COMMUNITY, currentMode = Mode.HONGGUO, hidden = hidden))
+    }
 }

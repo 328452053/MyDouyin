@@ -269,7 +269,7 @@ private fun modeStatusText(info: ModeInfo): String = when {
 @Composable
 private fun ModePickerOverlay(vm: AppViewModel) {
     val isTv = LocalIsTv.current
-    val groups = ModeGroup.entries
+    val groups = ModeGroup.visibleGroups(vm.hiddenModes)
     val requesters = remember(groups) { groups.associateWith { FocusRequester() } }
     val targetGroup = modePickerInitialFocusGroup(groups, vm.mode)
     val targetFocus = targetGroup?.let { requesters[it] }
@@ -344,11 +344,14 @@ private fun ModeGroupTile(
     subPillHeight: Dp,
     onPick: (Mode) -> Unit,
 ) {
+    val hidden = vm.hiddenModes
+    val visibleModes = group.visibleModes(hidden).ifEmpty { group.modes }
+    val isMulti = visibleModes.size > 1
     val primary = vm.primaryMode(group)
-    val sibling = group.siblingOf(primary)
+    val sibling = group.siblingOf(primary, hidden)
     val primaryInfo = vm.modeInfo(primary)
     val accent = accentOf(primary, primaryInfo)
-    val isActiveGroup = vm.mode in group.modes
+    val isActiveGroup = vm.mode in visibleModes
     Column(
         modifier = Modifier.width(MODE_PICKER_CARD_WIDTH),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -399,14 +402,14 @@ private fun ModeGroupTile(
                     }
                     Column {
                         Text(
-                            text = if (group.isMulti) group.title else primaryInfo.label,
+                            text = if (isMulti) group.title else primaryInfo.label,
                             style = MaterialTheme.typography.titleSmall,
                             color = TvColors.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (group.isMulti) "${primaryInfo.label} · ${primaryInfo.name}" else primaryInfo.name,
+                            text = if (isMulti) "${primaryInfo.label} · ${primaryInfo.name}" else primaryInfo.name,
                             style = MaterialTheme.typography.labelSmall,
                             color = TvColors.textDim,
                             maxLines = 1,
@@ -422,13 +425,13 @@ private fun ModeGroupTile(
                 }
             }
         }
-        if (group.isMulti) {
+        if (isMulti) {
             Spacer(Modifier.height(MODE_PICKER_SUB_PILL_GAP))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(MODE_PICKER_SUB_PILL_GAP),
             ) {
-                group.modes.forEach { m ->
+                visibleModes.forEach { m ->
                     val subInfo = vm.modeInfo(m)
                     val subAccent = accentOf(m, subInfo)
                     val selected = m == primary

@@ -16,8 +16,13 @@ enum class ModeGroup(
 
     val isMulti: Boolean get() = modes.size > 1
 
-    /** Returns the alternate mode in this group for [mode], or null for single-mode groups. */
-    fun siblingOf(mode: Mode): Mode? = modes.firstOrNull { it != mode }
+    /** Modes in this group that are not in [hidden]. */
+    fun visibleModes(hidden: Set<Mode> = emptySet()): List<Mode> =
+        if (hidden.isEmpty()) modes else modes.filter { it !in hidden }
+
+    /** Returns the alternate visible mode in this group for [mode], or null when no visible sibling exists. */
+    fun siblingOf(mode: Mode, hidden: Set<Mode> = emptySet()): Mode? =
+        visibleModes(hidden).firstOrNull { it != mode }
 
     companion object {
         private val byMode: Map<Mode, ModeGroup> = buildMap {
@@ -29,6 +34,14 @@ enum class ModeGroup(
         }
 
         fun of(mode: Mode): ModeGroup = byMode.getValue(mode)
+
+        /** Groups that have at least one visible mode after filtering out [hidden]. */
+        fun visibleGroups(hidden: Set<Mode> = emptySet()): List<ModeGroup> =
+            if (hidden.isEmpty()) entries else entries.filter { it.visibleModes(hidden).isNotEmpty() }
+
+        /** All visible modes in canonical [Mode.entries] order. */
+        fun visibleModes(hidden: Set<Mode> = emptySet()): List<Mode> =
+            if (hidden.isEmpty()) Mode.entries else Mode.entries.filter { it !in hidden }
     }
 }
 
@@ -44,10 +57,13 @@ data class ModeGroupMemory(
         return if (remembered[group] == mode) this else ModeGroupMemory(remembered + (group to mode))
     }
 
-    /** Returns [currentMode] if it belongs to [group], else the remembered mode for [group], else its first mode. */
-    fun primaryMode(group: ModeGroup, currentMode: Mode): Mode = when {
-        currentMode in group.modes -> currentMode
-        else -> remembered[group]?.takeIf { it in group.modes } ?: group.modes.first()
+    /** Returns [currentMode] if it is visible in [group], else the remembered visible mode, else its first visible mode. */
+    fun primaryMode(group: ModeGroup, currentMode: Mode, hidden: Set<Mode> = emptySet()): Mode {
+        val visible = group.visibleModes(hidden).ifEmpty { group.modes }
+        return when {
+            currentMode in visible -> currentMode
+            else -> remembered[group]?.takeIf { it in visible } ?: visible.first()
+        }
     }
 
     fun encode(): String = remembered.entries

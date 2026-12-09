@@ -213,7 +213,7 @@ private fun ModeCapsule(
         expanded = expanded,
         dot = LocalAccent.current,
     ) { vm.intent(UiIntent.OpenModePicker) }
-    val sibling = ModeGroup.of(vm.mode).siblingOf(vm.mode)
+    val sibling = ModeGroup.of(vm.mode).siblingOf(vm.mode, vm.hiddenModes)
     if (sibling != null) {
         val siblingInfo = vm.modeInfo(sibling)
         RailItem(
