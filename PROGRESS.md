@@ -1,5 +1,12 @@
 # PROGRESS
 
+## 第十一波第四批修复：番茄大书架云同步超时与按需补全降级（2026-12-09，#442）
+
+- **做了什么**：
+  - **番茄云书架按缺字段补拉与超时隔离（#442，`9d0d0a7`）**：桌面端 `internal/app/fq_shelf_sync.go` 整轮云书架同步预算从 `20s` 独立扩至 `90s`（`fqShelfSyncTimeout`），TV 端 `internal/core/mode_fanqie.go` 从 `8s` 扩至 `30s`（留出 Android TV `CoreClient` `45s` 读超时余量）；`internal/fq/cloud_shelf.go` 仅对 `multidetail` 与本地书架缓存后仍缺书名/作者/封面的书籍子集请求 `/api/book/simple/info`（大书架请求量接近减半），并为单批 `multidetail`/`simple/info` 设置 `15s` 子超时，单批或父上下文触发 `DeadlineExceeded` 时降级记录 warning 并完整保留已获取的书单与已完成批次（鉴权过期 `ErrSessionExpired` 与主动取消 `context.Canceled` 仍严格中止）。
+- **已知局限**：
+  - **#442 真实超大规模线上书架边界**：已通过 `httptest` 260 本多批、默认 `1.5 QPS` 限流与单批/总超时注入及 `-race` 校验，待真实数百本书的番茄线上账号升级验证。
+
 ## 第十一波第三批新提 Bug 修复：MyTV 纯音频歌曲误报、红果后台/最小化切集与抖音托盘连播（2026-12-09，#437 #439 #440）
 
 - **做了什么**：
