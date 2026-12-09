@@ -358,6 +358,8 @@ type fqDetailState struct {
 	err          string
 	dirErr       string
 	gen          int
+	reviewsOpen  bool
+	reviews      fqCommentThread
 }
 
 func newFQDetailState(sum fq.BookSummary) *fqDetailState {
@@ -664,13 +666,14 @@ type fqApp struct {
 	rank *fqRankState
 
 	// Wave 3 sub-states (types defined in fq_seams.go and owned by fq_reader.go / fq_auth.go / fq_hg_link.go)
-	reader       fqReaderState
-	authUI       fqAuthUIState
-	hgLink       fqHGLinkState
-	tts          fqTTSState
-	shelfSync    fqShelfSyncState
-	progressSync fqProgressSyncState
-	batch        fqBatchState
+	reader         fqReaderState
+	authUI         fqAuthUIState
+	hgLink         fqHGLinkState
+	tts            fqTTSState
+	shelfSync      fqShelfSyncState
+	progressSync   fqProgressSyncState
+	batch          fqBatchState
+	paraBubblesOff bool
 }
 
 func newFQApp(cfg fq.Config) *fqApp {
@@ -904,8 +907,14 @@ func (a *app) fqEscape() {
 		a.fqCloseDialogs()
 		return
 	}
-	if top := f.top(); top != nil && top.kind == fqPageReader && a.fqReaderEscape() {
-		return
+	if top := f.top(); top != nil {
+		if top.kind == fqPageReader && a.fqReaderEscape() {
+			return
+		}
+		if top.kind == fqPageDetail && top.detail != nil && top.detail.reviewsOpen {
+			top.detail.reviewsOpen = false
+			return
+		}
 	}
 	if len(f.stack) > 0 {
 		a.fqPop()
