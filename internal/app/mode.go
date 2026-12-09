@@ -5,6 +5,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -647,6 +648,7 @@ func (a *app) ensureTV() *tvApp {
 // MyTV mode, keeping the player page on the stack so returning resumes.
 func (a *app) tvSuspend() {
 	if a.tv != nil {
+		a.tvClosePanLogin()
 		a.tv.subDialogOpen = false
 		a.tv.siteMenuOpen = false
 		a.tvCheckpoint(true)
@@ -873,7 +875,43 @@ func (a *app) switchMode(next appMode) {
 		a.redrawerMode(next)
 	}
 	a.saveSettings()
+	a.scheduleHeapTrim()
 	a.redraw()
+}
+
+// releaseIdleWebViews destroys background WebViews that have no active eval,
+// login modal, or pinned layout so hidden windows do not keep WebContent alive.
+func (a *app) releaseIdleWebViews() {
+	if a.web.warmIdle() && (a.sheet == nil || !a.signedIn) {
+		a.web.destroy()
+	}
+	if a.ttWeb.warmIdle() {
+		a.ttWeb.destroy()
+	}
+	if a.ytWeb.warmIdle() {
+		a.ytWeb.destroy()
+	}
+	a.destroyGuestLiveSignerIfIdle()
+}
+
+// scheduleHeapTrim coalesces an asynchronous FreeOSMemory pass after dropping
+// an outgoing mode's bitmaps or hiding the window to the tray. Headless unit
+// tests skip OS scavenging unless heapTrimFn is explicitly set.
+func (a *app) scheduleHeapTrim() {
+	fn := a.heapTrimFn
+	if fn == nil {
+		if a.win == nil {
+			return
+		}
+		fn = debug.FreeOSMemory
+	}
+	if !a.heapTrimBusy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer a.heapTrimBusy.Store(false)
+		fn()
+	}()
 }
 
 const modeCount = int(modePlugin) + 1

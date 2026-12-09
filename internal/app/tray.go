@@ -235,6 +235,8 @@ func (a *app) hideToTray() bool {
 	a.win.Hide()
 	mygo.App.Dock.Hide()
 	a.inTray = true
+	a.releaseIdleWebViews()
+	a.scheduleHeapTrim()
 	a.syncFollowAway()
 	return true
 }

@@ -501,6 +501,9 @@ type app struct {
 	uiScale     float32 // 界面大小, one of uiScales; 0 for 100% (#37)
 	tray        *mygo.Tray
 
+	heapTrimBusy atomic.Bool
+	heapTrimFn   func() // nil uses debug.FreeOSMemory when a.win != nil
+
 	screenLocked bool
 	screenLocks  uint64
 	// 老板键 (#48): bossHidden while it hid the window, bossResume plays
