@@ -20,6 +20,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hub"
+	"douyin/internal/tiktok"
 	"douyin/internal/yt"
 )
 
@@ -151,11 +152,13 @@ var companionFiles = map[string][]string{
 		"Douyin/huya-cookies.json",
 		"Douyin/douyu-cookies.json",
 		"Douyin/cookies.json",
-		"TikTok/cookies.json",
 	},
 }
 
-const companionFanqieSessionPath = "Douyin/fanqie/fanqie-session.json"
+const (
+	companionFanqieSessionPath = "Douyin/fanqie/fanqie-session.json"
+	companionTikTokCookiesPath = "TikTok/cookies.json"
+)
 
 // companionFanqieSessionFn reads the desktop's persisted Fanqie web session
 // JSON for companion export. Swapped in tests so unit tests never trigger OS
@@ -183,11 +186,18 @@ func companionExport(_ context.Context, parts []string) (companion.Export, error
 			}
 			out.Files = append(out.Files, companion.File{Path: rel, Data: b})
 		}
-		if part == companion.PartSessions && companionFanqieSessionFn != nil {
-			if raw, err := companionFanqieSessionFn(); err == nil && strings.TrimSpace(raw) != "" {
-				if encoded, err := fq.EncodeFileSecret(fq.AuthSecretKey, raw); err == nil {
-					out.Files = append(out.Files, companion.File{Path: companionFanqieSessionPath, Data: encoded})
+		if part == companion.PartSessions {
+			if companionFanqieSessionFn != nil {
+				if raw, err := companionFanqieSessionFn(); err == nil && strings.TrimSpace(raw) != "" {
+					if encoded, err := fq.EncodeFileSecret(fq.AuthSecretKey, raw); err == nil {
+						out.Files = append(out.Files, companion.File{Path: companionFanqieSessionPath, Data: encoded})
+					}
 				}
+			}
+			if raw, err := tiktok.ExportPersistedCookiesJSON(); err == nil && len(raw) > 0 {
+				out.Files = append(out.Files, companion.File{Path: companionTikTokCookiesPath, Data: raw})
+			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Printf("companion: export tiktok cookies: %v", err)
 			}
 		}
 	}
