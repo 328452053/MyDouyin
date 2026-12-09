@@ -264,6 +264,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var mode by mutableStateOf(Mode.TVBOX)
         private set
+    private var groupMemory by mutableStateOf(
+        ModeGroupMemory.decode(modePreferences.all["groupModes"] as? String),
+    )
     var channels by mutableStateOf<Load<List<ChannelTab>>>(Load.Loading)
         private set
     var channelId by mutableStateOf<String?>(null)
@@ -574,13 +577,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun modeInfo(m: Mode = mode): ModeInfo = modes.firstOrNull { it.id == m } ?: ModeInfo(m)
 
+    fun primaryMode(group: ModeGroup): Mode = groupMemory.primaryMode(group, mode)
+
     fun chooseMode(m: Mode) {
         if (modes.none { it.id == m }) return
-        modePreferences.edit().putString("lastMode", m.id).apply()
+        groupMemory = groupMemory.remember(m)
+        modePreferences.edit()
+            .putString("lastMode", m.id)
+            .putString("groupModes", groupMemory.encode())
+            .apply()
         selectMode(m)
     }
 
     fun selectMode(m: Mode) {
+        groupMemory = groupMemory.remember(m)
         if (m != mode) {
             searchJob?.cancel()
             suggestJob?.cancel()
