@@ -71,6 +71,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -343,7 +344,13 @@ internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
     return LiveList(groups, flatIndex)
 }
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel internal constructor(
+    app: Application,
+    sleepScope: CoroutineScope? = null,
+    sleepClockMs: () -> Long = SystemClock::elapsedRealtime,
+) : AndroidViewModel(app) {
+    constructor(app: Application) : this(app, null, SystemClock::elapsedRealtime)
+
     var core by mutableStateOf<CoreUi>(CoreUi.Starting)
         private set
     var client: CoreClient? = null
@@ -400,6 +407,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var settings by mutableStateOf(TvSettings())
         private set
     val playback = PlaybackController(app, viewModelScope, { client }, { settings }, ::onPlaybackEnded)
+    val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
         private set
     var liveList by mutableStateOf<LiveList?>(null)
@@ -516,6 +524,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Feeds one key into the state machine; false hands it to Compose focus. */
     fun onKey(input: KeyInput): Boolean {
         if (restoreFocusKey == FOCUS_FIRST) restoreFocusKey = null
+        if (sleepTimer.state.isExpired) {
+            if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN) {
+                dismissSleepExpired()
+                return true
+            }
+            return false
+        }
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && remote == RemoteState.BrowseContent && backInsidePage()) return true
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) showPlayerChrome()
         return apply(RemoteMachine.onKey(remote, input))
@@ -649,6 +664,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun leaveOverlays() {
+        sleepTimer.dismissExpired()
         when (remote) {
             is RemoteState.LongPlayer, is RemoteState.ShortFeed -> intent(UiIntent.ClosePlayer)
             is RemoteState.Reader -> intent(UiIntent.CloseReader)
@@ -1018,7 +1034,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playEpisode(next.index)
     }
 
-    private fun onPlaybackEnded() {
+    fun selectSleepTimer(preset: SleepTimerPreset) {
+        val wasActive = sleepTimer.state.isActive
+        sleepTimer.select(preset)
+        if (preset != SleepTimerPreset.OFF || wasActive) {
+            showToast(sleepTimerSelectedToast(preset))
+        }
+    }
+
+    fun openSleepTimerModal() {
+        val st = remote
+        if (st is RemoteState.ShortFeed && st.phase != ShortPhase.FEED_PLAYING) {
+            intent(UiIntent.PickedFromList)
+        }
+        if ((remote as? RemoteState.Modal)?.kind != ModalKind.SLEEP_TIMER) {
+            intent(UiIntent.OpenModal(ModalKind.SLEEP_TIMER))
+        }
+    }
+
+    fun dismissSleepExpired() {
+        if (!sleepTimer.state.isExpired) return
+        sleepTimer.dismissExpired()
+        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
+            playback.resumeFromSleep()
+        }
+    }
+
+    fun exitForSleep() {
+        sleepTimer.clear()
+        resolveJob?.cancel()
+        playback.close()
+        _exit.tryEmit(Unit)
+    }
+
+    private fun onSleepTimerExpired() {
+        resolveJob?.cancel()
+        playback.pauseForSleep()
+        if ((remote as? RemoteState.Modal)?.kind == ModalKind.SLEEP_TIMER) {
+            intent(UiIntent.CloseModal)
+        }
+    }
+
+    internal fun onPlaybackEnded() {
+        if (sleepTimer.state.isExpired) {
+            playback.pauseForSleep()
+            return
+        }
+        if (sleepTimer.onMediaEnded()) return
         val s = playback.session ?: return
         when {
             remote is RemoteState.ShortFeed -> shortStep(+1)
@@ -1893,6 +1955,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        sleepTimer.clear()
         playback.close()
         bridge?.stop()
         CoreRuntime.stop()

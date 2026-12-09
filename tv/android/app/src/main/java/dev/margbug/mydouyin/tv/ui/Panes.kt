@@ -493,6 +493,15 @@ private fun LazyListScope.generalSettingsItems(
     }
     item { SettingRow("自动连播下一集", onOff(s.autoplayNext)) { set { it.copy(autoplayNext = !it.autoplayNext) } } }
     item { SettingRow("跳过片头片尾", onOff(s.skipIntroOutro)) { set { it.copy(skipIntroOutro = !it.skipIntroOutro) } } }
+    item {
+        SettingRow(
+            label = "定时关闭",
+            value = sleepTimerSettingsSummary(vm.sleepTimer.state),
+            valueColor = if (vm.sleepTimer.state.isActive) LocalAccent.current else TvColors.textDim,
+        ) {
+            vm.openSleepTimerModal()
+        }
+    }
     item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
     item { SettingsHeader("版本与更新") }
     item { SettingRow("当前版本", appVersionLine()) { vm.checkUpdate() } }
