@@ -96,6 +96,7 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 			return nil, err
 		}
 		if l != nil {
+			l.route = route
 			l.diagRoute = route
 			l.subtitleInput.url = original
 			return l, nil
@@ -110,6 +111,7 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 		return nil, err
 	}
 	l := newLive(vp, release, vod, opts)
+	l.route = route
 	l.diagRoute = route
 	l.subtitleInput.url = original
 	if route != nil && route.split != nil {
