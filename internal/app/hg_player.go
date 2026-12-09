@@ -749,8 +749,15 @@ func (a *app) hgFetchPlayerDetail(hp *hgPlayer) {
 		}
 		a.post(func() {
 			if a.hg == h && h.player == hp && hp.series.ID == id {
+				hadNovel := hp.series.RelatedNovel != nil
+				hadGenre := hp.series.Category != "" || len(hp.series.Tags) > 0
 				hgFillSeriesInfo(&hp.series, s)
-				if hp.drawerOpen && hp.drawerTab == hgDrawerTabRelated && !hp.relatedLoaded && !hp.relatedLoading {
+				gainedMeta := (!hadNovel && hp.series.RelatedNovel != nil) || (!hadGenre && (hp.series.Category != "" || len(hp.series.Tags) > 0))
+				if gainedMeta && (hp.relatedLoaded || hp.relatedLoading) {
+					hp.relatedLoaded = false
+					hp.relatedLoading = false
+				}
+				if hp.drawerOpen && hp.drawerTab == hgDrawerTabInfo && !hp.relatedLoaded && !hp.relatedLoading {
 					a.hgLoadPlayerRelated(hp)
 				}
 			}
@@ -1029,12 +1036,12 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool) {
 	}
 	a.hgFetchPlayerEpisodes(hp)
 	a.hgFetchPlayerDetail(hp)
-	if hp.drawerOpen && hp.drawerTab == hgDrawerTabRelated {
+	if hp.drawerOpen && hp.drawerTab == hgDrawerTabInfo {
 		a.hgLoadPlayerRelated(hp)
 	}
 }
 
-// hgPlayerSwitchSeries jumps directly from the player drawer's 相关 tab to
+// hgPlayerSwitchSeries jumps directly from the player drawer's 简介 tab to
 // another adaptation or related work without backing out (#423). Upcoming
 // adaptations open their detail page so the user can view or reserve them.
 func (a *app) hgPlayerSwitchSeries(target hg.Series) {
@@ -1043,7 +1050,12 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 		return
 	}
 	if target.IsUpcoming() {
-		a.hgPop()
+		if h.player.feed {
+			a.hgStopPlayer()
+			h.discardStack()
+		} else {
+			a.hgPop()
+		}
 		a.hgOpenDetail(target)
 		return
 	}
@@ -1053,6 +1065,12 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 	}
 	hp.releasePlayer()
 	hp.series = target
+	if hp.feed && h.feedIdx >= 0 && h.feedIdx < len(h.feed) {
+		h.feed[h.feedIdx] = target
+		if h.feedSeen != nil {
+			h.feedSeen[target.ID] = true
+		}
+	}
 	hp.seasons = nil
 	hp.episodes = nil
 	hp.listLoaded = false
@@ -1089,7 +1107,7 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 	a.hgFetchPlayerSeasons(hp)
 	a.hgFetchPlayerEpisodes(hp)
 	a.hgFetchPlayerDetail(hp)
-	if hp.drawerOpen && hp.drawerTab == hgDrawerTabRelated && !hp.relatedLoaded {
+	if hp.drawerOpen && hp.drawerTab == hgDrawerTabInfo && !hp.relatedLoaded {
 		a.hgLoadPlayerRelated(hp)
 	}
 }
@@ -2739,7 +2757,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		ui.Box(c).Height(1).Background(pal.hairline)
 
-		// Drawer tabs: 选集 / 相关 / 简介 / 评论 / 弹幕
+		// Drawer tabs: 选集 / 简介 / 评论 / 弹幕
 		cmLabel := "评论"
 		if hp.epComments != nil {
 			switch {
@@ -2763,7 +2781,6 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				label string
 			}{
 				{idx: hgDrawerTabEpisodes, key: "episodes", label: "选集"},
-				{idx: hgDrawerTabRelated, key: "related", label: "相关"},
 				{idx: hgDrawerTabInfo, key: "info", label: "简介"},
 				{idx: hgDrawerTabComments, key: "comments", label: cmLabel},
 				{idx: hgDrawerTabDanmaku, key: "danmaku", label: dmLabel},
@@ -2787,7 +2804,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				if b.Clicked() {
 					hp.drawerTab = tb.idx
 					switch tb.idx {
-					case hgDrawerTabRelated:
+					case hgDrawerTabInfo:
 						if !hp.relatedLoaded && !hp.relatedLoading {
 							a.hgLoadPlayerRelated(hp)
 						}
@@ -2806,11 +2823,8 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		ui.Box(c).Height(1).Background(pal.hairline)
 
 		switch hp.drawerTab {
-		case hgDrawerTabRelated:
-			a.hgRelatedDrawerBody(c, h, hp)
-			return
 		case hgDrawerTabInfo:
-			hgInfoDrawerBody(c, hp.series)
+			a.hgInfoDrawerBody(c, h, hp)
 			return
 		case hgDrawerTabComments:
 			a.hgCommentsDrawerBody(c, h, hp)

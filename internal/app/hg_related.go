@@ -13,10 +13,7 @@ import (
 	"douyin/internal/hg"
 )
 
-const (
-	hgDrawerTabRelated    = 4
-	hgRelatedFetchTimeout = 6 * time.Second
-)
+const hgRelatedFetchTimeout = 6 * time.Second
 
 var (
 	hgBadgeComicColor = ui.Hex("#7c5cff")
@@ -80,7 +77,7 @@ func (a *app) hgLoadDetailRelated(p *hgPage, gen int, id string) {
 }
 
 // hgLoadPlayerRelated resolves related works for the active player series when
-// the user opens the player drawer's 相关 tab.
+// the user views the player drawer's 简介 tab.
 func (a *app) hgLoadPlayerRelated(hp *hgPlayer) {
 	h := a.hg
 	if h == nil || h.svc == nil || hp == nil || hp.series.ID == "" || hp.relatedLoading {
@@ -145,7 +142,13 @@ func hgEffectivePlayerNovel(hp *hgPlayer) *hg.RelatedNovel {
 
 func hgDisplayAdaptations(series hg.Series, rel hg.RelatedWorks, novel *hg.RelatedNovel) []hg.Adaptation {
 	if len(rel.Adaptations) > 0 && (novel != nil || len(rel.Adaptations) > 1) {
-		return rel.Adaptations
+		out := slices.Clone(rel.Adaptations)
+		for i := range out {
+			if out[i].Current && series.ID != "" && out[i].Series.ID == series.ID {
+				out[i].Series = hg.MergeRelatedSeries(out[i].Series, series)
+			}
+		}
+		return out
 	}
 	if novel != nil && series.ID != "" {
 		return []hg.Adaptation{{
@@ -385,7 +388,7 @@ func (a *app) hgAdaptationRow(c *ui.Context, h *hgApp, scope string, idx int, ad
 				}
 				rawText(c, title).FontSize(onOff(compact, float32(13), 13.5)).FontWeight(600).TextColor(titleColor).SingleLine().Shrink(1).MinWidth(0)
 				if ad.Current {
-					hgTag(c, "当前观看", pal.accent)
+					hgTag(c, "正在观看", pal.accent)
 				}
 				hgTag(c, fmtLabel, fmtColor)
 				if relLabel != "" && !compact {
@@ -414,61 +417,65 @@ func (a *app) hgAdaptationRow(c *ui.Context, h *hgApp, scope string, idx int, ad
 	}
 }
 
-// hgRelatedDrawerBody renders the player side drawer's 相关 tab: original novel
-// link, complete adaptation checklist (clicking switches playback directly),
+// hgInfoRelatedSection renders the player drawer's inline related works at the
+// bottom of 简介: original novel link, complete adaptation checklist (with the
+// active work labeled 正在观看 and clicking another switching playback),
 // same-genre motion-comic recommendations, and general related dramas (#423).
-func (a *app) hgRelatedDrawerBody(c *ui.Context, h *hgApp, hp *hgPlayer) {
-	ui.Scroll(c.Key("hg-drawer-related:"+hp.series.ID)).Grow(1).Padding(12, hgDrawerPadX, 16, hgDrawerPadX).Gap(14).Children(func() {
-		novel := hgEffectivePlayerNovel(hp)
-		adaptations := hgDisplayAdaptations(hp.series, hp.related, novel)
-		comicRecs := hp.related.ComicRecs
-		recs := hp.related.Recommends
+func (a *app) hgInfoRelatedSection(c *ui.Context, h *hgApp, hp *hgPlayer) {
+	novel := hgEffectivePlayerNovel(hp)
+	adaptations := hgDisplayAdaptations(hp.series, hp.related, novel)
+	comicRecs := hp.related.ComicRecs
+	recs := hp.related.Recommends
 
-		if hp.relatedLoading && !hp.relatedLoaded && len(adaptations) == 0 && len(comicRecs) == 0 && len(recs) == 0 {
-			ui.Text(c, tl("正在加载相关作品…")).FontSize(12.5).TextColor(pal.faint)
-			return
-		}
-		if len(adaptations) == 0 && len(comicRecs) == 0 && len(recs) == 0 {
-			ui.Text(c, tl("暂无相关作品")).FontSize(12.5).TextColor(pal.faint)
-			return
-		}
+	if hp.relatedLoading && !hp.relatedLoaded && len(adaptations) == 0 && len(comicRecs) == 0 && len(recs) == 0 {
+		ui.Box(c).Height(1).Background(pal.hairline)
+		ui.Text(c, tl("正在加载相关作品…")).FontSize(12.5).TextColor(pal.faint)
+		return
+	}
+	if len(adaptations) == 0 && len(comicRecs) == 0 && len(recs) == 0 {
+		return
+	}
 
-		if len(adaptations) > 0 {
-			heading := "同系列 / 同名版本"
+	ui.Box(c).Height(1).Background(pal.hairline)
+
+	if len(adaptations) > 0 {
+		heading := "同系列 / 同名版本"
+		if novel != nil {
+			heading = "原著 → 改编作品"
+		}
+		ui.Column(c.Key("hg-drawer-adapt")).Gap(8).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tl(heading)).FontSize(14).FontWeight(700).TextColor(pal.strong)
+				ui.Text(c, tl(fmt.Sprintf("共 %d 部改编", len(adaptations)))).FontSize(11.5).TextColor(pal.muted)
+			})
 			if novel != nil {
-				heading = "原著 → 改编作品"
+				a.hgRelatedNovelBanner(c, h, "drawer", novel, hp.series.Title, true)
 			}
-			ui.Column(c.Key("hg-drawer-adapt")).Gap(8).Children(func() {
-				ui.Text(c, tl(heading)).FontSize(13).FontWeight(700).TextColor(pal.strong)
-				if novel != nil {
-					a.hgRelatedNovelBanner(c, h, "drawer", novel, hp.series.Title, true)
-				}
-				for i, ad := range adaptations {
-					a.hgAdaptationRow(c, h, "drawer", i, ad, true, func(target hg.Series) {
-						a.hgPlayerSwitchSeries(target)
-					})
-				}
-			})
-		}
+			for i, ad := range adaptations {
+				a.hgAdaptationRow(c, h, "drawer", i, ad, true, func(target hg.Series) {
+					a.hgPlayerSwitchSeries(target)
+				})
+			}
+		})
+	}
 
-		if len(comicRecs) > 0 {
-			ui.Column(c.Key("hg-drawer-comics")).Gap(8).Children(func() {
-				ui.Text(c, tl("同类型漫剧推荐")).FontSize(13).FontWeight(700).TextColor(pal.strong)
-				for i, rec := range comicRecs {
-					a.hgDrawerRelatedSeriesRow(c, h, "comic", i, rec)
-				}
-			})
-		}
+	if len(comicRecs) > 0 {
+		ui.Column(c.Key("hg-drawer-comics")).Gap(8).Children(func() {
+			ui.Text(c, tl("同类型漫剧推荐")).FontSize(14).FontWeight(700).TextColor(pal.strong)
+			for i, rec := range comicRecs {
+				a.hgDrawerRelatedSeriesRow(c, h, "comic", i, rec)
+			}
+		})
+	}
 
-		if len(recs) > 0 {
-			ui.Column(c.Key("hg-drawer-recs")).Gap(8).Children(func() {
-				ui.Text(c, tl("相关推荐")).FontSize(13).FontWeight(700).TextColor(pal.strong)
-				for i, rec := range recs {
-					a.hgDrawerRelatedSeriesRow(c, h, "rec", i, rec)
-				}
-			})
-		}
-	})
+	if len(recs) > 0 {
+		ui.Column(c.Key("hg-drawer-recs")).Gap(8).Children(func() {
+			ui.Text(c, tl("相关推荐")).FontSize(14).FontWeight(700).TextColor(pal.strong)
+			for i, rec := range recs {
+				a.hgDrawerRelatedSeriesRow(c, h, "rec", i, rec)
+			}
+		})
+	}
 }
 
 func (a *app) hgDrawerRelatedSeriesRow(c *ui.Context, h *hgApp, group string, idx int, s hg.Series) {

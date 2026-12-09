@@ -158,7 +158,7 @@ func TestHGDetailRelatedNovelAdaptationsComicRecsAndNavigation(t *testing.T) {
 		"相关作品",
 		"原著 → 改编作品",
 		"番茄原著",
-		"当前观看",
+		"正在观看",
 		"真人短剧",
 		"漫剧",
 		"好一个乖乖女（新版）",
@@ -241,7 +241,7 @@ func TestHGDetailRelatedDegradesGracefullyWhenUpstreamFails(t *testing.T) {
 	}
 }
 
-func TestHGPlayerDrawerRelatedTabSwitchesAdaptationDirectly(t *testing.T) {
+func TestHGPlayerDrawerInfoInlinesAdaptationsAndSwitchesDirectly(t *testing.T) {
 	svc := &stubHGService{
 		getSeriesFn: func(_ context.Context, id string) (hg.Series, error) {
 			switch id {
@@ -249,9 +249,11 @@ func TestHGPlayerDrawerRelatedTabSwitchesAdaptationDirectly(t *testing.T) {
 				return hg.Series{
 					ID:           "p1",
 					Title:        "引她入室",
+					Abstract:     "一场精心设计的反向猎杀。",
 					Category:     "悬疑",
 					ContentType:  hg.ContentTypeShortPlay,
 					EpisodeCount: 68,
+					FollowCount:  120000,
 					RelatedNovel: &hg.RelatedNovel{BookID: "bk-1", Title: "《引她入室》", ShortTitle: "引她入室"},
 				}, nil
 			case "p2":
@@ -307,42 +309,58 @@ func TestHGPlayerDrawerRelatedTabSwitchesAdaptationDirectly(t *testing.T) {
 
 	a, tt := newHGTestApp(t, svc)
 	a.switchMode(modeHongguo)
-	a.hgOpenPlayer(hg.Series{
-		ID:           "p1",
-		Title:        "引她入室",
-		Category:     "悬疑",
-		ContentType:  hg.ContentTypeShortPlay,
-		EpisodeCount: 68,
-		RelatedNovel: &hg.RelatedNovel{BookID: "bk-1", Title: "《引她入室》", ShortTitle: "引她入室"},
-	}, []hg.Episode{{ID: "p1-e1", Index: 1, Title: "第1集"}}, 0)
+	// Simulate 刷剧 opening a minimal feed card (no RelatedNovel or Category yet)
+	// so GetSeries hydration and inline 简介 related works work end-to-end.
+	feedCard := hg.Series{ID: "p1", Title: "引她入室", EpisodeCount: 68}
+	a.hg.root = hgRootFeed
+	a.hg.feed = []hg.Series{feedCard}
+	a.hg.feedIdx = 0
+	a.hgFeedOpen(feedCard)
 	a.hg.player.drawerOpen = true
-	a.hg.player.drawerInit = true
 	tt.Frame()
 
-	// Switch drawer to 「相关」 tab.
-	if err := tt.Click("相关"); err != nil {
-		t.Fatalf("click 相关 tab: %v; texts=%q", err, tt.Texts())
+	if tt.HasText("相关") {
+		t.Fatalf("expected no separate 相关 drawer tab; texts=%q", tt.Texts())
+	}
+
+	// Switch drawer to 「简介」 tab.
+	if err := tt.Click("简介"); err != nil {
+		t.Fatalf("click 简介 tab: %v; texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
-	waitUntil(t, a, tt, "player drawer related loaded", func() bool {
+	waitUntil(t, a, tt, "player Info drawer detail + related loaded", func() bool {
 		hp := a.hg.player
-		return hp != nil && hp.relatedLoaded && len(hp.related.Adaptations) == 2
+		return hp != nil && hp.series.RelatedNovel != nil && hp.relatedLoaded &&
+			len(hp.related.Adaptations) == 2 && len(hp.related.ComicRecs) == 1
 	})
 	tt.Frame()
 
-	for _, want := range []string{"原著 → 改编作品", "引她入室（漫剧版）", "同类型漫剧推荐", "悬疑漫剧"} {
+	for _, want := range []string{
+		"基本信息",
+		"一场精心设计的反向猎杀。",
+		"原著 → 改编作品",
+		"共 2 部改编",
+		"番茄原著",
+		"正在观看",
+		"引她入室（漫剧版）",
+		"同类型漫剧推荐",
+		"悬疑漫剧",
+	} {
 		if !tt.HasText(want) {
-			t.Fatalf("player drawer 相关 missing %q; texts=%q", want, tt.Texts())
+			t.Fatalf("player drawer 简介 missing %q; texts=%q", want, tt.Texts())
 		}
 	}
 
-	// Clicking another adaptation switches playback directly without popping player page.
+	// Clicking another adaptation switches playback directly and keeps 刷剧 feed entry synced.
 	if err := tt.Click("引她入室（漫剧版）"); err != nil {
-		t.Fatalf("click adaptation in drawer: %v; texts=%q", err, tt.Texts())
+		t.Fatalf("click adaptation in 简介 drawer: %v; texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
-	if hp := a.hg.player; hp == nil || hp.series.ID != "p2" {
-		t.Fatalf("expected player switched to adaptation p2, got %+v", hp)
+	if hp := a.hg.player; hp == nil || hp.series.ID != "p2" || !hp.feed {
+		t.Fatalf("expected feed player switched to adaptation p2, got %+v", hp)
+	}
+	if a.hg.feed[0].ID != "p2" {
+		t.Fatalf("expected h.feed[0] synced to p2, got %+v", a.hg.feed[0])
 	}
 	if top := a.hg.top(); top == nil || top.kind != hgPagePlayer || top.seriesID != "p2" {
 		t.Fatalf("expected top page to stay hgPagePlayer for p2, got %+v", top)
@@ -356,7 +374,7 @@ func TestHGRelatedEnglishTranslations(t *testing.T) {
 	for zh, want := range map[string]string{
 		"相关作品":      "Related Works",
 		"原著 → 改编作品": "Source Novel → Adaptations",
-		"当前观看":      "Watching",
+		"正在观看":      "Watching",
 		"真人短剧":      "Live-Action",
 		"同类型漫剧推荐":   "Similar Motion Comics",
 	} {
