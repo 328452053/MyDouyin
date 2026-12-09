@@ -586,6 +586,17 @@ func (f *fakeXMService) Maintain(context.Context) (xm.MaintainReport, error) {
 
 func (f *fakeXMService) MaintainDue() bool { return false }
 
+func (f *fakeXMService) HistoryEntryFor(_ context.Context, albumID string) (xm.HistoryEntry, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, h := range f.history {
+		if h.AlbumID == albumID {
+			return h, true, nil
+		}
+	}
+	return xm.HistoryEntry{}, false, nil
+}
+
 func (f *fakeXMService) ReportListen(_ context.Context, seconds int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1190,4 +1201,89 @@ func drainXMPosts(a *app) {
 			return
 		}
 	}
+}
+
+func TestMyXimalayaCrossDeviceResume(t *testing.T) {
+	t.Run("newer cloud position for same track overrides local resume", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = xm.PlaySource{TrackID: "90001", URL: "https://aod.cos.tx.xmcdn.com/90001.m4a", DurationSec: 600}
+		svc.history = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 320,
+			UpdatedAt:   time.Now(), // phone played it just now
+		}}
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		a.switchMode(modeXimalaya)
+		// Local resume exists but is older than the cloud entry.
+		a.xm.hist = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 40,
+			UpdatedAt:   time.Now().Add(-time.Hour),
+		}}
+		aud := startXMQuotaPlayback(t, a, tt, svc, tracker, "90001")
+		if got := aud.Position(); got != 320*time.Second {
+			t.Fatalf("resume position = %v, want 320s from the newer cloud entry", got)
+		}
+	})
+
+	t.Run("stale cloud entry keeps the local resume", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = xm.PlaySource{TrackID: "90001", URL: "https://aod.cos.tx.xmcdn.com/90001.m4a", DurationSec: 600}
+		svc.history = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 320,
+			UpdatedAt:   time.Now().Add(-time.Hour), // cloud is older
+		}}
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		a.switchMode(modeXimalaya)
+		a.xm.hist = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 40,
+			UpdatedAt:   time.Now(), // local is newer
+		}}
+		a.xmOpenTrackStream(xm.Album{ID: "1001"}, xm.Track{ID: "90001", AlbumID: "1001", Title: "第N集"}, 40*time.Second, false)
+		waitXM(t, a, tt, "track playing", func() bool {
+			return a.xm.player.audio != nil && !a.xm.player.loading && a.xm.player.track.ID == "90001"
+		})
+		aud := tracker.last()
+		if got := aud.Position(); got != 40*time.Second {
+			t.Fatalf("resume position = %v, want local 40s to win over stale cloud", got)
+		}
+	})
+
+	t.Run("cloud entry for a different track does not hijack the pick", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = xm.PlaySource{TrackID: "90001", URL: "https://aod.cos.tx.xmcdn.com/90001.m4a", DurationSec: 600}
+		svc.history = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90999", // phone listened to ANOTHER episode
+			PositionSec: 500,
+			UpdatedAt:   time.Now(),
+		}}
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		a.switchMode(modeXimalaya)
+		// The user explicitly clicked episode 90001 at 30s; the phone's
+		// episode 90999 must not override that.
+		a.xmOpenTrackStream(xm.Album{ID: "1001"}, xm.Track{ID: "90001", AlbumID: "1001", Title: "第N集"}, 30*time.Second, false)
+		waitXM(t, a, tt, "picked track playing", func() bool {
+			return a.xm.player.audio != nil && !a.xm.player.loading && a.xm.player.track.ID == "90001"
+		})
+		aud := tracker.last()
+		if got := aud.Position(); got != 30*time.Second {
+			t.Fatalf("resume position = %v, want the explicit 30s pick, not cloud 500s", got)
+		}
+	})
 }

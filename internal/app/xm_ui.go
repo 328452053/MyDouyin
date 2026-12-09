@@ -1726,6 +1726,16 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 	}
 	normOn := a.loudnessNorm
 
+	// Snapshot the local resume clock for the cloud comparison: the cloud
+	// entry may only override what the user did HERE when it is newer.
+	var localHistAt time.Time
+	for _, h := range x.hist {
+		if h.AlbumID == al.ID {
+			localHistAt = h.UpdatedAt
+			break
+		}
+	}
+
 	go func() {
 		rctx, rcancel := context.WithTimeout(ctx, xmRequestTimeout)
 		needInfo := strings.TrimSpace(tr.Title) == ""
@@ -1733,11 +1743,28 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 		if needInfo {
 			freshInfo, _ = svc.TrackInfo(rctx, tr.ID)
 		}
+		// Cross-device resume: the cloud lookup runs inside the resolve's
+		// dead time, so a fresh phone-side position costs nothing. A newer
+		// cloud entry for the SAME track overrides the local resume; a
+		// different track does not hijack the user's explicit pick.
+		var cloudEntry xm.HistoryEntry
+		cloudDone := make(chan struct{})
+		go func() {
+			defer close(cloudDone)
+			entry, found, err := svc.HistoryEntryFor(rctx, al.ID)
+			if err == nil && found {
+				cloudEntry = entry
+			}
+		}()
 		src, err := svc.ResolvePlay(rctx, tr.ID)
+		<-cloudDone
 		rcancel()
 		if ctx.Err() != nil {
 			return
 		}
+		useCloud := cloudEntry.TrackID == tr.ID &&
+			cloudEntry.PositionSec > 0 &&
+			cloudEntry.UpdatedAt.After(localHistAt)
 		if err != nil {
 			a.post(func() {
 				if a.xm != x || pl.loadGen != gen {
@@ -1806,6 +1833,10 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 			aud.SetMuted(muted)
 			aud.SetVolume(gain)
 			aud.SetSpeed(a.rateOf(modeXimalaya))
+			if useCloud {
+				pl.resume = time.Duration(cloudEntry.PositionSec) * time.Second
+				pl.lastPos = pl.resume
+			}
 			if pl.resume > 0 {
 				if dur := pl.duration(); dur <= 0 || pl.resume < dur-2*time.Second {
 					aud.Seek(pl.resume)

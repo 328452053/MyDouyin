@@ -1048,3 +1048,58 @@ func TestResolvePlayInsufficientQuotaWithoutRewards(t *testing.T) {
 		t.Errorf("claims = %d, want 1: a reward that does not grow the balance stops the loop", claims)
 	}
 }
+
+func TestHistoryEntryForScansCloudPages(t *testing.T) {
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/nyx/v1/history/query/android" {
+			page := r.URL.Query().Get("pageId")
+			pages = append(pages, page)
+			switch page {
+			case "1":
+				rows := make([]string, 100)
+				for i := range rows {
+					rows[i] = `{"type":1,"itemId":"111","childId":"222","breakSecond":10,"endedAt":1700000000000}`
+				}
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":true,"listenModels":[`+strings.Join(rows, ",")+`]}}`)
+			case "2":
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":false,"listenModels":[{"type":1,"itemId":"777","childId":"888","childTitle":"第88集","itemTitle":"云端专辑","breakSecond":321,"length":900,"endedAt":1700000600000},{"type":1,"itemId":"666","childId":"555","breakSecond":1,"endedAt":1700000500000,"deleteTime":1700000500001}]}}`)
+			default:
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":false,"listenModels":[]}}`)
+			}
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := xm.New(xm.Config{
+		ProfileDir: t.TempDir(),
+		Client:     srv.Client(),
+		BaseURLs:   allHostsMap(srv.URL),
+	})
+	if _, err := c.ImportCookie(t.Context(), `{"token":"6677&SecABC","deviceId":"Dev-UUID-Upper"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	entry, found, err := c.HistoryEntryFor(t.Context(), "777")
+	if err != nil || !found {
+		t.Fatalf("HistoryEntryFor found=%v err=%v, want a hit on page 2", found, err)
+	}
+	if entry.TrackID != "888" || entry.PositionSec != 321 || entry.DurationSec != 900 || entry.TrackTitle != "第88集" {
+		t.Fatalf("entry = %+v, want track 888 at 321/900s", entry)
+	}
+	if entry.UpdatedAt.UnixMilli() != 1700000600000 {
+		t.Fatalf("UpdatedAt = %v, want the row's endedAt clock", entry.UpdatedAt)
+	}
+	if len(pages) != 2 {
+		t.Fatalf("queried pages = %v, want the scan to stop right after the hit page", pages)
+	}
+
+	// Tombstoned rows (positive deleteTime) must not count as a hit.
+	pages = nil
+	_, found, err = c.HistoryEntryFor(t.Context(), "666")
+	if err != nil || found {
+		t.Fatalf("tombstoned row: found=%v err=%v, want a clean miss", found, err)
+	}
+}
