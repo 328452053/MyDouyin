@@ -233,6 +233,7 @@ internal fun toggleModeVisibility(
     settings: TvSettings,
     activeMode: Mode,
     target: Mode,
+    modeInfos: List<ModeInfo> = emptyList(),
 ): ModeVisibilityUpdate {
     val hidden = settings.hiddenModes.toMutableList()
     if (target in hidden) {
@@ -240,7 +241,7 @@ internal fun toggleModeVisibility(
         return ModeVisibilityUpdate(settings = settings.copy(hiddenModes = hidden))
     }
     val nextHidden = (hidden + target).distinct()
-    val visible = ModeGroup.visibleModes(nextHidden.toSet())
+    val visible = ModeGroup.visibleModes(nextHidden.toSet(), modeInfos)
     if (visible.isEmpty()) {
         return ModeVisibilityUpdate(settings = settings, blockedLastVisible = true)
     }
@@ -519,9 +520,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (event) {
             is CoreEvent.RemoteSearch -> {
                 leaveOverlays()
+                val targetMode = Mode.fromId(event.mode)?.takeIf { it !in hiddenModes }
+                if (targetMode != null && targetMode != mode) chooseMode(targetMode)
                 setSearchText(event.query.trim())
                 showPage(Page.SEARCH)
-                submitSearch(event.query)
+                submitSearch(event.query, allSources = event.mode == "all")
                 _focus.tryEmit(Effect.FocusContent)
             }
             is CoreEvent.RemoteOpen -> {
@@ -621,11 +624,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun modeInfo(m: Mode = mode): ModeInfo = modes.firstOrNull { it.id == m } ?: ModeInfo(m)
 
-    fun primaryMode(group: ModeGroup): Mode = groupMemory.primaryMode(group, mode, hiddenModes)
+    fun primaryMode(group: ModeGroup): Mode = groupMemory.primaryMode(group, mode, hiddenModes, modes)
 
     fun chooseMode(m: Mode) {
         if (modes.none { it.id == m } || m in hiddenModes) return
-        groupMemory = groupMemory.remember(m)
+        groupMemory = groupMemory.remember(m, modes)
         modePreferences.edit()
             .putString("lastMode", m.id)
             .putString("groupModes", groupMemory.encode())
@@ -636,7 +639,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Switches active mode without leaving the current pane (e.g. when hiding the active mode in Settings). */
     private fun switchActiveModeInBackground(m: Mode) {
         if (modes.none { it.id == m }) return
-        groupMemory = groupMemory.remember(m)
+        groupMemory = groupMemory.remember(m, modes)
         modePreferences.edit()
             .putString("lastMode", m.id)
             .putString("groupModes", groupMemory.encode())
@@ -1360,7 +1363,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleModeVisibility(target: Mode) {
-        val update = toggleModeVisibility(settings, mode, target)
+        val update = toggleModeVisibility(settings, mode, target, modes)
         if (update.blockedLastVisible) {
             showToast("至少保留一个启用的平台", ToastLevel.WARN)
             return
@@ -1387,7 +1390,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             webLogin = WebLoginUi(site)
             return
         }
-        if (!modeSupportsQrLogin(m)) {
+        if (!modeSupportsQrLogin(m, modeInfo(m))) {
             closeWebLogin()
             closeLogin()
             openPhoneRemote(m)
@@ -1419,7 +1422,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (poll.qrUrl.isNotEmpty()) code = code.copy(qrUrl = poll.qrUrl)
                 login = login?.copy(start = Load.Ready(code), message = poll.message.ifEmpty { pollLabel(poll.status) }, retry = poll.dead)
                 if (poll.done) {
-                    showToast("${m.fallbackLabel} 登录成功 ${poll.account}")
+                    showToast("${modeInfo(m).label} 登录成功 ${poll.account}")
                     refreshAuth()
                     loadModes()
                     invalidateMode(m)
@@ -1802,5 +1805,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 /** Modes with a direct QR / device-code login flow on TV; others use phone cookie import or companion sync. */
-internal fun modeSupportsQrLogin(mode: Mode): Boolean =
-    mode != Mode.TVBOX && mode != Mode.LIVE && mode != Mode.TIKTOK && mode != Mode.FANQIE
+internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {
+    if (mode == Mode.TVBOX || mode == Mode.LIVE || mode == Mode.TIKTOK || mode == Mode.FANQIE || mode == Mode.DONGPIAN) {
+        return false
+    }
+    if (info?.isPlugin == true || mode !in Mode.entries) {
+        return info?.capabilities?.any { it.equals("qr_auth", ignoreCase = true) } == true
+    }
+    return true
+}

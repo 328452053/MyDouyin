@@ -19,6 +19,7 @@ import (
 	"douyin/internal/companion"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
+	"douyin/internal/plugin"
 )
 
 const (
@@ -99,6 +100,10 @@ type Config struct {
 	// account QR/cookie verifiers (for unit tests).
 	HTTPClient *http.Client
 
+	// Plugins optionally injects a preconfigured plugin registry; when nil,
+	// New creates one at DefaultPluginsDir(DataDir) with ProfileDir <DataDir>/Douyin.
+	Plugins *plugin.Registry
+
 	// Logger receives startup and operational log messages (defaults to log.Default()).
 	Logger *log.Logger
 
@@ -115,12 +120,14 @@ type Server struct {
 	tokenGenerated bool
 	log            *log.Logger
 
-	proxy    *netproxy.Resolver
-	settings *settingsStore
-	hubLog   *hub.Log
-	tvbox    *tvboxManager
-	accounts *accountManager
-	comp     *companion.Server
+	proxy       *netproxy.Resolver
+	settings    *settingsStore
+	hubLog      *hub.Log
+	plugins     *plugin.Registry
+	ownsPlugins bool
+	tvbox       *tvboxManager
+	accounts    *accountManager
+	comp        *companion.Server
 
 	adminLn  net.Listener
 	adminSrv *http.Server
@@ -188,8 +195,22 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 
+	reg := cfg.Plugins
+	ownsPlugins := false
+	if reg == nil {
+		reg, err = plugin.NewRegistry(plugin.RegistryOptions{
+			PluginsDir: plugin.DefaultPluginsDir(dataDir),
+			ProfileDir: filepath.Join(dataDir, "Douyin"),
+			ProxyURL:   settings.ProxyURL(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("companiond: open plugin registry: %w", err)
+		}
+		ownsPlugins = true
+	}
+
 	tvb := newTVBoxManager(dataDir, settings.ProxyURL())
-	accts := newAccountManager(dataDir, outboundHTTP, cfg.endpoints)
+	accts := newAccountManagerWithPlugins(dataDir, outboundHTTP, cfg.endpoints, reg)
 
 	s := &Server{
 		cfg:            cfg,
@@ -201,9 +222,12 @@ func New(cfg Config) (*Server, error) {
 		proxy:          proxyResolver,
 		settings:       settings,
 		hubLog:         hubLog,
+		plugins:        reg,
+		ownsPlugins:    ownsPlugins,
 		tvbox:          tvb,
 		accounts:       accts,
 	}
+	s.syncPluginSources()
 	return s, nil
 }
 
@@ -360,12 +384,31 @@ func (s *Server) Close() error {
 	if s.tvbox != nil {
 		s.tvbox.Close()
 	}
+	if s.plugins != nil {
+		if err := s.plugins.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	if s.hubLog != nil {
 		if err := s.hubLog.Flush(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
+}
+
+// Plugins returns the daemon's dynamic plugin registry.
+func (s *Server) Plugins() *plugin.Registry {
+	return s.plugins
+}
+
+func (s *Server) syncPluginSources() {
+	if s.plugins == nil {
+		return
+	}
+	for _, m := range s.plugins.Manifests() {
+		hub.RegisterSource(hub.Source(m.ID), m.Label)
+	}
 }
 
 // CompanionPort returns the live TCP port of the Android TV companion server.
@@ -460,23 +503,62 @@ func (s *Server) capabilities() []string {
 func (s *Server) exportCompanionFiles(_ context.Context, parts []string) (companion.Export, error) {
 	var out companion.Export
 	seen := map[string]struct{}{}
+	addRelFile := func(part, rel string) {
+		if _, dup := seen[rel]; dup {
+			return
+		}
+		if part == companion.PartSessions && !s.accounts.IsSessionExportable(rel) {
+			return
+		}
+		raw, err := os.ReadFile(filepath.Join(s.dataDir, filepath.FromSlash(rel)))
+		if err != nil || len(raw) == 0 {
+			return
+		}
+		seen[rel] = struct{}{}
+		out.Files = append(out.Files, companion.File{
+			Path: rel,
+			Data: raw,
+		})
+	}
 	for _, part := range parts {
 		for _, rel := range exportFilesByPart[part] {
-			if _, dup := seen[rel]; dup {
-				continue
+			addRelFile(part, rel)
+		}
+		if s.plugins == nil {
+			continue
+		}
+		switch part {
+		case companion.PartSessions:
+			for _, m := range s.plugins.Manifests() {
+				if m.HasCapability(plugin.CapCookieAuth) {
+					addRelFile(part, "Douyin/"+m.SessionFileName())
+				}
 			}
-			if part == companion.PartSessions && !s.accounts.IsSessionExportable(rel) {
-				continue
+		case companion.PartConfig:
+			if bundles, err := s.plugins.ExportExternal(); err == nil {
+				for _, b := range bundles {
+					id := strings.TrimSpace(b.ID)
+					if id == "" || len(b.ManifestJSON) == 0 {
+						continue
+					}
+					mrel := "Douyin/plugins/" + id + "/manifest.json"
+					if _, dup := seen[mrel]; !dup {
+						seen[mrel] = struct{}{}
+						out.Files = append(out.Files, companion.File{Path: mrel, Data: b.ManifestJSON})
+					}
+					for name, content := range b.Files {
+						clean := filepath.ToSlash(filepath.Clean(name))
+						if strings.HasPrefix(clean, "..") || strings.HasPrefix(clean, "/") || len(content) == 0 {
+							continue
+						}
+						frel := "Douyin/plugins/" + id + "/" + clean
+						if _, dup := seen[frel]; !dup {
+							seen[frel] = struct{}{}
+							out.Files = append(out.Files, companion.File{Path: frel, Data: content})
+						}
+					}
+				}
 			}
-			raw, err := os.ReadFile(filepath.Join(s.dataDir, filepath.FromSlash(rel)))
-			if err != nil || len(raw) == 0 {
-				continue
-			}
-			seen[rel] = struct{}{}
-			out.Files = append(out.Files, companion.File{
-				Path: rel,
-				Data: raw,
-			})
 		}
 	}
 	return out, nil

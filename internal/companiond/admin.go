@@ -85,6 +85,11 @@ func (s *Server) AdminHandler() http.Handler {
 	apiMux.HandleFunc("POST /admin/api/accounts/{platform}/cookie", s.requireAdmin(s.handleAccountCookie))
 	apiMux.HandleFunc("DELETE /admin/api/accounts/{platform}", s.requireAdmin(s.handleAccountLogout))
 
+	apiMux.HandleFunc("GET /admin/api/plugins", s.requireAdmin(s.handleListPlugins))
+	apiMux.HandleFunc("POST /admin/api/plugins", s.requireAdmin(s.handleInstallPlugin))
+	apiMux.HandleFunc("DELETE /admin/api/plugins/{id}", s.requireAdmin(s.handleDeletePlugin))
+	apiMux.HandleFunc("POST /admin/api/plugins/{id}/verify", s.requireAdmin(s.handleVerifyPlugin))
+
 	webHandler := s.cfg.WebUI
 	if webHandler == nil {
 		webHandler = http.HandlerFunc(s.serveFallbackHTML)
@@ -332,6 +337,9 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	_ = s.proxy.Set(proxyURL)
 	_ = netproxy.SetRuntimeSystemProxy(proxyURL)
 	_ = s.tvbox.SetProxy(proxyURL)
+	if s.plugins != nil {
+		_ = s.plugins.SetProxy(proxyURL)
+	}
 	writeAdminJSON(w, http.StatusOK, view)
 }
 
