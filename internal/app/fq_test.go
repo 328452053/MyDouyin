@@ -278,8 +278,8 @@ func TestFanqieSettingsDialogOpensChannelsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.settingsOpen || a.settingsPage != settingsChannels {
-		t.Fatalf("expected settings to open on settingsChannels, got open=%v page=%v", a.settingsOpen, a.settingsPage)
+	if !a.settingsOpen || a.settingsPage != settingsModes || a.settingsModeGroup != modeGroupRead {
+		t.Fatalf("expected settings to open on settingsModes/modeGroupRead, got open=%v page=%v group=%v", a.settingsOpen, a.settingsPage, a.settingsModeGroup)
 	}
 	// Scroll to reveal the 番茄小说 settings card.
 	tvClickScrolled(t, a, tt, "记录阅读历史开关")

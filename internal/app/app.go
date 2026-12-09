@@ -584,17 +584,22 @@ type app struct {
 	historyWait int    // 观看历史's gen while it waits for them to be told to load (freshHistory), 0 none
 	historyFind string // what is typed in 观看历史's search field (#61)
 
-	settingsOpen        bool         // the settings dialog (settings.go)
-	settingsPage        settingsPage // the page of it shown
-	settingsKeyQuery    string       // live search query on 快捷键
-	settingsKeyBox      ui.Handle    // focus handle for 快捷键 search input
-	settingsAISubOpen   bool         // collapsible AI 实时字幕接口 panel
-	settingsChanAdvOpen bool         // collapsible 红果签名与 MyTV 引擎 panel
-	settingsExtAdvOpen  bool         // collapsible 外部播放器高级选项 panel
-	settingsCompOpen    bool         // collapsible 客厅电视伴侣 panel
-	settingsDAVOpen     bool         // collapsible WebDAV 云同步 panel
-	settingsSponsorOpen bool         // collapsible B 站空降助手 panel (#278)
-	settingsFQTTSOpen   bool         // collapsible 番茄小说听书 panel (#355)
+	settingsOpen          bool            // the settings dialog (settings.go)
+	settingsPage          settingsPage    // the page of it shown
+	settingsModeGroup     modeGroupID     // active group in 各模式专属
+	settingsCollapsedMode [modeCount]bool // sibling mode cards collapsed in 各模式专属
+	settingsQuery         string          // live global search query in settings nav
+	settingsSearchBox     ui.Handle       // focus handle for global settings search input
+	settingsKeyQuery      string          // live search query on 快捷键
+	settingsKeyBox        ui.Handle       // focus handle for 快捷键 search input
+	settingsKeyScope      string          // active scope filter pill on 快捷键 ("", "all", "window", "player", "short", "hongguo", "bili", "fanqie")
+	settingsAISubOpen     bool            // collapsible AI 实时字幕接口 panel
+	settingsTVAdvOpen     bool            // collapsible MyTV 高级 · TMDB 与安卓源引擎 panel
+	settingsExtAdvOpen    bool            // collapsible 外部播放器高级选项 panel
+	settingsCompOpen      bool            // collapsible 客厅电视伴侣 panel
+	settingsDAVOpen       bool            // collapsible WebDAV 云同步 panel
+	settingsSponsorOpen   bool            // collapsible B 站空降助手 panel (#278)
+	settingsFQTTSOpen     bool            // collapsible 番茄小说听书 panel (#355)
 	sponsor             sponsorSettings
 	settingsFile        string      // where the settings are kept, "" not to keep them
 	dl                  dyDownloads // 抖音 and TikTok's 下载列表 (dy_download.go)

@@ -1870,18 +1870,6 @@ func (a *app) modeSettings(c *ui.Context, group func(string, func()), row func(s
 		})
 	})
 	group("启动与快捷切换", func() {
-		row("抖音启动页", "进入抖音时优先打开的页面，下次启动生效", func() {
-			labels, cur := make([]string, len(launchPages)), ""
-			for i, l := range launchPages {
-				labels[i] = l.label
-				if l.value == a.launchPage {
-					cur = l.label
-				}
-			}
-			seg("startPage", "抖音启动页选择", cur, labels, func(v string) {
-				a.launchPage = launchPages[slices.Index(labels, v)].value
-			})
-		})
 		row("左边缘呼出频道浮窗", "播放时把鼠标停在窗口最左边，弹出频道列表", func() {
 			on := !a.dockOff
 			if ui.Switch(c.Key("edgeDock"), &on).Label(tl("左边缘模式浮窗开关")).Changed() {

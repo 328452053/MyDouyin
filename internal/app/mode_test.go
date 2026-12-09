@@ -322,18 +322,16 @@ func TestHGSettingsReconfigureAndReset(t *testing.T) {
 	tt := newTester(a)
 	tt.Frame()
 
-	// Open settings from Hongguo top-right controls (opens on 频道与账号).
+	// Open settings from Hongguo top-right controls (opens on 各模式专属 → 红果).
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.settingsOpen || a.settingsPage != settingsChannels {
-		t.Fatalf("settings did not open on 频道与账号: %q", tt.Texts())
+	if !a.settingsOpen || a.settingsPage != settingsModes || a.settingsModeGroup != modeGroupHongguo {
+		t.Fatalf("settings did not open on 各模式专属/红果: page=%v group=%v texts=%q", a.settingsPage, a.settingsModeGroup, tt.Texts())
 	}
-	tvClickScrolled(t, a, tt, "高级 · 红果签名与 MyTV 引擎")
-	tt.Frame()
 	if !tt.HasText("红果绕过系统代理") || !tt.HasText("留空使用内置签名") {
-		t.Fatalf("Hongguo advanced settings missing: %q", tt.Texts())
+		t.Fatalf("Hongguo network & signer settings missing: %q", tt.Texts())
 	}
 
 	// Toggling direct switch immediately calls Reconfigure.
