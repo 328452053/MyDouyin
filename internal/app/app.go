@@ -668,6 +668,7 @@ type app struct {
 	plugins             map[string]*pluginApp
 	pluginLogos         map[string]cachedPluginLogo
 	pluginMarketURLs    []string
+	pluginAutoUpdate    bool
 	pluginMarketItems   []plugin.MarketItem
 	pluginMarketSeeded  bool
 	pluginMarketLoading bool
@@ -4991,6 +4992,7 @@ func Run() error {
 		a.applyLaunchCLI(os.Args[1:])
 		cliQueue.attach(a)
 		a.watchUpdates()
+		a.watchPluginUpdates()
 		if f := stallFile(); f != "" {
 			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
 		}

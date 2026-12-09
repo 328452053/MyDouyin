@@ -910,7 +910,7 @@ func (a *app) windowTopControls(c *ui.Context, compact bool) {
 		if iconButton(c.Key("settings"), iconSettings, 16, onOff(a.settingsOpen, pal.strong, pal.muted), "设置").Clicked() {
 			a.settingsOpen = true
 		}
-		if a.upd.found != nil && (a.upd.dismissed || compact) && !a.upd.busy {
+		if (a.upd.found != nil && (a.upd.dismissed || compact) && !a.upd.busy) || a.pluginUpdateCount() > 0 {
 			ui.Box(c).Absolute().Top(5).Right(5).Size(7, 7).Radius(4).Background(pal.accent).
 				HitTest(func(float32, float32, ui.Rect) bool { return false })
 		}
@@ -1111,7 +1111,7 @@ func (a *app) topRight(c *ui.Context) {
 				if iconButton(c.Key("settings"), iconSettings, 16, onOff(a.settingsOpen, pal.strong, pal.muted), "设置").Clicked() {
 					a.settingsOpen = true
 				}
-				if a.upd.found != nil && a.upd.dismissed && !a.upd.busy {
+				if (a.upd.found != nil && a.upd.dismissed && !a.upd.busy) || a.pluginUpdateCount() > 0 {
 					ui.Box(c).Absolute().Top(5).Right(5).Size(7, 7).Radius(4).Background(pal.accent).
 						HitTest(func(float32, float32, ui.Rect) bool { return false })
 				}
