@@ -196,6 +196,58 @@ func (p *progressReader) Read(buf []byte) (int, error) {
 	return n, err
 }
 
+type progressReadCloser struct {
+	progressReader
+	c io.Closer
+}
+
+func (p *progressReadCloser) Close() error {
+	return p.c.Close()
+}
+
+// wrapClientWithProgress returns a shallow copy of base whose Transport invokes
+// onHeader when response headers arrive and wraps response bodies so every byte
+// read calls onBytes.
+func wrapClientWithProgress(base *http.Client, onHeader func(), onBytes func(int)) *http.Client {
+	if base == nil || (onHeader == nil && onBytes == nil) {
+		return base
+	}
+	rt := base.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	cp := *base
+	cp.Transport = &progressTransport{
+		base:     rt,
+		onHeader: onHeader,
+		onBytes:  onBytes,
+	}
+	return &cp
+}
+
+type progressTransport struct {
+	base     http.RoundTripper
+	onHeader func()
+	onBytes  func(int)
+}
+
+func (t *progressTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if t.onHeader != nil {
+		t.onHeader()
+	}
+	if resp.Body != nil && t.onBytes != nil {
+		resp.Body = &progressReadCloser{
+			progressReader: progressReader{r: resp.Body, onBytes: t.onBytes},
+			c:              resp.Body,
+		}
+	}
+	return resp, nil
+}
+
 // idleDeadline cancels its context when no progress arrives for idle, or once
 // maxTotal elapses (when maxTotal > 0). Unlike a fixed short wall-clock
 // deadline, slow links actively receiving bytes keep making progress while
@@ -257,10 +309,12 @@ func (d *idleDeadline) mapErr(err error) error {
 }
 
 var (
-	vodPreflightIdle = 8 * time.Second
-	vodPreflightMax  = 20 * time.Second
-	dashInitIdle     = 15 * time.Second
-	dashInitMax      = 45 * time.Second
+	vodPreflightIdle  = 8 * time.Second
+	vodPreflightMax   = 20 * time.Second
+	cencPreflightIdle = 12 * time.Second
+	cencPreflightMax  = 90 * time.Second
+	dashInitIdle      = 15 * time.Second
+	dashInitMax       = 45 * time.Second
 )
 
 func (r *proxyRoute) setPlayerURL(u string) {
@@ -933,20 +987,27 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 
 	if len(opts.DecryptKey) == 16 {
 		keyCopy := append([]byte(nil), opts.DecryptKey...)
-		probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
-		defer probeCancel()
+		probeCtx, probeDL, stopProbe := withIdleDeadline(ctx, cencPreflightIdle, cencPreflightMax)
+		defer stopProbe()
 		cencClient := client
 		if vod && !opts.SourceReader && os.Getenv("MYDOUYIN_NO_HEAD_CACHE") != "1" {
 			route.vodCache = defaultVODCache.newRoute(0)
 			route.vodCache.onBytes = route.noteBytes
 			cencClient = wrapClientWithVODCache(client, route.vodCache)
+		} else {
+			cencClient = wrapClientWithProgress(client, nil, route.noteBytes)
 		}
-		plan, perr := newCENCPlan(probeCtx, cencClient, source, hdrs, keyCopy)
+		probeClient := wrapClientWithProgress(cencClient, probeDL.bump, func(int) {
+			probeDL.bump()
+		})
+		plan, perr := newCENCPlan(probeCtx, probeClient, source, hdrs, keyCopy)
 		if perr != nil {
+			perr = probeDL.mapErr(perr)
 			route.vodCache.Close()
 			routeCancel()
 			return "", nil, perr
 		}
+		plan.client = cencClient
 		route.plan = plan
 		if ext == ".m3u8" || ext == "" {
 			ext = ".mp4"
