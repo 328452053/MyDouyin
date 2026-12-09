@@ -1,5 +1,18 @@
 # PROGRESS
 
+## 第十一波第二批功能增强：MyBili App 推荐流/负反馈屏蔽/纯 Go DASH 下载、番茄段评章评书评与双屏独立副窗口（2026-12-09，#429 #428 #349 #430 #431）
+
+- **做了什么**：
+  - **MyBili 首页「个性化（App）/ 网页推荐」双推荐源切换（#429，`06b4036`）**：`internal/bili/app_feed.go` 接入移动端 `GET https://app.bilibili.com/x/v2/feed/index`（`appkey=1d8b6e7d45233436` MD5 排序参数签名 + 64 位 XOR `AVToBV` 转换 `aid`），提取播放量、弹幕数、时长、推荐角标与 `three_point_v2` 负反馈标签；MyBili 推荐页顶栏新增「个性化（App）/ 网页推荐」切换胶囊并持久化至 `<biliProfileDir>/recommend-source.json`（已登录默认启用 App 个性化流，上游异常时单次回退网页推荐并提示）。
+  - **MyBili 推荐卡片「不感兴趣 / 屏蔽 UP 主」与屏蔽管理（#428，`06b4036`）**：推荐与热门网格卡片右上角新增 `⋯` 负反馈菜单，支持「不感兴趣」按标签/频道过滤、「屏蔽 UP 主：xxx」（已登录同步调用 B 站 `/x/relation/modify` `act=5` 拉黑，取消屏蔽同步 `act=6`）以及一键撤销 Toast；顶栏新增「屏蔽管理」弹窗管理已屏蔽 UP 主与标签/关键词，持久化至 `<biliProfileDir>/dislike-filter.json`。
+  - **MyBili 单 P / 分 P / 合集 / 番剧纯 Go DASH 无损下载（#349 第 5 项，`06b4036`）**：`internal/media/dash_download.go` 新增零 FFmpeg 依赖的 `media.DownloadDASH`，复用 `newDASHPlan`（`ForceMuxedFMP4: true`）与 `sabrDownloadCheckpoint` 将 B 站音视频分离 `.m4s` 流式重封装为标准 `.mp4`（`.mp4.part` 原子落盘、取消清理与多账号大会员高码率流借用）；播放器控制栏新增下载按钮（单 P 直下、多 P 弹出勾选面板），右侧选集抽屉支持多 P、UGC 合集与 PGC 番剧正片（跳过 `Badge == "预告"`）的「选集下载 / 下载全部」，进度统一接入顶栏 `a.dl` 下载面板（`哔哩哔哩` 平台标签）。
+  - **番茄小说段评、章评与详情页书评同步（#430，`8fe4b6e`）**：`internal/fq/app_reader.go` 解析加密章节 XHTML `<p idx="…">` 与 `<h1 idx="10000">` 保留官方段落索引 `ParagraphIndices`；`internal/fq/comments.go` 基于 `fq.SignGET` 签名打通番茄 App 段评气泡计数（`/novel/commentapi/idea/list/<itemID>/v1/`）、段评/章评列表（`comment_source=2, group_type=15`）、书评列表（`comment_source=1, server_channel=34, group_type=1, comment_type=2`）及二级楼中楼回复翻页（热门 `sort=1` / 最新 `sort=3`）；阅读器正文段尾内嵌计数气泡（排版面板可一键显隐）、顶栏与章末卡片提供评论抽屉（宽屏 `>= 1080 DIP` 并排停靠、窄屏浮层覆盖，`段评 / 本章章评 / 书评` 三栏切换），书籍详情页新增「书评」弹窗（含评分徽章、阅读时长、附图预览与长评展开），第三方书源保持隐藏。
+  - **同进程双屏独立副窗口与 CLI 唤起（#431，`0b57c0e`）**：为规避双进程共享配置目录导致抖音双 WebView 签名密钥互踢掉线，在单进程内新增 `a.splitWin *mygo.Window`（`internal/app/split_window.go`）：分屏栏新增「弹出独立窗口」（快捷键 `Ctrl/Cmd+Shift+T`），将副屏视频舞台或 `MyLive` 多路网格无损迁出至可自由拖去第二块显示器、独立缩放与 `F11` 全屏的原生窗口，主窗口立即恢复 `100%` 宽度；关闭副窗口或点「收回分屏」平滑迁回主窗口右侧分屏而不中断播放；新增 `--new-window` / `--secondary [mode]` CLI 参数并支持 `OnSecondInstance` 单实例转发唤起副窗口。
+- **已知局限**：
+  - **#429 / #428 / #430 写操作与线上账号边界**：番茄 App 段评/章评/书评本次为只读同步浏览（未开放发评/点赞写接口）；B 站 App 推荐流拉取与番茄三类评论线上接口已通过匿名实测与 `httptest` 单测验证，B 站已登录态 `/x/relation/modify` 线上账号拉黑联动与 App 推荐流个性化权重待真实登录账号日常复核。
+  - **#349 下载范围边界**：支持普通单 P、多 P、UGC 合集与无 DRM 的 PGC 番剧 DASH/MP4 流下载，受版权 DRM 保护或仅限特定地区代理解锁的付费番剧以实际可拉取的播放流为准。
+  - **#431 双显示器真机目视边界**：`splitWin` 弹出/收回、模式互换与 `--secondary` 单实例转发已通过跨平台 `go vet`（macOS + Windows amd64/arm64）与 7 项状态不变量单测，尚未在物理双显示器桌面上做跨屏 DPI 拖拽与双全屏目视走查。
+
 ## 第十一波第一批 Issue 修复：全屏四角露白、清屏底边进度条、摸鱼订阅源 UA、弱网 CENC 预检续期与番茄双端排版（2026-12-09，#436 #426 #425 #433 #432）
 
 - **做了什么**：
