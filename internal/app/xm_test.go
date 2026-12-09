@@ -1293,3 +1293,73 @@ func TestMyXimalayaCrossDeviceResume(t *testing.T) {
 		}
 	})
 }
+
+func TestMyXimalayaMineAndHistoryDockNavigation(t *testing.T) {
+	svc := newFakeXMService()
+	svc.mu.Lock()
+	svc.session = xm.Session{UID: "88001", Token: "88001&sec", Nickname: "听友"}
+	svc.subs = []xm.Album{svc.albums["1002"]}
+	svc.history = []xm.HistoryEntry{{
+		AlbumID:     "1001",
+		AlbumTitle:  "三体全集有声剧",
+		CoverURL:    svc.albums["1001"].CoverURL,
+		TrackID:     "90201",
+		TrackTitle:  "第201集 黑暗森林法则",
+		OrderNo:     201,
+		PositionSec: 185,
+		DurationSec: 620,
+		UpdatedAt:   time.Now(),
+	}}
+	svc.mu.Unlock()
+
+	a, tt, _, tracker := newXMTestApp(t, svc)
+	a.switchMode(modeXimalaya)
+	waitXM(t, a, tt, "recommend feed loaded", func() bool { return a.xm != nil && a.xm.feedLoaded })
+
+	if _, ok := tt.Find("我的"); !ok {
+		t.Fatalf("left rail missing 我的 entry; texts=%q", tt.Texts())
+	}
+	if _, ok := tt.Find("历史"); !ok {
+		t.Fatalf("left rail missing 历史 entry; texts=%q", tt.Texts())
+	}
+
+	// Clicking 历史 on the left rail navigates straight to 收听历史 with cloud items.
+	if err := tt.Click("历史"); err != nil {
+		t.Fatalf("click 历史: %v", err)
+	}
+	waitXM(t, a, tt, "history loaded via dock", func() bool {
+		return a.xm.root == xmRootSub && a.xm.subTab == xmSubHistory && a.xm.histLoaded
+	})
+	if !tt.HasText("收听历史") || !tt.HasText("三体全集有声剧") || !tt.HasText("第201集 黑暗森林法则") {
+		t.Fatalf("history view missing cloud history entry; texts=%q", tt.Texts())
+	}
+	if tt.HasText("深夜播客电台") {
+		t.Fatalf("历史 tab should show only listening history, not subscriptions; texts=%q", tt.Texts())
+	}
+
+	// Clicking 我的 on the left rail switches to the combined 我的 view (subscriptions + history).
+	if err := tt.Click("我的"); err != nil {
+		t.Fatalf("click 我的: %v", err)
+	}
+	waitXM(t, a, tt, "mine view shows both subs and history", func() bool {
+		return a.xm.root == xmRootSub && a.xm.subTab == xmSubAll && a.xm.subsLoaded && a.xm.histLoaded
+	})
+	if !tt.HasText("深夜播客电台") || !tt.HasText("三体全集有声剧") {
+		t.Fatalf("我的 view should show both subscribed albums and history; texts=%q", tt.Texts())
+	}
+
+	// Clicking 历史 again and clicking the history row resumes playback at 185s.
+	if err := tt.Click("历史"); err != nil {
+		t.Fatalf("click 历史 again: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("三体全集有声剧"); err != nil {
+		t.Fatalf("click history row: %v", err)
+	}
+	waitXM(t, a, tt, "history row resumed track 90201", func() bool {
+		return a.xm.player.audio != nil && !a.xm.player.loading && a.xm.player.track.ID == "90201"
+	})
+	if got := tracker.last().Position(); got != 185*time.Second {
+		t.Fatalf("resumed position = %v, want 185s", got)
+	}
+}

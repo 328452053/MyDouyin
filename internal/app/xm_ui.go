@@ -85,11 +85,13 @@ var xmRoots = []struct {
 	icon  *ui.SVG
 	label string
 	root  xmRootKind
+	tab   xmSubTab
 }{
 	{key: "rec", icon: iconCompass, label: "推荐", root: xmRootRecommend},
 	{key: "cat", icon: iconGrid, label: "分类", root: xmRootCategory},
 	{key: "rank", icon: iconTrend, label: "榜单", root: xmRootRank},
-	{key: "sub", icon: iconStar, label: "订阅", root: xmRootSub},
+	{key: "sub", icon: iconUser, label: "我的", root: xmRootSub, tab: xmSubAll},
+	{key: "hist", icon: iconHistory, label: "历史", root: xmRootSub, tab: xmSubHistory},
 }
 
 type xmSubTab uint8
@@ -614,6 +616,22 @@ func (a *app) xmSelectRoot(root xmRootKind) {
 		case xmRootSub:
 			a.xmEnsureSubLoaded(true)
 		}
+		return
+	}
+	a.xmEnsureActiveLoaded()
+}
+
+func (a *app) xmSelectSubTab(tab xmSubTab) {
+	x := a.ensureXM()
+	same := len(x.stack) == 0 && x.root == xmRootSub && x.subTab == tab
+	x.stack = nil
+	x.root = xmRootSub
+	if x.subTab != tab {
+		x.subTab = tab
+		x.subList = ui.ListState{}
+	}
+	if same {
+		a.xmEnsureSubLoaded(true)
 		return
 	}
 	a.xmEnsureActiveLoaded()
@@ -2457,8 +2475,19 @@ func (a *app) xmDock(c *ui.Context, x *xmApp, winH float32) {
 	dock.Children(func() {
 		for _, it := range xmRoots {
 			on := len(x.stack) == 0 && x.root == it.root
+			if on && it.root == xmRootSub {
+				if it.tab == xmSubHistory {
+					on = x.subTab == xmSubHistory
+				} else {
+					on = x.subTab != xmSubHistory
+				}
+			}
 			if dockRow(c, "xm-dock:"+it.key, it.icon, it.label, on, pal.accent, look, "") {
-				a.xmSelectRoot(it.root)
+				if it.root == xmRootSub {
+					a.xmSelectSubTab(it.tab)
+				} else {
+					a.xmSelectRoot(it.root)
+				}
 			}
 		}
 	})
@@ -2856,8 +2885,9 @@ func (a *app) xmSubView(c *ui.Context, x *xmApp) {
 	cols := xmAlbumCols(winW, inset)
 
 	ui.Row(c.Key("xm-sub-hdr")).Padding(10, inset+barGutter, 8, inset).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tl("我的订阅")).FontSize(20).FontWeight(700).TextColor(pal.strong).SingleLine()
-		if len(x.subs) > 0 {
+		hdrTitle := onOff(x.subTab == xmSubHistory, "收听历史", "我的")
+		ui.Text(c, tl(hdrTitle)).FontSize(20).FontWeight(700).TextColor(pal.strong).SingleLine()
+		if x.subTab != xmSubHistory && len(x.subs) > 0 {
 			ui.Row(c).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).Background(pal.hover).Children(func() {
 				ui.Text(c, tl(fmt.Sprintf("%d 张专辑", len(x.subs)))).FontSize(11.5).FontWeight(600).TextColor(pal.muted).SingleLine()
 			})
