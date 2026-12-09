@@ -67,12 +67,14 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -332,6 +334,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
+        viewModelScope.launch { ApkInstall.events.collect(::onInstallEvent) }
         val app = getApplication<Application>()
         // Starting again would only crash again: show why, and start on 重试.
         val dataDir = CoreRuntime.dataDir(app)
@@ -1241,12 +1244,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens the system installer on the checked APK, or asks for the permission Android 8 wants first. */
     fun installUpdate() {
         val r = update as? UpdateUi.Ready ?: return
+        if (r.installing) return
         val app = getApplication<Application>()
-        update = when {
-            !ApkInstall.allowed(app) -> r.copy(needsPermission = true)
-            ApkInstall.start(app, File(r.path)) -> r.copy(needsPermission = false)
-            else -> UpdateUi.Failed("这台设备没有系统安装器，打不开安装包", r.update)
+        if (!ApkInstall.allowed(app)) {
+            update = r.copy(needsPermission = true, installing = false)
+            return
         }
+        update = r.copy(needsPermission = false, installing = true)
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { ApkInstall.start(app, File(r.path)) }
+            val cur = update as? UpdateUi.Ready ?: return@launch
+            update = when (result) {
+                ApkInstallResult.SessionCommitted -> cur
+                ApkInstallResult.StartedFallback -> cur.copy(installing = false)
+                is ApkInstallResult.Failed -> UpdateUi.Failed(result.message, cur.update)
+            }
+        }
+    }
+
+    private fun onInstallEvent(event: ApkInstallEvent) {
+        val (next, notice) = applyInstallEvent(update, event)
+        update = next
+        if (notice != null) showToast(notice)
     }
 
     fun allowInstalls() {
@@ -1256,7 +1276,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Back from the system page that grants the install permission: carry on installing. */
     fun onResumed() {
         val r = update as? UpdateUi.Ready ?: return
-        if (r.needsPermission && ApkInstall.allowed(getApplication())) installUpdate()
+        when {
+            r.needsPermission && ApkInstall.allowed(getApplication()) -> installUpdate()
+            r.installing && updateJob?.isActive != true -> update = r.copy(installing = false)
+        }
     }
 
     // ---------------------------------------------------------------- settings & accounts

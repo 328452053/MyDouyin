@@ -454,8 +454,12 @@ private fun updateLabel(u: UpdateUi): String = when (u) {
     is UpdateUi.Latest -> "已是最新（${u.version}）"
     is UpdateUi.Found -> "发现新版本 ${u.update.latest}"
     is UpdateUi.Downloading -> "下载中"
-    is UpdateUi.Ready -> if (u.needsPermission) "等待允许安装" else "已下载"
-    is UpdateUi.Failed -> if (u.update == null) "${u.message} · 重试" else "下载出错"
+    is UpdateUi.Ready -> when {
+        u.needsPermission -> "等待允许安装"
+        u.installing -> "准备安装中…"
+        else -> "已下载"
+    }
+    is UpdateUi.Failed -> if (u.update == null) "${u.message} · 重试" else "更新出错"
 }
 
 private fun mb(bytes: Long) = "%.1f MB".format(bytes / 1048576.0)
@@ -482,17 +486,28 @@ private fun UpdateCard(vm: AppViewModel, u: UpdateUi, release: TvUpdate) {
                     color = TvColors.textDim,
                 )
             }
-            is UpdateUi.Ready -> if (u.needsPermission) Text(
-                "系统还没允许 MyDouyin 安装应用：在打开的设置页里允许「安装未知应用」，返回后会自动继续安装。",
-                style = MaterialTheme.typography.bodySmall,
-                color = TvColors.textDim,
-            )
+            is UpdateUi.Ready -> when {
+                u.needsPermission -> Text(
+                    "系统还没允许 MyDouyin 安装应用：在打开的设置页里允许「安装未知应用」，返回后会自动继续安装。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvColors.textDim,
+                )
+                u.installing -> Text(
+                    "正在校验并写入系统安装程序…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvColors.textDim,
+                )
+            }
             is UpdateUi.Failed -> Text(u.message, style = MaterialTheme.typography.bodySmall, color = TvColors.danger)
             else -> Unit
         }
         val (label, action) = when (u) {
             is UpdateUi.Downloading -> "取消下载" to vm::cancelUpdate
-            is UpdateUi.Ready -> if (u.needsPermission) "去允许安装" to vm::allowInstalls else "安装" to vm::installUpdate
+            is UpdateUi.Ready -> when {
+                u.needsPermission -> "去允许安装" to vm::allowInstalls
+                u.installing -> "准备安装中…" to {}
+                else -> "安装" to vm::installUpdate
+            }
             is UpdateUi.Failed -> "重试下载" to vm::downloadUpdate
             else -> "下载并安装" to vm::downloadUpdate
         }
