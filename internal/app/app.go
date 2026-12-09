@@ -296,6 +296,7 @@ func (a *app) setClear(on bool) {
 	a.clear = on
 	if on {
 		a.chaptersOpen = false
+		a.scaleOpen = false
 		a.stageHUD.activeAt = time.Time{}
 	}
 }
@@ -480,6 +481,8 @@ type app struct {
 	volumeOpen     bool
 	chaptersOpen   bool
 	chaptersReveal bool
+	scaleOpen      bool
+	dyScale        dyScaleMode
 	volumeRect     ui.Rect      // the volume slider's box as laid out last, so the speaker and it hover as one
 	volumeHeld     bool         // the volume slider pressed: it stays open while the drag strays
 	pip            *mygo.Window // 小窗, which shows the current video over other windows
@@ -2729,8 +2732,8 @@ func (a *app) escape() {
 		a.pluginEscape()
 		return
 	}
-	if a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.chaptersOpen || a.moreOpen || a.shareOpen {
-		a.dmSettingsOpen, a.subtitleOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.moreOpen, a.shareOpen = false, false, false, false, false, false, false, false
+	if a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen {
+		a.dmSettingsOpen, a.subtitleOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.scaleOpen, a.moreOpen, a.shareOpen = false, false, false, false, false, false, false, false, false
 		return
 	}
 	if chat := a.liveChat; chat != nil && chat.gifts.open {
@@ -3187,6 +3190,7 @@ func (a *app) open(p *page) {
 	a.pages = append(a.pages, p)
 	a.sheet = nil
 	a.chaptersOpen = false
+	a.scaleOpen = false
 	a.paused = false
 	a.fill()
 }
@@ -3419,6 +3423,7 @@ func (a *app) loadAccount() {
 func (a *app) back() {
 	a.mentionSeq++
 	a.chaptersOpen = false
+	a.scaleOpen = false
 	if p := a.cur(); p.grid && p.playing {
 		p.paused = a.paused
 		if p.idx < len(p.list) {
@@ -4125,6 +4130,7 @@ func (a *app) stepVideo(p *page, d int, now time.Time) {
 func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 	a.lastNav = now
 	a.chaptersOpen = false
+	a.scaleOpen = false
 	prev := a.sheet
 	if prev == nil {
 		prev = p.sheetAway
