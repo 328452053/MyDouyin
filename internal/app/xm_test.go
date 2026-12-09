@@ -671,15 +671,18 @@ func TestMyXimalayaModeRegistrationAndTenthShortcut(t *testing.T) {
 		t.Fatal("paletteFor(modeXimalaya) did not apply ximalayaAccent")
 	}
 
-	wantKey := "Ctrl+Shift+0"
+	wantKey := "Ctrl+6"
 	if runtime.GOOS == "darwin" {
-		wantKey = "⌘⇧0"
+		wantKey = "⌘6"
 	}
 	if got := modeKeyName(modeXimalaya); got != wantKey {
 		t.Fatalf("modeKeyName(modeXimalaya) = %q, want %q", got, wantKey)
 	}
-	if what, ok := reservedKey(keyCombo{ui.Cmd | ui.Shift, ui.Key0}); !ok || what != "窗口快捷键" {
-		t.Fatalf("Cmd+Shift+0 reserved = (%q, %v), want 窗口快捷键", what, ok)
+	if what, ok := reservedKey(keyCombo{ui.Cmd, ui.Key6}); !ok || what != "窗口快捷键" {
+		t.Fatalf("Cmd+6 reserved = (%q, %v), want 窗口快捷键", what, ok)
+	}
+	if what, ok := reservedKey(keyCombo{ui.Cmd | ui.Shift, ui.Key0}); ok {
+		t.Fatalf("Cmd+Shift+0 should no longer be reserved, got %q", what)
 	}
 
 	a, tt, _, _ := newXMTestApp(t, nil)
@@ -694,7 +697,10 @@ func TestMyXimalayaModeRegistrationAndTenthShortcut(t *testing.T) {
 		t.Fatalf("Cmd+0: mode=%v uiScale=%v, want modeDouyin and zoom reset to 1", a.mode, a.uiScale)
 	}
 
-	tt.Key(ui.Cmd|ui.Shift, ui.Key0)
+	// Cmd+6 enters Read & Audio (MyFanqie), pressing Cmd+6 again flips to MyXimalaya.
+	tt.Key(ui.Cmd, ui.Key6)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.Key6)
 	waitXM(t, a, tt, "home feed loaded", func() bool {
 		return a.mode == modeXimalaya && a.xm != nil && a.xm.feedLoaded
 	})

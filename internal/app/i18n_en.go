@@ -4203,4 +4203,13 @@ var enText = map[string]string{
 	"已读完全部章节":        "Finished all chapters",
 	"下一章未解锁，已停止自动阅读": "Next chapter is locked; auto-read stopped",
 	"章节加载失败，已停止自动阅读": "Couldn't load the next chapter; auto-read stopped",
+
+	// 6-group mode switcher (Scheme B)
+	"短视频":  "Short Video",
+	"视频社区": "Video",
+	"长视频":  "Long Video",
+	"影视剧集": "Movies & TV",
+	"阅读听书": "Read & Audio",
+	"读听":   "Read",
+	"切换短视频 / 红果短剧 / 视频社区 / 影视剧集 / 聚合直播 / 阅读听书（同组再按切换子频道）": "Switch Short Video / Hongguo / Video / Movies & TV / MyLive / Read & Audio (press again to toggle in group)",
 }

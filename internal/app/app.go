@@ -608,8 +608,13 @@ type app struct {
 	hubRev  int        // counts what was recorded, so the panel reloads after one
 	hubLast hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
-	mode          appMode
-	brandMenuOpen bool
+	mode           appMode
+	brandMenuOpen  bool
+	brandMenuDown  bool
+	brandMenuHover [modeGroupCount]bool
+	brandHoverAt   time.Time               // last pointer hover over brand-cluster for quick sibling tab linger
+	groupLast     [modeGroupCount]appMode // last active mode remembered per mode group
+	groupLastSet  [modeGroupCount]bool
 	modes         modeLayout    // their order and the ones hidden from the lists (#197)
 	edge          modeDock      // the mode switcher out of the window's left edge
 	dockOff       bool          // 边缘浮窗 off: the left edge brings no dock out

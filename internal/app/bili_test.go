@@ -796,8 +796,8 @@ func TestBiliModeSwitchLazyInitAndPersistence(t *testing.T) {
 		t.Fatalf("expected lazy bili init in Douyin mode, got initCalls=%d", initCalls)
 	}
 
-	// Cmd+4 enters MyBili mode.
-	tt.Key(ui.Cmd, ui.Key4)
+	// Cmd+3 enters MyBili mode (video community group primary).
+	tt.Key(ui.Cmd, ui.Key3)
 	tt.Frame()
 	if a.mode != modeBili || a.windowTitle() != "MyBili" || a.brandLogo() != biliLogo {
 		t.Fatalf("mode=%v title=%q logo=%v", a.mode, a.windowTitle(), a.brandLogo())

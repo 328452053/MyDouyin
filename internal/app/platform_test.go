@@ -67,6 +67,13 @@ func TestMyTikTokModeIsolatesState(t *testing.T) {
 	if a.mode != modeHongguo || a.isTikTok() || !a.signedIn || a.me.Name != "DouyinUser" {
 		t.Fatalf("Douyin state not live in MyHongguo: mode=%v signedIn=%v me=%+v", a.mode, a.signedIn, a.me)
 	}
+	// Cmd+1 returns to the Short Video group's remembered mode (MyTikTok),
+	// pressing Cmd+1 again flips to MyDouyin, and once more returns to MyTikTok.
+	tt.Key(ui.Cmd, ui.Key1)
+	tt.Frame()
+	if a.mode != modeTikTok || a.cur() != a.ttFeed || a.signedIn {
+		t.Fatalf("Cmd+1 did not return to remembered TikTok: mode=%v cur=%v signedIn=%v", a.mode, a.cur(), a.signedIn)
+	}
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
 	if a.mode != modeDouyin || a.cur() != home || !a.signedIn || a.me.Name != "DouyinUser" {
@@ -75,10 +82,10 @@ func TestMyTikTokModeIsolatesState(t *testing.T) {
 	if opts := a.videoOptions(dy.Video{ID: "1"}); opts.Client != nil || a.liveOptions().Client != nil {
 		t.Fatal("Douyin's streams must not take TikTok's proxy")
 	}
-	tt.Key(ui.Cmd, ui.Key3)
+	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
 	if a.mode != modeTikTok || a.cur() != a.ttFeed || a.signedIn {
-		t.Fatalf("Cmd+3 did not bring TikTok's state back: mode=%v cur=%v signedIn=%v", a.mode, a.cur(), a.signedIn)
+		t.Fatalf("second Cmd+1 did not flip TikTok's state back: mode=%v cur=%v signedIn=%v", a.mode, a.cur(), a.signedIn)
 	}
 }
 
