@@ -1,5 +1,16 @@
 # PROGRESS
 
+## 第九波第二批体验与安全增强：手机沉浸式状态栏播放、TV 设置分类/平台显隐与 Windows TikTok DPAPI 加密的已知局限（2026-12-09，#407 #414 #404）
+
+- **做了什么**：
+  - **Android 手机端（`!isTv`）沉浸式可见状态栏全屏播放（#407，`5f2cf4e`）**：`MainActivity` 仅在 `!isTv` 分支开启 `WindowCompat.setDecorFitsSystemWindows(window, false)`、透明系统栏、刘海屏 `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` 与浅色状态栏图标，保持状态栏常显；移除 `TouchShortFeed` 与 `TouchLongPlayer` 视频舞台容器上的 `safeDrawingPadding()`，新增 `touchShortVideoScale` 在 `9:16..9:21` 竖屏手机上对竖屏短剧启用 `RESIZE_MODE_ZOOM` 消除顶部黑带与左右黑边（横屏片源与平板维持 `FIT`），并为清屏态顶部状态栏补齐轻薄渐变衬底与弹幕/音频/阅读页安全区内边距。
+  - **Android TV 设置页四栏分类与平台显隐管理（#414，`e95cb57`）**：`internal/core/settings.go` 与 `TvSettings` 向后兼容新增 `hiddenModes`、`newModesDisabled`、`knownModes`（至少保留 1 个启用平台，隐藏当前或默认平台时自动平滑回退首可见平台，开启「新增平台默认隐藏」后未来新版本出现的新平台自动归入隐藏）；`ModeGroups`、`ModePickerOverlay` 与 `Rail` 按可见平台自动折叠多模式组或隐藏整组；`SettingsPane` 整理为「通用与播放 / 弹幕与字幕 / 平台管理 / 平台与账号」四标签，隐藏某平台时同步隐藏其专属设置与账号项。
+  - **Windows MyTikTok 零 CGO DPAPI 会话加密与平滑迁移（#404，`2bad6d6`）**：`internal/tiktok` 基于 `golang.org/x/sys/windows` 实现绑定当前 Windows 用户的 `CryptProtectData`/`CryptUnprotectData`（带独立熵值，解密后擦除明文缓冲），落盘前在内存完成加密并原子写入 `TikTok/cookies.dpapi`（临时与正式文件均无明文）；启动时自动校验迁移旧版 `cookies.json` 并在读回解密比对一致后清理旧明文文件（失败保留原文件下次重试，加解密或落盘异常显式报错且绝不静默回退明文）；退出登录同步清理磁盘四文件与 WebView `tiktok.com` 全站 Cookie；`companionExport` 改为内存解密导出至端到端加密的伴侣同步载荷。
+- **已知局限**：
+  - **#407 极细长带鱼屏手机边缘裁切与真机目视边界**：`9:16` 短剧在 `9:20` 等细长竖屏手机上采用等比 `ZOOM` 铺满宽与高，左右边缘各有约 `5%–10%` 画面自然出界（与红果原生 App 一致，宽画幅视频仍保持完整 `FIT`）；尚未在多品牌异形挖孔屏 Android 手机真机上逐台截图核验。
+  - **#414 全局聚合搜索范围边界**：隐藏平台当前收起 TV 端模式切换器、侧栏同组切换、默认启动项及设置/账号项，尚未在 `internal/core` 全源聚合搜索（`在所有来源中搜索`）服务端强制剔除已隐藏模式。
+  - **#404 保护边界与其他模式范围**：Windows DPAPI 保护范围为配置文件或备份目录被复制到其他设备/用户时的静态凭据隔离，同 Windows 登录用户权限下的本地进程仍属同一信任域；本次按 `#404` 仅覆盖 `MyTikTok`（macOS/Linux 维持 `0600` 文件存储，`Douyin`/`huya`/`douyu` 暂未切换 DPAPI）。
+
 ## 第九波第一批高频修复：红果清屏弹幕、喜马拉雅历史、弱网播放、Windows 三键热区、TV 自更新与伴侣固定端口的已知局限（2026-12-09，#405 #413 #408 #412 #410 #417）
 
 - **做了什么**：

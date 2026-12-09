@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -1070,7 +1071,7 @@ func TestMyXimalayaListenQuotaMetering(t *testing.T) {
 		for i := 0; i < 5; i++ {
 			xmTickAged(a, agedStep)
 		}
-		if gained := pl.listenAcc - before; gained != 50 {
+		if gained := pl.listenAcc - before; math.Abs(gained-50) > 1e-6 {
 			t.Fatalf("2x listenAcc gain = %v over 25 wall seconds, want 50 content seconds", gained)
 		}
 		xmTickAged(a, agedStep)
