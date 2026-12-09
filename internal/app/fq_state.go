@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	fqRequestTimeout = 20 * time.Second
-	fqImageMaxBytes  = 8 << 20
+	fqRequestTimeout   = 20 * time.Second
+	fqShelfSyncTimeout = 90 * time.Second
+	fqImageMaxBytes    = 8 << 20
 	fqPageSize       = 20
 	fqRecentLimit    = 100
 
