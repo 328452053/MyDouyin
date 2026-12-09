@@ -1,5 +1,19 @@
 # PROGRESS
 
+## 第九波第一批高频修复：红果清屏弹幕、喜马拉雅历史、弱网播放、Windows 三键热区、TV 自更新与伴侣固定端口的已知局限（2026-12-09，#405 #413 #408 #412 #410 #417）
+
+- **做了什么**：
+  - **红果清屏保留「弹」按钮对弹幕的独立控制（#405，`2f61938`）**：解除 `hg_player.go` 与小窗 `ui.go` 中红果弹幕层对 `!a.clear` 的硬绑定；清屏仅负责隐藏左上角剧名并在自动切集时保持底栏静默，弹幕显隐交由「弹」开关单独决定。
+  - **喜马拉雅云端历史切至 `nyx` 同步库并补齐左栏「我的 / 历史」（#413，`7695055`）**：`Client.History` 改为分页读取官方多端共用的 `/nyx/v1/history/query/android`（兼容 `type` `1`/`9`、过滤 `deleteTime > 0` 并按专辑保留最新记录，仅在异常时回退 `/fmobile-playhistory`），同时将左栏导航更新为直观的「我的」与独立「历史」入口。
+  - **弱网（50–150 KB/s）防重开死循环与 B 站超时自动降档（#408，`6a5bcb2`）**：`internal/media` 本地代理追踪上游实时字节推进并将 `mp4Split.fetchBlock` 的 15 秒固定总超时改为有字节推进即续期的空闲超时且逐块即时刷出；`streamPlayer` 在底层仍有字节流入时抑制 10 秒无画面重开（上限 60 秒，0 字节死流维持 10 秒重开）；MyBili 会话级保持用户手动所选清晰度，并在高码率 DASH 索引拉取超时后自动跳过同档编码、向下降一档重试。
+  - **Windows 标题栏三键命中框收紧与右上角缩放边透传（#412，mygo `fix/mydouyin-412` `faca4c9a`）**：`mygo` 的 `internal/windows/titlebar.go` 将三键命中区收紧至 `36×28 DIP` 视觉圆角胶囊，非最大化可缩放窗口在顶边与关闭键外侧右边缘返回 `HTTOP`/`HTTOPRIGHT`/`HTRIGHT` 并转发非客户区按下事件至主窗口，胶囊外空白返回 `HTTRANSPARENT`，最大化状态下保留屏幕顶/右边缘贴边命中。
+  - **Android TV 自更新改走 `PackageInstaller.Session` 与包预检（#410，`8ad2bd7`）**：`ApkInstall` 先经 `getPackageArchiveInfo` 校验包名与归档完整性，再由本进程将已校验 APK 流式写入系统 `PackageInstaller.Session`（`openWrite` + `fsync` + `commit` + `ApkInstallReceiver` 拉起确认页），避免切后台后 `FileProvider` 进程被回收或 `cacheDir` 清理导致「解析安装包异常」；`ACTION_VIEW` 兜底路径同步补齐 API < 24 下 `dataDir` 可执行权限遍历。
+  - **桌面客厅伴侣固定默认 TCP 端口 `43220` 持久化（#417，`e3277ab`）**：`companion.Server` 默认优先绑定 `companion.json` 已保存端口或 `DefaultPort`（`43220`）并落盘（端口冲突时回退临时端口且不覆盖原配置），同时支持 `MYDOUYIN_COMPANION_PORT` 环境变量覆盖，配合 `v0.2.99` TV 端「手动输入地址」即可跨网单 TCP 端口稳定转发。
+- **已知局限**：
+  - **#412 `mygo` 依赖尚未推远端与升级 `go.mod`**：`faca4c9a` 已提交在本地 `/Users/marg/A/forks/mygo` 的 `fix/mydouyin-412` 分支并通过 Windows 交叉编译与 16 项命中几何单测，待推送 `margbug01/mygo` 后在 `MyDouyin/go.mod` 更新 `replace` 伪版本并在 Windows 真机复核拖拽手感。
+  - **#408 极弱网与跨国 CDN 物理带宽上限**：当真实带宽低于当前平台最低档视频码率（如 360P/540P 仍高于 50 KB/s）时，首帧虽不再被 10 秒死循环掐断，播放中途仍需正常等待缓冲；B 站手动清晰度当前为会话级记忆，重启应用恢复默认策略。
+  - **#410 / #413 真机联调边界**：`PackageInstaller.Session` 安装确认弹窗与异常状态回调已在 JVM 单测与双变体（标准版 + API 22）编译验证，尚未在 32 位 `armeabi-v7a` 物理电视盒上实装走查；喜马拉雅 `nyx` 历史分页未在超长历史账号上压测多页翻页。
+
 ## 第八波红果漫剧详情页推荐与「上新」日历类型筛选的已知局限（2026-12-09，#401 #402）
 
 - **做了什么**：
