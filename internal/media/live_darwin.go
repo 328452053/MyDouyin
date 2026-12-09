@@ -182,7 +182,7 @@ func urlNeedsDarwinProxy(rawURL string, vod bool) bool {
 	}
 	ext := urlExt(rawURL, "")
 	if ext == ".m3u8" || ext == ".mpd" || ext == ".mkv" || ext == ".webm" || isFLVURL(rawURL) ||
-		(!vod && (ext == "" || ext == ".ts")) {
+		ext == "" || (!vod && ext == ".ts") {
 		return true
 	}
 	if u, err := url.Parse(rawURL); err == nil {
@@ -198,15 +198,16 @@ func urlNeedsDarwinProxy(rawURL string, vod bool) bool {
 	return false
 }
 
+func streamNeedsDarwinProxy(rawURL string, opts StreamOptions, vod bool) bool {
+	return len(opts.DecryptKey) != 0 || opts.Client != nil || opts.DASH != nil || opts.SABR != nil || opts.FilterAds || urlNeedsDarwinProxy(rawURL, vod)
+}
+
 func openStreamOptions(ctx context.Context, url string, opts StreamOptions, vod, pixels bool) (*Live, error) {
 	if opts.SABR != nil && opts.SABR.Live {
 		vod = false // a broadcast's playlist grows from a few segments: AVPlayer must treat it as live
 	}
 	ext := urlExt(url, "")
-	// A live address with no extension or .ts may be an endless MPEG-TS,
-	// which AVPlayer cannot play and the proxy cuts into HLS (#30).
-	needsProxy := urlNeedsDarwinProxy(url, vod)
-	if len(opts.DecryptKey) == 0 && opts.Client == nil && opts.DASH == nil && opts.SABR == nil && !opts.FilterAds && !needsProxy { // AVFoundation fetches it itself
+	if !streamNeedsDarwinProxy(url, opts, vod) { // AVFoundation fetches it itself
 		l, err := openStream(url, opts.Headers, vod, pixels)
 		if err == nil {
 			l.setLoudness(opts, ext == ".m3u8")
