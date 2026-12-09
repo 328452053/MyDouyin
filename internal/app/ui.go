@@ -1167,7 +1167,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	}
 	var viewport ui.Element
 	viewport = ui.List(c.Key("grid:"+p.title), &p.gridList, totalRows, func(row int) {
-		if row >= nCardRows-2 && !p.done {
+		if row >= nCardRows-2 && !p.done && p.msg == "" {
 			a.more(p)
 		}
 		if row == nCardRows {
@@ -4095,7 +4095,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 					case sh.msg != "":
 						ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, tl(sh.msg)).FontSize(12).TextColor(pal.faint)
-							if !sh.done {
+							if !sh.done && !sh.verifying {
 								if ui.Button(c.Key("retry"), tl("重试")).Clicked() {
 									a.moreComments(sh)
 								}
@@ -4371,7 +4371,7 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 				a.toggleReplies(cm)
 			}
 			return
-		case th.fetching:
+		case th.fetching || th.verifying:
 			ui.Text(c, tl("载入中…")).FontSize(cmLink).TextColor(pal.faint)
 			return
 		case !th.done && len(th.items) < cm.Replies:
