@@ -190,7 +190,51 @@ internal fun saveReaderWidth(prefs: SharedPreferences, width: ReaderWidth): Read
     return width
 }
 
-private fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
+internal fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
+
+internal sealed interface EndOfPlaybackAction {
+    data object None : EndOfPlaybackAction
+    data class Episode(val index: Int) : EndOfPlaybackAction
+    data class NextCard(val card: MediaCard, val seasonTransition: Boolean) : EndOfPlaybackAction
+    data object ShortQueueNext : EndOfPlaybackAction
+    data object ShowLastEpisodeToast : EndOfPlaybackAction
+}
+
+internal fun nextPlaybackAfterEnd(
+    session: PlaySession,
+    isShortFeed: Boolean,
+    autoplayNext: Boolean,
+): EndOfPlaybackAction {
+    val pos = session.episodes.indexOfFirst { it.index == session.currentEpisodeIndex }
+    val nextEp = if (pos >= 0) {
+        session.episodes.getOrNull(pos + 1)
+    } else {
+        session.episodes.firstOrNull { it.index > session.currentEpisodeIndex }
+    }
+    val playableNextCard = session.nextCard?.takeIf { next ->
+        !next.reservationOnly() &&
+            !(next.source == session.source && next.id == session.id && next.episodeIndex == session.currentEpisodeIndex)
+    }
+    if (isShortFeed) {
+        if (nextEp != null) return EndOfPlaybackAction.Episode(nextEp.index)
+        if (autoplayNext && playableNextCard != null) {
+            return EndOfPlaybackAction.NextCard(
+                card = playableNextCard,
+                seasonTransition = playableNextCard.source == session.source && playableNextCard.id != session.id,
+            )
+        }
+        return if (session.episodes.size > 1) EndOfPlaybackAction.ShowLastEpisodeToast else EndOfPlaybackAction.ShortQueueNext
+    }
+    if (!autoplayNext) return EndOfPlaybackAction.None
+    if (nextEp != null) return EndOfPlaybackAction.Episode(nextEp.index)
+    if (playableNextCard != null) {
+        return EndOfPlaybackAction.NextCard(
+            card = playableNextCard,
+            seasonTransition = playableNextCard.source == session.source && playableNextCard.id != session.id,
+        )
+    }
+    return EndOfPlaybackAction.None
+}
 
 /** The feed being watched. Its queue grows as more cards load. */
 data class PlaybackQueue(val cards: List<MediaCard>, val index: Int, val feedKey: String?) {
@@ -1082,13 +1126,50 @@ class AppViewModel internal constructor(
         }
         if (sleepTimer.onMediaEnded()) return
         val s = playback.session ?: return
-        when {
-            remote is RemoteState.ShortFeed -> shortStep(+1)
-            settings.autoplayNext && s.episodes.any { it.index > s.currentEpisodeIndex } -> episodeStep(+1)
-            settings.autoplayNext && s.nextCard != null -> s.nextCard.let {
-                playOrigin = it
-                play(requestFor(it), live = it.isLive)
+        val inShortFeed = remote is RemoteState.ShortFeed
+        when (val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)) {
+            EndOfPlaybackAction.None -> Unit
+            is EndOfPlaybackAction.Episode -> playEpisode(action.index)
+            is EndOfPlaybackAction.NextCard -> advanceToNextCard(s, action.card, inShortFeed, action.seasonTransition)
+            EndOfPlaybackAction.ShortQueueNext -> stepQueue(+1)
+            EndOfPlaybackAction.ShowLastEpisodeToast -> showToast("已经是最后一集")
+        }
+    }
+
+    private fun advanceToNextCard(previous: PlaySession, next: MediaCard, inShortFeed: Boolean, seasonTransition: Boolean) {
+        syncDetailForSeriesSwitch(previous, next)
+        if (seasonTransition && next.source == Mode.HONGGUO) {
+            val label = next.badge.ifBlank { next.title }.ifBlank { "下一季" }
+            showToast("已自动连播下一季：$label")
+        }
+        if (inShortFeed) {
+            val existing = playbackQueue?.cards.orEmpty()
+            val idx = existing.indexOfFirst { it.source == next.source && it.id == next.id }
+            playbackQueue = if (idx >= 0) playbackQueue?.copy(index = idx) else PlaybackQueue(listOf(next), 0, null)
+            playOrigin = next
+            if (next.id != previous.id) {
+                shortDrawerTab = ShortDrawerTab.EPISODES
+                relatedWorksJob?.cancel()
+                relatedWorks = null
+                relatedWorksForId = null
+                comments = null
             }
+            playback.prepareSwitch(next)
+            resolve(queuedRequestFor(next), startAtSec = 0)
+            return
+        }
+        playOrigin = next
+        playback.prepareSwitch(next)
+        play(queuedRequestFor(next), live = next.isLive, startAtSec = 0)
+    }
+
+    private fun syncDetailForSeriesSwitch(previous: PlaySession?, next: MediaCard) {
+        val currentDetail = detail ?: return
+        val detailCard = currentDetail.load.valueOrNull?.card ?: currentDetail.card
+        val matchesPrevious = previous != null && detailCard.source == previous.source && detailCard.id == previous.id
+        if (matchesPrevious && (detailCard.source != next.source || detailCard.id != next.id)) {
+            detail = DetailUi(next)
+            fetchDetail(next)
         }
     }
 
@@ -1210,6 +1291,7 @@ class AppViewModel internal constructor(
             showToast("这部短剧还未上线")
             return
         }
+        syncDetailForSeriesSwitch(playback.session, card)
         val existing = playbackQueue?.cards.orEmpty()
         val idx = existing.indexOfFirst { it.source == card.source && it.id == card.id }
         playbackQueue = if (idx >= 0) playbackQueue?.copy(index = idx) else PlaybackQueue(listOf(card), 0, null)
