@@ -106,17 +106,21 @@ func (h *hgStageHUD) wantClear(key string, now time.Time, px, py float32, over, 
 // hgPlayer manages active episode playback, 75% next-episode pre-resolution,
 // per-series progress checkpointing, danmaku playback, and the episode drawer.
 type hgPlayer struct {
-	series     hg.Series
-	episodes   []hg.Episode
-	seasons    []hg.Season
-	feed       bool // in 刷剧: the wheel and ↑/↓ move to another drama
-	epIdx      int
-	epGroup    int
-	drawerOpen bool
-	drawerInit bool
-	drawerFull theaterDrawer
-	drawerTab  int // 0 = 选集, 1 = 评论, 2 = 弹幕, 3 = 简介
-	commentTab int // 0 = 本集评论, 1 = 剧评
+	series         hg.Series
+	episodes       []hg.Episode
+	seasons        []hg.Season
+	related        hg.RelatedWorks
+	relatedLoaded  bool
+	relatedLoading bool
+	relatedGen     int
+	feed           bool // in 刷剧: the wheel and ↑/↓ move to another drama
+	epIdx          int
+	epGroup        int
+	drawerOpen     bool
+	drawerInit     bool
+	drawerFull     theaterDrawer
+	drawerTab      int // 0 = 选集, 1 = 评论, 2 = 弹幕, 3 = 简介, 4 = 相关
+	commentTab     int // 0 = 本集评论, 1 = 剧评
 
 	picking   bool // the 选集 key opened the drawer: the arrows move pick, Enter plays it (pickingEpisodes)
 	pick      int
@@ -616,16 +620,22 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 
 	var seasons []hg.Season
 	var (
-		preEpID string
-		prePB   *hg.Playback
-		preURL  string
-		preWarm *media.WarmVideo
+		related       hg.RelatedWorks
+		relatedLoaded bool
+		preEpID       string
+		prePB         *hg.Playback
+		preURL        string
+		preWarm       *media.WarmVideo
 	)
 	needCount := series.FollowCount <= 0
 	if top := h.top(); top != nil && top.kind == hgPageDetail && top.seriesID == series.ID {
 		needCount = needCount && top.loading // a loaded detail page already asked
 		if len(top.seasons) > 0 {
 			seasons = slices.Clone(top.seasons)
+		}
+		if top.relatedLoaded {
+			related = top.related.Clone()
+			relatedLoaded = true
 		}
 		if top.prefetchEpID != "" && top.prefetchPB != nil {
 			preEpID = top.prefetchEpID
@@ -638,6 +648,12 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 			top.prefetchURL = ""
 		}
 	}
+	if !relatedLoaded {
+		if cached := h.detailCache[series.ID]; cached != nil && cached.relatedLoaded && time.Since(cached.savedAt) < hgDetailCacheTTL {
+			related = cached.related.Clone()
+			relatedLoaded = true
+		}
+	}
 
 	eps := slices.Clone(episodes)
 	if len(eps) > 0 {
@@ -647,16 +663,18 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 	}
 
 	hp := &hgPlayer{
-		series:       series,
-		episodes:     eps,
-		seasons:      seasons,
-		epIdx:        epIndex,
-		epGroup:      epIndex / hgEpisodeGroupSize,
-		quality:      a.quality,
-		prefetchEpID: preEpID,
-		prefetchPB:   prePB,
-		prefetchURL:  preURL,
-		prefetchWarm: preWarm,
+		series:        series,
+		episodes:      eps,
+		seasons:       seasons,
+		related:       related,
+		relatedLoaded: relatedLoaded,
+		epIdx:         epIndex,
+		epGroup:       epIndex / hgEpisodeGroupSize,
+		quality:       a.quality,
+		prefetchEpID:  preEpID,
+		prefetchPB:    prePB,
+		prefetchURL:   preURL,
+		prefetchWarm:  preWarm,
 	}
 	p := &hgPage{
 		kind:     hgPagePlayer,
@@ -732,6 +750,9 @@ func (a *app) hgFetchPlayerDetail(hp *hgPlayer) {
 		a.post(func() {
 			if a.hg == h && h.player == hp && hp.series.ID == id {
 				hgFillSeriesInfo(&hp.series, s)
+				if hp.drawerOpen && hp.drawerTab == hgDrawerTabRelated && !hp.relatedLoaded && !hp.relatedLoading {
+					a.hgLoadPlayerRelated(hp)
+				}
 			}
 		})
 	}()
@@ -744,11 +765,21 @@ func hgFillSeriesInfo(s *hg.Series, detail hg.Series) {
 	s.Abstract = cmp.Or(detail.Abstract, s.Abstract)
 	s.Score = cmp.Or(detail.Score, s.Score)
 	s.Category = cmp.Or(detail.Category, s.Category)
+	if s.ContentType == 0 && detail.ContentType != 0 {
+		s.ContentType = detail.ContentType
+	}
 	if len(detail.Tags) > 0 {
 		s.Tags = detail.Tags
 	}
 	if len(detail.Actors) > 0 {
 		s.Actors = detail.Actors
+	}
+	if s.RelatedNovel == nil && detail.RelatedNovel != nil {
+		rn := *detail.RelatedNovel
+		if len(detail.RelatedNovel.Tags) > 0 {
+			rn.Tags = slices.Clone(detail.RelatedNovel.Tags)
+		}
+		s.RelatedNovel = &rn
 	}
 }
 
@@ -985,6 +1016,10 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool) {
 	hp.dmGen++
 	hp.epComments = nil
 	hp.seriesComments = newHGCommentFeed(hp.series.ID, "")
+	hp.related = hg.RelatedWorks{}
+	hp.relatedLoaded = false
+	hp.relatedLoading = false
+	hp.relatedGen++
 	if top := h.top(); top != nil && top.kind == hgPagePlayer {
 		top.title = hgFirstNonEmpty(hp.series.Title, "播放")
 		top.seriesID = hp.series.ID
@@ -994,6 +1029,69 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool) {
 	}
 	a.hgFetchPlayerEpisodes(hp)
 	a.hgFetchPlayerDetail(hp)
+	if hp.drawerOpen && hp.drawerTab == hgDrawerTabRelated {
+		a.hgLoadPlayerRelated(hp)
+	}
+}
+
+// hgPlayerSwitchSeries jumps directly from the player drawer's 相关 tab to
+// another adaptation or related work without backing out (#423). Upcoming
+// adaptations open their detail page so the user can view or reserve them.
+func (a *app) hgPlayerSwitchSeries(target hg.Series) {
+	h := a.hg
+	if h == nil || h.player == nil || target.ID == "" || target.ID == h.player.series.ID {
+		return
+	}
+	if target.IsUpcoming() {
+		a.hgPop()
+		a.hgOpenDetail(target)
+		return
+	}
+	hp := h.player
+	if hp.pl.vp != nil && !hp.finished {
+		a.hgCheckpoint(true)
+	}
+	hp.releasePlayer()
+	hp.series = target
+	hp.seasons = nil
+	hp.episodes = nil
+	hp.listLoaded = false
+	hp.listErr = hg.ErrorInfo{}
+	hp.fromStart = false
+	hp.epIdx = 0
+	hp.epGroup = 0
+	hp.pb = hg.Playback{}
+	hp.errInfo = hg.ErrorInfo{}
+	hp.autoRetried = false
+	hp.finished = false
+	hp.resume = 0
+	hp.lastAt = 0
+	hp.closePrefetch()
+	hp.clearDanmaku()
+	hp.dmGen++
+	hp.epComments = nil
+	hp.seriesComments = newHGCommentFeed(hp.series.ID, "")
+	hp.related = hg.RelatedWorks{}
+	hp.relatedLoaded = false
+	hp.relatedLoading = false
+	hp.relatedGen++
+	if cached := h.detailCache[target.ID]; cached != nil && cached.relatedLoaded && time.Since(cached.savedAt) < hgDetailCacheTTL {
+		hp.related = cached.related.Clone()
+		hp.relatedLoaded = true
+	}
+	if top := h.top(); top != nil && top.kind == hgPagePlayer {
+		top.title = hgFirstNonEmpty(hp.series.Title, "播放")
+		top.seriesID = hp.series.ID
+		top.series = hp.series
+		top.episodes = nil
+		top.epIdx = 0
+	}
+	a.hgFetchPlayerSeasons(hp)
+	a.hgFetchPlayerEpisodes(hp)
+	a.hgFetchPlayerDetail(hp)
+	if hp.drawerOpen && hp.drawerTab == hgDrawerTabRelated && !hp.relatedLoaded {
+		a.hgLoadPlayerRelated(hp)
+	}
 }
 
 // hgNextSeason is the season after the one playing (seriesID) in the
@@ -2641,7 +2739,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		ui.Box(c).Height(1).Background(pal.hairline)
 
-		// Drawer tabs: 选集 / 简介 / 评论 / 弹幕
+		// Drawer tabs: 选集 / 相关 / 简介 / 评论 / 弹幕
 		cmLabel := "评论"
 		if hp.epComments != nil {
 			switch {
@@ -2658,13 +2756,14 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		case len(hp.danmaku) > 0:
 			dmLabel = fmt.Sprintf("弹幕 %d", len(hp.danmaku))
 		}
-		ui.Row(c.Key("hg-drawer-tabs")).Height(40).PaddingX(14).Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.ScrollHorizontal(c.Key("hg-drawer-tabs")).Height(40).PaddingX(14).Gap(14).AlignItems(ui.Center).Children(func() {
 			tabs := []struct {
 				idx   int
 				key   string
 				label string
 			}{
 				{idx: hgDrawerTabEpisodes, key: "episodes", label: "选集"},
+				{idx: hgDrawerTabRelated, key: "related", label: "相关"},
 				{idx: hgDrawerTabInfo, key: "info", label: "简介"},
 				{idx: hgDrawerTabComments, key: "comments", label: cmLabel},
 				{idx: hgDrawerTabDanmaku, key: "danmaku", label: dmLabel},
@@ -2688,6 +2787,10 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				if b.Clicked() {
 					hp.drawerTab = tb.idx
 					switch tb.idx {
+					case hgDrawerTabRelated:
+						if !hp.relatedLoaded && !hp.relatedLoading {
+							a.hgLoadPlayerRelated(hp)
+						}
 					case hgDrawerTabComments:
 						a.hgEnsureActiveComments(hp)
 					case hgDrawerTabDanmaku:
@@ -2703,6 +2806,9 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		ui.Box(c).Height(1).Background(pal.hairline)
 
 		switch hp.drawerTab {
+		case hgDrawerTabRelated:
+			a.hgRelatedDrawerBody(c, h, hp)
+			return
 		case hgDrawerTabInfo:
 			hgInfoDrawerBody(c, hp.series)
 			return

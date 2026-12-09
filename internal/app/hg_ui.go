@@ -1118,7 +1118,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 					}
 					hgFollowCount(c, p.series.FollowCount, 13.5, pal.muted)
 
-					if rn := s.RelatedNovel; rn != nil && strings.TrimSpace(rn.BookID) != "" {
+					if rn := hgEffectiveRelatedNovel(p); rn != nil && strings.TrimSpace(rn.BookID) != "" {
 						bookID := strings.TrimSpace(rn.BookID)
 						fullTitle := hgFirstNonEmpty(rn.Title, rn.ShortTitle)
 						displayTitle := hgFirstNonEmpty(rn.ShortTitle, rn.Title)
@@ -1240,15 +1240,18 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 			}
 		})
 
+		// Related works: source novel -> adaptations & parallel same-genre comics (#423)
+		a.hgDetailRelatedSection(c, h, p)
+
 		// Series reviews section
 		a.hgDetailReviewsSection(c, h, p)
 
-		// Related recommendations
-		if len(p.recommends) > 0 {
+		// Related recommendations (excluding cards already shown above)
+		if recs := hgDetailRemainingRecommends(p); len(recs) > 0 {
 			ui.Column(c.Key("hg-recs")).Gap(12).Children(func() {
 				ui.Text(c, tl(hgDetailRecTitle(p))).FontSize(15).FontWeight(700).TextColor(pal.strong)
 				ui.ScrollHorizontal(c.Key("hg-recs-row")).Height(268+barGutter).Padding(0, 0, barGutter, 0).Gap(14).AlignItems(ui.Start).Children(func() {
-					for i, rec := range p.recommends {
+					for i, rec := range recs {
 						a.hgSeriesCard(c.Key(fmt.Sprintf("rec:%s:%d", rec.ID, i)), h, rec).Width(154)
 					}
 				})
