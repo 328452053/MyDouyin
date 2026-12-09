@@ -1996,7 +1996,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		dur := hp.duration()
 		a.hgTickAt(hp, at, dur, now)
 
-		if !a.clear && !a.pipOn { // 小窗 flies them meanwhile
+		if !a.pipOn { // 小窗 flies them meanwhile; 清屏 leaves danmaku to 弹 (#405)
 			a.danmakuLayer(c, "hg-danmaku-layer", !hp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
 				if overBar || hp.hud.overlayHovered { // the bar and the controls over the comments take the pointer
 					pt = dmPointer{}

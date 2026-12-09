@@ -2547,7 +2547,7 @@ func (a *app) pipView(c *ui.Context) {
 				}
 			}
 		}
-		if fly != nil && !a.clear {
+		if fly != nil && (hp != nil || !a.clear) {
 			a.danmakuLayer(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
 				return fly(w, h, late)
 			})
