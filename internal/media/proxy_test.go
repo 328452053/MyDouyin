@@ -989,3 +989,286 @@ func TestStreamProxyTracksUpstreamByteProgressOnSlowStream(t *testing.T) {
 		t.Fatalf("tail read did not advance progress: before=(%d,%v) after=(%d,%v)", b1, t1, b2, t2)
 	}
 }
+
+func TestStreamProxyCamouflagedJPEGMP4NormalizesMIMEAndPatchesHEV1(t *testing.T) {
+	defer func(old bool) { rewriteHEV1 = old }(rewriteHEV1)
+	rewriteHEV1 = true
+
+	ftyp := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0, 'i', 's', 'o', 'm', 'i', 's', 'o', '2'}
+	tailAt := vodHeadCacheSize - 16
+	src := bytes.Repeat([]byte{'m'}, vodHeadCacheSize+4096)
+	copy(src, ftyp)
+	copy(src[tailAt:], testStsd("hev1"))
+
+	wantPatched := bytes.Clone(src)
+	copy(wantPatched[tailAt:], testStsd("hvc1"))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		http.ServeContent(w, r, "", time.Unix(1700000000, 0), bytes.NewReader(src))
+	}))
+	defer srv.Close()
+
+	camoURL := srv.URL + "/tos-cn-i-xxx/episode1.jpg~tplv-obj.image"
+	pu, release, err := localProxy.register(context.Background(), camoURL, nil, true)
+	if err != nil {
+		t.Fatalf("register camouflaged MP4: %v", err)
+	}
+	defer release()
+	if !strings.HasSuffix(pu, "/stream.mp4") {
+		t.Fatalf("proxy URL = %q, want /stream.mp4 suffix", pu)
+	}
+
+	hresp, err := http.Head(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hresp.Body.Close()
+	if gotCT := hresp.Header.Get("Content-Type"); gotCT != "video/mp4" {
+		t.Fatalf("HEAD Content-Type = %q, want video/mp4", gotCT)
+	}
+
+	resp, err := http.Get(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if gotCT := resp.Header.Get("Content-Type"); gotCT != "video/mp4" {
+		t.Fatalf("GET Content-Type = %q, want video/mp4", gotCT)
+	}
+	if !bytes.Equal(got, wantPatched) {
+		t.Fatalf("expected hev1->hvc1 patched MP4 bytes across head/tail boundary")
+	}
+
+	coreURL, coreRel, err := ExposeCoreProxy(context.Background(), camoURL, StreamOptions{}, true)
+	if err != nil {
+		t.Fatalf("ExposeCoreProxy camouflaged MP4: %v", err)
+	}
+	defer coreRel()
+	cresp, err := http.Get(coreURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cgot, _ := io.ReadAll(cresp.Body)
+	cresp.Body.Close()
+	if gotCT := cresp.Header.Get("Content-Type"); gotCT != "video/mp4" {
+		t.Fatalf("ExposeCoreProxy Content-Type = %q, want video/mp4", gotCT)
+	}
+	if !bytes.Equal(cgot, src) {
+		t.Fatal("passthrough ExposeCoreProxy should preserve raw MP4 bytes")
+	}
+}
+
+func TestStreamProxyPreservesByteRangePNGPrefixedHLSSegments(t *testing.T) {
+	t.Parallel()
+	pngPrefix := make([]byte, 120)
+	copy(pngPrefix, "\x89PNG\r\n\x1a\n")
+	copy(pngPrefix[112:], "IEND\xaeB`\x82")
+
+	tsPayload := bytes.Repeat(append([]byte{0x47, 0x40, 0x11, 0x10}, bytes.Repeat([]byte{0xaa}, tsPacketSize-4)...), 4)
+	fullSegment := append(append([]byte(nil), pngPrefix...), tsPayload...)
+
+	playlist := fmt.Sprintf(
+		"#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\n#EXT-X-BYTERANGE:%d@120\n/vod/segment_000000.png\n#EXT-X-ENDLIST\n",
+		len(tsPayload),
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/vod/index.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			io.WriteString(w, playlist)
+		case "/vod/segment_000000.png":
+			w.Header().Set("Content-Type", "image/png")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(fullSegment))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/vod/index.m3u8", nil, true)
+	if err != nil {
+		t.Fatalf("register byterange HLS: %v", err)
+	}
+	defer release()
+
+	presp, err := http.Get(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pbody, _ := io.ReadAll(presp.Body)
+	presp.Body.Close()
+	ptext := string(pbody)
+	wantRangeTag := fmt.Sprintf("#EXT-X-BYTERANGE:%d@120", len(tsPayload))
+	if !strings.Contains(ptext, wantRangeTag) {
+		t.Fatalf("rewritten playlist missing %s:\n%s", wantRangeTag, ptext)
+	}
+
+	var segURL string
+	for _, line := range strings.Split(ptext, "\n") {
+		if strings.HasPrefix(line, "http://") {
+			segURL = strings.TrimSpace(line)
+		}
+	}
+	if segURL == "" {
+		t.Fatalf("missing rewritten segment URL in:\n%s", ptext)
+	}
+
+	// 1. Full GET / Range: bytes=0- must NOT strip the 120-byte PNG prefix when #EXT-X-BYTERANGE is present.
+	fullReq, _ := http.NewRequest(http.MethodGet, segURL, nil)
+	fullReq.Header.Set("Range", "bytes=0-")
+	fresp, err := http.DefaultClient.Do(fullReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fgot, _ := io.ReadAll(fresp.Body)
+	fresp.Body.Close()
+	if !bytes.Equal(fgot, fullSegment) {
+		t.Fatalf("whole segment len=%d, want %d (must keep 120-byte prefix for #EXT-X-BYTERANGE)", len(fgot), len(fullSegment))
+	}
+	if !bytes.Equal(fgot[120:120+len(tsPayload)], tsPayload) {
+		t.Fatal("byterange slice @120 did not align to TS packets")
+	}
+
+	// 2. Explicit #EXT-X-BYTERANGE Range request lands directly on 0x47 TS sync bytes.
+	rangeReq, _ := http.NewRequest(http.MethodGet, segURL, nil)
+	rangeReq.Header.Set("Range", fmt.Sprintf("bytes=120-%d", 120+len(tsPayload)-1))
+	rresp, err := http.DefaultClient.Do(rangeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rgot, _ := io.ReadAll(rresp.Body)
+	rresp.Body.Close()
+	if rresp.StatusCode != http.StatusPartialContent || !bytes.Equal(rgot, tsPayload) {
+		t.Fatalf("byterange GET status=%d len=%d want=%d", rresp.StatusCode, len(rgot), len(tsPayload))
+	}
+	if gotCT := rresp.Header.Get("Content-Type"); gotCT != "video/mp2t" {
+		t.Fatalf("byterange segment Content-Type = %q, want video/mp2t", gotCT)
+	}
+}
+
+func TestStreamProxyByteRangeHLSUpgradesLegacyVersion3(t *testing.T) {
+	t.Parallel()
+	pngPrefix := make([]byte, 142)
+	copy(pngPrefix, "\x89PNG\r\n\x1a\n")
+	tsPayload := buildSyntheticTS(tsStreamAVC)
+	fullSeg := append(append([]byte(nil), pngPrefix...), tsPayload...)
+
+	playlist := fmt.Sprintf(
+		"#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-TARGETDURATION:15\n#EXTINF:8.000000,\n#EXT-X-BYTERANGE:%d@142\n/seg0.image\n#EXT-X-ENDLIST\n",
+		len(tsPayload),
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Tencent/play":
+			w.Header().Set("Content-Type", "image/png")
+			io.WriteString(w, playlist)
+		case "/seg0.image":
+			w.Header().Set("Content-Type", "image/png")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(fullSeg))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/Tencent/play?auth_key=1.m3u8", nil, true)
+	if err != nil {
+		t.Fatalf("register disguised m3u8: %v", err)
+	}
+	defer release()
+
+	resp, err := http.Get(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	text := string(body)
+	if strings.Contains(text, "#EXT-X-VERSION:3") {
+		t.Fatalf("rewritten playlist kept incompatible #EXT-X-VERSION:3 with #EXT-X-BYTERANGE:\n%s", text)
+	}
+	if !strings.Contains(text, "#EXT-X-VERSION:6") {
+		t.Fatalf("rewritten playlist should upgrade to #EXT-X-VERSION:6 when #EXT-X-BYTERANGE and #EXT-X-INDEPENDENT-SEGMENTS are present:\n%s", text)
+	}
+}
+
+func TestStreamProxyHEVCByteRangePNGSegmentsStripByteRangeAndRemuxRange(t *testing.T) {
+	if !enableHEVCToFMP4 {
+		t.Skip("HEVC-to-fMP4 remux disabled on this GOOS")
+	}
+	t.Parallel()
+	pngPrefix := make([]byte, 68)
+	copy(pngPrefix, "\x89PNG\r\n\x1a\n")
+	hevcTS := buildSyntheticTS(tsStreamHEVC)
+	// Append trailing garbage after the byte-range slice to ensure only the declared byte range is remuxed.
+	trailing := bytes.Repeat([]byte{0xff}, 512)
+	fullSeg := append(append(append([]byte(nil), pngPrefix...), hevcTS...), trailing...)
+
+	playlist := fmt.Sprintf(
+		"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:8\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXTINF:8.000000,\n#EXT-X-BYTERANGE:%d@68\n/kj-resources/segment_000000.png\n#EXT-X-ENDLIST\n",
+		len(hevcTS),
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runtime/index.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			io.WriteString(w, playlist)
+		case "/kj-resources/segment_000000.png":
+			w.Header().Set("Content-Type", "image/png")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(fullSeg))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/runtime/index.m3u8", nil, true)
+	if err != nil {
+		t.Fatalf("register HEVC byterange HLS: %v", err)
+	}
+	defer release()
+
+	presp, err := http.Get(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pbody, _ := io.ReadAll(presp.Body)
+	presp.Body.Close()
+	ptext := string(pbody)
+	if !strings.Contains(ptext, "#EXT-X-MAP:URI=") {
+		t.Fatalf("expected HEVC TS playlist to rewrite to fMP4 with #EXT-X-MAP:\n%s", ptext)
+	}
+	if strings.Contains(ptext, "#EXT-X-BYTERANGE:") {
+		t.Fatalf("rewritten fMP4 playlist leaked raw TS #EXT-X-BYTERANGE tag (corrupts moof offset):\n%s", ptext)
+	}
+
+	var segURL string
+	for _, line := range strings.Split(ptext, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "http://") && strings.Contains(line, "/seg.m4s") {
+			segURL = line
+		}
+	}
+	if segURL == "" {
+		t.Fatalf("missing seg.m4s URL in rewritten fMP4 playlist:\n%s", ptext)
+	}
+
+	sresp, err := http.Get(segURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdata, _ := io.ReadAll(sresp.Body)
+	sresp.Body.Close()
+	if sresp.StatusCode != http.StatusOK {
+		t.Fatalf("GET seg.m4s status=%d body=%q", sresp.StatusCode, string(sdata))
+	}
+	boxes, err := parseBoxes(sdata, 0)
+	if err != nil || len(boxes) < 2 || boxes[0].typ != fourCC("moof") || boxes[1].typ != fourCC("mdat") {
+		t.Fatalf("seg.m4s boxes=%+v err=%v, want [moof mdat] at offset 0", boxes, err)
+	}
+}
