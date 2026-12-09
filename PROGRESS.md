@@ -1,5 +1,15 @@
 # PROGRESS
 
+## 第十一波第三批新提 Bug 修复：MyTV 纯音频歌曲误报、红果后台/最小化切集与抖音托盘连播（2026-12-09，#437 #439 #440）
+
+- **做了什么**：
+  - **MyTV 纯音频歌曲免误报 `no picture for 20 s`（#437，`3b57e40`）**：修复 `internal/app/stream.go` 中 `watchState` 仅在 `ready == true`（收到视频首帧）时判活导致纯音频流在播放 20 秒后触发 `errNoPicture` 报错遮罩的问题，对非直播流识别「无画面但播放时钟持续推进」为健康播放（卡顿满 20 秒仍正常报错，直播间冻结画面 5 秒检测保持不变）；同步在 macOS `internal/media/live_darwin.go` 的 `WaitReady` 与 `streamPlayer.update` 中补齐纯音频 VOD 就绪判定（识别有 `soun` 轨且无 `vide` 轨），通过真实 `AVPlayer` 单测验证。
+  - **红果最小化/后台切集与抖音托盘连播根因修复（#439、#440，mygo `74b83221` + `4b4824c`）**：
+    - `mygo`（`v0.11.2-0.20261209115632-74b83221ddf7`）修复 `ui/engine_video.go` 与 `ui/video.go`：允许对非静音播放器显式调用 `Play()`（或 `Play()` 后取消静音）时解除初始 `held` 挂起，使窗口在最小化、缩到托盘或被遮挡停帧期间新切出的下一集/下一条视频立即起播（仍保持预加载未播放与静音后台流挂起）；同时在 `Ended`/`Err`/`Buffering`/`Playing`/`Play` 中同步刷新底层引擎状态，避免停帧期读到陈旧状态。
+    - `MyDouyin` 将 `followWhileMinimized` 统一扩展为 `windowAway` / `awayPlaybackActive` / `syncFollowAway`，同时跟踪主窗口与独立副窗口的最小化、托盘与失焦/遮挡态（并覆盖红果、抖音、B 站、人人、YouTube、MyTV、插件与喜马拉雅），在回到前台或暂停时干净停止轮询协程；修复 Windows `internal/media/split_windows.go` `enterParkedLocked` 在片中短暂卡顿进入休眠时误把循环流倒回 `0` 导致托盘提前跳下一条视频的问题。
+- **已知局限**：
+  - **#439 / #440 Windows 真机实测边界**：`mygo` 后台起播/状态同步单测、Windows 双架构 `go vet`、`GOOS=windows GOARCH=amd64 go test -c ./internal/media` 与多集/多视频无帧模拟单测均已通过，待发版后在 Windows 11 真机最小化、托盘与多窗口遮挡场景目视复核。
+
 ## 第十一波第二批功能增强：MyBili App 推荐流/负反馈屏蔽/纯 Go DASH 下载、番茄段评章评书评与双屏独立副窗口（2026-12-09，#429 #428 #349 #430 #431）
 
 - **做了什么**：
