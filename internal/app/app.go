@@ -649,6 +649,7 @@ type app struct {
 	fq                  *fqApp
 	ml                  *liveApp
 	xm                  *xmApp
+	ig                  *igApp
 	activePluginID      string
 	pluginReg           *plugin.Registry
 	plugins             map[string]*pluginApp
@@ -1599,6 +1600,7 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.ytApplyVolume(a.sound(modeYouTube))
 	a.rrApplyVolume(a.sound(modeRenren))
 	a.tvApplyVolume(a.sound(modeTVBox))
+	a.igApplyVolume(a.sound(modeInstagram))
 	a.liveApplyVolume()
 	a.xmApplyVolume(a.sound(modeXimalaya))
 	a.pluginsApplyVolume()
@@ -2715,6 +2717,10 @@ func (a *app) escape() {
 	}
 	if a.mode == modeXimalaya {
 		a.xmEscape()
+		return
+	}
+	if a.mode == modeInstagram {
+		a.igEscape()
 		return
 	}
 	if a.mode.isPlugin() {
@@ -4887,6 +4893,7 @@ func Run() error {
 			a.tvClose()
 			a.fqClose()
 			a.liveClose()
+			a.igClose()
 			a.xmClose()
 			a.pluginsClose()
 			a.stopCompanion()
@@ -4950,6 +4957,8 @@ func Run() error {
 		case modeXimalaya:
 			a.ensureXM()
 			a.xmEnsureActiveLoaded()
+		case modeInstagram:
+			a.ensureIG()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

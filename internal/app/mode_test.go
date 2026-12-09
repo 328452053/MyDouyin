@@ -461,6 +461,7 @@ func TestBrandLogoPerMode(t *testing.T) {
 		{modeFanqie, fanqieLogo},
 		{modeLive, liveLogo},
 		{modeXimalaya, ximalayaLogo},
+		{modeInstagram, instagramLogo},
 		{pluginMode("dongpian"), modeLogo(pluginMode("dongpian"))},
 	}
 	seen := make(map[*ui.Bitmap]appMode, len(cases))
@@ -493,6 +494,7 @@ func TestModeLogosTransparentCorners(t *testing.T) {
 		{"fanqie_logo.png", fanqieLogoPNG},
 		{"live_logo.png", liveLogoPNG},
 		{"ximalaya_logo.png", ximalayaLogoPNG},
+		{"instagram_logo.png", instagramLogoPNG},
 	}
 	for _, asset := range assets {
 		img, err := png.Decode(bytes.NewReader(asset.raw))
@@ -576,16 +578,16 @@ func TestModeLayoutSettings(t *testing.T) {
 		t.Fatalf("a first launch saves order %q hidden %q", s.ModeOrder, s.HiddenModes)
 	}
 	a := settingsApp(t, `{"modeOrder":["youtube","douyin","bogus","youtube"],
-		"hiddenModes":["douyin","hongguo","tiktok","bilibili","youtube","renren","tvbox","fanqie","live","ximalaya","dongpian"]}`)
-	if got, want := a.modes.ordered(), []appMode{modeYouTube, modeDouyin, modeHongguo, modeTikTok, modeBili, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, pluginMode("dongpian")}; !slices.Equal(got, want) {
+"hiddenModes":["douyin","hongguo","tiktok","bilibili","youtube","renren","tvbox","fanqie","live","ximalaya","instagram","dongpian"]}`)
+	if got, want := a.modes.ordered(), []appMode{modeYouTube, modeDouyin, modeHongguo, modeTikTok, modeBili, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, modeInstagram, pluginMode("dongpian")}; !slices.Equal(got, want) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
 	if got := a.modes.shown(); !slices.Equal(got, []appMode{modeYouTube}) {
 		t.Fatalf("with every mode hidden the lists show %v, want the first", got)
 	}
 	s := a.current()
-	if !slices.Equal(s.ModeOrder, []string{"youtube", "douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox", "fanqie", "live", "ximalaya", "dongpian"}) ||
-		!slices.Equal(s.HiddenModes, []string{"douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox", "fanqie", "live", "ximalaya", "dongpian"}) {
+	if !slices.Equal(s.ModeOrder, []string{"youtube", "douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox", "fanqie", "live", "ximalaya", "instagram", "dongpian"}) ||
+		!slices.Equal(s.HiddenModes, []string{"douyin", "hongguo", "tiktok", "bilibili", "renren", "tvbox", "fanqie", "live", "ximalaya", "instagram", "dongpian"}) {
 		t.Fatalf("saved order %q hidden %q", s.ModeOrder, s.HiddenModes)
 	}
 
@@ -618,7 +620,7 @@ func TestModeLayoutSettings(t *testing.T) {
 func TestModeListsFollowLayout(t *testing.T) {
 	a, tt := allModesApp(t)
 	a.modes.move(modeHongguo, -1)
-	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, pluginMode("dongpian")} {
+	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, modeInstagram, pluginMode("dongpian")} {
 		a.modes.hide(m, true)
 	}
 	if err := tt.Click("切换模式"); err != nil {
@@ -649,7 +651,7 @@ func TestModeSettingsPage(t *testing.T) {
 	t.Parallel()
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	tt := newTester(a)
-	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, pluginMode("dongpian")} {
+	for _, m := range []appMode{modeTikTok, modeBili, modeYouTube, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, modeInstagram, pluginMode("dongpian")} {
 		a.modes.hide(m, true)
 	}
 	a.openSettings(settingsChannels)
@@ -824,7 +826,8 @@ func TestModeGroupShortcutRepeatTogglesSiblings(t *testing.T) {
 		{ui.Key1, modeDouyin},             // flip back to Douyin
 		{ui.Key3, modeBili},               // enter Video group primary (Bili)
 		{ui.Key3, modeYouTube},            // flip to YouTube
-		{ui.Key3, modeBili},               // flip back to Bili
+		{ui.Key3, modeInstagram},          // flip to Instagram
+		{ui.Key3, modeBili},               // back to Bili
 		{ui.Key4, modeRenren},             // enter VOD primary (Renren)
 		{ui.Key4, modeTVBox},              // flip to MyTV
 		{ui.Key4, pluginMode("dongpian")}, // flip to MyDongpian
