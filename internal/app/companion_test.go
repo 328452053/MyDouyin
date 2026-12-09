@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -156,5 +158,38 @@ func TestCompanionExportIncludesFanqieSessionAndShelf(t *testing.T) {
 	st := am.Status()
 	if !st.Authenticated || st.Nickname != "桌面番茄" || st.UserID != "42" {
 		t.Fatalf("restored auth status = %+v", st)
+	}
+}
+
+func TestCompanionServiceRebindsStablePortAcrossToggle(t *testing.T) {
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPort := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	dir := t.TempDir()
+	a := &app{settingsFile: filepath.Join(dir, "settings.json")}
+	t.Setenv("MYDOUYIN_COMPANION_PORT", strconv.Itoa(wantPort))
+	a.setCompanion(true, false)
+	if a.comp.srv == nil {
+		t.Fatalf("first start failed: %q", a.comp.err)
+	}
+	if got := a.comp.srv.Port(); got != wantPort {
+		a.setCompanion(false, false)
+		t.Fatalf("first start port = %d, want %d", got, wantPort)
+	}
+	a.setCompanion(false, false)
+
+	// Without env override, toggling back on must rebind the persisted port from companion.json.
+	t.Setenv("MYDOUYIN_COMPANION_PORT", "")
+	a.setCompanion(true, false)
+	defer a.setCompanion(false, false)
+	if a.comp.srv == nil {
+		t.Fatalf("second start failed: %q", a.comp.err)
+	}
+	if got := a.comp.srv.Port(); got != wantPort {
+		t.Fatalf("restarted port = %d, want persisted %d", got, wantPort)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func (a *app) setCompanion(on, byUser bool) {
 		dir = filepath.Dir(a.settingsFile)
 	}
 	name, _ := os.Hostname()
-	srv := companion.NewServer(companion.ServerConfig{StateDir: dir, Name: name}, a.companionHandlers())
+	srv := companion.NewServer(companion.ServerConfig{StateDir: dir, Name: name, Port: companionPortOverride()}, a.companionHandlers())
 	if err := srv.Start(); err != nil {
 		a.comp.err = "客厅伴侣服务没能启动：" + err.Error()
 		return
@@ -366,6 +367,18 @@ func (a *app) companionAddrNote(port int) string {
 		a.comp.lanAddrsAt = time.Now()
 	}
 	return companionAddressNote(a.comp.lanAddrs, port)
+}
+
+func companionPortOverride() int {
+	raw := strings.TrimSpace(os.Getenv("MYDOUYIN_COMPANION_PORT"))
+	if raw == "" {
+		return 0
+	}
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 1 || p > 65535 {
+		return 0
+	}
+	return p
 }
 
 func companionAddressNote(addrs []string, port int) string {
