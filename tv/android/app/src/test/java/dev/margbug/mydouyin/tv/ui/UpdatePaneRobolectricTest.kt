@@ -10,13 +10,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -216,16 +220,17 @@ class UpdatePaneRobolectricTest {
                 vm.update is UpdateUi.Found
             }
             composeRule.waitForIdle()
-            composeRule.onAllNodes(hasScrollToIndexAction()).onLast().performScrollToIndex(8)
+            composeRule.onAllNodes(hasScrollToNodeAction()).onLast()
+                .performScrollToNode(hasText("新版本 0.3.1（当前 0.3.0）"))
             composeRule.waitForIdle()
             composeRule.onNodeWithText("新版本 0.3.1（当前 0.3.0）").assertExists()
-            composeRule.onNodeWithText("下载并安装").performClick()
+            composeRule.onNodeWithText("下载并安装").performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 ShadowLooper.idleMainLooper()
                 vm.update is UpdateUi.Downloading
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("取消下载").performClick()
+            composeRule.onNodeWithText("取消下载").performScrollTo().performClick()
             composeRule.waitForIdle()
             assertTrue(vm.update is UpdateUi.Found)
         } finally {
