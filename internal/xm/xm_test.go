@@ -559,7 +559,7 @@ func TestLocalSubscriptionsHomeFallbackAndHistorySignature(t *testing.T) {
 			_ = r.ParseForm()
 			gotHistoryMerge = r.FormValue("mergeRecords")
 			gotHistorySig = r.FormValue("signature")
-			_, _ = io.WriteString(w, `{"ret":0,"msg":"ok"}`)
+			_, _ = io.WriteString(w, `{"ret":0,"data":{"syncPoint":1700000500000}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -623,8 +623,10 @@ func TestLocalSubscriptionsHomeFallbackAndHistorySignature(t *testing.T) {
 	if gotHistoryUA != xm.DefaultLiteUserAgent {
 		t.Fatalf("history User-Agent = %q, want %q", gotHistoryUA, xm.DefaultLiteUserAgent)
 	}
+	// XMPlus strips the leading uid& from the token before signing; the
+	// live collector 500s on the full token and accepts the bare secret.
 	rawConcat := "channel=and-f5&device=android&deviceId=Dev-UUID-Upper&impl=com.ximalaya.ting.lite&mergeRecords=" +
-		gotHistoryMerge + "&token=6677&SecABC&uid=6677&version=3.4.10&23627d1451047b8d257a96af5db359538f081d651df75b4aa169508547208159"
+		gotHistoryMerge + "&token=SecABC&uid=6677&version=3.4.10&23627d1451047b8d257a96af5db359538f081d651df75b4aa169508547208159"
 	lowerBytes := []byte(rawConcat)
 	for i, b := range lowerBytes {
 		if b >= 'A' && b <= 'Z' {
@@ -635,6 +637,31 @@ func TestLocalSubscriptionsHomeFallbackAndHistorySignature(t *testing.T) {
 	wantSig := hex.EncodeToString(wantSum[:])
 	if gotHistorySig != wantSig {
 		t.Fatalf("history signature = %q, want %q", gotHistorySig, wantSig)
+	}
+
+	// The merge record mirrors XMPlus xmly_history.sync: string IDs under
+	// type/itemId/childId with direction, numeric fields as decimal strings.
+	var mergeRows []map[string]any
+	if err := json.Unmarshal([]byte(gotHistoryMerge), &mergeRows); err != nil || len(mergeRows) != 1 {
+		t.Fatalf("mergeRecords not one JSON row: %v", err)
+	}
+	row := mergeRows[0]
+	for key, want := range map[string]any{
+		"type":        "1",
+		"itemId":      "501",
+		"childId":     "9001",
+		"breakSecond": "125",
+		"direction":   float64(0),
+	} {
+		if row[key] != want {
+			t.Errorf("mergeRecords[0][%q] = %v, want %v", key, row[key], want)
+		}
+	}
+	if _, isStr := row["endedAt"].(string); !isStr {
+		t.Errorf("endedAt not a decimal string: %v", row["endedAt"])
+	}
+	if _, isStr := row["startedAt"].(string); !isStr {
+		t.Errorf("startedAt not a decimal string: %v", row["startedAt"])
 	}
 }
 

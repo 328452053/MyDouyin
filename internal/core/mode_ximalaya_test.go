@@ -68,7 +68,7 @@ func TestModeXimalayaVerticalSliceAndEndpoints(t *testing.T) {
 		case r.URL.Path == "/subscribe/album-subscribe/and/ask-anchor-info", r.URL.Path == "/subscribe/album/subscribe/delete":
 			_, _ = io.WriteString(w, `{"ret":0}`)
 		case r.URL.Path == "/nyx/v1/history/merge/android":
-			_, _ = io.WriteString(w, `{"ret":0}`)
+			_, _ = io.WriteString(w, `{"ret":0,"data":{"syncPoint":1700000500000}}`)
 		case strings.HasPrefix(r.URL.Path, "/fmobile-playhistory/playhistory/queryByUid/"):
 			_, _ = io.WriteString(w, `{"ret":0,"data":{"list":[]}}`)
 		default:

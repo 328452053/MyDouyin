@@ -919,26 +919,36 @@ func (c *Client) ReportHistory(ctx context.Context, entry HistoryEntry) error {
 		return nil
 	}
 
+	// XMPlus xmly_history.sync verbatim: string IDs under type/itemId/childId
+	// with direction, all numeric fields as decimal strings. int64 positions
+	// can exceed a second of nanosecond math, so clamp at int32 like XMPlus.
 	endMs := entry.UpdatedAt.UnixMilli()
 	startMs := max(0, endMs-int64(entry.PositionSec)*1000)
+	pos := max(0, entry.PositionSec)
+	if entry.DurationSec > 0 && pos > entry.DurationSec {
+		pos = entry.DurationSec
+	}
 	rec := map[string]any{
-		"albumId":     numOrString(entry.AlbumID),
-		"trackId":     numOrString(entry.TrackID),
-		"breakSecond": max(0, entry.PositionSec),
-		"length":      max(0, entry.DurationSec),
-		"startedAt":   startMs,
-		"endedAt":     endMs,
-		"deviceType":  2,
+		"type":        "1",
+		"itemId":      entry.AlbumID,
+		"childId":     entry.TrackID,
+		"breakSecond": strconv.Itoa(pos),
+		"direction":   0,
+		"startedAt":   strconv.FormatInt(startMs, 10),
+		"endedAt":     strconv.FormatInt(endMs, 10),
 	}
 	recordsJSON, err := json.Marshal([]any{rec})
 	if err != nil {
 		return err
 	}
 	mergeStr := string(recordsJSON)
+	// Verified live: the signature token is the bare secret — XMPlus strips
+	// the leading "uid&" before signing (its token.split('&').skip(1)), and
+	// the collector answers 500 to anything signed with the full token.
 	sig := signHistoryMerge(map[string]string{
 		"mergeRecords": mergeStr,
 		"uid":          sess.UID,
-		"token":        sess.Token,
+		"token":        bareTokenSecret(sess.Token),
 		"device":       "android",
 		"deviceId":     sess.DeviceID,
 		"version":      "3.4.10",
@@ -950,7 +960,7 @@ func (c *Client) ReportHistory(ctx context.Context, entry HistoryEntry) error {
 		"signature":    {sig},
 	}.Encode()
 
-	_, _, err = c.doJSON(ctx, requestSpec{
+	env, _, err := c.doJSON(ctx, requestSpec{
 		Host:        HostCollector,
 		Method:      http.MethodPost,
 		Path:        "/nyx/v1/history/merge/android",
@@ -959,7 +969,34 @@ func (c *Client) ReportHistory(ctx context.Context, entry HistoryEntry) error {
 		Session:     &sess,
 		WriteOp:     true,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	// XMPlus confirms the write through data.syncPoint: a merge acknowledged
+	// without one was not actually recorded (the collector answers a bare
+	// ret=0 to requests it silently dropped).
+	// The confirmation carries syncPoint as a millisecond timestamp; a
+	// missing or non-positive value means the write was not recorded.
+	var confirm struct {
+		SyncPoint *flexInt64 `json:"syncPoint"`
+	}
+	data := unwrapJSON(env.Data)
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &confirm); err != nil {
+			return fmt.Errorf("xm: decode history merge confirmation: %w", err)
+		}
+	}
+	if confirm.SyncPoint == nil || int64(*confirm.SyncPoint) <= 0 {
+		return errors.New("xm: history sync was not confirmed by the server")
+	}
+	return nil
+}
+
+func bareTokenSecret(token string) string {
+	if _, rest, ok := strings.Cut(token, "&"); ok {
+		return rest
+	}
+	return token
 }
 
 func numOrString(s string) any {
