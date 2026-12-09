@@ -49,12 +49,16 @@ import dev.margbug.mydouyin.tv.core.QrStart
 import dev.margbug.mydouyin.tv.core.ReadChapter
 import dev.margbug.mydouyin.tv.core.ReadProgress
 import dev.margbug.mydouyin.tv.core.SearchResponse
+import dev.margbug.mydouyin.tv.core.SearchSection
 import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvboxSources
 import dev.margbug.mydouyin.tv.core.WebLoginSite
+import dev.margbug.mydouyin.tv.core.authorAvatarUrl
+import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.episodeIndex
+import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.remote.Effect
@@ -81,6 +85,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -116,6 +121,18 @@ data class FeedState(
 enum class ShortDrawerTab(val label: String) { EPISODES("选集"), RELATED("相关作品"), COMMENTS("评论") }
 
 data class DetailUi(val card: MediaCard, val load: Load<Detail> = Load.Loading, val routeId: String = "", val group: Int = 0)
+
+data class CreatorUi(
+    val source: Mode,
+    val authorId: String,
+    val initialName: String = "",
+    val initialAvatar: String = "",
+    val initialSubtitle: String = "",
+    val followedOverride: Boolean? = null,
+    val followBusy: Boolean = false,
+) {
+    val channel: String get() = "author:$authorId"
+}
 
 /** The book open in the reader; [top] is the paragraph to scroll to once [chapter] shows ([READER_AT_END]: its last page). */
 data class ReaderUi(val book: MediaCard, val chapter: Load<ReadChapter>, val top: Int = 0, val gen: Int = 0)
@@ -244,7 +261,12 @@ data class PlaybackQueue(val cards: List<MediaCard>, val index: Int, val feedKey
 
     fun append(items: List<MediaCard>): PlaybackQueue {
         val action = openActionFor(current)
-        val playable = items.filter { !it.reservationOnly() && (action != OpenAction.LONG_PLAYER || openActionFor(it) == action) }
+        val seen = cards.mapTo(HashSet(cards.size)) { "${it.source.id}:${it.id}" }
+        val playable = items.filter {
+            !it.reservationOnly() && !it.isUserCard &&
+                (action != OpenAction.LONG_PLAYER || openActionFor(it) == action) &&
+                seen.add("${it.source.id}:${it.id}")
+        }
         return copy(cards = cards + playable)
     }
 }
@@ -296,7 +318,27 @@ data class SearchSubmission(
     val query: String,
     val mode: Mode?,
     val load: Load<SearchResponse> = Load.Loading,
+    val loadingMoreKeys: Set<String> = emptySet(),
 )
+
+internal fun dedupCards(base: List<MediaCard>, extra: List<MediaCard>): List<MediaCard> {
+    if (extra.isEmpty()) return base
+    val seen = base.mapTo(HashSet(base.size + extra.size)) { "${it.source.id}:${it.id}" }
+    val fresh = extra.filter { seen.add("${it.source.id}:${it.id}") }
+    return if (fresh.isEmpty()) base else base + fresh
+}
+
+internal fun SearchSection.mergePage(next: SearchSection): SearchSection =
+    copy(items = dedupCards(items, next.items), nextCursor = next.nextCursor, error = "")
+
+internal fun SearchResponse.mergeSectionPage(sectionKey: String, next: SearchSection): SearchResponse =
+    copy(
+        sections = sections.map { sec ->
+            if (sec.sectionKey == sectionKey) sec.mergePage(next) else sec
+        },
+    )
+
+internal fun searchQueueFeedKey(query: String, sectionKey: String): String = "search:$sectionKey|$query"
 
 data class LoginUi(val mode: Mode, val start: Load<QrStart> = Load.Loading, val message: String = "", val retry: Boolean = false)
 
@@ -445,6 +487,8 @@ class AppViewModel internal constructor(
      */
     var restoreFocusKey by mutableStateOf<String?>(null)
     var detail by mutableStateOf<DetailUi?>(null)
+        private set
+    var creator by mutableStateOf<CreatorUi?>(null)
         private set
 
     // --- playback ---
@@ -716,7 +760,7 @@ class AppViewModel internal constructor(
         }
         if (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
         closeWebLogin()
-        if (remote == RemoteState.DetailSheet || remote is RemoteState.ModePicker || remote is RemoteState.Browse) remote = RemoteState.BrowseContent
+        if (remote == RemoteState.DetailSheet || remote == RemoteState.CreatorSheet || remote is RemoteState.ModePicker || remote is RemoteState.Browse) remote = RemoteState.BrowseContent
     }
 
     fun showToast(message: String, level: ToastLevel = ToastLevel.INFO) {
@@ -888,7 +932,11 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             val next = runCatching { c.feed(m, channel, pageNow.nextCursor, st.filter) }.getOrNull()
             if (feeds[key] !== pending) return@launch
-            val merged = if (next == null) pageNow else pageNow.copy(items = pageNow.items + next.items, nextCursor = next.nextCursor, hasMore = next.hasMore)
+            val merged = if (next == null) pageNow else pageNow.copy(
+                items = dedupCards(pageNow.items, next.items),
+                nextCursor = next.nextCursor,
+                hasMore = next.hasMore,
+            )
             feeds[key] = st.copy(load = Load.Ready(merged))
             playbackQueue?.let { q -> if (q.feedKey == key && next != null) playbackQueue = q.append(next.items) }
         }
@@ -927,6 +975,7 @@ class AppViewModel internal constructor(
         }
         restoreFocusKey = lastFocusKey
         when (openActionFor(card)) {
+            OpenAction.CREATOR -> openCreator(card)
             OpenAction.DETAIL -> openDetail(card)
             OpenAction.LONG_PLAYER -> {
                 val cards = list.filter { openActionFor(it) == OpenAction.LONG_PLAYER }.ifEmpty { listOf(card) }
@@ -940,7 +989,7 @@ class AppViewModel internal constructor(
                 play(requestFor(card), live = true)
             }
             OpenAction.SHORT_FEED -> {
-                val cards = list.filterNot { it.reservationOnly() }.ifEmpty { listOf(card) }
+                val cards = list.filterNot { it.reservationOnly() || it.isUserCard }.ifEmpty { listOf(card) }
                 playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 intent(UiIntent.PlayShort)
                 playQueuedCard()
@@ -957,6 +1006,95 @@ class AppViewModel internal constructor(
         detail = DetailUi(card)
         intent(UiIntent.OpenDetail)
         fetchDetail(card)
+    }
+
+    fun openCreator(
+        source: Mode,
+        authorId: String,
+        name: String = "",
+        avatar: String = "",
+        subtitle: String = "",
+        followed: Boolean? = null,
+    ) {
+        val id = authorId.trim()
+        if (id.isEmpty()) {
+            showToast("暂无法打开该作者主页")
+            return
+        }
+        val ui = CreatorUi(
+            source = source,
+            authorId = id,
+            initialName = name,
+            initialAvatar = avatar,
+            initialSubtitle = subtitle,
+            followedOverride = followed,
+        )
+        creator = ui
+        intent(UiIntent.OpenCreator)
+        ensureFeed(source, ui.channel)
+    }
+
+    fun openCreator(card: MediaCard) {
+        openCreator(
+            source = card.source,
+            authorId = card.creatorAuthorId,
+            name = card.title.ifEmpty { card.author },
+            avatar = card.authorAvatarUrl,
+            subtitle = if (card.isUserCard) card.subtitle else "",
+            followed = card.extra["followed"]?.jsonPrimitive?.booleanOrNull,
+        )
+    }
+
+    fun openCurrentPlayerCreator() {
+        val s = playback.session
+        val card = playbackQueue?.current ?: playOrigin
+        val source = s?.source ?: card?.source ?: return
+        val authorId = s?.let(::authorIdOf).orEmpty().ifEmpty { card?.creatorAuthorId.orEmpty() }
+        val name = s?.author?.ifEmpty { null } ?: card?.author.orEmpty()
+        val avatar = s?.authorAvatar?.ifEmpty { null } ?: card?.authorAvatarUrl.orEmpty()
+        openCreator(source, authorId, name, avatar, followed = s?.actions?.followed)
+    }
+
+    fun reloadCreator() {
+        val ui = creator ?: return
+        loadFeed(ui.source, ui.channel, emptyMap())
+    }
+
+    fun toggleCreatorFollow() {
+        val ui = creator ?: return
+        if (ui.followBusy) return
+        val c = client ?: return
+        val key = feedKey(ui.source, ui.channel)
+        val heroFollowed = feeds[key]?.load?.valueOrNull?.hero?.extra?.get("followed")?.jsonPrimitive?.booleanOrNull
+        val currentlyFollowed = ui.followedOverride ?: heroFollowed ?: false
+        val target = !currentlyFollowed
+        creator = ui.copy(followBusy = true)
+        viewModelScope.launch {
+            runCatching { c.interact(InteractRequest(ui.source, "user:${ui.authorId}", InteractAction.FOLLOW, target, ui.authorId)) }
+                .onSuccess { a ->
+                    if (creator?.authorId == ui.authorId && creator?.source == ui.source) {
+                        creator = creator?.copy(followedOverride = a.followed, followBusy = false)
+                    }
+                    feeds[key]?.let { st ->
+                        val page = st.load.valueOrNull
+                        val hero = page?.hero
+                        if (hero != null) {
+                            val nextExtra = buildJsonObject {
+                                hero.extra.forEach { (k, v) -> put(k, v) }
+                                put("followed", a.followed)
+                            }
+                            feeds[key] = st.copy(load = Load.Ready(page.copy(hero = hero.copy(extra = nextExtra))))
+                        }
+                    }
+                    showToast(actionToast(ui.source, InteractAction.FOLLOW, a))
+                }
+                .onFailure { e ->
+                    if (creator?.authorId == ui.authorId && creator?.source == ui.source) {
+                        creator = creator?.copy(followBusy = false)
+                    }
+                    showError(e)
+                }
+        }
     }
 
     private fun fetchDetail(card: MediaCard) {
@@ -1215,11 +1353,19 @@ class AppViewModel internal constructor(
         val at = q ?: now
         val key = at.feedKey
         if (key != null && (q != null || delta > 0) && at.index >= at.cards.size - 3) {
-            val (m, ch) = key.split('/', limit = 2)
-            Mode.fromId(m)?.let { loadMore(it, ch) }
+            if (key.startsWith("search:")) {
+                loadMoreSearchByFeedKey(key)
+            } else {
+                val (m, ch) = key.split('/', limit = 2)
+                Mode.fromId(m)?.let { loadMore(it, ch) }
+            }
         }
         if (q == null) {
-            val more = delta > 0 && key != null && feeds[key]?.load?.valueOrNull?.hasMore == true
+            val more = delta > 0 && key != null && if (key.startsWith("search:")) {
+                hasMoreSearchForFeedKey(key)
+            } else {
+                feeds[key]?.load?.valueOrNull?.hasMore == true
+            }
             showToast(if (delta < 0) "已经是第一个" else if (more) "正在加载更多…" else "没有更多了")
         }
     }
@@ -1339,8 +1485,12 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun authorIdOf(s: PlaySession): String =
-        playbackQueue?.current?.takeIf { it.id == s.id }?.authorId ?: ""
+    internal fun authorIdOf(s: PlaySession): String =
+        s.authorId.ifEmpty {
+            playbackQueue?.current?.takeIf { it.id == s.id }?.creatorAuthorId
+                ?: playOrigin?.takeIf { it.source == s.source && it.id == s.id }?.creatorAuthorId
+                ?: ""
+        }
 
     private fun actionToast(source: Mode, action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"
@@ -1443,6 +1593,56 @@ class AppViewModel internal constructor(
             search = search.copy(submission = submission.copy(load = load))
             loadSuggest()
         }
+    }
+
+    /** Appends the next page for a search section using its [SearchSection.nextCursor]. */
+    fun loadMoreSearch(section: SearchSection) {
+        val c = client ?: return
+        val sub = search.submission ?: return
+        val ready = sub.load.valueOrNull ?: return
+        val key = section.sectionKey
+        val latest = ready.sections.firstOrNull { it.sectionKey == key } ?: return
+        if (latest.nextCursor.isEmpty() || key in sub.loadingMoreKeys) return
+        search = search.copy(submission = sub.copy(loadingMoreKeys = sub.loadingMoreKeys + key))
+        val query = sub.query
+        val mode = sub.mode
+        val cursor = latest.nextCursor
+        viewModelScope.launch {
+            val result = runCatching { c.search(query, latest.source, cursor) }
+            val curSub = search.submission ?: return@launch
+            if (curSub.query != query || curSub.mode != mode) return@launch
+            val curReady = curSub.load.valueOrNull
+            val nextKeys = curSub.loadingMoreKeys - key
+            if (curReady == null) {
+                search = search.copy(submission = curSub.copy(loadingMoreKeys = nextKeys))
+                return@launch
+            }
+            val nextSection = result.getOrNull()?.sections?.let { secs ->
+                secs.firstOrNull { it.sectionKey == key } ?: secs.firstOrNull()
+            }
+            if (nextSection == null) {
+                result.exceptionOrNull()?.let(::showError)
+                search = search.copy(submission = curSub.copy(loadingMoreKeys = nextKeys))
+                return@launch
+            }
+            val merged = curReady.mergeSectionPage(key, nextSection)
+            search = search.copy(submission = curSub.copy(load = Load.Ready(merged), loadingMoreKeys = nextKeys))
+            val qKey = searchQueueFeedKey(query, key)
+            playbackQueue?.let { q -> if (q.feedKey == qKey) playbackQueue = q.append(nextSection.items) }
+        }
+    }
+
+    private fun loadMoreSearchByFeedKey(feedKey: String) {
+        val sub = search.submission ?: return
+        val ready = sub.load.valueOrNull ?: return
+        val section = ready.sections.firstOrNull { searchQueueFeedKey(sub.query, it.sectionKey) == feedKey } ?: return
+        loadMoreSearch(section)
+    }
+
+    private fun hasMoreSearchForFeedKey(feedKey: String): Boolean {
+        val sub = search.submission ?: return false
+        val ready = sub.load.valueOrNull ?: return false
+        return ready.sections.firstOrNull { searchQueueFeedKey(sub.query, it.sectionKey) == feedKey }?.nextCursor?.isNotEmpty() == true
     }
 
     fun deleteRecent(query: String) {

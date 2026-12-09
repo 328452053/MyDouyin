@@ -156,6 +156,7 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     }
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
     if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
+    if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") { CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
     if (base is RemoteState.LongPlayer) LongPlayerScreen(vm, base)
     if (base is RemoteState.ShortFeed) ShortFeedScreen(vm, base)
     if (base is RemoteState.Reader) ReaderScreen(vm, base)

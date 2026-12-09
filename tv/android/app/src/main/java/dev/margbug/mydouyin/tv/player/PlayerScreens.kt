@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,6 +49,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -109,6 +111,8 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.TvSettings
+import dev.margbug.mydouyin.tv.core.authorAvatarUrl
+import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.LongPhase
@@ -903,7 +907,7 @@ internal fun drawerTabs(s: PlaySession) = buildList {
     if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
     if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
-    if (s.actions.canLike || s.actions.canCollect || s.actions.canFollow) add(DrawerTab.INTERACT)
+    if (s.actions.canLike || s.actions.canCollect || s.actions.canFollow || (s.source == Mode.DOUYIN && s.authorId.isNotEmpty())) add(DrawerTab.INTERACT)
     add(DrawerTab.SLEEP)
 }
 
@@ -981,6 +985,9 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     if (s.actions.canFollow) {
                         val followLabel = listOf(if (s.actions.followed) "已关注" else "关注", s.author).filter { it.isNotEmpty() }.joinToString(" ")
                         item { PillButton(followLabel, { vm.interact(InteractAction.FOLLOW) }, selected = s.actions.followed) }
+                    }
+                    if (s.source == Mode.DOUYIN && vm.authorIdOf(s).isNotEmpty()) {
+                        item { PillButton("作者主页", { vm.openCurrentPlayerCreator() }, leading = "👤") }
                     }
                 }
                 DrawerTab.SLEEP -> items(SleepTimerPreset.entries) { preset ->
@@ -1085,8 +1092,9 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect)
             val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
             val sleepState = vm.sleepTimer.state
-            val buttons = remember(session, cleanScreen, pb.speed, relatedCount, sleepState) {
-                shortFeedButtons(session, cleanScreen, pb.speed, relatedCount, sleepState)
+            val canOpenCreator = canOpenCreatorPage(session, card)
+            val buttons = remember(session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator) {
+                shortFeedButtons(session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator)
             }
             // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
             val chrome = rememberChromeVisible(vm, pinned = docked || drawer || options)
@@ -1179,7 +1187,15 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!clean) ShortInfo(session, card?.author.orEmpty(), card?.title.orEmpty())
+                val canOpenCreator = canOpenCreatorPage(session, card)
+                val avatarUrl = authorAvatarForPlayer(vm, session, card)
+                if (!clean) ShortInfo(
+                    session,
+                    card?.author.orEmpty(),
+                    card?.title.orEmpty(),
+                    avatarUrl = avatarUrl,
+                    onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { PillButton(if (pb.isPlaying) "暂停" else "播放", pb::togglePlayPause, Modifier.heightIn(min = 48.dp)) }
                     if (session != null) {
@@ -1195,7 +1211,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                         }
                     }
                     val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
-                    items(shortFeedButtons(session, clean, pb.speed, relatedCount, vm.sleepTimer.state)) { button ->
+                    items(shortFeedButtons(session, clean, pb.speed, relatedCount, vm.sleepTimer.state, canOpenCreator)) { button ->
                         PillButton(
                             button.text,
                             {
@@ -1319,8 +1335,16 @@ private fun FadingPanel(shown: Boolean, modifier: Modifier, content: @Composable
 @Composable
 private fun InfoPanel(vm: AppViewModel, s: PlaySession?, buttons: List<DockButton>) {
     val card = vm.playbackQueue?.current
+    val canOpenCreator = canOpenCreatorPage(s, card)
+    val avatarUrl = authorAvatarForPlayer(vm, s, card)
     Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
-        ShortInfo(s, card?.author.orEmpty(), card?.title.orEmpty())
+        ShortInfo(
+            s,
+            card?.author.orEmpty(),
+            card?.title.orEmpty(),
+            avatarUrl = avatarUrl,
+            onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
+        )
         if (vm.sleepTimer.state.isActive) {
             Text(
                 sleepTimerButtonLabel(vm.sleepTimer.state),
@@ -1345,10 +1369,55 @@ private fun InfoPanel(vm: AppViewModel, s: PlaySession?, buttons: List<DockButto
     }
 }
 
+internal fun canOpenCreatorPage(session: PlaySession?, card: MediaCard?): Boolean {
+    val source = session?.source ?: card?.source ?: return false
+    if (source != Mode.DOUYIN) return false
+    val authorId = session?.authorId?.ifEmpty { null } ?: card?.creatorAuthorId.orEmpty()
+    return authorId.isNotEmpty()
+}
+
+private fun authorAvatarForPlayer(vm: AppViewModel, session: PlaySession?, card: MediaCard?): String {
+    val raw = session?.authorAvatar?.ifEmpty { null } ?: card?.authorAvatarUrl.orEmpty()
+    if (raw.isBlank()) return ""
+    val src = session?.source ?: card?.source ?: return raw
+    return vm.client?.imageUrl(raw, src) ?: raw
+}
+
 @Composable
-private fun ShortInfo(s: PlaySession?, fallbackAuthor: String, fallbackTitle: String) {
+private fun ShortInfo(
+    s: PlaySession?,
+    fallbackAuthor: String,
+    fallbackTitle: String,
+    avatarUrl: String = "",
+    onOpenCreator: (() -> Unit)? = null,
+) {
     val author = s?.author?.ifEmpty { null } ?: fallbackAuthor
-    if (author.isNotEmpty()) Text("@$author", style = MaterialTheme.typography.titleMedium, color = Color.White)
+    if (author.isNotEmpty()) {
+        if (onOpenCreator != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x44000000))
+                    .clickable(onClick = onOpenCreator)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (avatarUrl.isNotEmpty()) {
+                    Cover(avatarUrl, Modifier.size(24.dp).clip(CircleShape))
+                }
+                Text(
+                    "@$author ›",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Text("@$author", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        }
+    }
     Text(s?.title ?: fallbackTitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.text,
         maxLines = if (LocalIsTv.current) 5 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
     if (s != null && s.episodes.size > 1) {
@@ -1581,6 +1650,7 @@ private fun CommentRow(c: Comment, modifier: Modifier) {
 
 internal sealed interface DockAction {
     data class Interact(val action: InteractAction) : DockAction
+    data object OpenCreator : DockAction
     data object RelatedWorks : DockAction
     data object PlaybackOptions : DockAction
     data object SleepTimer : DockAction
@@ -1609,6 +1679,7 @@ internal fun shortFeedButtons(
     speed: Float = 1f,
     relatedCount: Int = 0,
     sleepState: SleepTimerState = SleepTimerState.Off,
+    canOpenCreator: Boolean = canOpenCreatorPage(session, null),
 ) = buildList {
     val actions = session?.actions
     if (actions?.canLike == true) {
@@ -1617,6 +1688,7 @@ internal fun shortFeedButtons(
     }
     if (actions?.canCollect == true) add(DockButton("收藏", DockAction.Interact(InteractAction.COLLECT), "★", actions.collected))
     if (actions?.canFollow == true) add(DockButton("关注", DockAction.Interact(InteractAction.FOLLOW), "+", actions.followed))
+    if (canOpenCreator) add(DockButton("主页", DockAction.OpenCreator, "👤", text = "作者主页"))
     if (session?.source == Mode.HONGGUO || relatedCount > 0) {
         val text = if (relatedCount > 0) "相关作品 ($relatedCount)" else "相关作品"
         add(DockButton("相关作品", DockAction.RelatedWorks, text = text))
@@ -1635,6 +1707,7 @@ internal fun shortFeedButtons(
 
 private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
     is DockAction.Interact -> interact(action.action)
+    DockAction.OpenCreator -> openCurrentPlayerCreator()
     DockAction.RelatedWorks -> openRelatedWorksDrawer()
     DockAction.PlaybackOptions -> intent(UiIntent.OpenPlaybackOptions)
     DockAction.SleepTimer -> openSleepTimerModal()
