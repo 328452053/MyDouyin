@@ -16,6 +16,7 @@ import (
 	_ "golang.org/x/crypto/x509roots/fallback"
 
 	"douyin/internal/companiond"
+	"douyin/internal/companiond/webui"
 )
 
 func main() {
@@ -43,6 +44,7 @@ func main() {
 		CompanionPort: *port,
 		AdminAddr:     *adminAddr,
 		AdminToken:    *adminToken,
+		WebUI:         webui.Handler(),
 	})
 	if err != nil {
 		log.Fatalf("init companion server: %v", err)

@@ -23,7 +23,7 @@ import (
 
 const (
 	// Version is the companion daemon release version (overridable via ldflags or Config.Version).
-	Version = "0.1.0"
+	Version = "0.3.0"
 
 	// DefaultCompanionPort is the TCP port paired Android TV devices connect to.
 	DefaultCompanionPort = companion.DefaultPort

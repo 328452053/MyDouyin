@@ -1,5 +1,15 @@
 # PROGRESS
 
+## 无头 Linux / Docker 独立客厅伴侣服务端与响应式 WebUI 管理台（2026-12-09，#416）
+
+- **做了什么**：
+  - **纯 Go 无头客厅伴侣守护进程与物理端口/鉴权隔离（#416，`cmd/mydouyin-companion`、`internal/companiond`）**：新增零 GUI / 零 CGO 依赖（`CGO_ENABLED=0` 静态编译 `linux/amd64` 与 `linux/arm64`）的无头伴侣服务；`43220`（TCP）与 `43219`（UDP）仅承载面向 Android TV 的 X25519 + AES-GCM 伴侣同步协议（如实广播 `export`、`history`、`tvbox-engine` 能力，TV 端对网页脚本签名自动回退本机），`43221` 独立监听局域网管理后台并强制校验 32 位随机管理员 Token（`Bearer` / `X-Admin-Token` / `HttpOnly; SameSite=Strict` 会话 Cookie + 状态写接口 CSRF `Content-Type: application/json` 校验）；打通配对码生成与设备解绑、`<dataDir>/Douyin/settings.json`（代理、TikTok 地区、弹幕屏蔽词及 OpenAI 兼容 TTS 参数）、`tvbox.Client` 订阅源/TMDB/T3 JVM 引擎安装启停，以及十平台（B 站、喜马拉雅、虎牙、斗鱼纯 Go 扫码与 PNG 二维码直出，加全十平台多格式 Cookie / 会话导入与登出）。
+  - **零外部依赖单文件响应式 WebUI（#416，`internal/companiond/webui`）**：通过 `//go:embed` 内嵌无任何外部 CDN 依赖的响应式暗色管理台（兼容 375px 双手机扫码/导 Cookie 与桌面 NAS 浏览器，含纯 HTTP 局域网剪贴板回退、二维码高亮白框留白与 2 秒自动轮询）。
+  - **多架构 Docker 镜像与真实 TV 内核端到端闭环验证（#416，`Dockerfile`、`docker-compose.yml`、`deploy/`、`internal/companiond/e2e`）**：提供 `golang:1.27-bookworm` 静态交叉编译 + `eclipse-temurin:21-jre-jammy` 非 root（`10001:10001`）运行镜像（开箱支持 TVBox T3 Spider 引擎与 `/healthz` 探针）及 NAS 部署指南；新增真实 `internal/core.Start` Android TV 内核与 `companiond` + `webui` 的端到端联调单测，验证配对、配置、TVBox 订阅源、多平台登录态与观看历史双向合并全链路。
+- **已知局限**：
+  - **无头环境不捆绑 Chromium 浏览器**：`mydouyin-companion` 不宣告 `web-eval` 与 `yt-sign`，由 Android TV 本机系统 WebView 与纯 Go 签名自动回退处理；暂未在本机无 `docker` CLI 环境下实跑一次 `docker build`，已通过 `Dockerfile` 语法不变量检查与双架构 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64/arm64` 静态编译校验。
+  - **TTS 范围边界**：v1 在 WebUI 支持持久化与同步 OpenAI 兼容 TTS 接口参数（`apiUrl` / `apiKey` / `model` / `voice`），不在容器内内置本地大体积语音合成模型。
+
 ## 抖音 / TikTok / 本地短视频长作品简介「展开 / 收起」可滚动阅读修复（2026-12-09，#424）
 
 - **做了什么**：
