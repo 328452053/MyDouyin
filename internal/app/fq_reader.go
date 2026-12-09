@@ -1503,6 +1503,8 @@ func (a *app) fqReaderView(c *ui.Context) {
 			}
 			rd.lastObservedY = rd.scroll.Y
 			rd.dirtyProgress = false
+			rd.lastSavedPara = rd.currentParagraphIndex()
+			rd.lastSavedRatio = rd.currentScrollRatio()
 			rd.pendingPara = -1
 			rd.pendingRestoreRatio = -1
 			rd.pendingJumpCenter = false
@@ -3160,6 +3162,9 @@ func (a *app) fqReaderSaveLocalProgress() {
 	}
 	paraIdx := rd.currentParagraphIndex()
 	ratio := rd.currentScrollRatio()
+	if !rd.dirtyProgress && f.progressSync.openBaselineBookID == rd.bookID && f.progressSync.openReopenedUnchanged {
+		return
+	}
 	if !rd.dirtyProgress && paraIdx == rd.lastSavedPara && math.Abs(ratio-rd.lastSavedRatio) < 0.005 {
 		return
 	}
