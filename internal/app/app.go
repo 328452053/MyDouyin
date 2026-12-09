@@ -470,6 +470,7 @@ type app struct {
 	mineFrom    []*page // the pages 我的 was opened over, which its back button returns to
 	autoTheater bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
 	wasSmall    bool    // the window was smaller than the regular layout needs, as last laid out
+	lastMinW    int     // last modeMinSize width seen by syncMinSize
 	regularSize [2]int  // the window's size as the regular layout last had it
 	minSize     [2]int  // the least size last given the window
 	qualityOpen bool    // the bar's menus

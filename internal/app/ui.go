@@ -1666,7 +1666,8 @@ func (a *app) stage(c *ui.Context, p *page) {
 			a.syncClip()
 		}
 	}
-	box := ui.Box(c.Key("stage")).Grow(1).Radius(12).Clip().Background(ui.RGB(0, 0, 0))
+	radius := onOff(a.theater, float32(0), 12)
+	box := ui.Box(c.Key("stage")).Grow(1).Radius(radius).Clip().Background(ui.RGB(0, 0, 0))
 	if a.mode == modeDouyin {
 		box.Transition(ui.ElementTransition{Width: true, Duration: videoSheetMotion.Duration, Ease: smoothstep})
 	}
@@ -1772,10 +1773,10 @@ func (a *app) stage(c *ui.Context, p *page) {
 			} else if s.opened() && a.pipOn { // playing in 小窗: a player shows in one place at a time
 				a.inPip(c, a.img.get(s.v.Poster))
 			} else if s.v.IsAlbum() {
-				a.albumPicture(c, s, &a.mainVideo, 12)
+				a.albumPicture(c, s, &a.mainVideo, radius)
 			} else {
 				if s.vp != nil {
-					a.mainVideo.video(c, s.vp, false, ui.Element{}, 12).Fill().Fit(ui.Contain)
+					a.mainVideo.video(c, s.vp, false, ui.Element{}, radius).Fill().Fit(ui.Contain)
 				}
 				if !videoPictureReady(s.vp) {
 					a.playbackCover(c, a.img.get(s.v.Poster), ui.Contain)
@@ -1889,6 +1890,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			c.After(controlsHideAfter)
 		}
 		a.controls(c, s, at, bounds.W, alpha, wantControls)
+		a.clearMiniProgress(c, s, at, alpha)
 		a.boostBadge(c)
 		a.stageIndicator(c)
 	})
@@ -2200,13 +2202,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
 	ordered := len(a.pages) > 0 && a.cur().ordered()
 	show := barFit(w-fit.width(), live, canSkipLive, ordered)
-	var of time.Duration
-	if s.ap != nil {
-		of = s.ap.Duration()
-	}
-	if of <= 0 {
-		of = s.v.Duration
-	}
+	of := slotDuration(s)
 	col := ui.Column(c.Key("controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.5), 180)
@@ -2729,6 +2725,7 @@ func (a *app) redraw() {
 // vertical drama can take a window as narrow as itself (#12).
 const (
 	minWinW, minWinH         = 960, 620
+	fqMinWinW                = 500      // MyFanqie reading/browsing shrinks narrower than video modes (#433)
 	theaterMinW, theaterMinH = 400, 200 // a side panel, 360, floats in it
 )
 
@@ -2839,6 +2836,16 @@ func (a *app) panelWidth(panel ui.Element, w float32) ui.Element {
 // which draws no top bar.
 const theaterDragH = 44
 
+// modeMinSize returns the non-player minimum window size for the active mode.
+// Standalone MyFanqie allows narrower windows so readers can place the novel
+// beside other apps on scaled screens (#433).
+func (a *app) modeMinSize() (int, int) {
+	if a.mode == modeFanqie && !a.split.on {
+		return fqMinWinW, minWinH
+	}
+	return minWinW, minWinH
+}
+
 // syncMinSize fits the window's least size, and 网页全屏, to what it shows.
 // While a video plays the window shrinks past what the dock, bars and rails
 // need, and the video then fills it on its own (#16); grown back, the
@@ -2846,14 +2853,17 @@ const theaterDragH = 44
 // the video gone, the window takes back the size the regular layout last had.
 func (a *app) syncMinSize(c *ui.Context) {
 	player := a.showsPlayer()
+	minW, minH := a.modeMinSize()
+	minGrew := a.lastMinW > 0 && minW > a.lastMinW
+	a.lastMinW = minW
 	w, h := c.Size()
-	small := w < minWinW || h < minWinH
+	small := w < float32(minW) || h < float32(minH)
 	switch {
 	case a.autoTheater && !a.theater: // left by hand
 		a.autoTheater = false
 	case a.autoTheater && (!small || !player):
 		a.theater, a.autoTheater = false, false
-	case !a.theater && player && small && !a.wasSmall: // shrunk just now
+	case !a.theater && player && small && !a.wasSmall && !minGrew: // shrunk just now
 		a.theater, a.autoTheater = true, true
 	}
 	a.wasSmall = small
@@ -2869,7 +2879,7 @@ func (a *app) syncMinSize(c *ui.Context) {
 	zoomed := func(w, h int) [2]int {
 		return [2]int{int(math.Ceil(float64(float32(w) * z))), int(math.Ceil(float64(float32(h) * z)))}
 	}
-	least := zoomed(minWinW, minWinH)
+	least := zoomed(minW, minH)
 	if player {
 		least = zoomed(theaterMinW, theaterMinH)
 	}
@@ -2878,7 +2888,7 @@ func (a *app) syncMinSize(c *ui.Context) {
 		a.win.SetMinimumSize(least[0], least[1])
 	}
 	if !videoOnly && small {
-		size := zoomed(max(a.regularSize[0], minWinW), max(a.regularSize[1], minWinH))
+		size := zoomed(max(a.regularSize[0], minW), max(a.regularSize[1], minH))
 		a.win.SetSize(size[0], size[1])
 	}
 }
@@ -3209,6 +3219,44 @@ func (a *app) setFullScreen(on bool) {
 		a.winFS = on
 	}
 	a.theater = on
+}
+
+// slotDuration returns s's playable duration from its audio player or video metadata.
+func slotDuration(s *slot) time.Duration {
+	if s.ap != nil && s.ap.Duration() > 0 {
+		return s.ap.Duration()
+	}
+	return s.v.Duration
+}
+
+// clearMiniProgress renders a subtle bottom-edge progress line during 清屏
+// playback while the full controls are faded out (#426). It never intercepts
+// clicks and cross-fades cleanly with the full controls bar.
+func (a *app) clearMiniProgress(c *ui.Context, s *slot, at time.Duration, alpha float32) {
+	if !a.clear || a.pipOn || s.v.IsAlbum() || s.v.Live != nil || alpha >= 0.99 {
+		return
+	}
+	of := slotDuration(s)
+	if of <= 0 {
+		return
+	}
+	ui.Box(c.Key("clear-mini-progress")).Absolute().Left(0).Right(0).Bottom(0).Height(2.5).
+		Opacity(1 - alpha).PassThrough().Label(tl("迷你进度条")).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			cur := at
+			if s.vp != nil {
+				cur = s.at()
+				if !a.paused {
+					p.AnimationFrameRate(progressFPS)
+				}
+			}
+			f := max(0, min(1, float32(cur)/float32(of)))
+			p.Fill(r, ui.RGBA(0, 0, 0, 0.28), 0)
+			p.Fill(r, ui.RGBA(255, 255, 255, 0.18), 0)
+			if f > 0 {
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * f, H: r.H}, ui.RGBA(255, 255, 255, 0.85), 0)
+			}
+		})
 }
 
 // progressFPS is how often the bar's fill moves on as the video plays: a few
