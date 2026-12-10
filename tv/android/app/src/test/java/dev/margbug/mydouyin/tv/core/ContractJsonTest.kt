@@ -285,6 +285,7 @@ class ContractJsonTest {
         val s = CoreJson.decodeFromString(TvSettings.serializer(), core.toString())
         assertEquals(listOf("剧透"), s.danmakuBlock)
         assertEquals(Mode.TVBOX, s.defaultMode)
+        assertFalse(s.tvboxUseProxy)
         assertEquals("1080P", s.preferredQuality)
         assertEquals(listOf(Mode.TIKTOK), s.hiddenModes)
         assertTrue(s.newModesDisabled)
@@ -297,9 +298,10 @@ class ContractJsonTest {
             if (a != null && b != null) assertEquals(k, a, b, 1e-6) else assertEquals(k, v, back[k])
         }
 
-        // Legacy JSON without #414 visibility fields still decodes cleanly to defaults.
+        // Legacy JSON without #414 visibility or #494 tvboxUseProxy fields still decodes cleanly to defaults.
         val legacy = CoreJson.decodeFromString(TvSettings.serializer(), """{"theme":"dark","defaultMode":"bili"}""")
         assertEquals(Mode.BILI, legacy.defaultMode)
+        assertFalse(legacy.tvboxUseProxy)
         assertTrue(legacy.hiddenModes.isEmpty())
         assertFalse(legacy.newModesDisabled)
         assertTrue(legacy.knownModes.isEmpty())

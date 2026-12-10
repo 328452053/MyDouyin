@@ -660,6 +660,7 @@ func (a *app) tvOpenVodAt(siteKey string, v tvbox.Vod, epIdx int, route string, 
 		}
 		t.pendingOpen = &tvOpenReq{siteKey: siteKey, vod: v, epIdx: epIdx, route: route, progress: progress}
 		a.tvEnsureActiveLoaded()
+		a.tvEnsureSubLoaded()
 		return
 	}
 	site, ok := t.site(siteKey)
@@ -2113,7 +2114,7 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 					switch {
 					case prov == "config":
 						if tvPrimaryButton(c, "tv-err-pan-cfg", "打开内置配置中心", 32) {
-							a.tvOpenPanLogin("config")
+							a.tvOpenPanConfigOrInteractive(tvDetectPanApp(errMsg), tp)
 						}
 					case prov != "" && relogin:
 						p := tvPanProviderByID(prov)
@@ -2127,7 +2128,7 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 						}
 					case tvNeedsNetdiskLogin(errMsg):
 						if tvPrimaryButton(c, "tv-err-pan-cfg", "打开内置配置中心", 32) {
-							a.tvOpenPanLogin("config")
+							a.tvOpenPanConfigOrInteractive(tvDetectPanApp(errMsg), tp)
 						}
 					}
 				}

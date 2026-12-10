@@ -367,8 +367,9 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 		return
 	}
 
+	shelf := f.shelf
 	cols := fqPosterCols(winW, inset)
-	nRows := (len(f.shelf) + cols - 1) / cols
+	nRows := (len(shelf) + cols - 1) / cols
 	f.shelfList.KeepOffset = true
 	f.shelfList.Key = func(row int) any { return fmt.Sprintf("shelf:%d:%d", cols, row) }
 	ui.List(c.Key("fq-shelf-grid"), &f.shelfList, nRows, func(row int) {
@@ -376,8 +377,8 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 		ui.Row(c).Padding(4, inset+barGutter, 20, inset).Gap(fqCardGap).AlignItems(ui.Start).Children(func() {
 			for j := range cols {
 				idx := start + j
-				if idx < len(f.shelf) {
-					it := f.shelf[idx]
+				if idx < len(shelf) {
+					it := shelf[idx]
 					a.fqShelfCard(c.Key("sc:"+fqBookKey(it.SourceID, it.BookID)), f, it).Grow(1).Basis(0).MinWidth(0)
 				} else {
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
@@ -712,13 +713,14 @@ func (a *app) fqRecentView(c *ui.Context, f *fqApp) {
 	}
 
 	now := time.Now()
+	recent := f.recent
 	f.recentList.KeepOffset = true
 	f.recentList.Key = func(i int) any {
-		it := f.recent[i]
+		it := recent[i]
 		return "rec:" + fqBookKey(it.SourceID, it.BookID)
 	}
-	ui.List(c.Key("fq-recent-list"), &f.recentList, len(f.recent), func(i int) {
-		it := f.recent[i]
+	ui.List(c.Key("fq-recent-list"), &f.recentList, len(recent), func(i int) {
+		it := recent[i]
 		ui.Box(c).Padding(4, inset+barGutter, 8, inset).Children(func() {
 			row := ui.ButtonBase(c.Key("rec-row")).Row().Padding(10, 14).Gap(14).Radius(12).AlignItems(ui.Center).
 				FocusRing(false).Label(rawStr(fqFirstNonEmpty(it.Title, it.BookID)))
@@ -894,13 +896,9 @@ func (a *app) fqDetailView(c *ui.Context, f *fqApp, d *fqDetailState) {
 	shelfItem, hasShelf := f.shelfLookup(d.sourceID, d.bookID)
 	inShelf := hasShelf && shelfItem.InShelf
 
-	// Virtualized single-list layout:
-	// row 0: hero metadata card
-	// row 1: TOC toolbar (正序/倒序, 展开/收起全部, 刷新目录)
-	// rows 2..2+len(d.tocRows)-1: flat volume headers + expanded chapter rows
-	// last row: directory loading/error/empty footer
 	const headRows = 2
-	tocEnd := headRows + len(d.tocRows)
+	tocRows := d.tocRows
+	tocEnd := headRows + len(tocRows)
 	total := tocEnd + 1
 	d.tocList.KeepOffset = true
 	d.tocList.Key = func(row int) any {
@@ -912,7 +910,7 @@ func (a *app) fqDetailView(c *ui.Context, f *fqApp, d *fqDetailState) {
 		case row == tocEnd:
 			return "toc-foot"
 		default:
-			r := d.tocRows[row-headRows]
+			r := tocRows[row-headRows]
 			if r.isVolume {
 				return fmt.Sprintf("vol:%d", r.volIdx)
 			}
@@ -933,14 +931,14 @@ func (a *app) fqDetailView(c *ui.Context, f *fqApp, d *fqDetailState) {
 					ui.Text(c, tl("正在加载目录…")).FontSize(12.5).TextColor(pal.faint)
 				case d.dirErr != "":
 					a.fqErrorBanner(c, "dir", d.dirErr, func() { a.fqLoadDetail(d, true) })
-				case len(d.tocRows) == 0 && !d.loading:
+				case len(tocRows) == 0 && !d.loading:
 					ui.Text(c, tl("暂无目录信息")).FontSize(13).TextColor(pal.faint)
 				case len(d.chapters) > 0:
 					ui.Text(c, tl(fmt.Sprintf("共 %d 章", len(d.chapters)))).FontSize(12).TextColor(pal.faint)
 				}
 			})
 		default:
-			r := d.tocRows[row-headRows]
+			r := tocRows[row-headRows]
 			a.fqTOCRowView(c, d, r, shelfItem, inset)
 		}
 	}).Grow(1)
@@ -1543,7 +1541,7 @@ func (a *app) fqSettingsSection(
 			}
 			seg("fqPageMode", "翻页模式选择", cur, labels, func(picked string) {
 				if idx := slices.Index(labels, picked); idx >= 0 {
-					a.fqPageMode = fqPageModes[idx].value
+					a.fqReaderSetPageMode(fqPageModes[idx].value)
 				}
 			})
 		})

@@ -283,7 +283,7 @@ func (a *app) companionExport(ctx context.Context, parts []string) (companion.Ex
 }
 
 func companionExportWithPlugins(_ context.Context, parts []string, extraPluginIDs []string) (companion.Export, error) {
-	root, err := os.UserConfigDir()
+	root, err := appUserConfigDir()
 	if err != nil {
 		return companion.Export{}, err
 	}

@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -52,6 +53,7 @@ type settings struct {
 	Volume                float64       `json:"volume"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
 	SpeedStep             float64       `json:"speedStep,omitempty"` // 调速步进 of the speed keys
+	BoostRate             float64       `json:"boostRate,omitempty"` // 长按前进倍速 while → is held (#518)
 	Muted                 bool          `json:"muted"`
 	AutoUpdate            bool          `json:"autoUpdate"`
 	Theme                 string        `json:"theme,omitempty"` // "", "light", or "dark"
@@ -70,6 +72,7 @@ type settings struct {
 	HGNextSeason          *bool         `json:"hgNextSeason,omitempty"`          // nil or true: a season's last episode goes on to the next season's first (#189)
 	HGSourceReader        bool          `json:"hgSourceReader,omitempty"`        // Media Engine here rejected 红果's HEVC (#52)
 	HGDenseGrid           bool          `json:"hgDenseGrid,omitempty"`           // 红果's series grids show smaller cards, more to a screen (#199)
+	HGTrackWaterfall      bool          `json:"hgTrackWaterfall,omitempty"`      // 红果追剧/最近观看/预约瀑布流视图 (#509)
 	ExtPlayer             string        `json:"extPlayer,omitempty"`             // 外部播放器's ID, "" for the first found (#185)
 	ExtPlayerPath         string        `json:"extPlayerPath,omitempty"`         // the player program picked by hand
 	ExtPlayerArgs         string        `json:"extPlayerArgs,omitempty"`         // the options it starts with: 超分, 插帧
@@ -86,6 +89,7 @@ type settings struct {
 	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
 	CloseToTray           bool          `json:"closeToTray,omitempty"`           // 关闭窗口时缩到托盘 rather than quit
 	MinimizeToTray        bool          `json:"minimizeToTray,omitempty"`        // 最小化窗口时缩到托盘 (#362)
+	AlwaysShowTray        bool          `json:"alwaysShowTray,omitempty"`        // 托盘图标常驻 (#503)
 	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`           // 缩到托盘时继续播放 rather than pause (#362)
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
@@ -100,6 +104,7 @@ type settings struct {
 	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	CompanionMode         string        `json:"companionMode,omitempty"`         // "off", "server", or "client" (#416)
 	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales; 0 for 100%
+	UIFont                string        `json:"uiFont,omitempty"`                // 界面字体, "" for default, preset value, or custom family list (#498)
 	YTQuality             int           `json:"ytQuality,omitempty"`             // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
 	YTTheater             bool          `json:"ytTheater,omitempty"`             // MyYouTube opens videos in 剧场 (#130)
 	AISub                 *aisub.Config `json:"aiSub,omitempty"`                 // AI 实时字幕用户自填接口配置
@@ -121,8 +126,9 @@ type settings struct {
 	FQFontSize           int    `json:"fqFontSize,omitempty"`
 	FQLineHeight         int    `json:"fqLineHeight,omitempty"` // line-height percent 130..240 (1.30..2.40); 0 for default 175
 	FQPageWidth          int    `json:"fqPageWidth,omitempty"`
-	FQPaperTheme         string `json:"fqPaperTheme,omitempty"`     // "", "follow", "paper", "sepia", "green", "night"
-	FQPageMode           string `json:"fqPageMode,omitempty"`       // "", "scroll", "paged"
+	FQPaperTheme         string `json:"fqPaperTheme,omitempty"` // "", "follow", "paper", "sepia", "green", "night"
+	FQPageMode           string `json:"fqPageMode,omitempty"`
+	FQSpineStyle         string `json:"fqSpineStyle,omitempty"`
 	FQCommentsLayout     string `json:"fqCommentsLayout,omitempty"` // "", "modal", "docked"
 	FQParaBubbles        *bool  `json:"fqParaBubbles,omitempty"`    // nil or true shows inline paragraph comment bubbles
 	FQCacheLimitMB       *int   `json:"fqCacheLimitMB,omitempty"`
@@ -210,6 +216,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		s.SpeedStep == other.SpeedStep &&
+		normalizeBoostRate(s.BoostRate) == normalizeBoostRate(other.BoostRate) &&
 		s.Muted == other.Muted &&
 		s.AutoUpdate == other.AutoUpdate &&
 		s.Theme == other.Theme &&
@@ -228,6 +235,7 @@ func (s settings) equal(other settings) bool {
 		eqBoolPtr(s.HGNextSeason, other.HGNextSeason, true) &&
 		s.HGSourceReader == other.HGSourceReader &&
 		s.HGDenseGrid == other.HGDenseGrid &&
+		s.HGTrackWaterfall == other.HGTrackWaterfall &&
 		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
 		s.DownloadDir == other.DownloadDir &&
 		s.DownloadCover == other.DownloadCover &&
@@ -242,6 +250,7 @@ func (s settings) equal(other settings) bool {
 		s.PipShape == other.PipShape &&
 		s.CloseToTray == other.CloseToTray &&
 		s.MinimizeToTray == other.MinimizeToTray &&
+		s.AlwaysShowTray == other.AlwaysShowTray &&
 		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
 		s.BlurAction == other.BlurAction &&
 		s.BiliRightClick == other.BiliRightClick &&
@@ -258,6 +267,7 @@ func (s settings) equal(other settings) bool {
 		s.Companion == other.Companion &&
 		normalizeCompanionMode(s.CompanionMode, s.Companion) == normalizeCompanionMode(other.CompanionMode, other.Companion) &&
 		s.UIScale == other.UIScale &&
+		strings.TrimSpace(s.UIFont) == strings.TrimSpace(other.UIFont) &&
 		s.YTQuality == other.YTQuality &&
 		s.YTTheater == other.YTTheater &&
 		eqAISub(s.AISub, other.AISub) &&
@@ -273,6 +283,7 @@ func (s settings) equal(other settings) bool {
 		clampFQPageWidth(s.FQPageWidth) == clampFQPageWidth(other.FQPageWidth) &&
 		normalizeFQPaperTheme(s.FQPaperTheme) == normalizeFQPaperTheme(other.FQPaperTheme) &&
 		normalizeFQPageMode(s.FQPageMode) == normalizeFQPageMode(other.FQPageMode) &&
+		normalizeFQSpineStyle(s.FQSpineStyle) == normalizeFQSpineStyle(other.FQSpineStyle) &&
 		normalizeFQCommentsLayout(s.FQCommentsLayout) == normalizeFQCommentsLayout(other.FQCommentsLayout) &&
 		eqBoolPtr(s.FQParaBubbles, other.FQParaBubbles, true) &&
 		eqIntPtr(s.FQCacheLimitMB, other.FQCacheLimitMB, fq.DefaultCacheLimitMB) &&
@@ -291,22 +302,79 @@ var defaultSettings = settings{Danmaku: true, Volume: 1, PlaybackSpeed: 1, AutoU
 // settingsFile is where they are kept; "" without a configuration
 // directory, as in a test.
 func settingsFile() string {
-	if dir := portableConfigRoot(); dir != "" {
-		return filepath.Join(dir, "Douyin", "settings.json")
-	}
-	dir, err := os.UserConfigDir()
+	dir, err := appUserConfigDir()
 	if err != nil {
 		return ""
 	}
 	return filepath.Join(dir, "Douyin", "settings.json")
 }
 
+// knownSettingsJSONKeys caches the JSON object field names defined on settings
+// so unknown keys from newer app versions can be preserved on save without
+// reviving cleared omitempty fields (#504).
+var knownSettingsJSONKeys = sync.OnceValue(func() map[string]struct{} {
+	t := reflect.TypeFor[settings]()
+	keys := make(map[string]struct{}, t.NumField())
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" {
+			name = f.Name
+		}
+		keys[name] = struct{}{}
+	}
+	return keys
+})
+
+func extractUnknownSettingsFields(raw []byte) map[string]json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil || len(all) == 0 {
+		return nil
+	}
+	known := knownSettingsJSONKeys()
+	var unknown map[string]json.RawMessage
+	for k, v := range all {
+		if _, ok := known[k]; ok {
+			continue
+		}
+		if unknown == nil {
+			unknown = make(map[string]json.RawMessage)
+		}
+		unknown[k] = slices.Clone(v)
+	}
+	return unknown
+}
+
+func cloneRawJSONMap(src map[string]json.RawMessage) map[string]json.RawMessage {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]json.RawMessage, len(src))
+	for k, v := range src {
+		dst[k] = slices.Clone(v)
+	}
+	return dst
+}
+
 // loadSettings reads the settings, the defaults for what is not there, and
 // puts them in place.
 func (a *app) loadSettings(file string) {
 	s := defaultSettings
+	var unknown map[string]json.RawMessage
 	if b, err := os.ReadFile(file); err == nil {
-		json.Unmarshal(b, &s) // a damaged file leaves the defaults
+		if json.Unmarshal(b, &s) == nil { // a damaged file leaves the defaults
+			unknown = extractUnknownSettingsFields(b)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		a.toast = "设置没读出来：" + err.Error()
 	}
@@ -357,6 +425,10 @@ func (a *app) loadSettings(file string) {
 	a.hgNextSeasonOff = s.HGNextSeason != nil && !*s.HGNextSeason
 	a.hgSourceReader = s.HGSourceReader
 	a.hgDenseGrid = s.HGDenseGrid
+	a.settingsSave.hgTrackWaterfall = s.HGTrackWaterfall
+	if a.hg != nil {
+		a.hg.trackWaterfall = s.HGTrackWaterfall
+	}
 	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
 	setDownloadDir(s.DownloadDir)
 	a.dl.saveCover = s.DownloadCover
@@ -410,6 +482,7 @@ func (a *app) loadSettings(file string) {
 			a.pluginSpeeds[k] = cs
 		}
 	}
+	a.settingsSave.boostRate = normalizeBoostRate(s.BoostRate)
 	a.applyRate()
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
@@ -422,6 +495,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.closeToTray = s.CloseToTray
 	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
+	a.alwaysShowTray = s.AlwaysShowTray
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
 		a.blurAction = s.BlurAction
 	}
@@ -437,6 +511,7 @@ func (a *app) loadSettings(file string) {
 	if slices.Contains(uiScales, s.UIScale) {
 		a.uiScale = s.UIScale
 	}
+	a.setUIFont(s.UIFont)
 	if slices.Contains(ytQualities, s.YTQuality) {
 		a.ytQuality = s.YTQuality
 	}
@@ -455,6 +530,7 @@ func (a *app) loadSettings(file string) {
 	a.fqPageWidth = clampFQPageWidth(s.FQPageWidth)
 	a.fqPaperTheme = normalizeFQPaperTheme(s.FQPaperTheme)
 	a.fqPageMode = normalizeFQPageMode(s.FQPageMode)
+	a.fqSpineStyle = normalizeFQSpineStyle(s.FQSpineStyle)
 	a.settingsSave.fqCommentsLayout = normalizeFQCommentsLayout(s.FQCommentsLayout)
 	a.settingsSave.fqParaBubblesOff = s.FQParaBubbles != nil && !*s.FQParaBubbles
 	if a.fq != nil {
@@ -481,7 +557,9 @@ func (a *app) loadSettings(file string) {
 	}
 	a.backup.dav = loadWebDAV(webdavFile(file))
 	a.backup.saved = a.backup.dav
+	a.settingsSave.setUnknown(unknown)
 	a.settingsFile, a.saved = file, a.current()
+	a.syncTray()
 }
 
 // current is the settings as they are now.
@@ -523,6 +601,7 @@ func (a *app) current() settings {
 	fqWidth := a.fqPageWidthValue()
 	fqTheme := a.fqPaperThemeValue()
 	fqMode := a.fqPageModeValue()
+	fqSpineStyle := a.fqSpineStyleValue()
 	fqCommentsLayout := a.fqCommentsLayoutValue()
 	var fqParaBubbles *bool
 	if a.fqParaBubblesOffValue() {
@@ -533,6 +612,7 @@ func (a *app) current() settings {
 	if norm := a.aiSub.cfg.Normalized(); !norm.IsZero() {
 		aiSubCfg = &norm
 	}
+	boostRate := a.boostRateValue()
 	modeOrder, hiddenModes := a.modes.names()
 	dockOrder, hiddenDock := a.dyDock.names()
 	compMode := a.comp.effectiveMode()
@@ -561,6 +641,7 @@ func (a *app) current() settings {
 		PlaybackSpeed:         a.playSpeed(),
 		ModeSpeeds:            a.modeSpeeds(),
 		SpeedStep:             a.playSpeedStep(),
+		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
 		Muted:                 a.muted,
 		AutoUpdate:            a.upd.auto,
 		Theme:                 a.orbit.theme,
@@ -579,6 +660,7 @@ func (a *app) current() settings {
 		HGNextSeason:          nextSeason,
 		HGSourceReader:        a.hgSourceReader,
 		HGDenseGrid:           a.hgDenseGrid,
+		HGTrackWaterfall:      a.hgTrackWaterfallValue(),
 		ExtPlayer:             a.ext.id,
 		ExtPlayerPath:         a.ext.path,
 		ExtPlayerArgs:         a.ext.args,
@@ -595,6 +677,7 @@ func (a *app) current() settings {
 		PipShape:              a.pipShape,
 		CloseToTray:           a.closeToTray,
 		MinimizeToTray:        a.minimizeToTray,
+		AlwaysShowTray:        a.alwaysShowTray,
 		TrayKeepsPlaying:      a.trayKeepsPlaying,
 		BlurAction:            a.blurAction,
 		BiliRightClick:        string(a.biliRight[0]),
@@ -611,6 +694,7 @@ func (a *app) current() settings {
 		Companion:             compMode == companionModeServer,
 		CompanionMode:         onOff(compMode == companionModeOff, "", compMode),
 		UIScale:               onOff(a.uiScale == 1, 0, a.uiScale),
+		UIFont:                strings.TrimSpace(a.uiFont),
 		YTQuality:             a.ytQuality,
 		YTTheater:             a.ytTheater,
 		AISub:                 aiSubCfg,
@@ -630,6 +714,7 @@ func (a *app) current() settings {
 		FQPageWidth:          onOff(fqWidth == fqDefaultPageWidth, 0, fqWidth),
 		FQPaperTheme:         onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
 		FQPageMode:           onOff(fqMode == fqDefaultPageMode, "", fqMode),
+		FQSpineStyle:         onOff(fqSpineStyle == fqDefaultSpineStyle, "", fqSpineStyle),
 		FQCommentsLayout:     onOff(fqCommentsLayout == fqDefaultCommentsLayout, "", fqCommentsLayout),
 		FQParaBubbles:        fqParaBubbles,
 		FQCacheLimitMB:       fqCachePtr,
@@ -647,6 +732,7 @@ type settingsWriter struct {
 	mu          sync.Mutex
 	writeMu     sync.Mutex
 	pending     *settings
+	unknown     map[string]json.RawMessage
 	path        string
 	writtenPath string
 	timer       *time.Timer
@@ -654,6 +740,18 @@ type settingsWriter struct {
 	// Reader comment preferences held per-app before ensureFQ initializes a.fq.
 	fqCommentsLayout string
 	fqParaBubblesOff bool
+
+	// Hongguo track layout preference persisted across restarts (#509).
+	hgTrackWaterfall bool
+
+	// Hold-forward temporary playback speed persisted across restarts (#518).
+	boostRate float64
+}
+
+func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
+	w.mu.Lock()
+	w.unknown = cloneRawJSONMap(fields)
+	w.mu.Unlock()
 }
 
 // saveSettings queues the latest changed settings at the end of a frame.
@@ -712,10 +810,11 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 		w.timer = nil
 	}
 	s := w.pending
+	unknown := cloneRawJSONMap(w.unknown)
 	w.pending = nil
 	w.mu.Unlock()
 
-	err := writeSettings(path, s)
+	err := writeSettingsWithUnknown(path, s, unknown)
 	w.mu.Lock()
 	if err != nil {
 		if w.pending == nil {
@@ -729,7 +828,48 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 }
 
 func writeSettings(path string, s *settings) error {
-	b, err := json.MarshalIndent(s, "", "  ")
+	return writeSettingsWithUnknown(path, s, nil)
+}
+
+func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.RawMessage) error {
+	known := knownSettingsJSONKeys()
+	var unknown map[string]json.RawMessage
+	addUnknown := func(src map[string]json.RawMessage) {
+		for k, v := range src {
+			if _, ok := known[k]; ok {
+				continue
+			}
+			if unknown == nil {
+				unknown = make(map[string]json.RawMessage, len(src))
+			}
+			unknown[k] = slices.Clone(v)
+		}
+	}
+	addUnknown(extra)
+	if existing, err := os.ReadFile(path); err == nil {
+		addUnknown(extractUnknownSettingsFields(existing))
+	}
+
+	var (
+		b   []byte
+		err error
+	)
+	if len(unknown) == 0 {
+		b, err = json.MarshalIndent(s, "", "  ")
+	} else {
+		rawKnown, mErr := json.Marshal(s)
+		if mErr != nil {
+			return mErr
+		}
+		merged := make(map[string]json.RawMessage, len(unknown)+32)
+		if uErr := json.Unmarshal(rawKnown, &merged); uErr != nil {
+			return uErr
+		}
+		for k, v := range unknown {
+			merged[k] = v
+		}
+		b, err = json.MarshalIndent(merged, "", "  ")
+	}
 	if err != nil {
 		return err
 	}
@@ -1830,12 +1970,22 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.speedStep = speedSteps[slices.Index(labels, v)]
 			})
 		})
+		s.row("长按前进倍速", "按住 → 时的临时倍速", func() {
+			labels := make([]string, len(boostRates))
+			for i, r := range boostRates {
+				labels[i] = fmt.Sprintf("%gx", r)
+			}
+			cur := fmt.Sprintf("%gx", a.boostRateValue())
+			s.seg("boostRate", "长按前进倍速选择", cur, labels, func(v string) {
+				if idx := slices.Index(labels, v); idx >= 0 {
+					a.setBoostRate(boostRates[idx])
+				}
+			})
+		})
 		a.extPlayerRow(c, s.row)
 		s.disclosure("ext-adv", "外部播放器高级选项（4K 超分 / 插帧）", "MyTV 默认外部打开、mpv 启动参数预设", "", false, &a.settingsExtAdvOpen, func() {
 			a.extPlayerAdvRows(c, s.row)
 		})
-		a.downloadDirRow(c, s.row)
-		a.portableModeRow(c, s.row)
 	})
 
 	s.group("画面与交互", func() {
@@ -1900,6 +2050,8 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 	})
 
 	s.group("下载与媒体库", func() {
+		a.downloadDirRow(c, s.row)
+		a.portableModeRow(c, s.row)
 		s.row("下载时保存封面", "剧集与合集目录保存 poster.jpg，单视频保存同名 .jpg，适配 Emby / Jellyfin / Plex 媒体库", func() {
 			ui.Switch(c.Key("downloadCover"), &a.dl.saveCover).Label(tl("下载时保存封面开关"))
 		})
@@ -1978,6 +2130,43 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.uiScale = uiScales[slices.Index(labels, v)]
 			})
 		})
+		s.row("界面字体", "优化文字显示清晰度，支持选择常用字体或输入系统已安装的自定义字体", func() {
+			labels := make([]string, 0, len(uiFontPresets)+1)
+			for _, p := range uiFontPresets {
+				labels = append(labels, p.label)
+			}
+			labels = append(labels, uiFontCustomLabel)
+			choice := a.uiFontSelectLabel()
+			if trSelect(c.Key("uiFont"), &choice, labels).Width(176).Label(tl("界面字体选择")).Changed() {
+				if choice == uiFontCustomLabel {
+					a.uiFontCustom = true
+					if strings.TrimSpace(a.uiFontDraft) == "" && a.uiFont != "" {
+						a.uiFontDraft = a.uiFont
+					}
+				} else {
+					for _, p := range uiFontPresets {
+						if p.label == choice {
+							a.setUIFont(p.value)
+							break
+						}
+					}
+				}
+			}
+		})
+		if a.uiFontCustom || s.searching() {
+			s.row("自定义字体", "输入系统已安装的字体族名称，支持逗号分隔多个回退字体，留空恢复默认", func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					in := ui.TextInput(c.Key("uiFontCustom"), &a.uiFontDraft).Bind(&a.uiFontBox).Width(176).Height(28).
+						Placeholder(tl("例如 Sarasa Gothic SC")).Label(tl("自定义字体名称"))
+					if in.Submitted() {
+						a.applyCustomUIFont(a.uiFontDraft)
+					}
+					if ui.Button(c.Key("uiFontApply"), tl("应用")).Clicked() {
+						a.applyCustomUIFont(a.uiFontDraft)
+					}
+				})
+			})
+		}
 		s.row("侧栏显示文字", "左侧栏图标下方常驻名称，宽度不变", func() {
 			ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label(tl("侧栏显示文字开关"))
 		})
@@ -2004,6 +2193,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		})
 		s.row("最小化窗口时缩到托盘", "最小化时也收进托盘；在托盘里不再按「切走窗口时」处理", func() {
 			ui.Switch(c.Key("minimizeToTray"), &a.minimizeToTray).Label(tl("最小化窗口时缩到托盘"))
+		})
+		s.row("托盘图标常驻", "启动后始终在系统托盘显示图标，关闭或恢复窗口后仍保持常驻", func() {
+			on := a.alwaysShowTray
+			if ui.Switch(c.Key("alwaysShowTray"), &on).Label(tl("托盘图标常驻开关")).Changed() {
+				a.setAlwaysShowTray(on)
+			}
 		})
 		s.row("缩到托盘时继续播放", "关闭或最小化到托盘后不暂停，适合听音乐", func() {
 			ui.Switch(c.Key("trayKeepsPlaying"), &a.trayKeepsPlaying).Label(tl("缩到托盘时继续播放"))

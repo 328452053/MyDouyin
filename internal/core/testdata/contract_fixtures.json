@@ -568,6 +568,7 @@
   "settings": {
     "theme": "dark",
     "proxyUrl": "",
+    "tvboxUseProxy": false,
     "skipLive": false,
     "autoNext": true,
     "danmaku": true,

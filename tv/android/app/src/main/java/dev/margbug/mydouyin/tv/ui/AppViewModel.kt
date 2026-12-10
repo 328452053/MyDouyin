@@ -734,6 +734,9 @@ class AppViewModel internal constructor(
         private set
     var toast by mutableStateOf<ToastUi?>(null)
         private set
+    internal var cloudSyncClockMs: () -> Long = { SystemClock.elapsedRealtime() }
+    private var lastHongguoCloudSyncMs: Long = Long.MIN_VALUE
+    private var hongguoCloudSyncJob: Job? = null
 
     init {
         viewModelScope.launch { ApkInstall.events.collect(::onInstallEvent) }
@@ -773,6 +776,7 @@ class AppViewModel internal constructor(
                     val lastModeId = modePreferences.all["lastMode"] as? String
                     selectMode(startupMode(lastModeId, settings.defaultMode, modes, settings.hiddenModes.toSet()))
                     refreshHistory()
+                    syncHongguoCloud(force = true)
                     launch { refreshCompanion() }
                     refreshRemoteUrl()
                 }
@@ -2222,6 +2226,31 @@ class AppViewModel internal constructor(
         viewModelScope.launch { history = runCatching { c.history() }.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }) }
     }
 
+    /**
+     * Pulls Hongguo cloud history into the local core store when signed in,
+     * then refreshes unified history and the active 追剧 tab (#505 D-3 / D-4).
+     */
+    internal fun syncHongguoCloud(force: Boolean = false) {
+        val c = client ?: return
+        if (hongguoCloudSyncJob?.isActive == true) return
+        val now = cloudSyncClockMs()
+        if (!force && lastHongguoCloudSyncMs != Long.MIN_VALUE && now - lastHongguoCloudSyncMs < HONGGUO_CLOUD_SYNC_DEBOUNCE_MS) return
+        lastHongguoCloudSyncMs = now
+        hongguoCloudSyncJob = viewModelScope.launch {
+            val status = runCatching { c.authStatus() }.getOrNull() ?: return@launch
+            if (status.modes[Mode.HONGGUO.id]?.signedIn != true) return@launch
+            val synced = runCatching {
+                c.feed(Mode.HONGGUO, "track", filter = mapOf("track" to "recent"))
+            }.isSuccess
+            if (!synced) return@launch
+            refreshHistory()
+            if (page == Page.FEED && mode == Mode.HONGGUO && channelId == "track") {
+                val key = feedKey(Mode.HONGGUO, "track")
+                loadFeed(Mode.HONGGUO, "track", feeds[key]?.filter ?: emptyMap())
+            }
+        }
+    }
+
     fun deleteHistory(card: MediaCard) {
         val c = client ?: return
         viewModelScope.launch {
@@ -2328,13 +2357,15 @@ class AppViewModel internal constructor(
         }
     }
 
-    /** Back from the system page that grants the install permission: carry on installing. */
+    /** Back from background or system install-permission page (#505 D-3). */
     fun onResumed() {
-        val r = update as? UpdateUi.Ready ?: return
-        when {
-            r.needsPermission && ApkInstall.allowed(getApplication()) -> installUpdate()
-            r.installing && updateJob?.isActive != true -> update = r.copy(installing = false)
+        (update as? UpdateUi.Ready)?.let { r ->
+            when {
+                r.needsPermission && ApkInstall.allowed(getApplication()) -> installUpdate()
+                r.installing && updateJob?.isActive != true -> update = r.copy(installing = false)
+            }
         }
+        syncHongguoCloud(force = false)
     }
 
     // ---------------------------------------------------------------- settings & accounts
@@ -3005,10 +3036,15 @@ class AppViewModel internal constructor(
     }
 
     override fun onCleared() {
+        hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
         playback.close()
         bridge?.stop()
         CoreRuntime.stop()
+    }
+
+    companion object {
+        internal const val HONGGUO_CLOUD_SYNC_DEBOUNCE_MS = 45_000L
     }
 }
 

@@ -887,38 +887,52 @@ func (cs *fqReaderCommentsState) paraBubbleText(paraIdx, count int) fqParaBubble
 	return cached
 }
 
-func (a *app) fqReaderParaBubble(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, paraIdx int, meta fq.ParagraphCommentMeta, bottomOffset float32) {
+func (a *app) fqReaderRenderParaBubble(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, paraIdx int, meta fq.ParagraphCommentMeta, place func(ui.Element)) {
 	isSelected := rd.comments.open && rd.comments.scope == fqCommentScopePara && rd.comments.paraIdx == paraIdx
 	bt := rd.comments.paraBubbleText(paraIdx, meta.Count)
 
 	pill := ui.ButtonBase(c.Key("fq-para-bubble")).
-		Absolute().Right(0).Bottom(bottomOffset).
-		Row().Height(20).PaddingX(7).Gap(3).Radius(10).AlignItems(ui.Center).
+		Row().Height(18).MinWidth(24).PaddingX(6).Gap(3).Radius(9).Center().
 		FocusRing(false).AccessSelected(isSelected).
 		Label(rawStr(bt.label)).Tooltip(rawStr(bt.tip))
+	place(pill)
+
+	fg := rp.muted
 	switch {
 	case isSelected:
-		pill.Background(rp.accent).Border(1, rp.accent)
+		pill.Background(rp.accent.Alpha(onOff[float32](rp.dark, 0.22, 0.14))).
+			Border(1, rp.accent.Alpha(onOff[float32](rp.dark, 0.52, 0.42)))
+		fg = rp.accent
 	case pill.Hovered():
-		pill.Background(rp.accent.Alpha(0.18)).Border(1, rp.accent.Alpha(0.45))
+		pill.Background(rp.accent.Alpha(onOff[float32](rp.dark, 0.16, 0.09))).
+			Border(1, rp.accent.Alpha(onOff[float32](rp.dark, 0.40, 0.30)))
+		fg = rp.accent
 	default:
-		pill.Background(rp.accent.Alpha(onOff[float32](rp.dark, 0.14, 0.09))).
-			Border(1, rp.accent.Alpha(onOff[float32](rp.dark, 0.30, 0.22)))
+		pill.Background(rp.chrome).Border(1, rp.hairline)
 	}
-	fg := onOff(isSelected, white, rp.accent)
 	pill.Children(func() {
 		if meta.IsAuthorComment {
-			ui.Text(c, tl("作者")).FontSize(9.5).FontWeight(700).TextColor(fg).SingleLine()
-		} else {
-			ui.Icon(c, fqIconComment).Size(10, 10).TextColor(fg.Alpha(onOff[float32](isSelected, 0.95, 0.80)))
+			ui.Text(c, tl("作者")).FontSize(9.5).FontWeight(600).TextColor(fg).SingleLine()
 		}
 		if meta.Count > 0 {
-			rawText(c, bt.countText).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+			rawText(c, bt.countText).FontSize(10).FontWeight(600).TextColor(fg).SingleLine()
 		}
 	})
 	if pill.Clicked() {
 		a.fqReaderOpenParagraphComments(paraIdx)
 	}
+}
+
+func (a *app) fqReaderParaBubble(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, paraIdx int, meta fq.ParagraphCommentMeta, bottomOffset float32) {
+	a.fqReaderRenderParaBubble(c, rd, rp, paraIdx, meta, func(pill ui.Element) {
+		pill.Absolute().Right(0).Bottom(bottomOffset)
+	})
+}
+
+func (a *app) fqReaderParaBubbleInline(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, paraIdx int, meta fq.ParagraphCommentMeta, leftOffset, topOffset float32) {
+	a.fqReaderRenderParaBubble(c, rd, rp, paraIdx, meta, func(pill ui.Element) {
+		pill.Absolute().Left(leftOffset).Top(topOffset)
+	})
 }
 
 // --- Reader Typography Toggle Row for Paragraph Comment Bubbles ---
@@ -1204,7 +1218,7 @@ func (a *app) fqReaderStepCommentedPara(delta int) {
 			target = commented[len(commented)-1]
 		}
 	}
-	paged := a.fqPageModeValue() == "paged"
+	paged := a.fqIsPagedMode()
 	rd.jumpToParagraph(target, true, paged)
 	a.fqReaderOpenParagraphComments(target)
 }
@@ -1237,7 +1251,7 @@ func (a *app) fqReaderParaScopeView(c *ui.Context, f *fqApp, rd *fqReaderState, 
 					ui.Text(c, tl("定位段落")).FontSize(10.5).TextColor(rp.muted).SingleLine()
 				})
 				if loc.Clicked() {
-					rd.jumpToParagraph(paraIdx, true, a.fqPageModeValue() == "paged")
+					rd.jumpToParagraph(paraIdx, true, a.fqIsPagedMode())
 				}
 				ui.Spacer(c)
 				if hasCommented {
@@ -1341,7 +1355,7 @@ func (a *app) fqReaderChapterScopeView(c *ui.Context, f *fqApp, rd *fqReaderStat
 						TextColor(rp.muted).Shrink(0).SingleLine()
 				})
 				if row.Clicked() {
-					rd.jumpToParagraph(idx, true, a.fqPageModeValue() == "paged")
+					rd.jumpToParagraph(idx, true, a.fqIsPagedMode())
 					a.fqReaderOpenParagraphComments(idx)
 				}
 			}

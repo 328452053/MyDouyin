@@ -38,7 +38,14 @@ const (
 	fqMinPageWidth          = 520
 	fqMaxPageWidth          = 1800
 	fqDefaultPaperTheme     = "follow"
-	fqDefaultPageMode       = "scroll"
+	fqPageModeScroll        = "scroll"
+	fqPageModePaged         = "paged"
+	fqPageModeDouble        = "double"
+	fqDefaultPageMode       = fqPageModeScroll
+	fqSpineCrease           = "crease"
+	fqSpineLine             = "line"
+	fqSpineNone             = "none"
+	fqDefaultSpineStyle     = fqSpineCrease
 	fqCommentsLayoutModal   = "modal"
 	fqCommentsLayoutDocked  = "docked"
 	fqDefaultCommentsLayout = fqCommentsLayoutModal
@@ -54,8 +61,15 @@ var fqPaperThemes = []struct{ value, label string }{
 }
 
 var fqPageModes = []struct{ value, label string }{
-	{"scroll", "滚动"},
-	{"paged", "翻页"},
+	{fqPageModeScroll, "滚动"},
+	{fqPageModePaged, "翻页"},
+	{fqPageModeDouble, "双页"},
+}
+
+var fqSpineStyles = []struct{ value, label string }{
+	{fqSpineCrease, "书脊"},
+	{fqSpineLine, "细线"},
+	{fqSpineNone, "无界"},
 }
 
 var fqCachePresetsMB = []int{0, 50, 100, 200, 500, 1024, 2048}
@@ -92,10 +106,29 @@ func normalizeFQPaperTheme(s string) string {
 
 func normalizeFQPageMode(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "paged", "scroll":
+	case fqPageModeScroll, fqPageModePaged, fqPageModeDouble:
 		return strings.ToLower(strings.TrimSpace(s))
+	case "single":
+		return fqPageModePaged
 	default:
 		return fqDefaultPageMode
+	}
+}
+
+func isFQPagedMode(mode string) bool {
+	return mode == fqPageModePaged || mode == fqPageModeDouble
+}
+
+func normalizeFQSpineStyle(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case fqSpineLine:
+		return fqSpineLine
+	case fqSpineNone:
+		return fqSpineNone
+	case fqSpineCrease:
+		return fqSpineCrease
+	default:
+		return fqDefaultSpineStyle
 	}
 }
 
@@ -122,6 +155,20 @@ func (a *app) fqLineHeightFloat() float32 {
 func (a *app) fqPageWidthValue() int     { return clampFQPageWidth(a.fqPageWidth) }
 func (a *app) fqPaperThemeValue() string { return normalizeFQPaperTheme(a.fqPaperTheme) }
 func (a *app) fqPageModeValue() string   { return normalizeFQPageMode(a.fqPageMode) }
+func (a *app) fqIsPagedMode() bool       { return isFQPagedMode(a.fqPageModeValue()) }
+
+func (a *app) fqSpineStyleValue() string {
+	return normalizeFQSpineStyle(a.fqSpineStyle)
+}
+
+func (a *app) fqSetSpineStyle(style string) {
+	norm := normalizeFQSpineStyle(style)
+	if a.fqSpineStyleValue() == norm {
+		return
+	}
+	a.fqSpineStyle = norm
+	a.saveSettings()
+}
 
 func (a *app) fqCommentsLayoutValue() string {
 	return normalizeFQCommentsLayout(a.settingsSave.fqCommentsLayout)

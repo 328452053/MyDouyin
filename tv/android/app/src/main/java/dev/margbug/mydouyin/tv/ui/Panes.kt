@@ -758,6 +758,12 @@ internal fun shortVideoSettingsHeader(hiddenModes: Set<Mode>): String = when {
     else -> "TikTok"
 }
 
+internal fun tvboxProxySummary(s: TvSettings): String = when {
+    !s.tvboxUseProxy -> "关（默认直连）"
+    s.proxyUrl.isNotEmpty() -> "开 · ${s.proxyUrl}"
+    else -> "开 · 跟随系统代理"
+}
+
 internal fun nextDefaultMode(
     current: Mode,
     hiddenModes: Set<Mode>,
@@ -948,7 +954,16 @@ private fun LazyListScope.platformAccountSettingsItems(
         }
     }
     item { SettingsHeader("网络与代理") }
-    item { SettingRow("代理", s.proxyUrl.ifEmpty { "跟随系统" } + " · 用手机修改") { vm.openPhoneRemote() } }
+    item { SettingRow("海外代理（YouTube / TikTok）", s.proxyUrl.ifEmpty { "跟随系统" } + " · 用手机修改") { vm.openPhoneRemote() } }
+    item {
+        SettingRow(
+            label = "MyTV（影视）使用代理",
+            value = tvboxProxySummary(s),
+            valueColor = if (s.tvboxUseProxy) LocalAccent.current else TvColors.textDim,
+        ) {
+            set { it.copy(tvboxUseProxy = !it.tvboxUseProxy) }
+        }
+    }
     if (vis.accountModes.isNotEmpty()) {
         item { SettingsHeader("平台账号") }
         items(vis.accountModes, key = { "acct-${it.id}" }) { m -> // MyTV has no account
@@ -1108,7 +1123,7 @@ private fun SettingsHeader(text: String) {
 }
 
 @Composable
-private fun SettingRow(
+internal fun SettingRow(
     label: String,
     value: String,
     valueColor: Color = TvColors.textDim,

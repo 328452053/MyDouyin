@@ -89,9 +89,17 @@ type tvboxSession struct {
 	siteName, flag, epName, title, cover string
 }
 
+func tvboxProxyConfig(s Settings) (tvbox.ProxyMode, string) {
+	if !s.TVBoxUseProxy {
+		return tvbox.ProxyDirect, ""
+	}
+	return tvbox.ProxyEnabled, strings.TrimSpace(s.ProxyURL)
+}
+
 func newTVBoxMode(e *env) (adapter, error) {
 	dir := filepath.Join(e.profileDir, "tvbox")
-	svc := tvbox.New(tvbox.Config{ProfileDir: dir, ProxyURL: strings.TrimSpace(e.settings.Get().ProxyURL)})
+	mode, proxyURL := tvboxProxyConfig(e.settings.Get())
+	svc := tvbox.New(tvbox.Config{ProfileDir: dir, ProxyURL: proxyURL, ProxyMode: mode})
 	t := &tvboxMode{
 		e:           e,
 		svc:         svc,
@@ -112,7 +120,21 @@ func newTVBoxMode(e *env) (adapter, error) {
 
 func (t *tvboxMode) Info(context.Context) ModeInfo { return ModeInfo{Ready: true} }
 
-func (t *tvboxMode) SetProxy(raw string) error { return t.svc.SetProxy(strings.TrimSpace(raw)) }
+// applyProxySettings updates MyTV's independent proxy toggle and URL live.
+// MyTV inherits base.SetProxy (no-op) so global overseas proxy updates for
+// YouTube/TikTok never route domestic TVBox sources unless TVBoxUseProxy is on.
+func (t *tvboxMode) applyProxySettings(s Settings) error {
+	mode, proxyURL := tvboxProxyConfig(s)
+	if mode == tvbox.ProxyDirect {
+		t.svc.SetProxyMode(tvbox.ProxyDirect)
+		return t.svc.SetProxy("")
+	}
+	if err := t.svc.SetProxy(proxyURL); err != nil {
+		return err
+	}
+	t.svc.SetProxyMode(tvbox.ProxyEnabled)
+	return nil
+}
 
 // Trim drops every cache; the next call fetches again.
 func (t *tvboxMode) Trim() {
