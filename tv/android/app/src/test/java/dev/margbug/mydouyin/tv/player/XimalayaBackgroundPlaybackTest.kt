@@ -63,7 +63,7 @@ class XimalayaBackgroundPlaybackTest {
         server.start()
         val base = server.url("/").toString().trimEnd('/')
         core = CoreClient(CoreEndpoint(apiBaseUrl = base, token = "test-token"))
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 
     @After

@@ -684,7 +684,7 @@ class PlaybackController(
 
     private fun startFirstFrameFallback(sessionId: String) {
         firstFrameJob?.cancel()
-        firstFrameJob = scope.launch {
+        firstFrameJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive && !renderedFirstFrame && session?.sessionId == sessionId) {
                 delay(FIRST_FRAME_POLL_MS)
                 val p = player ?: continue
@@ -696,7 +696,7 @@ class PlaybackController(
 
     private fun startProgressLoop() {
         progressJob?.cancel()
-        progressJob = scope.launch {
+        progressJob = scope.launch(Dispatchers.Main.immediate) {
             var ticks = 0
             while (isActive) {
                 delay(1_000)
