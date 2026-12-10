@@ -1658,6 +1658,7 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 		return false
 	}
 	if ev.Kind == ui.InputPointerDown {
+		a.blurClick.onPointerDown(a.clockNow(), ev.Clicks, a.blurResume != nil)
 		s := a.shownVideo()
 		a.picturePress = picturePress{page: p, slot: s, nav: a.lastNav, x: ev.X, y: ev.Y, mouse: ev.Pointer == ui.PointerMouse}
 		if a.effectiveVideoZoom() > 1.005 {
@@ -1686,6 +1687,7 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 		}
 		return true
 	case ui.InputPointerUp:
+		suppressed := a.blurClick.onPointerUp(a.clockNow(), ev.Clicks, ev.Canceled, false)
 		started := *press
 		*press = picturePress{}
 		zoomedDrag := false
@@ -1708,6 +1710,10 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 				a.likeHeartSeq++
 				a.likeHeart = likeHeart{slot: s, x: ev.X, y: ev.Y, at: ev.Time, id: a.likeHeartSeq}
 				a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time} // a third press likes too
+			case suppressed:
+				if s != nil && s.v.Live == nil {
+					a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time}
+				}
 			case s == nil || s.v.Live != nil: // nothing a double click likes
 				a.toggle()
 			default:
@@ -2383,7 +2389,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				icon, label = iconPlay, "播放"
 			}
 			if iconButton(c.Key("toggle"), icon, 16, white, label).Clicked() {
-				a.toggle()
+				if !a.blurClick.consumeClick(a.clockNow()) {
+					a.toggle()
+				}
 			}
 			if live {
 				ui.Box(c).Size(7, 7).Radius(4).Background(vid.accent)
@@ -3389,11 +3397,17 @@ func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
 		switch {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+			a.blurClick.onPointerDown(a.clockNow(), ev.Clicks, a.blurResume != nil)
 			return true
-		case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
-			toggle()
-			if ev.Clicks == 2 {
-				a.toggleFullScreen()
+		case ev.Kind == ui.InputPointerUp && ev.Button == 0:
+			suppressed := a.blurClick.onPointerUp(a.clockNow(), ev.Clicks, ev.Canceled, true)
+			if !ev.Canceled {
+				if !suppressed {
+					toggle()
+				}
+				if ev.Clicks == 2 {
+					a.toggleFullScreen()
+				}
 			}
 			return true
 		}
