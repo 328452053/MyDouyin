@@ -412,6 +412,13 @@ if [[ $github_only -eq 0 ]]; then
   upload_r2 "$arm64_archive" "public, max-age=31536000, immutable" "application/gzip"
   upload_r2 "$out/companion-latest.json" "no-cache" "application/json; charset=utf-8"
   upload_r2 "$out/install-companion.sh" "no-cache" "text/plain; charset=utf-8"
+  if [[ ${R2_PRUNE:-1} != 0 && -f "$repo/scripts/prune-r2.go" ]]; then
+    if [[ $dry_run -eq 1 ]]; then
+      printf '[dry-run] R2 prune companion archives older than %s in %s/%s\n' "$version" "$bucket" "$prefix"
+    else
+      GOWORK=off go run "$repo/scripts/prune-r2.go" -config "$repo/mygo.json" -scope companion -bucket "$bucket" -prefix "$prefix" -version "$version"
+    fi
+  fi
 fi
 
 if [[ $r2_only -eq 0 ]]; then

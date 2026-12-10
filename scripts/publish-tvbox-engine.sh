@@ -56,6 +56,9 @@ upload_dir() { # packages first, so the manifest never points at a missing file
   echo "Done: $public_url/tvbox-engine.json"
   local ver
   ver=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$1/tvbox-engine.json")
+  if [[ ${R2_PRUNE:-1} != 0 && -f "$repo/scripts/prune-r2.go" ]]; then
+    GOWORK=off go run "$repo/scripts/prune-r2.go" -config "$repo/mygo.json" -scope tvbox -bucket "$bucket" -prefix "$prefix" -version "$ver"
+  fi
   echo "GitHub release v$ver on $upstream"
   if gh release view "v$ver" -R "$upstream" >/dev/null 2>&1; then
     gh release upload "v$ver" -R "$upstream" --clobber "$1"/tvbox-engine*
