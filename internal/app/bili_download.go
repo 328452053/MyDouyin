@@ -1095,7 +1095,7 @@ func biliExecuteDownload(ctx context.Context, svc bili.Service, jobID string, wa
 }
 
 // biliSaveDownloadSidecars writes optional cover (poster.jpg or <basename>.jpg),
-// Bilibili XML danmaku (<basename>.xml), and SubRip subtitles
+// Bilibili danmaku (<basename>.ass / <basename>.xml), and SubRip subtitles
 // (<basename>.<lang>.srt) beside a completed Bili video download. Best-effort:
 // failures are logged and never fail the video download (#473).
 func biliSaveDownloadSidecars(ctx context.Context, svc bili.Service, bvid string, cid int64, dur time.Duration, dst, coverURL, coverDst string, opts downloadSidecarOpts) {
@@ -1135,7 +1135,7 @@ func biliSaveDownloadSidecars(ctx context.Context, svc bili.Service, bvid string
 					Text:  d.Text,
 				})
 			}
-			writeDanmakuXMLSidecar(dst, cid, entries)
+			writeDanmakuSidecars(dst, cid, entries, opts.DanmakuFormat, false)
 		}
 	}
 	if bvid != "" && cid > 0 && ctx.Err() == nil {
@@ -1284,7 +1284,7 @@ func (a *app) biliPlayLocalFile(dst, title, author, bvid string) {
 		drawerTab:    biliDrawerTabDanmaku,
 	}
 
-	// Load local danmaku sidecar (<basename>.xml) if present.
+	// Load local danmaku sidecar (<basename>.xml or <basename>.ass) if present.
 	if dmEntries := loadLocalDanmakuSidecar(dst); len(dmEntries) > 0 {
 		items := make([]bili.Danmaku, 0, len(dmEntries))
 		for i, e := range dmEntries {

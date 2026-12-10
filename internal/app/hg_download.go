@@ -728,7 +728,7 @@ func (a *app) hgRunDownload(j *dyDownloadJob) {
 }
 
 // hgSaveEpisodeSidecars saves optional series/season poster.jpg and episode
-// danmaku .xml alongside a completed Hongguo episode download. Best-effort:
+// danmaku (.ass / .xml) alongside a completed Hongguo episode download. Best-effort:
 // failures are logged and never fail the video download.
 func hgSaveEpisodeSidecars(ctx context.Context, svc hg.Service, seriesID, epID, dst, coverURL, coverDst, parentCoverURL, parentCoverDst string, opts downloadSidecarOpts) {
 	if svc == nil || ctx.Err() != nil {
@@ -755,7 +755,7 @@ func hgSaveEpisodeSidecars(ctx context.Context, svc hg.Service, seriesID, epID, 
 	}
 	if opts.SaveDanmakuSub && ctx.Err() == nil {
 		entries := hgFetchEpisodeDanmaku(ctx, svc, seriesID, epID)
-		writeDanmakuXMLSidecar(dst, 0, entries)
+		writeDanmakuSidecars(dst, 0, entries, opts.DanmakuFormat, true)
 	}
 }
 
