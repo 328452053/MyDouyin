@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -86,6 +87,7 @@ type settings struct {
 	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
 	CloseToTray           bool          `json:"closeToTray,omitempty"`           // 关闭窗口时缩到托盘 rather than quit
 	MinimizeToTray        bool          `json:"minimizeToTray,omitempty"`        // 最小化窗口时缩到托盘 (#362)
+	AlwaysShowTray        bool          `json:"alwaysShowTray,omitempty"`        // 托盘图标常驻 (#503)
 	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`           // 缩到托盘时继续播放 rather than pause (#362)
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
@@ -243,6 +245,7 @@ func (s settings) equal(other settings) bool {
 		s.PipShape == other.PipShape &&
 		s.CloseToTray == other.CloseToTray &&
 		s.MinimizeToTray == other.MinimizeToTray &&
+		s.AlwaysShowTray == other.AlwaysShowTray &&
 		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
 		s.BlurAction == other.BlurAction &&
 		s.BiliRightClick == other.BiliRightClick &&
@@ -293,22 +296,79 @@ var defaultSettings = settings{Danmaku: true, Volume: 1, PlaybackSpeed: 1, AutoU
 // settingsFile is where they are kept; "" without a configuration
 // directory, as in a test.
 func settingsFile() string {
-	if dir := portableConfigRoot(); dir != "" {
-		return filepath.Join(dir, "Douyin", "settings.json")
-	}
-	dir, err := os.UserConfigDir()
+	dir, err := appUserConfigDir()
 	if err != nil {
 		return ""
 	}
 	return filepath.Join(dir, "Douyin", "settings.json")
 }
 
+// knownSettingsJSONKeys caches the JSON object field names defined on settings
+// so unknown keys from newer app versions can be preserved on save without
+// reviving cleared omitempty fields (#504).
+var knownSettingsJSONKeys = sync.OnceValue(func() map[string]struct{} {
+	t := reflect.TypeFor[settings]()
+	keys := make(map[string]struct{}, t.NumField())
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" {
+			name = f.Name
+		}
+		keys[name] = struct{}{}
+	}
+	return keys
+})
+
+func extractUnknownSettingsFields(raw []byte) map[string]json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil || len(all) == 0 {
+		return nil
+	}
+	known := knownSettingsJSONKeys()
+	var unknown map[string]json.RawMessage
+	for k, v := range all {
+		if _, ok := known[k]; ok {
+			continue
+		}
+		if unknown == nil {
+			unknown = make(map[string]json.RawMessage)
+		}
+		unknown[k] = slices.Clone(v)
+	}
+	return unknown
+}
+
+func cloneRawJSONMap(src map[string]json.RawMessage) map[string]json.RawMessage {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]json.RawMessage, len(src))
+	for k, v := range src {
+		dst[k] = slices.Clone(v)
+	}
+	return dst
+}
+
 // loadSettings reads the settings, the defaults for what is not there, and
 // puts them in place.
 func (a *app) loadSettings(file string) {
 	s := defaultSettings
+	var unknown map[string]json.RawMessage
 	if b, err := os.ReadFile(file); err == nil {
-		json.Unmarshal(b, &s) // a damaged file leaves the defaults
+		if json.Unmarshal(b, &s) == nil { // a damaged file leaves the defaults
+			unknown = extractUnknownSettingsFields(b)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		a.toast = "设置没读出来：" + err.Error()
 	}
@@ -424,6 +484,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.closeToTray = s.CloseToTray
 	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
+	a.alwaysShowTray = s.AlwaysShowTray
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
 		a.blurAction = s.BlurAction
 	}
@@ -484,7 +545,9 @@ func (a *app) loadSettings(file string) {
 	}
 	a.backup.dav = loadWebDAV(webdavFile(file))
 	a.backup.saved = a.backup.dav
+	a.settingsSave.setUnknown(unknown)
 	a.settingsFile, a.saved = file, a.current()
+	a.syncTray()
 }
 
 // current is the settings as they are now.
@@ -598,6 +661,7 @@ func (a *app) current() settings {
 		PipShape:              a.pipShape,
 		CloseToTray:           a.closeToTray,
 		MinimizeToTray:        a.minimizeToTray,
+		AlwaysShowTray:        a.alwaysShowTray,
 		TrayKeepsPlaying:      a.trayKeepsPlaying,
 		BlurAction:            a.blurAction,
 		BiliRightClick:        string(a.biliRight[0]),
@@ -651,6 +715,7 @@ type settingsWriter struct {
 	mu          sync.Mutex
 	writeMu     sync.Mutex
 	pending     *settings
+	unknown     map[string]json.RawMessage
 	path        string
 	writtenPath string
 	timer       *time.Timer
@@ -658,6 +723,12 @@ type settingsWriter struct {
 	// Reader comment preferences held per-app before ensureFQ initializes a.fq.
 	fqCommentsLayout string
 	fqParaBubblesOff bool
+}
+
+func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
+	w.mu.Lock()
+	w.unknown = cloneRawJSONMap(fields)
+	w.mu.Unlock()
 }
 
 // saveSettings queues the latest changed settings at the end of a frame.
@@ -716,10 +787,11 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 		w.timer = nil
 	}
 	s := w.pending
+	unknown := cloneRawJSONMap(w.unknown)
 	w.pending = nil
 	w.mu.Unlock()
 
-	err := writeSettings(path, s)
+	err := writeSettingsWithUnknown(path, s, unknown)
 	w.mu.Lock()
 	if err != nil {
 		if w.pending == nil {
@@ -733,7 +805,48 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 }
 
 func writeSettings(path string, s *settings) error {
-	b, err := json.MarshalIndent(s, "", "  ")
+	return writeSettingsWithUnknown(path, s, nil)
+}
+
+func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.RawMessage) error {
+	known := knownSettingsJSONKeys()
+	var unknown map[string]json.RawMessage
+	addUnknown := func(src map[string]json.RawMessage) {
+		for k, v := range src {
+			if _, ok := known[k]; ok {
+				continue
+			}
+			if unknown == nil {
+				unknown = make(map[string]json.RawMessage, len(src))
+			}
+			unknown[k] = slices.Clone(v)
+		}
+	}
+	addUnknown(extra)
+	if existing, err := os.ReadFile(path); err == nil {
+		addUnknown(extractUnknownSettingsFields(existing))
+	}
+
+	var (
+		b   []byte
+		err error
+	)
+	if len(unknown) == 0 {
+		b, err = json.MarshalIndent(s, "", "  ")
+	} else {
+		rawKnown, mErr := json.Marshal(s)
+		if mErr != nil {
+			return mErr
+		}
+		merged := make(map[string]json.RawMessage, len(unknown)+32)
+		if uErr := json.Unmarshal(rawKnown, &merged); uErr != nil {
+			return uErr
+		}
+		for k, v := range unknown {
+			merged[k] = v
+		}
+		b, err = json.MarshalIndent(merged, "", "  ")
+	}
 	if err != nil {
 		return err
 	}
@@ -2045,6 +2158,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		})
 		s.row("最小化窗口时缩到托盘", "最小化时也收进托盘；在托盘里不再按「切走窗口时」处理", func() {
 			ui.Switch(c.Key("minimizeToTray"), &a.minimizeToTray).Label(tl("最小化窗口时缩到托盘"))
+		})
+		s.row("托盘图标常驻", "启动后始终在系统托盘显示图标，关闭或恢复窗口后仍保持常驻", func() {
+			on := a.alwaysShowTray
+			if ui.Switch(c.Key("alwaysShowTray"), &on).Label(tl("托盘图标常驻开关")).Changed() {
+				a.setAlwaysShowTray(on)
+			}
 		})
 		s.row("缩到托盘时继续播放", "关闭或最小化到托盘后不暂停，适合听音乐", func() {
 			ui.Switch(c.Key("trayKeepsPlaying"), &a.trayKeepsPlaying).Label(tl("缩到托盘时继续播放"))

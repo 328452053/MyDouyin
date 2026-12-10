@@ -503,7 +503,9 @@ type app struct {
 	seeThrough     float64   // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
 	// minimizeToTray hides the window in the tray as it is minimized, and
 	// trayKeepsPlaying keeps what plays playing there (#362).
+	// alwaysShowTray keeps the system tray icon resident from launch (#503).
 	minimizeToTray, trayKeepsPlaying bool
+	alwaysShowTray                   bool
 	inTray                           bool          // the window is hidden in the tray (hideToTray)
 	awayStop                         chan struct{} // ends following the video while no frame does (followAway)
 	awayMainMin, awayMainOff         bool          // main window minimized or unfocused (may be occluded)
@@ -517,7 +519,8 @@ type app struct {
 	uiFontDraft  string    // draft text in 设置 → 外观与窗口's 自定义字体 input
 	uiFontCustom bool      // whether the 自定义字体 input row is open in Settings
 	uiFontBox    ui.Handle // focus handle for 自定义字体 input
-	tray        *mygo.Tray
+	tray    trayHandle
+	newTray func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
 
 	heapTrimBusy atomic.Bool
 	heapTrimFn   func() // nil uses debug.FreeOSMemory when a.win != nil
@@ -4969,7 +4972,7 @@ func (a *app) startDouyinServices() {
 
 // Run opens the window and blocks until it closes.
 func Run() error {
-	initPortablePaths()
+	initRuntimePaths()
 	// One runs: two would share the login, and Douyin's scripts in each page
 	// renew the device's signing keys, which Douyin then holds the other's
 	// writes against, answering 用户未登录 and ending the session (2026-11-17,
@@ -4985,7 +4988,7 @@ func Run() error {
 		c   *dy.Client
 		err error
 	)
-	if cfgRoot := portableConfigRoot(); cfgRoot != "" {
+	if cfgRoot := activeConfigRoot(); cfgRoot != "" {
 		tr := &http.Transport{}
 		if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
 			tr = dt.Clone()
@@ -5095,10 +5098,14 @@ func Run() error {
 		// drawn for the system's appearance, black on a dark page (#57, #59).
 		a.applyThemeSource()
 		stopReleases := a.hgWatchReleases()
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+			a.quitting = true
+			a.destroyTray()
+		})
 		a.quit = mygo.App.Quit
 		a.applyBossKey()
 		a.applyStealthKey()
+		a.syncTray()
 		if runtime.GOOS == "windows" {
 			offLock := mygo.Power.OnLockScreen(a.pauseOnScreenLock)
 			offUnlock := mygo.Power.OnUnlockScreen(func() { a.screenLocked = false })
@@ -5170,6 +5177,7 @@ func Run() error {
 			a.closeAISubSession()
 			a.setPip(false)
 			a.closeSplitWindow()
+			a.destroyTray()
 			if err := a.flushSettings(); err != nil {
 				log.Printf("settings: %v", err)
 			}

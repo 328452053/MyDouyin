@@ -224,6 +224,62 @@ func (a *app) applyBossKey() {
 	a.bossAcc = want
 }
 
+// trayHandle is the subset of *mygo.Tray used by desktop tray lifecycle and
+// menu management, allowing deterministic unit tests without a native GUI loop.
+type trayHandle interface {
+	OnClick(fn func()) func()
+	OnRightClick(fn func()) func()
+	SetMenu(m *mygo.Menu)
+	PopUpMenu()
+	Destroy()
+}
+
+func defaultNewTray() (trayHandle, error) {
+	return mygo.NewTray(mygo.TrayOptions{Icon: trayPNG, ToolTip: "MyDouyin"})
+}
+
+// syncTray reconciles the system tray icon with alwaysShowTray, inTray, and
+// quitting: the icon stays visible while hidden in tray or while 托盘图标常驻
+// is enabled, and is removed otherwise or once a quit is under way (#503).
+func (a *app) syncTray() {
+	if a.quitting || (!a.alwaysShowTray && !a.inTray) {
+		a.destroyTray()
+		return
+	}
+	a.makeTray()
+}
+
+func (a *app) setAlwaysShowTray(on bool) {
+	a.alwaysShowTray = on
+	a.syncTray()
+}
+
+func (a *app) destroyTray() {
+	if a.tray == nil {
+		return
+	}
+	tray := a.tray
+	a.tray = nil
+	tray.Destroy()
+}
+
+// hideWindowToTray hides a visible main window into the tray and pauses
+// playback unless 缩到托盘时继续播放 is enabled (#503).
+func (a *app) hideWindowToTray() {
+	if a.inTray || a.quitting {
+		return
+	}
+	if a.hideToTray() {
+		a.pauseForTray()
+	}
+}
+
+// onTrayClick handles left-clicking the tray icon: it restores a hidden window
+// or focuses an already-visible window without removing a resident tray icon.
+func (a *app) onTrayClick() {
+	a.showFromTray()
+}
+
 // hideToTray hides the window, and its Dock icon, behind a tray icon whose
 // click brings them back and whose menu quits, and reports whether it did:
 // without a tray nothing could bring the window back, which stays. What
@@ -233,8 +289,10 @@ func (a *app) hideToTray() bool {
 		return false
 	}
 	a.setPip(false)
-	a.win.Hide()
-	mygo.App.Dock.Hide()
+	if a.win != nil {
+		a.win.Hide()
+		mygo.App.Dock.Hide()
+	}
 	a.inTray = true
 	a.releaseIdleWebViews()
 	a.scheduleHeapTrim()
@@ -247,19 +305,66 @@ func (a *app) makeTray() bool {
 	if a.tray != nil {
 		return true
 	}
-	tray, err := mygo.NewTray(mygo.TrayOptions{Icon: trayPNG, ToolTip: "MyDouyin"})
+	if a.quitting {
+		return false
+	}
+	create := a.newTray
+	if create == nil {
+		if a.win == nil {
+			return false
+		}
+		create = defaultNewTray
+	}
+	tray, err := create()
 	if err != nil {
 		log.Printf("douyin: tray: %v", err)
 		return false
 	}
 	a.tray = tray
-	tray.OnClick(a.showFromTray)
+	tray.OnClick(a.onTrayClick)
 	tray.OnRightClick(func() {
 		tray.SetMenu(mygo.NewMenu(a.trayMenuItems()))
 		defer tray.SetMenu(nil)
 		tray.PopUpMenu()
 	})
 	return true
+}
+
+func (a *app) trayPlayControl() (toggle func(), playing bool, ok bool) {
+	if a.isShortVideo() {
+		if p := a.cur(); p == nil || !p.plays() {
+			return nil, false, false
+		}
+		return a.toggle, !a.paused, true
+	}
+	toggle = a.playPause(false, false)
+	if toggle == nil {
+		return nil, false, false
+	}
+	return toggle, a.trayIsPlaying(), true
+}
+
+func (a *app) trayIsPlaying() bool {
+	if a.playToggle() != nil {
+		return true
+	}
+	if a.mode == modeLive && a.livePlaying() && a.ml != nil {
+		slotIdx := a.ml.focusedPlaySlot()
+		if slotIdx >= 0 && slotIdx < len(a.ml.cells) {
+			return !a.ml.cells[slotIdx].paused
+		}
+	}
+	return false
+}
+
+func (a *app) trayIsMuted() bool {
+	if a.mode == modeLive && a.livePlaying() && a.ml != nil {
+		slotIdx := a.ml.focusedPlaySlot()
+		if slotIdx >= 0 && slotIdx < len(a.ml.cells) {
+			return a.liveEffectiveCellMuted(a.ml, slotIdx)
+		}
+	}
+	return a.muted
 }
 
 func (a *app) trayMenuItems() []*mygo.MenuItem {
@@ -311,25 +416,65 @@ func (a *app) trayMenuItems() []*mygo.MenuItem {
 				a.xmStopAudio()
 				a.redraw()
 			},
-		}, mygo.Separator())
+		})
+	} else if toggle, playing, ok := a.trayPlayControl(); ok {
+		playLabel := "播放"
+		if playing {
+			playLabel = "暂停"
+		}
+		items = append(items, &mygo.MenuItem{
+			Label: tl(playLabel),
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				toggle()
+				a.redraw()
+			},
+		})
+	}
+	muteLabel := "静音"
+	if a.trayIsMuted() {
+		muteLabel = "取消静音"
 	}
 	items = append(items,
-		&mygo.MenuItem{Label: tl("打开 MyDouyin"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showFromTray() }},
+		&mygo.MenuItem{
+			Label: tl(muteLabel),
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.cliMute()
+				a.redraw()
+			},
+		},
 		mygo.Separator(),
-		&mygo.MenuItem{Label: tl("退出"), Click: func(*mygo.MenuItem, *mygo.Window) { a.quit() }},
+		&mygo.MenuItem{Label: tl("打开 MyDouyin"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showFromTray() }},
+	)
+	if !a.inTray && !a.bossHidden {
+		items = append(items, &mygo.MenuItem{
+			Label: tl("隐藏到托盘"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { a.hideWindowToTray() },
+		})
+	}
+	items = append(items,
+		mygo.Separator(),
+		&mygo.MenuItem{Label: tl("退出"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			if a.quit != nil {
+				a.quit()
+			}
+		}},
 	)
 	return items
 }
 
 // showFromTray brings the window back from the tray, restored if it went
-// there minimized.
+// there minimized, and tears down the tray icon unless 托盘图标常驻 is on.
 func (a *app) showFromTray() {
 	a.bossHidden, a.bossResume, a.inTray = false, nil, false
-	mygo.App.Dock.Show()
-	a.win.Show()
-	a.win.Restore()
-	a.win.Focus()
+	if a.win != nil {
+		mygo.App.Dock.Show()
+		a.win.Show()
+		a.win.Restore()
+		mygo.App.Focus()
+		a.win.Focus()
+	}
 	a.awayMainOff = false
 	a.awayMainMin = a.win != nil && a.win.IsMinimized()
 	a.syncFollowAway()
+	a.syncTray()
 }
