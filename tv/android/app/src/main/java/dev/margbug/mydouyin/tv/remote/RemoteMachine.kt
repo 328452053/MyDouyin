@@ -12,7 +12,7 @@ enum class KeyPhase { DOWN, UP }
 /** One key event. [repeat] counts auto-repeats of a held key (0 for the first DOWN). */
 data class KeyInput(val key: RemoteKey, val phase: KeyPhase = KeyPhase.DOWN, val repeat: Int = 0)
 
-enum class ModalKind { PHONE_REMOTE, LOGIN, LOGOUT, SLEEP_TIMER }
+enum class ModalKind { PHONE_REMOTE, LOGIN, LOGOUT, SLEEP_TIMER, CONTEXT_MENU }
 
 /** Where remote input goes. Focus *inside* a layer (rows, drawers, lists) stays with Compose. */
 sealed interface RemoteState {
@@ -109,13 +109,25 @@ object RemoteMachine {
             }
         }
         RemoteState.DetailSheet -> onDown(state, input) {
-            if (it == RemoteKey.BACK) Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent)) else pass(state)
+            when (it) {
+                RemoteKey.BACK -> Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent))
+                RemoteKey.MENU -> Transition(RemoteState.Modal(ModalKind.CONTEXT_MENU, state))
+                else -> pass(state)
+            }
         }
         RemoteState.CreatorSheet -> onDown(state, input) {
-            if (it == RemoteKey.BACK) Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent)) else pass(state)
+            when (it) {
+                RemoteKey.BACK -> Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent))
+                RemoteKey.MENU -> Transition(RemoteState.Modal(ModalKind.CONTEXT_MENU, state))
+                else -> pass(state)
+            }
         }
         is RemoteState.Modal -> onDown(state, input) {
-            if (it == RemoteKey.BACK) closeModal(state) else pass(state)
+            when {
+                it == RemoteKey.BACK -> closeModal(state)
+                it == RemoteKey.MENU && state.kind == ModalKind.CONTEXT_MENU -> closeModal(state)
+                else -> pass(state)
+            }
         }
         is RemoteState.LongPlayer -> longPlayer(state, input)
         is RemoteState.ShortFeed -> shortFeed(state, input)
@@ -126,11 +138,16 @@ object RemoteMachine {
         UiIntent.FocusedRail -> if (state is RemoteState.BrowseContent) Transition(RemoteState.BrowseRail) else Transition(state)
         UiIntent.FocusedContent -> if (state is RemoteState.BrowseRail) Transition(RemoteState.BrowseContent) else Transition(state)
         UiIntent.EnterContent -> if (state is RemoteState.Browse) Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent)) else Transition(state)
-        UiIntent.OpenModePicker -> (state as? RemoteState.Browse)?.let { Transition(RemoteState.ModePicker(it)) } ?: Transition(state)
+        UiIntent.OpenModePicker -> openModePicker(state)
         UiIntent.ModeChosen -> Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent))
-        UiIntent.OpenDetail -> Transition(RemoteState.DetailSheet)
-        UiIntent.OpenCreator -> when (state) {
+        UiIntent.OpenDetail -> when (baseOf(state)) {
+            is RemoteState.LongPlayer, is RemoteState.ShortFeed -> Transition(RemoteState.DetailSheet, listOf(Effect.ClosePlayer))
+            is RemoteState.Reader -> Transition(RemoteState.DetailSheet, listOf(Effect.CloseReader))
+            else -> Transition(RemoteState.DetailSheet)
+        }
+        UiIntent.OpenCreator -> when (baseOf(state)) {
             is RemoteState.LongPlayer, is RemoteState.ShortFeed -> Transition(RemoteState.CreatorSheet, listOf(Effect.ClosePlayer))
+            is RemoteState.Reader -> Transition(RemoteState.CreatorSheet, listOf(Effect.CloseReader))
             else -> Transition(RemoteState.CreatorSheet)
         }
         is UiIntent.PlayLong -> Transition(RemoteState.LongPlayer(intent.live, returnTarget(state)))
@@ -222,7 +239,7 @@ object RemoteMachine {
             } else {
                 Transition(state, listOf(Effect.RequestExit))
             }
-            RemoteKey.MENU -> Transition(RemoteState.ModePicker(state))
+            RemoteKey.MENU -> Transition(RemoteState.Modal(ModalKind.CONTEXT_MENU, state))
             else -> pass(state)
         }
     }
@@ -348,6 +365,21 @@ object RemoteMachine {
     /** Closing a modal over the browse layer hands focus back to the zone it came from. */
     private fun closeModal(state: RemoteState.Modal) =
         Transition(state.returnTo, listOfNotNull((state.returnTo as? RemoteState.Browse)?.let(::focusOf)))
+
+    private fun openModePicker(state: RemoteState): Transition = when (state) {
+        is RemoteState.Browse -> Transition(RemoteState.ModePicker(state))
+        is RemoteState.ModePicker -> Transition(state)
+        is RemoteState.Modal -> openModePicker(state.returnTo)
+        is RemoteState.LongPlayer, is RemoteState.ShortFeed ->
+            Transition(RemoteState.ModePicker(RemoteState.BrowseContent), listOf(Effect.ClosePlayer))
+        is RemoteState.Reader ->
+            Transition(RemoteState.ModePicker(RemoteState.BrowseContent), listOf(Effect.CloseReader))
+        RemoteState.DetailSheet, RemoteState.CreatorSheet ->
+            Transition(RemoteState.ModePicker(RemoteState.BrowseContent))
+    }
+
+    private fun baseOf(state: RemoteState): RemoteState =
+        if (state is RemoteState.Modal) baseOf(state.returnTo) else state
 
     private fun commitSeek(state: RemoteState.LongPlayer, phase: LongPhase.SeekPreview) =
         Transition(state.copy(phase = LongPhase.Playing), if (phase.offsetSec != 0) listOf(Effect.SeekBy(phase.offsetSec)) else emptyList())

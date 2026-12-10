@@ -123,8 +123,10 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                 RailItem(TvIcons.Menu, if (expanded) "收起导航" else "展开导航", expanded) { expanded = !expanded }
             }
             RailItem(TvIcons.Search, "搜索", expanded, selected = vm.page == Page.SEARCH,
-                afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.SEARCH) }
+                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.SEARCH) },
+                afterPointerClick = ::leaveRailAfterPointerClick) { vm.openGlobalSearch(); enterContent() }
             RailItem(TvIcons.History, "继续观看", expanded, selected = vm.page == Page.HISTORY,
+                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.HISTORY) },
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.HISTORY) }
             ModeCapsule(
                 vm = vm,
@@ -142,6 +144,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                         expanded = expanded,
                         selected = vm.page == Page.FEED && vm.channelId == tab.id,
                         glyph = tab.title.take(1),
+                        onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.CHANNEL) },
                         afterPointerClick = ::leaveRailAfterPointerClick,
                     ) {
                         vm.selectChannel(tab)
@@ -163,6 +166,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                     label = label,
                     expanded = expanded,
                     dot = if (signedIn) TvColors.ok else null,
+                    onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.ACCOUNT) },
                 ) {
                     when {
                         signedIn -> vm.openAccount(vm.mode)
@@ -171,7 +175,8 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                     }
                 }
             }
-            RailItem(TvIcons.QrCode2, "手机扫码助手", expanded) { vm.openPhoneRemote() }
+            RailItem(TvIcons.QrCode2, "手机扫码助手", expanded,
+                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.PHONE_REMOTE) }) { vm.openPhoneRemote() }
             RailItem(
                 TvIcons.Computer,
                 when {
@@ -181,6 +186,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                 },
                 expanded,
                 selected = vm.page == Page.COMPANION,
+                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.COMPANION) },
                 afterPointerClick = ::leaveRailAfterPointerClick,
                 dot = when {
                     vm.companion.online -> TvColors.ok
@@ -189,6 +195,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                 },
             ) { openPage(Page.COMPANION) }
             RailItem(TvIcons.Settings, "设置", expanded, selected = vm.page == Page.SETTINGS,
+                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.SETTINGS) },
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.SETTINGS) }
         }
     }
@@ -207,6 +214,7 @@ private fun ModeCapsule(
         label = "${info.name} · 切换模式",
         expanded = expanded,
         dot = LocalAccent.current,
+        onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.MODE) },
     ) { vm.intent(UiIntent.OpenModePicker) }
     val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
     ModeGroup.of(vm.mode, vm.modes).siblingsOf(vm.mode, vm.hiddenModes, vm.modes).forEach { sibling ->
@@ -218,6 +226,7 @@ private fun ModeCapsule(
             apiBaseUrl = apiBaseUrl,
             label = "切换到 ${siblingInfo.label}",
             expanded = expanded,
+            onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.MODE) },
             afterPointerClick = afterPointerClick,
         ) {
             vm.chooseMode(sibling)
@@ -238,6 +247,7 @@ private fun RailItem(
     modeForIcon: Mode? = null,
     modeInfoForIcon: ModeInfo? = null,
     apiBaseUrl: String? = null,
+    onFocus: ((Boolean) -> Unit)? = null,
     afterPointerClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -246,6 +256,7 @@ private fun RailItem(
     val touchLabel = if (isTv) Modifier else Modifier.semantics { contentDescription = label }
     TvSurface(
         onClick = onClick,
+        onFocus = onFocus,
         onPointerClick = afterPointerClick?.let { afterClick ->
             {
                 onClick()

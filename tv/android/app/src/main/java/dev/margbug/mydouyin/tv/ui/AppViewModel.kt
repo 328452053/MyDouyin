@@ -294,6 +294,8 @@ data class SearchUi(
     val picking: String? = null,
     val suggest: SuggestResponse = SuggestResponse(),
     val submission: SearchSubmission? = null,
+    /** When non-null, search is locked strictly to this single platform (#469). */
+    val lockedMode: Mode? = null,
 ) {
     fun press(key: String): SearchUi =
         if (layout == KeyboardLayout.T9 && T9.options(key).isNotEmpty()) copy(picking = key) else copy(text = text + key, picking = null)
@@ -514,6 +516,12 @@ class AppViewModel internal constructor(
     // --- other panes ---
     var search by mutableStateOf(SearchUi())
         private set
+    private var searchReturnPage: Page? = null
+    private var searchReturnFocusKey: String? = null
+    internal var settingsCategory by mutableStateOf(SettingsCategory.GENERAL)
+    internal var pendingSettingsCategoryFocus by mutableStateOf<SettingsCategory?>(null)
+    internal var focusedTarget by mutableStateOf<FocusedTarget>(FocusedTarget.Rail())
+        private set
     var history by mutableStateOf<Load<List<MediaCard>>>(Load.Loading)
         private set
     var auth by mutableStateOf(AuthStatus())
@@ -633,11 +641,12 @@ class AppViewModel internal constructor(
         return apply(RemoteMachine.onKey(remote, input))
     }
 
-    /** Back inside a pane with its own depth (disk folders, the pairing pad, the T9 letter picker) steps back there first. */
+    /** Back inside a pane with its own depth (disk folders, the pairing pad, the T9 letter picker, single-mode search) steps back there first. */
     private fun backInsidePage(): Boolean = when {
         page == Page.COMPANION && pairing != null -> { cancelPairing(); true }
         page == Page.COMPANION && companionManualOpen -> { closeCompanionManual(); true }
         page == Page.SEARCH && search.picking != null -> { cancelPick(); true }
+        page == Page.SEARCH && search.lockedMode != null -> exitModeSearch()
         page == Page.FEED && currentChannel()?.kind == ChannelKind.DISK && disk != null -> diskUp()
         else -> false
     }
@@ -650,11 +659,23 @@ class AppViewModel internal constructor(
     }
 
     fun intent(intent: UiIntent) {
+        if (intent == UiIntent.FocusedRail && focusedTarget !is FocusedTarget.Rail) {
+            focusedTarget = FocusedTarget.Rail()
+        }
         apply(RemoteMachine.onIntent(remote, intent))
     }
 
     private fun apply(t: Transition): Boolean {
+        val prev = remote
         remote = t.state
+        if (prev is RemoteState.Modal && prev.kind == ModalKind.CONTEXT_MENU &&
+            t.state == RemoteState.BrowseContent && restoreFocusKey == null
+        ) {
+            val card = focusedTarget as? FocusedTarget.Card
+            if (card != null && card.fromPage == page) {
+                restoreFocusKey = card.focusKey
+            }
+        }
         t.effects.forEach(::run)
         return t.consumed
     }
@@ -704,6 +725,9 @@ class AppViewModel internal constructor(
                 leaveOverlays()
                 val targetMode = Mode.fromId(event.mode)?.takeIf { it !in hiddenModes }
                 if (targetMode != null && targetMode != mode) chooseMode(targetMode)
+                searchReturnPage = null
+                searchReturnFocusKey = null
+                search = search.copy(lockedMode = null)
                 setSearchText(event.query.trim())
                 showPage(Page.SEARCH)
                 submitSearch(event.query, allSources = event.mode == "all")
@@ -831,7 +855,9 @@ class AppViewModel internal constructor(
         if (m != mode) {
             searchJob?.cancel()
             suggestJob?.cancel()
-            search = search.copy(suggest = SuggestResponse(), submission = null)
+            searchReturnPage = null
+            searchReturnFocusKey = null
+            search = search.copy(suggest = SuggestResponse(), submission = null, lockedMode = null)
             mode = m
             hero = null
             channelId = null
@@ -844,7 +870,9 @@ class AppViewModel internal constructor(
         if (m != mode) {
             searchJob?.cancel()
             suggestJob?.cancel()
-            search = search.copy(suggest = SuggestResponse(), submission = null)
+            searchReturnPage = null
+            searchReturnFocusKey = null
+            search = search.copy(suggest = SuggestResponse(), submission = null, lockedMode = null)
         }
         if (m != mode || channels !is Load.Ready) {
             mode = m
@@ -852,6 +880,7 @@ class AppViewModel internal constructor(
             channelId = null
             loadChannels(m)
         }
+        if (focusedTarget is FocusedTarget.Card) focusedTarget = FocusedTarget.ContentOther
         page = Page.FEED
     }
 
@@ -872,7 +901,13 @@ class AppViewModel internal constructor(
 
     fun selectChannel(tab: ChannelTab, showFeed: Boolean = true) {
         channelId = tab.id
-        if (showFeed) page = Page.FEED
+        if (showFeed) {
+            searchReturnPage = null
+            searchReturnFocusKey = null
+            if (search.lockedMode != null) search = search.copy(lockedMode = null)
+            page = Page.FEED
+        }
+        if (focusedTarget is FocusedTarget.Card) focusedTarget = FocusedTarget.ContentOther
         hero = null
         when (tab.kind) {
             ChannelKind.SOURCES -> refreshSources()
@@ -883,6 +918,14 @@ class AppViewModel internal constructor(
     }
 
     fun showPage(p: Page) {
+        if (p != Page.SEARCH) {
+            searchReturnPage = null
+            searchReturnFocusKey = null
+            if (search.lockedMode != null) search = search.copy(lockedMode = null)
+        }
+        if (focusedTarget is FocusedTarget.Card && (focusedTarget as FocusedTarget.Card).fromPage != p) {
+            focusedTarget = FocusedTarget.ContentOther
+        }
         page = p
         when (p) {
             Page.HISTORY -> refreshHistory()
@@ -894,6 +937,17 @@ class AppViewModel internal constructor(
             Page.SEARCH -> if (search.suggest.hot.isEmpty()) loadSuggest()
             Page.FEED -> Unit
         }
+    }
+
+    internal fun openSettingsCategory(category: SettingsCategory) {
+        settingsCategory = category
+        pendingSettingsCategoryFocus = category
+        restoreFocusKey = null
+        showPage(Page.SETTINGS)
+        if (remote !is RemoteState.Browse) {
+            leaveOverlays()
+        }
+        remote = RemoteState.BrowseContent
     }
 
     fun feedKey(m: Mode, channel: String) = "${m.id}/$channel"
@@ -963,15 +1017,37 @@ class AppViewModel internal constructor(
         if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
     }
 
-    /** Card focus drives the hero header after 400 ms so fast scrolling never flickers it. */
-    fun onCardFocused(card: MediaCard, focusKey: String) {
+    /** Card focus drives the hero header after 400 ms and tracks the active card for MENU actions (#466). */
+    fun onCardFocused(
+        card: MediaCard,
+        focusKey: String,
+        list: List<MediaCard> = listOf(card),
+        feedKey: String? = null,
+    ) {
         restoreFocusKey = null
         lastFocusKey = focusKey
+        focusedTarget = FocusedTarget.Card(
+            card = card,
+            list = list,
+            feedKey = feedKey,
+            focusKey = focusKey,
+            fromPage = page,
+        )
         heroJob?.cancel()
         heroJob = viewModelScope.launch {
             delay(dev.margbug.mydouyin.tv.ui.theme.TvDims.HERO_DEBOUNCE_MS)
             hero = card
         }
+    }
+
+    internal fun onRailItemFocused(item: RailFocusItem) {
+        if ((remote as? RemoteState.Modal)?.kind == ModalKind.CONTEXT_MENU) return
+        focusedTarget = FocusedTarget.Rail(item)
+    }
+
+    internal fun onNonCardContentFocused() {
+        if ((remote as? RemoteState.Modal)?.kind == ModalKind.CONTEXT_MENU) return
+        focusedTarget = FocusedTarget.ContentOther
     }
 
     private var lastFocusKey: String? = null
@@ -1045,11 +1121,90 @@ class AppViewModel internal constructor(
         ensureFeed(source, ui.channel)
     }
 
+    /** Plays [card] immediately from a context menu action, bypassing the detail sheet when possible. */
+    fun playCardImmediately(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
+        if (card.reservationOnly()) {
+            showToast("这部短剧还未上线")
+            return
+        }
+        restoreFocusKey = lastFocusKey
+        when {
+            card.isUserCard -> openCreator(card)
+            card.source == Mode.FANQIE -> openReader(card)
+            openActionFor(card) == OpenAction.DETAIL -> {
+                playOrigin = card
+                play(requestFor(card), live = card.isLive)
+            }
+            else -> openCard(card, list, feedKey)
+        }
+    }
+
+    /** Opens the detail sheet for the item currently playing in ShortFeed or LongPlayer (#466). */
+    fun openCurrentPlayerDetail() {
+        val card = currentPlayerCard() ?: return
+        openDetail(card)
+    }
+
+    internal fun currentPlayerCard(): MediaCard? {
+        val origin = playbackQueue?.current ?: playOrigin
+        val s = playback.session
+        return when {
+            origin != null && (s == null || (origin.source == s.source && origin.id == s.id)) -> origin
+            s != null -> MediaCard(
+                source = s.source,
+                id = s.id,
+                title = s.title,
+                subtitle = s.subtitle,
+                author = s.author,
+                authorId = s.authorId,
+                cover = s.cover,
+                isLive = s.isLive,
+                isVertical = s.isVertical,
+                totalEpisodes = s.episodes.size,
+            )
+            else -> origin
+        }
+    }
+
+    /** Closes any active context menu/player and opens ModePickerOverlay (#466). */
+    fun openModePickerFromContextMenu() {
+        intent(UiIntent.OpenModePicker)
+    }
+
+    /** Dismisses ContextMenuModal without emitting a conflicting focus restore before navigating away. */
+    internal fun dismissContextMenuForAction() {
+        val m = remote as? RemoteState.Modal ?: return
+        if (m.kind == ModalKind.CONTEXT_MENU) {
+            remote = m.returnTo
+        }
+    }
+
+    /** Refreshes the active browse/history/search/creator list (#466). */
+    fun refreshCurrentBrowseList() {
+        when {
+            remote == RemoteState.DetailSheet -> detail?.card?.let(::fetchDetail)
+            remote == RemoteState.CreatorSheet -> reloadCreator()
+            page == Page.HISTORY -> refreshHistory()
+            page == Page.SEARCH -> if (search.submission != null) retrySearch() else loadSuggest(immediate = true)
+            page == Page.COMPANION -> viewModelScope.launch { refreshCompanion() }
+            page == Page.FEED -> when (val tab = currentChannel()) {
+                null -> loadChannels(mode)
+                else -> when (tab.kind) {
+                    ChannelKind.SOURCES -> refreshSources()
+                    ChannelKind.DISK -> if (disk != null) listDisk() else refreshSources()
+                    ChannelKind.LIVE -> if (mode == Mode.TVBOX) refreshLiveGroups() else reloadFeed()
+                    else -> reloadFeed()
+                }
+            }
+            else -> Unit
+        }
+    }
+
     fun openCreator(card: MediaCard) {
         openCreator(
             source = card.source,
             authorId = card.creatorAuthorId,
-            name = card.title.ifEmpty { card.author },
+            name = if (card.isUserCard) card.title.ifEmpty { card.author } else card.author.ifEmpty { card.title },
             avatar = card.authorAvatarUrl,
             subtitle = if (card.isUserCard) card.subtitle else "",
             followed = card.extra["followed"]?.jsonPrimitive?.booleanOrNull,
@@ -1575,6 +1730,65 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- search
 
+    /** Opens the top-left global search pane (unlocked, supports all-sources aggregation). */
+    fun openGlobalSearch() {
+        searchReturnPage = null
+        searchReturnFocusKey = null
+        if (search.lockedMode != null) {
+            searchJob?.cancel()
+            suggestJob?.cancel()
+            search = search.copy(lockedMode = null, submission = null, suggest = SuggestResponse())
+        }
+        showPage(Page.SEARCH)
+    }
+
+    /**
+     * Opens search strictly locked to [targetMode] from the right-pane header or context menu (#469).
+     * Pressing Back returns cleanly to [returnPage] instead of jumping to the left rail.
+     */
+    fun openModeSearch(
+        targetMode: Mode = mode,
+        returnPage: Page = if (page == Page.SEARCH) (searchReturnPage ?: Page.FEED) else page,
+    ) {
+        if (!modeSupportsSearch(targetMode, modeInfo(targetMode))) return
+        if (remote !is RemoteState.Browse) {
+            leaveOverlays()
+        }
+        searchJob?.cancel()
+        suggestJob?.cancel()
+        val restoreKey = if (returnPage == Page.FEED || returnPage == Page.HISTORY) {
+            (focusedTarget as? FocusedTarget.Card)?.takeIf { it.fromPage == returnPage }?.focusKey ?: lastFocusKey
+        } else {
+            null
+        }
+        searchReturnPage = returnPage
+        searchReturnFocusKey = restoreKey
+        search = SearchUi(layout = search.layout, lockedMode = targetMode)
+        focusedTarget = FocusedTarget.ContentOther
+        restoreFocusKey = null
+        page = Page.SEARCH
+        if (remote != RemoteState.BrowseContent) {
+            remote = RemoteState.BrowseContent
+        }
+        loadSuggest(immediate = true)
+    }
+
+    /** Exits locked single-mode search and returns focus to the browse pane it came from (#469). */
+    fun exitModeSearch(): Boolean {
+        if (page != Page.SEARCH || search.lockedMode == null) return false
+        searchJob?.cancel()
+        suggestJob?.cancel()
+        val dest = searchReturnPage ?: Page.FEED
+        val restore = searchReturnFocusKey
+        searchReturnPage = null
+        searchReturnFocusKey = null
+        search = search.copy(lockedMode = null)
+        page = dest
+        restoreFocusKey = restore ?: FOCUS_FIRST
+        _focus.tryEmit(Effect.FocusContent)
+        return true
+    }
+
     /** An on-screen key or a remote's number key: types it, or opens its T9 letter picker. */
     fun pressKey(key: String) = edit(search.press(key))
     fun pickLetter(char: String) = edit(search.pick(char))
@@ -1593,16 +1807,18 @@ class AppViewModel internal constructor(
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
 
-    private fun loadSuggest() {
+    private fun loadSuggest(immediate: Boolean = false) {
         val c = client ?: return
         val q = search.text
-        val currentMode = mode
+        val targetMode = search.lockedMode ?: mode
         suggestJob?.cancel()
         suggestJob = viewModelScope.launch {
-            delay(250)
-            runCatching { c.suggest(q, currentMode) }.onSuccess {
+            if (!immediate) delay(250)
+            runCatching { c.suggest(q, targetMode) }.onSuccess {
                 ensureActive()
-                search = search.withSuggest(it)
+                if ((search.lockedMode ?: mode) == targetMode) {
+                    search = search.withSuggest(it)
+                }
             }
         }
     }
@@ -1610,7 +1826,8 @@ class AppViewModel internal constructor(
     fun submitSearch(query: String, allSources: Boolean = false) {
         val q = query.trim()
         if (q.isEmpty()) return
-        runSearch(SearchSubmission(q, if (allSources) null else mode))
+        val targetMode = search.lockedMode ?: if (allSources) null else mode
+        runSearch(SearchSubmission(q, targetMode))
     }
 
     fun retrySearch() {
@@ -2302,6 +2519,17 @@ class AppViewModel internal constructor(
         CoreRuntime.stop()
     }
 }
+
+/** Modes that support platform search (built-ins plus plugins declaring search / ai_search or open capabilities). */
+internal fun modeSupportsSearch(mode: Mode, info: ModeInfo? = null): Boolean {
+    if (info?.isPlugin == true || mode !in Mode.entries) {
+        val caps = info?.capabilities.orEmpty()
+        return caps.isEmpty() || caps.any { it.equals("search", ignoreCase = true) || it.equals("ai_search", ignoreCase = true) }
+    }
+    return true
+}
+
+internal fun modeSearchButtonLabel(info: ModeInfo): String = "搜索${info.label}"
 
 /** Modes with a direct QR / device-code login flow on TV; others use phone cookie import or companion sync. */
 internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {

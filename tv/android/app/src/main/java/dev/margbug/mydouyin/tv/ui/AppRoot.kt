@@ -177,6 +177,7 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
             ModalKind.LOGIN -> LoginModal(vm)
             ModalKind.LOGOUT -> AccountModal(vm)
             ModalKind.SLEEP_TIMER -> SleepTimerModal(vm)
+            ModalKind.CONTEXT_MENU -> ContextMenuModal(vm, remote.returnTo)
         }
     }
     WebLoginDialog(vm)

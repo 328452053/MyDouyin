@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.player
 import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -411,6 +413,9 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = if (phase == LongPhase.BottomDrawer) 230.dp else 64.dp, start = 96.dp, end = 96.dp))
         if (session == null) {
             if (audio == null) StatusMessage("正在解析播放地址…", Modifier.align(Alignment.Center))
+            if (phase == LongPhase.BottomDrawer) {
+                LoadingPlayerDrawer(vm, Modifier.align(Alignment.BottomCenter))
+            }
         } else {
             if (pb.buffering && audio == null) Text("缓冲中…", color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
             pb.error?.let {
@@ -493,6 +498,9 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
         }
         if (session == null) {
             if (audio == null) StatusMessage("正在解析播放地址…", Modifier.align(Alignment.Center))
+            if (phase == LongPhase.BottomDrawer) {
+                LoadingPlayerDrawer(vm, Modifier.align(Alignment.BottomCenter))
+            }
         } else {
             if (pb.buffering && audio == null) Text("缓冲中…", color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
             pb.error?.let {
@@ -902,6 +910,19 @@ internal enum class DrawerTab(val label: String) {
     }
 }
 
+internal fun canOpenPlayerDetail(session: PlaySession?, card: MediaCard?): Boolean {
+    val source = session?.source ?: card?.source ?: return false
+    if (session?.isLive == true || card?.isLive == true || source == Mode.LIVE) return false
+    return (session?.episodes?.size ?: 0) > 1 ||
+        (card?.totalEpisodes ?: 0) > 1 ||
+        source == Mode.HONGGUO ||
+        source == Mode.TVBOX ||
+        source == Mode.RENREN ||
+        source == Mode.FANQIE ||
+        source == Mode.XIMALAYA ||
+        source == Mode.DONGPIAN
+}
+
 internal fun drawerTabs(s: PlaySession) = buildList {
     if (s.episodes.size > 1) add(DrawerTab.EPISODES)
     if (s.routes.size > 1) add(DrawerTab.ROUTES)
@@ -910,8 +931,46 @@ internal fun drawerTabs(s: PlaySession) = buildList {
     if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
     if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
-    if (s.actions.canLike || s.actions.canCollect || s.actions.canFollow || (s.source == Mode.DOUYIN && s.authorId.isNotEmpty())) add(DrawerTab.INTERACT)
+    if (s.actions.canLike || s.actions.canCollect || s.actions.canFollow ||
+        (s.source == Mode.DOUYIN && s.authorId.isNotEmpty()) ||
+        canOpenPlayerDetail(s, null)
+    ) add(DrawerTab.INTERACT)
     add(DrawerTab.SLEEP)
+}
+
+@Composable
+private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
+    val isTv = LocalIsTv.current
+    val first = remember { FocusRequester() }
+    BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+    val focusTrap = if (isTv) {
+        Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+    } else Modifier
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF2000000), Color.Black)))
+            .padding(
+                start = if (isTv) TvDims.overscanH else 16.dp,
+                end = if (isTv) TvDims.overscanH else 16.dp,
+                bottom = if (isTv) TvDims.overscanV else 16.dp,
+                top = 36.dp,
+            )
+            .then(focusTrap),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PillButton(
+            sleepTimerButtonLabel(vm.sleepTimer.state),
+            vm::openSleepTimerModal,
+            if (isTv) Modifier.focusRequester(first) else Modifier,
+            selected = vm.sleepTimer.state.isActive,
+        )
+        PillButton("切换平台", vm::openModePickerFromContextMenu)
+    }
+    if (isTv) LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { first.requestFocus() }
+    }
 }
 
 @Composable
@@ -922,20 +981,31 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
     var tab by rememberSaveable { mutableStateOf(initialTab ?: tabs.firstOrNull() ?: DrawerTab.SPEED) }
     val first = remember { FocusRequester() }
     fun picked() = vm.intent(UiIntent.PickedFromList)
+    BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
     val padding = if (isTv) {
         Modifier.padding(start = TvDims.overscanH, end = TvDims.overscanH, bottom = TvDims.overscanV, top = 36.dp)
     } else {
         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
             .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 36.dp)
     }
+    val focusTrap = if (isTv) {
+        Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+    } else Modifier
     Column(
-        modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF2000000), Color.Black))).then(padding),
+        modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF2000000), Color.Black)))
+            .then(padding)
+            .then(focusTrap),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer(first) else Modifier) {
             items(tabs) { t ->
                 val text = if (t == DrawerTab.SLEEP) sleepTimerButtonLabel(vm.sleepTimer.state) else t.labelFor(s.source)
                 PillButton(text, { tab = t }, if (isTv && t == tabs.first()) Modifier.focusRequester(first) else Modifier, selected = t == tab, onFocus = { if (it) tab = t })
+            }
+            item(key = "switch-mode") {
+                PillButton("切换平台", vm::openModePickerFromContextMenu)
             }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
@@ -972,7 +1042,14 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     )
                 }
                 DrawerTab.INTERACT -> {
-                    if (s.actions.canLike) item { PillButton("点赞 ${s.actions.likeCount}", { vm.interact(InteractAction.LIKE) }, leading = "♥") }
+                    if (s.actions.canLike) {
+                        val likeText = when {
+                            s.actions.liked -> "取消点赞"
+                            s.actions.likeCount > 0 -> "点赞 ${s.actions.likeCount}"
+                            else -> "点赞"
+                        }
+                        item { PillButton(likeText, { vm.interact(InteractAction.LIKE) }, selected = s.actions.liked, leading = "♥") }
+                    }
                     if (s.source == Mode.BILI) {
                         item { PillButton("投币", { vm.interact(InteractAction.COIN) }) }
                         item { PillButton("一键三连", { vm.interact(InteractAction.TRIPLE) }) }
@@ -990,7 +1067,10 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                         item { PillButton(followLabel, { vm.interact(InteractAction.FOLLOW) }, selected = s.actions.followed) }
                     }
                     if (s.source == Mode.DOUYIN && vm.authorIdOf(s).isNotEmpty()) {
-                        item { PillButton("作者主页", { vm.openCurrentPlayerCreator() }, leading = "👤") }
+                        item { PillButton("进入作者主页", { vm.openCurrentPlayerCreator() }, leading = "👤") }
+                    }
+                    if (canOpenPlayerDetail(s, vm.playbackQueue?.current ?: vm.playOrigin)) {
+                        item { PillButton("查看剧集详情", { vm.openCurrentPlayerDetail() }) }
                     }
                 }
                 DrawerTab.SLEEP -> items(SleepTimerPreset.entries) { preset ->
@@ -1099,8 +1179,20 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
             val sleepState = vm.sleepTimer.state
             val canOpenCreator = canOpenCreatorPage(session, card)
-            val buttons = remember(session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator) {
-                shortFeedButtons(session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator)
+            val canOpenDetail = canOpenPlayerDetail(session, card)
+            val danmakuEnabled = vm.settings.danmakuEnabled
+            val buttons = remember(session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail, danmakuEnabled) {
+                shortFeedButtons(
+                    session = session,
+                    clean = cleanScreen,
+                    speed = pb.speed,
+                    relatedCount = relatedCount,
+                    sleepState = sleepState,
+                    canOpenCreator = canOpenCreator,
+                    canOpenDetail = canOpenDetail,
+                    danmakuEnabled = danmakuEnabled,
+                    includeSwitchMode = true,
+                )
             }
             // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
             val chrome = rememberChromeVisible(vm, pinned = docked || drawer || options)
@@ -1657,10 +1749,13 @@ private fun CommentRow(c: Comment, modifier: Modifier) {
 internal sealed interface DockAction {
     data class Interact(val action: InteractAction) : DockAction
     data object OpenCreator : DockAction
+    data object OpenDetail : DockAction
     data object RelatedWorks : DockAction
+    data object ToggleDanmaku : DockAction
     data object PlaybackOptions : DockAction
     data object SleepTimer : DockAction
     data object ToggleClean : DockAction
+    data object SwitchMode : DockAction
 }
 
 internal data class DockButton(
@@ -1686,18 +1781,41 @@ internal fun shortFeedButtons(
     relatedCount: Int = 0,
     sleepState: SleepTimerState = SleepTimerState.Off,
     canOpenCreator: Boolean = canOpenCreatorPage(session, null),
+    canOpenDetail: Boolean = false,
+    danmakuEnabled: Boolean? = null,
+    includeSwitchMode: Boolean = false,
 ) = buildList {
     val actions = session?.actions
     if (actions?.canLike == true) {
-        val text = if (actions.likeCount > 0) "点赞 ${actions.likeCount}" else "点赞"
+        val text = when {
+            includeSwitchMode && actions.liked -> "取消点赞"
+            actions.likeCount > 0 -> "点赞 ${actions.likeCount}"
+            else -> "点赞"
+        }
         add(DockButton("点赞", DockAction.Interact(InteractAction.LIKE), "♥", actions.liked, text))
     }
-    if (actions?.canCollect == true) add(DockButton("收藏", DockAction.Interact(InteractAction.COLLECT), "★", actions.collected))
-    if (actions?.canFollow == true) add(DockButton("关注", DockAction.Interact(InteractAction.FOLLOW), "+", actions.followed))
+    if (actions?.canCollect == true) {
+        val text = if (actions.collected) "取消收藏" else "收藏"
+        add(DockButton("收藏", DockAction.Interact(InteractAction.COLLECT), "★", actions.collected, text))
+    }
+    if (actions?.canFollow == true) {
+        val isDrama = session.source == Mode.HONGGUO
+        val text = when {
+            isDrama && actions.followed -> "已追剧"
+            isDrama -> "追剧"
+            actions.followed -> "已关注"
+            else -> "关注"
+        }
+        add(DockButton("关注", DockAction.Interact(InteractAction.FOLLOW), "+", actions.followed, text))
+    }
     if (canOpenCreator) add(DockButton("主页", DockAction.OpenCreator, "👤", text = "作者主页"))
+    if (canOpenDetail) add(DockButton("剧集详情", DockAction.OpenDetail, text = "查看剧集详情"))
     if (session?.source == Mode.HONGGUO || relatedCount > 0) {
         val text = if (relatedCount > 0) "相关作品 ($relatedCount)" else "相关作品"
         add(DockButton("相关作品", DockAction.RelatedWorks, text = text))
+    }
+    if (danmakuEnabled != null && session?.danmaku?.supported == true) {
+        add(DockButton("弹幕", DockAction.ToggleDanmaku, selected = danmakuEnabled, text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"))
     }
     session?.let { playbackOptionsText(it, speed) }?.let { add(DockButton("画质倍速", DockAction.PlaybackOptions, text = it)) }
     add(
@@ -1709,15 +1827,19 @@ internal fun shortFeedButtons(
         ),
     )
     add(DockButton(if (clean) "显示信息" else "清屏", DockAction.ToggleClean))
+    if (includeSwitchMode) add(DockButton("切换平台", DockAction.SwitchMode, text = "切换平台"))
 }
 
 private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
     is DockAction.Interact -> interact(action.action)
     DockAction.OpenCreator -> openCurrentPlayerCreator()
+    DockAction.OpenDetail -> openCurrentPlayerDetail()
     DockAction.RelatedWorks -> openRelatedWorksDrawer()
+    DockAction.ToggleDanmaku -> updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) }
     DockAction.PlaybackOptions -> intent(UiIntent.OpenPlaybackOptions)
     DockAction.SleepTimer -> openSleepTimerModal()
     DockAction.ToggleClean -> toggleClean()
+    DockAction.SwitchMode -> openModePickerFromContextMenu()
 }
 
 /** The vertical feed's quality and speed picker: a pick applies at once and closes it. */
@@ -1775,14 +1897,18 @@ private fun ActionDock(
 ) {
     val first = remember { FocusRequester() }
     var hasFocus by remember { mutableStateOf(false) }
+    BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
     // As wide as its widest button, capped to the available width so 「画质 1080P · 倍速 1.25×」 is never cut.
     Column(
         Modifier
             .width(IntrinsicSize.Max)
             .widthIn(min = DOCK_MIN_WIDTH, max = maxWidth)
+            .verticalScroll(rememberScrollState())
             .onFocusChanged { hasFocus = it.hasFocus }
-            .focusRestorer(first),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .focusProperties { onExit = { cancelFocusChange() } }
+            .focusRestorer(first)
+            .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         buttons.forEachIndexed { index, button ->
             PillButton(

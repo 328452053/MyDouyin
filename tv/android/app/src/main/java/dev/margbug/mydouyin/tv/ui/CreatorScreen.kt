@@ -166,7 +166,7 @@ fun CreatorScreen(vm: AppViewModel, blocked: Boolean) {
                                         modifier = if (isTv && i == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                         onClick = { vm.openCard(card, items, key) },
                                         onFocused = {
-                                            vm.onCardFocused(card, focusKey)
+                                            vm.onCardFocused(card, focusKey, items, key)
                                             if (isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(ui.source, ui.channel)
                                         },
                                         restoreFocus = vm.restoreFocusKey == focusKey,

@@ -219,6 +219,7 @@ private fun ReaderMenu(vm: AppViewModel, ch: ReadChapter?) {
                 }
             }
             PillButton("目录", { vm.readerContents() })
+            PillButton("切换平台", vm::openModePickerFromContextMenu)
             PillButton("退出阅读", { vm.intent(UiIntent.CloseReader) })
         }
     }

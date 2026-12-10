@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -301,7 +302,10 @@ fun MediaCardView(
     val isTv = LocalIsTv.current
     LaunchedEffect(isTv, restoreFocus) {
         if (isTv && restoreFocus) {
-            runCatching { requester.requestFocus() }
+            if (!runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                withFrameNanos { }
+                runCatching { requester.requestFocus() }
+            }
             onRestored()
         }
     }

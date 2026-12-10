@@ -103,58 +103,105 @@ fun SearchPane(vm: AppViewModel) {
         return
     }
     val s = vm.search
-    Row(Modifier.fillMaxSize().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Column(Modifier.width(264.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                s.text.ifEmpty { if (s.layout == KeyboardLayout.T9) "按数字键选首字母" else "输入拼音首字母或英文" },
-                style = MaterialTheme.typography.titleMedium,
-                color = if (s.text.isEmpty()) TvColors.textFaint else TvColors.text,
-                maxLines = 1,
-                modifier = Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp)).padding(14.dp),
-            )
-            if (s.layout == KeyboardLayout.T9) T9Keypad(vm, s.picking) else LetterKeypad(vm)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("⌫", vm::backspace)
-                PillButton("清空", vm::clearInput)
-                PillButton(if (s.layout == KeyboardLayout.T9) "A–Z" else "T9", vm::toggleKeyboard)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("搜索", { vm.submitSearch(s.text) }, selected = true)
-                PillButton("手机输入", vm::openPhoneRemote, leading = "📱")
+    val locked = s.lockedMode
+    val lockedInfo = locked?.let { vm.modeInfo(it) }
+    val firstKeyFocus = remember { FocusRequester() }
+    LaunchedEffect(locked, s.layout) {
+        if (locked != null) {
+            repeat(3) {
+                withFrameNanos { }
+                if (runCatching { firstKeyFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
             }
         }
-        val candidates = s.candidates()
-        LazyColumn(
-            Modifier.width(200.dp).fillMaxHeight().focusRestorer(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp),
-        ) {
-            item { Text(if (s.text.isEmpty()) "热搜与最近" else "猜你想搜", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim) }
-            items(candidates, key = { it }) { word ->
-                val recent = word in s.suggest.recent
+    }
+    Column(Modifier.fillMaxSize().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (lockedInfo != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(modeSearchButtonLabel(lockedInfo), style = MaterialTheme.typography.titleLarge, color = TvColors.text)
+                    Text(
+                        "仅当前平台",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalAccent.current,
+                        modifier = Modifier
+                            .background(LocalAccent.current.copy(alpha = 0.2f), RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
                 PillButton(
-                    word,
-                    { vm.submitSearch(word) },
-                    Modifier.fillMaxWidth(),
-                    leading = if (recent) "↺" else if (word in s.suggest.hot) "🔥" else null,
+                    "返回${lockedInfo.label}",
+                    { vm.exitModeSearch() },
+                    leading = "‹",
+                    onFocus = { if (it) vm.onNonCardContentFocused() },
                 )
             }
-            if (s.suggest.recent.isNotEmpty()) item { PillButton("清空最近搜索", { vm.deleteRecent("") }) }
         }
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val submission = s.submission
-            val query = submission?.query ?: s.text.trim()
-            SearchScopeButton(query, submission, vm::submitSearch)
-            if (submission == null) {
-                StatusMessage("挑一个词，或者用手机扫码输入")
-            } else when (val r = submission.load) {
-                Load.Loading -> StatusMessage("正在搜索「${submission.query}」…")
-                is Load.Failed -> ErrorPane(vm, r.error, retry = vm::retrySearch)
-                is Load.Ready -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val listWidth = maxWidth
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
-                        LazyColumn(Modifier.fillMaxSize().focusRestorer(), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(bottom = 120.dp)) {
-                            searchResultItems(vm, submission, r.value, listWidth, isTv = true)
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.width(264.dp).focusRestorer(firstKeyFocus), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    s.text.ifEmpty {
+                        if (lockedInfo != null) "搜索 ${lockedInfo.label}（${if (s.layout == KeyboardLayout.T9) "按数字键选首字母" else "输入首字母或英文"}）"
+                        else if (s.layout == KeyboardLayout.T9) "按数字键选首字母" else "输入拼音首字母或英文"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (s.text.isEmpty()) TvColors.textFaint else TvColors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp)).padding(14.dp),
+                )
+                if (s.layout == KeyboardLayout.T9) T9Keypad(vm, s.picking, firstKeyFocus) else LetterKeypad(vm, firstKeyFocus)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("⌫", vm::backspace, onFocus = { if (it) vm.onNonCardContentFocused() })
+                    PillButton("清空", vm::clearInput, onFocus = { if (it) vm.onNonCardContentFocused() })
+                    PillButton(if (s.layout == KeyboardLayout.T9) "A–Z" else "T9", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("搜索", { vm.submitSearch(s.text) }, selected = true, onFocus = { if (it) vm.onNonCardContentFocused() })
+                    PillButton("手机输入", vm::openPhoneRemote, leading = "📱", onFocus = { if (it) vm.onNonCardContentFocused() })
+                }
+            }
+            val candidates = s.candidates()
+            LazyColumn(
+                Modifier.width(200.dp).fillMaxHeight().focusRestorer(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp),
+            ) {
+                item { Text(if (s.text.isEmpty()) "热搜与最近" else "猜你想搜", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim) }
+                items(candidates, key = { it }) { word ->
+                    val recent = word in s.suggest.recent
+                    PillButton(
+                        word,
+                        { vm.submitSearch(word) },
+                        Modifier.fillMaxWidth(),
+                        leading = if (recent) "↺" else if (word in s.suggest.hot) "🔥" else null,
+                        onFocus = { if (it) vm.onNonCardContentFocused() },
+                    )
+                }
+                if (s.suggest.recent.isNotEmpty()) {
+                    item { PillButton("清空最近搜索", { vm.deleteRecent("") }, onFocus = { if (it) vm.onNonCardContentFocused() }) }
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val submission = s.submission
+                val query = submission?.query ?: s.text.trim()
+                if (locked == null) {
+                    SearchScopeButton(query, submission, vm::submitSearch)
+                }
+                if (submission == null) {
+                    StatusMessage(if (lockedInfo != null) "输入关键词搜索 ${lockedInfo.label}，或用手机扫码输入" else "挑一个词，或者用手机扫码输入")
+                } else when (val r = submission.load) {
+                    Load.Loading -> StatusMessage("正在搜索「${submission.query}」…")
+                    is Load.Failed -> ErrorPane(vm, r.error, retry = vm::retrySearch)
+                    is Load.Ready -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val listWidth = maxWidth
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
+                            LazyColumn(Modifier.fillMaxSize().focusRestorer(), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(bottom = 120.dp)) {
+                                searchResultItems(vm, submission, r.value, listWidth, isTv = true)
+                            }
                         }
                     }
                 }
@@ -227,8 +274,13 @@ private fun LazyListScope.searchResultItems(
                     contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                     modifier = Modifier.focusRestorer(),
                 ) {
-                    items(section.items, key = { "${it.source.id}:${it.id}" }) { card ->
-                        UserCardView(card, onClick = { vm.openCard(card, section.items) })
+                    itemsIndexed(section.items, key = { _, it -> "${it.source.id}:${it.id}" }) { idx, card ->
+                        val focusKey = "search/$secKey/user/${card.id}/$idx"
+                        UserCardView(
+                            card = card,
+                            onClick = { vm.openCard(card, section.items) },
+                            onFocused = { vm.onCardFocused(card, focusKey, section.items, null) },
+                        )
                     }
                 }
             }
@@ -246,6 +298,7 @@ private fun LazyListScope.searchResultItems(
                     row.forEachIndexed { colIndex, card ->
                         val cardAspect = if (card.source.vertical || card.isVertical) Aspect.VERTICAL else card.aspect
                         val flatIndex = rowIndex * columns + colIndex
+                        val focusKey = "search/$secKey/grid/${card.id}/$flatIndex"
                         MediaCardView(
                             card = card,
                             aspect = cardAspect,
@@ -253,10 +306,13 @@ private fun LazyListScope.searchResultItems(
                             modifier = Modifier.weight(1f),
                             onClick = { vm.openCard(card, section.items, qKey) },
                             onFocused = {
+                                vm.onCardFocused(card, focusKey, section.items, qKey)
                                 if (isTv && section.nextCursor.isNotEmpty() && nearGridEnd(flatIndex, section.items.size, columns)) {
                                     vm.loadMoreSearch(section)
                                 }
                             },
+                            restoreFocus = vm.restoreFocusKey == focusKey,
+                            onRestored = { vm.restoreFocusKey = null },
                         )
                     }
                     repeat(columns - row.size) {
@@ -311,8 +367,13 @@ private fun SearchHorizontalRow(
         modifier = Modifier.focusRestorer(),
     ) {
         itemsIndexed(section.items, key = { _, c -> "${c.source.id}:${c.id}" }) { index, card ->
+            val focusKey = "search/${section.sectionKey}/row/${card.id}/$index"
             if (card.isUserCard) {
-                UserCardView(card, onClick = { vm.openCard(card, section.items) })
+                UserCardView(
+                    card = card,
+                    onClick = { vm.openCard(card, section.items) },
+                    onFocused = { vm.onCardFocused(card, focusKey, section.items, qKey) },
+                )
             } else {
                 val aspect = if (card.source.vertical || card.isVertical) Aspect.VERTICAL else card.aspect
                 MediaCardView(
@@ -321,10 +382,13 @@ private fun SearchHorizontalRow(
                     onClick = { vm.openCard(card, section.items, qKey) },
                     width = if (aspect == Aspect.LANDSCAPE) 160.dp else 104.dp,
                     onFocused = {
+                        vm.onCardFocused(card, focusKey, section.items, qKey)
                         if (isTv && section.nextCursor.isNotEmpty() && nearRowEnd(index, section.items.size)) {
                             vm.loadMoreSearch(section)
                         }
                     },
+                    restoreFocus = vm.restoreFocusKey == focusKey,
+                    onRestored = { vm.restoreFocusKey = null },
                 )
             }
         }
@@ -343,10 +407,11 @@ private fun SearchHorizontalRow(
 }
 
 @Composable
-private fun UserCardView(card: MediaCard, onClick: () -> Unit) {
+private fun UserCardView(card: MediaCard, onClick: () -> Unit, onFocused: (() -> Unit)? = null) {
     val coverUrl = LocalCoverUrl.current(card)
     TvSurface(
         onClick = onClick,
+        onFocus = onFocused?.let { cb -> { if (it) cb() } },
         modifier = Modifier.width(176.dp),
         shape = RoundedCornerShape(14.dp),
     ) {
@@ -380,11 +445,18 @@ private fun UserCardView(card: MediaCard, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LetterKeypad(vm: AppViewModel) {
+private fun LetterKeypad(vm: AppViewModel, firstKeyFocus: FocusRequester) {
     LETTER_KEYS.chunked(6).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             row.forEach { k ->
-                TvSurface(onClick = { vm.pressKey(k) }, modifier = Modifier.size(37.dp), shape = RoundedCornerShape(8.dp)) {
+                TvSurface(
+                    onClick = { vm.pressKey(k) },
+                    onFocus = { if (it) vm.onNonCardContentFocused() },
+                    modifier = Modifier
+                        .size(37.dp)
+                        .then(if (k == "A") Modifier.focusRequester(firstKeyFocus) else Modifier),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
                     Text(k, style = MaterialTheme.typography.titleSmall, color = TvColors.text, modifier = Modifier.align(Alignment.Center))
                 }
             }
@@ -397,8 +469,10 @@ private fun LetterKeypad(vm: AppViewModel) {
  * focused one, Back cancels ([AppViewModel.backInsidePage]), and focus goes back to the key either way.
  */
 @Composable
-private fun T9Keypad(vm: AppViewModel, picking: String?) {
-    val keyFocus = remember { T9.KEYS.keys.associateWith { FocusRequester() } }
+private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusRequester) {
+    val keyFocus = remember(firstKeyFocus) {
+        T9.KEYS.keys.associateWith { k -> if (k == "1") firstKeyFocus else FocusRequester() }
+    }
     val firstOption = remember { FocusRequester() }
     var returnTo by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(picking) {
@@ -418,6 +492,7 @@ private fun T9Keypad(vm: AppViewModel, picking: String?) {
                     row.forEach { k ->
                         TvSurface(
                             onClick = { vm.pressKey(k) },
+                            onFocus = { if (it) vm.onNonCardContentFocused() },
                             modifier = Modifier.size(width = 82.dp, height = 54.dp).focusRequester(keyFocus.getValue(k))
                                 .focusProperties { canFocus = picking == null },
                             shape = RoundedCornerShape(8.dp),
@@ -469,9 +544,19 @@ private fun T9Keypad(vm: AppViewModel, picking: String?) {
 @Composable
 private fun TouchSearchPane(vm: AppViewModel) {
     val state = vm.search
+    val locked = state.lockedMode
+    val lockedInfo = locked?.let { vm.modeInfo(it) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val fieldFocus = remember { FocusRequester() }
     val accent = LocalAccent.current
+    BackHandler(enabled = locked != null) { vm.exitModeSearch() }
+    LaunchedEffect(locked) {
+        if (locked != null) {
+            withFrameNanos { }
+            runCatching { fieldFocus.requestFocus() }
+        }
+    }
     fun submit(word: String, allSources: Boolean = false) {
         if (word.isBlank()) return
         if (word != state.text) vm.setSearchText(word)
@@ -483,11 +568,15 @@ private fun TouchSearchPane(vm: AppViewModel) {
         Row(
             Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (lockedInfo != null) {
+                PillButton("返回", { vm.exitModeSearch() }, leading = "‹")
+            }
             BasicTextField(
                 value = state.text,
                 onValueChange = vm::setSearchText,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(fieldFocus),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = TvColors.text),
                 cursorBrush = SolidColor(accent),
@@ -495,7 +584,13 @@ private fun TouchSearchPane(vm: AppViewModel) {
                 keyboardActions = KeyboardActions(onSearch = { submit(state.text) }),
                 decorationBox = { field ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (state.text.isEmpty()) Text("搜索视频、剧集或作者", color = TvColors.textDim, style = MaterialTheme.typography.bodyLarge)
+                        if (state.text.isEmpty()) {
+                            Text(
+                                if (lockedInfo != null) "搜索 ${lockedInfo.label}…" else "搜索视频、剧集或作者",
+                                color = TvColors.textDim,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
                         field()
                     }
                 },
@@ -540,7 +635,7 @@ private fun TouchSearchPane(vm: AppViewModel) {
                     item { SearchWords("猜你想搜", state.suggest.suggestions, ::submit) }
                 }
                 val query = state.text.trim().ifEmpty { submission?.query.orEmpty() }
-                if (query.isNotEmpty()) item { SearchScopeButton(query, submission, ::submit) }
+                if (locked == null && query.isNotEmpty()) item { SearchScopeButton(query, submission, ::submit) }
                 if (submission != null) when (val result = submission.load) {
                     Load.Loading -> item { StatusMessage("正在搜索「${submission.query}」…") }
                     is Load.Failed -> item { ErrorPane(vm, result.error, retry = vm::retrySearch) }
@@ -596,7 +691,7 @@ fun HistoryPane(vm: AppViewModel) {
                                     width = null,
                                     onClick = { vm.openCard(card) },
                                     onLongClick = { vm.deleteHistory(card) },
-                                    onFocused = { vm.onCardFocused(card, focusKey) },
+                                    onFocused = { vm.onCardFocused(card, focusKey, h.value, null) },
                                     restoreFocus = vm.restoreFocusKey == focusKey || (i == 0 && vm.restoreFocusKey == FOCUS_FIRST),
                                     onRestored = { vm.restoreFocusKey = null },
                                 )
@@ -668,8 +763,22 @@ fun SettingsPane(vm: AppViewModel) {
     val s = vm.settings
     val hidden = vm.hiddenModes
     val isTv = LocalIsTv.current
-    var category by rememberSaveable { mutableStateOf(SettingsCategory.GENERAL) }
+    val category = vm.settingsCategory
+    val tabRequesters = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
+    val selectedTabFocus = tabRequesters.getValue(category)
     fun set(t: (TvSettings) -> TvSettings) = vm.updateSettings(t)
+
+    if (isTv) LaunchedEffect(vm.pendingSettingsCategoryFocus) {
+        val target = vm.pendingSettingsCategoryFocus ?: return@LaunchedEffect
+        repeat(3) {
+            withFrameNanos { }
+            if (runCatching { tabRequesters.getValue(target).requestFocus() }.getOrDefault(false)) {
+                vm.pendingSettingsCategoryFocus = null
+                return@LaunchedEffect
+            }
+        }
+        vm.pendingSettingsCategoryFocus = null
+    }
 
     Column(
         Modifier.fillMaxSize().padding(top = 8.dp, end = if (isTv) 120.dp else 0.dp),
@@ -677,16 +786,24 @@ fun SettingsPane(vm: AppViewModel) {
     ) {
         Text("设置", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
         LazyRow(
-            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            modifier = Modifier.fillMaxWidth().focusRestorer(selectedTabFocus),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
         ) {
             items(SettingsCategory.entries, key = { it.name }) { tab ->
                 PillButton(
                     text = tab.title,
-                    onClick = { category = tab },
+                    onClick = { vm.settingsCategory = tab },
+                    modifier = if (isTv) Modifier.focusRequester(tabRequesters.getValue(tab)) else Modifier,
                     selected = category == tab,
-                    onFocus = if (isTv) { focused -> if (focused) category = tab } else null,
+                    onFocus = if (isTv) {
+                        { focused ->
+                            if (focused) {
+                                vm.onNonCardContentFocused()
+                                vm.settingsCategory = tab
+                            }
+                        }
+                    } else null,
                 )
             }
         }
