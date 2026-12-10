@@ -193,6 +193,9 @@ func (a *app) view(c *ui.Context) {
 	if s := a.shownVideo(); s == nil || s.v.Live != nil || s.v.IsAlbum() || len(s.v.Chapters) == 0 {
 		a.chaptersOpen = false
 	}
+	if a.bili != nil && a.bili.player != nil && (!a.biliPlaying() || len(a.bili.player.chapters) == 0) {
+		a.bili.player.chaptersOpen = false
+	}
 	if s := a.shownVideo(); s == nil || s.v.IsAlbum() {
 		a.scaleOpen = false
 	}
@@ -319,6 +322,13 @@ func (a *app) view(c *ui.Context) {
 	if a.biliPlaying() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.biliStepPart(-1) })
+		if bp := a.bili.player; bp != nil && len(bp.chapters) > 0 {
+			c.OnShortcut(0, ui.KeyO, func() {
+				if !c.ShortcutRepeated() {
+					a.biliToggleChaptersMenu(bp)
+				}
+			})
+		}
 	}
 	if a.rrPlaying() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.rrStepEpisode(1) })
@@ -332,7 +342,12 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyDown, true, func() { a.pluginStepEpisode(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.pluginStepEpisode(-1) })
 	}
-	c.OnShortcut(0, ui.KeyEscape, a.escape)
+	c.OnShortcut(0, ui.KeyEscape, func() {
+		if a.biliCloseChaptersOnEscape() {
+			return
+		}
+		a.escape()
+	})
 	a.playerKeys(c, modalOpen || textFocused, false)
 	// A mouse's back button goes back, after the player's keys: bound to an
 	// action there (#331), the first shortcut registered takes it.
@@ -2429,6 +2444,13 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						danmakuField(c, "dm", &a.dmText, &a.dmBox, func() { a.sendBullet(s) })
 					}
 				}
+				if hasChapters && show[barChapters] {
+					chWas := a.chaptersOpen
+					a.chaptersMenu(c, s, shown, w)
+					if !chWas && a.chaptersOpen {
+						a.scaleOpen = false
+					}
+				}
 			}
 			ui.Box(c).Grow(1)
 			if !live && show[barNext] {
@@ -2456,13 +2478,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			a.subtitleMenu(c, s)
 			if !subWas && a.subtitleOpen {
 				a.scaleOpen = false
-			}
-			if hasChapters && show[barChapters] {
-				chWas := a.chaptersOpen
-				a.chaptersMenu(c, s, shown, w)
-				if !chWas && a.chaptersOpen {
-					a.scaleOpen = false
-				}
+				a.chaptersOpen = false
 			}
 			if !live && show[barSpeed] {
 				a.speedMenu(c)
@@ -2521,7 +2537,7 @@ const (
 
 // barWidth is how much of the bar each takes with the gap before it, as laid
 // out (measured 2026-11-24, the definition's widest, 1080P).
-var barWidth = [barItems]float32{76, 156, 51, 72, 104, 51, 75, 75, 75, 39, 39, 270, 36, 39}
+var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, 270, 36, 39}
 
 // barFit is which items a bar w wide shows: as many as fit, in barItem's
 // order, so that a narrower video, as with the comments open beside it,
@@ -2545,8 +2561,8 @@ func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded bo
 			continue
 		}
 		need := barWidth[it]
-		if it == barChapters && w > 0 && w < 700 {
-			need = 56
+		if it == barChapters {
+			need = chapterBarNeed(w)
 		}
 		if it == barScale && (!scaleExpanded || dyScaleCompact(w, live)) {
 			need = 51
