@@ -174,7 +174,7 @@ fun SearchPane(vm: AppViewModel) {
                 contentPadding = PaddingValues(vertical = 6.dp, horizontal = 8.dp),
             ) {
                 item { Text(if (s.text.isEmpty()) "热搜与最近" else "猜你想搜", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim) }
-                items(candidates, key = { it }) { word ->
+                itemsIndexed(candidates, key = { i, word -> "$word:$i" }) { _, word ->
                     val recent = word in s.suggest.recent
                     PillButton(
                         word,
@@ -1272,7 +1272,7 @@ fun CompanionPane(vm: AppViewModel) {
                 )
             } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(4.dp)) {
-                    items(p.value, key = { "${it.host}:${it.port}" }) { peer ->
+                    itemsIndexed(p.value, key = { i, peer -> "${peer.host}:${peer.port}:$i" }) { _, peer ->
                         val saved = peer.id.takeIf { it.isNotEmpty() }?.let { savedById[it] }
                         TvSurface(
                             onClick = {

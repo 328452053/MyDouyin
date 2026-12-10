@@ -181,7 +181,7 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
                 contentPadding = PaddingValues(top = 12.dp, bottom = if (isTv) 120.dp else 20.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                itemsIndexed(shelves, key = { _, s -> s.id }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == 0) }
+                itemsIndexed(shelves, key = { i, s -> "${s.id}:$i" }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == 0) }
             }
         }
     }
@@ -234,7 +234,7 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(group.label, style = MaterialTheme.typography.labelMedium, color = TvColors.textDim, modifier = Modifier.width(56.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp)) {
-                            items(group.options, key = { it.value }) { opt ->
+                            itemsIndexed(group.options, key = { i, opt -> "${opt.value}:$i" }) { _, opt ->
                                 val selected = (state.filter[group.key] ?: group.options.first().value) == opt.value
                                 PillButton(opt.label, { vm.setFilter(group.key, opt.value) }, selected = selected)
                             }

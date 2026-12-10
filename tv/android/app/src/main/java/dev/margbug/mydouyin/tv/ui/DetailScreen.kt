@@ -168,7 +168,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
             Column {
                 SectionTitle(if (audio) "选集区间" else "线路")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = Modifier.focusRestorer()) {
-                    items(det.routes, key = { it.id }) { r ->
+                    itemsIndexed(det.routes, key = { i, r -> "${r.id}:$i" }) { _, r ->
                         PillButton("${r.name.ifEmpty { r.id }} (${r.episodes.size})", { vm.selectRoute(r.id) }, selected = r.id == route?.id)
                     }
                 }
@@ -202,7 +202,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
                 }
                 if (isTv || !book) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = Modifier.focusRestorer()) {
-                        itemsIndexed(shown, key = { _, e -> e.index }) { _, ep ->
+                        itemsIndexed(shown, key = { i, e -> "${e.index}:$i" }) { _, ep ->
                             val here = canResume && ep.index == det.resumeEpisodeIndex
                             PillButton(
                                 ep.title.ifEmpty { "第${ep.index + 1}集" },
@@ -215,7 +215,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
             }
         }
         if (!isTv && book) {
-            itemsIndexed(shown, key = { _, e -> "book_ch:${e.index}" }) { _, ep ->
+            itemsIndexed(shown, key = { i, e -> "book_ch:${e.index}:$i" }) { _, ep ->
                 val here = canResume && ep.index == det.resumeEpisodeIndex
                 val accent = LocalAccent.current
                 TvSurface(
@@ -263,7 +263,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
             Column {
                 SectionTitle(if (source == Mode.HONGGUO) "相关作品" else "相关推荐")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp), modifier = Modifier.focusRestorer()) {
-                    items(det.related, key = { "${it.source.id}:${it.id}" }) { c ->
+                    itemsIndexed(det.related, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { _, c ->
                         MediaCardView(c, if (c.aspect == Aspect.LANDSCAPE) Aspect.LANDSCAPE else Aspect.POSTER, onClick = { vm.openDetail(c) })
                     }
                 }
