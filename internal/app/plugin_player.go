@@ -470,13 +470,6 @@ func (pl *pluginPlayer) lookupCachedLine(key string) (plugin.LineOption, bool) {
 	return c.line, true
 }
 
-func (pl *pluginPlayer) stageKey() string {
-	if pl == nil {
-		return ""
-	}
-	return fmt.Sprintf("%s:%s:%s:%s", pl.pluginID, pl.card.ID, pl.currentEpisodeToken(), pl.stream.ProviderID)
-}
-
 func (pl *pluginPlayer) releasePlayer() {
 	if pl == nil {
 		return
@@ -2581,9 +2574,9 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && pl.hud.overlayHovered
-		pinned := pl.paused || pl.dragging || pl.loading || pl.errMsg != "" || isAudioStage ||
+		pinned := pl.paused || pl.dragging || pl.errMsg != "" || isAudioStage ||
 			pl.lineOpen || pl.speedOpen || pl.volumeOpen || pl.subtitleOpen || pl.dmSettingsOpen || overBar || overOverlay
-		wantControls, hideIn := pl.hud.want(pl.stageKey(), now, px, py, over, pinned)
+		wantControls, hideIn := pl.hud.want(now, px, py, over, pinned)
 		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)

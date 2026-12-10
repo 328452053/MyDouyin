@@ -361,13 +361,6 @@ func (yp *ytPlayer) isLive() bool {
 	return yp.video.IsLive || yp.detail.IsLive || (yp.session != nil && yp.session.IsLive)
 }
 
-func (yp *ytPlayer) stageKey() string {
-	if yp == nil {
-		return ""
-	}
-	return yp.video.ID
-}
-
 func (yp *ytPlayer) aiSubKey() string {
 	if yp == nil || yp.video.ID == "" {
 		return ""
@@ -1485,9 +1478,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && yp.hud.overlayHovered
-		pinned := yp.paused || yp.dragging || yp.loading || yp.errMsg != "" ||
+		pinned := yp.paused || yp.dragging || yp.errMsg != "" ||
 			yp.qualityOpen || yp.speedOpen || yp.volumeOpen || yp.subtitleOpen || yp.audioOpen || overBar || overOverlay
-		wantControls, hideIn := yp.hud.want(yp.stageKey(), now, px, py, over, pinned)
+		wantControls, hideIn := yp.hud.want(now, px, py, over, pinned)
 		if hideIn > 0 {
 			c.After(hideIn)
 		}

@@ -253,16 +253,6 @@ func (rp *rrPlayer) currentEpisodeNo() int {
 	return 0
 }
 
-func (rp *rrPlayer) stageKey() string {
-	if rp == nil {
-		return ""
-	}
-	if rp.playingTrailer {
-		return rp.drama.ID + ":trailer"
-	}
-	return fmt.Sprintf("%s:%s", rp.drama.ID, rp.currentEpisodeSID())
-}
-
 func (rp *rrPlayer) releasePlayer() {
 	if rp == nil {
 		return
@@ -1828,9 +1818,9 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && rp.hud.overlayHovered
-		pinned := rp.paused || rp.dragging || rp.loading || rp.errMsg != "" ||
+		pinned := rp.paused || rp.dragging || rp.errMsg != "" ||
 			rp.qualityOpen || rp.speedOpen || rp.volumeOpen || rp.subtitleOpen || rp.dmSettingsOpen || overBar || overOverlay
-		wantControls, hideIn := rp.hud.want(rp.stageKey(), now, px, py, over, pinned)
+		wantControls, hideIn := rp.hud.want(now, px, py, over, pinned)
 		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)
