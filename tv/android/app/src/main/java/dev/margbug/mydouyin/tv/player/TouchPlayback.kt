@@ -101,6 +101,7 @@ internal fun TouchPlayerSurface(
     pb: PlaybackController,
     modifier: Modifier,
     scale: TouchVideoScale = TouchVideoScale.FIT,
+    keepContentOnReset: Boolean = false,
 ) {
     val targetResizeMode = when (scale) {
         TouchVideoScale.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -111,12 +112,14 @@ internal fun TouchPlayerSurface(
             useController = false
             resizeMode = targetResizeMode
             setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setKeepContentOnPlayerReset(keepContentOnReset)
             setEnableComposeSurfaceSyncWorkaround(true)
         } },
         modifier = modifier,
         onRelease = { it.player = null },
         update = { view ->
             if (view.resizeMode != targetResizeMode) view.resizeMode = targetResizeMode
+            view.setKeepContentOnPlayerReset(keepContentOnReset)
             if (view.player !== pb.player) view.player = pb.player
         },
     )

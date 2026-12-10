@@ -95,6 +95,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -215,10 +216,17 @@ internal fun shortStageLayout(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): 
     )
 }
 
+internal const val SHORT_STAGE_COVER_TAG = "short_stage_cover"
+internal const val SEAMLESS_LOADING_PILL_DELAY_MS = 350L
+
 internal enum class ShortStageOverlay {
     /** Active video has rendered its first frame: expose the live surface. */
     NONE,
-    /** Switching, resolving, or buffering before first frame: show opaque cover + loading hint. */
+    /** In-series episode handoff holding the previous frame: never flash the series poster cover (#492). */
+    SEAMLESS_LOADING,
+    /** In-series episode handoff failed before first frame: dim held frame for error text without poster cover (#492). */
+    SEAMLESS_ERROR,
+    /** Switching to a different video or cold start before first frame: show opaque cover + loading hint. */
     LOADING,
     /** Switch/playback failed before first frame: show opaque cover + error message. */
     ERROR,
@@ -230,14 +238,18 @@ internal fun shortStageOverlay(
     switching: Boolean,
     renderedFirstFrame: Boolean,
     hasError: Boolean,
+    preserveSeriesFrame: Boolean = false,
 ): ShortStageOverlay {
     val cardMismatch = session != null && currentCardId != null &&
         session.id != currentCardId && session.episodes.size <= 1
     val waitingForVideo = switching || session == null || cardMismatch || !renderedFirstFrame
+    if (!waitingForVideo) return ShortStageOverlay.NONE
+    val seamless = preserveSeriesFrame && session != null && session.episodes.size > 1 && !cardMismatch
     return when {
-        hasError && waitingForVideo -> ShortStageOverlay.ERROR
-        waitingForVideo -> ShortStageOverlay.LOADING
-        else -> ShortStageOverlay.NONE
+        hasError && seamless -> ShortStageOverlay.SEAMLESS_ERROR
+        hasError -> ShortStageOverlay.ERROR
+        seamless -> ShortStageOverlay.SEAMLESS_LOADING
+        else -> ShortStageOverlay.LOADING
     }
 }
 
@@ -357,7 +369,7 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
 @Composable
 private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
     var visible by remember { mutableStateOf(true) }
-    LaunchedEffect(vm.playerInputTick, pinned, vm.playback.isPlaying) {
+    LaunchedEffect(vm.playerInputTick, vm.playback.session?.sessionId, pinned, vm.playback.isPlaying) {
         visible = true
         if (!pinned && vm.playback.isPlaying) {
             delay(4_000)
@@ -1536,9 +1548,20 @@ private fun ShortVideoStage(
     val pb = vm.playback
     val session = pb.session
     val card = vm.playbackQueue?.current
-    val overlay = shortStageOverlay(session, card?.id, pb.switching, pb.renderedFirstFrame, pb.error != null)
+    val overlay = shortStageOverlay(
+        session = session,
+        currentCardId = card?.id,
+        switching = pb.switching,
+        renderedFirstFrame = pb.renderedFirstFrame,
+        hasError = pb.error != null,
+        preserveSeriesFrame = pb.preserveSeriesFrame,
+    )
     Box(modifier) {
-        if (isTv) PlayerSurface(pb, Modifier.fillMaxSize()) else TouchPlayerSurface(pb, Modifier.matchParentSize(), touchScale)
+        if (isTv) {
+            PlayerSurface(pb, Modifier.fillMaxSize())
+        } else {
+            TouchPlayerSurface(pb, Modifier.matchParentSize(), touchScale, keepContentOnReset = true)
+        }
         val danmakuModifier = if (isTv) {
             Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV)
         } else {
@@ -1556,15 +1579,16 @@ private fun ShortVideoStage(
                 )
                 .padding(bottom = subtitleInset, start = 12.dp, end = 12.dp),
         )
-        if (overlay != ShortStageOverlay.NONE) {
-            // Solid black + full-opacity cover blocks stale frames from the previous video until the new
-            // video renders its first frame; removing it forces a redraw even in clean-screen mode (#265).
-            Box(Modifier.fillMaxSize().background(Color.Black)) {
-                val coverScale = if (!isTv && touchScale == TouchVideoScale.FIT) ContentScale.Fit else ContentScale.Crop
-                if (coverUrl.isNotEmpty()) Cover(coverUrl, Modifier.fillMaxSize(), contentScale = coverScale, alpha = 1f)
-                if (overlay == ShortStageOverlay.ERROR) {
-                    Box(Modifier.fillMaxSize().background(Color(0x88000000)))
-                } else {
+        when (overlay) {
+            ShortStageOverlay.NONE -> Unit
+            ShortStageOverlay.SEAMLESS_LOADING -> {
+                // Keep the previous episode's frame visible on the surface without flashing the series poster cover (#492).
+                var showPill by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    delay(SEAMLESS_LOADING_PILL_DELAY_MS)
+                    showPill = true
+                }
+                if (showPill) {
                     Text(
                         "加载中…",
                         color = Color.White,
@@ -1572,6 +1596,28 @@ private fun ShortVideoStage(
                             .background(Color(0x88000000), RoundedCornerShape(16.dp))
                             .padding(horizontal = 16.dp, vertical = 6.dp),
                     )
+                }
+            }
+            ShortStageOverlay.SEAMLESS_ERROR -> {
+                Box(Modifier.fillMaxSize().background(Color(0x88000000)))
+            }
+            ShortStageOverlay.LOADING, ShortStageOverlay.ERROR -> {
+                // Solid black + full-opacity cover blocks stale frames from the previous video until the new
+                // video renders its first frame; removing it forces a redraw even in clean-screen mode (#265).
+                Box(Modifier.fillMaxSize().testTag(SHORT_STAGE_COVER_TAG).background(Color.Black)) {
+                    val coverScale = if (!isTv && touchScale == TouchVideoScale.FIT) ContentScale.Fit else ContentScale.Crop
+                    if (coverUrl.isNotEmpty()) Cover(coverUrl, Modifier.fillMaxSize(), contentScale = coverScale, alpha = 1f)
+                    if (overlay == ShortStageOverlay.ERROR) {
+                        Box(Modifier.fillMaxSize().background(Color(0x88000000)))
+                    } else {
+                        Text(
+                            "加载中…",
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.Center)
+                                .background(Color(0x88000000), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }

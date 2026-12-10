@@ -84,6 +84,12 @@ class PlaybackController(
     /** True once the active session has rendered its first video frame, or playback has advanced past it (#265). */
     var renderedFirstFrame by mutableStateOf(false)
         private set
+    /**
+     * True during an in-series episode handoff after a frame of that series has rendered (#492).
+     * Holds the previous episode's frame on the surface without flashing the series poster cover.
+     */
+    var preserveSeriesFrame by mutableStateOf(false)
+        private set
     var error: String? by mutableStateOf(null)
         private set
     /** The rate the user picked; it lasts until the player closes. */
@@ -165,7 +171,7 @@ class PlaybackController(
         val keepAudioService = audioServiceRunning &&
             session?.source == Mode.XIMALAYA &&
             (targetCard == null || targetCard.source == Mode.XIMALAYA)
-        if (!switching) reportProgress()
+        if (!switching && !endedFired) reportProgress()
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -176,6 +182,7 @@ class PlaybackController(
         switching = true
         pausedForSleep = false
         renderedFirstFrame = false
+        preserveSeriesFrame = false
         buffering = true
         error = null
         endedFired = false
@@ -190,6 +197,42 @@ class PlaybackController(
         if (!keepAudioService) stopAudioService()
     }
 
+    /** True when switching episodes within the currently visible multi-episode video series (#492). */
+    internal fun canSeamlessEpisodeSwitch(): Boolean {
+        val s = session ?: return false
+        return s.episodes.size > 1 &&
+            s.source != Mode.XIMALAYA &&
+            (renderedFirstFrame || preserveSeriesFrame)
+    }
+
+    /**
+     * Pauses on the current episode's last rendered frame while resolving another episode of the
+     * same series (#492), avoiding ExoPlayer surface teardown and poster cover flash.
+     */
+    fun prepareEpisodeSwitch() {
+        if (!canSeamlessEpisodeSwitch()) {
+            prepareSwitch()
+            return
+        }
+        if (!switching && !endedFired) reportProgress()
+        progressJob?.cancel()
+        firstFrameJob?.cancel()
+        firstFrameJob = null
+        closeLive()
+        danmaku.clear()
+        loadedSegments.clear()
+        switching = true
+        preserveSeriesFrame = true
+        pausedForSleep = false
+        renderedFirstFrame = false
+        buffering = true
+        error = null
+        endedFired = false
+        resetLiveRecovery()
+        player?.playWhenReady = false
+        isPlaying = false
+    }
+
     /** Ends a pending switch when resolving the next stream fails, keeping the error visible on stage. */
     fun failSwitch(message: String) {
         if (!switching) return
@@ -201,7 +244,7 @@ class PlaybackController(
 
     /** Starts [session]. [startAtSec] overrides the session's resume point (handoff, route/quality switch). */
     fun open(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
-        if (!switching) reportProgress()
+        if (!switching && !endedFired) reportProgress()
         applyOpenedState(session, request, startAtSec, origin)
         val p = player ?: build()
         prepare(p, session)
@@ -222,11 +265,17 @@ class PlaybackController(
         val sameItem = previous != null &&
             previous.source == session.source &&
             previous.id == session.id
+        val sameEpisode = sameItem && previous.currentEpisodeIndex == session.currentEpisodeIndex
         val keepRendered = !switching &&
             renderedFirstFrame &&
-            sameItem &&
-            previous.currentEpisodeIndex == session.currentEpisodeIndex &&
+            sameEpisode &&
             (!session.isLive || previous.streamUrl == session.streamUrl)
+        val keepSeriesFrame = sameItem &&
+            previous.episodes.size > 1 &&
+            session.episodes.size > 1 &&
+            session.source != Mode.XIMALAYA &&
+            !keepRendered &&
+            (renderedFirstFrame || preserveSeriesFrame)
         this.session = session
         this.request = request
         if (origin != null && origin.source == session.source && origin.id == session.id) this.origin = origin
@@ -234,6 +283,7 @@ class PlaybackController(
         switching = false
         pausedForSleep = false
         renderedFirstFrame = keepRendered
+        preserveSeriesFrame = keepSeriesFrame
         error = null
         endedFired = false
         behindLiveWindowRecoveries = 0
@@ -265,6 +315,7 @@ class PlaybackController(
         pausedForSleep = false
         suspendedInBackground = false
         renderedFirstFrame = false
+        preserveSeriesFrame = false
         firstFrameAnchorMs = 0L
         isPlaying = false
         buffering = false
@@ -358,6 +409,7 @@ class PlaybackController(
             p.release()
             player = null
             renderedFirstFrame = false
+            preserveSeriesFrame = false
         }
         progressJob?.cancel()
         firstFrameJob?.cancel()
@@ -387,6 +439,7 @@ class PlaybackController(
             return
         }
         renderedFirstFrame = false
+        preserveSeriesFrame = false
         firstFrameAnchorMs = resumeAtMs
         prepare(build(), s)
         if (s.danmaku.mode == DanmakuMode.LIVE) openLiveDanmaku(s)
@@ -398,6 +451,7 @@ class PlaybackController(
     internal fun onFirstFrameRendered() {
         if (switching || session == null) return
         renderedFirstFrame = true
+        preserveSeriesFrame = false
         firstFrameJob?.cancel()
         firstFrameJob = null
     }
@@ -471,6 +525,7 @@ class PlaybackController(
                 p.release()
                 player = null
                 renderedFirstFrame = false
+                preserveSeriesFrame = false
                 progressJob?.cancel()
                 firstFrameJob?.cancel()
                 firstFrameJob = null
