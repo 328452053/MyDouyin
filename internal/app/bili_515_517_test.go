@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"image"
 	"testing"
 	"time"
 
 	"douyin/internal/bili"
+	"douyin/internal/media"
 )
 
 // #515: Bilibili left dock offers a direct 稍后再看 entry beside 历史 and 下载列表,
@@ -70,4 +72,106 @@ func TestBiliDockWatchLaterEntry(t *testing.T) {
 	if len(a.bili.stack) != 0 || a.bili.root != biliRootMine || a.bili.mine.tab != biliMineTabWatchLater {
 		t.Fatalf("expected stack cleared and Watch Later active, stack=%d root=%v tab=%d", len(a.bili.stack), a.bili.root, a.bili.mine.tab)
 	}
+}
+
+// #516: in immersive stage mode, bili-stage extends to y = 0 so danmaku with
+// 占上方黑边 flies from the window's very top edge while the floating top bar
+// auto-hides during active playback and reappears on top hover or pause.
+func TestBiliImmersiveDanmakuTopEdge(t *testing.T) {
+	t.Parallel()
+	a, tt := newBiliPlayingApp(t, &stubBiliService{})
+	open := a.openBiliStream
+	a.openBiliStream = func(ctx context.Context, u string, o media.StreamOptions, f bool) (players, error) {
+		p, err := open(ctx, u, o, f)
+		p.vp = landscapePlayer{p.vp.(*fakeHGVideoPlayer)}
+		return p, err
+	}
+	bp := a.bili.player
+	a.biliLoadStream(bp, bp.currentCID(), 0)
+	waitUntil(t, a, tt, "landscape stream ready", func() bool { _, ok := bp.pl.vp.(landscapePlayer); return ok })
+
+	a.biliWatchLayout = "immersive"
+	bp.drawerOpen = false
+	a.dmOverBars = true
+	tt.SetSize(1600, 1000) // 16:10 window with 16:9 video -> black bars above & below picture
+	tt.Frame()
+	tt.Frame()
+
+	// Move pointer away from top bar and let the floating top bar auto-hide.
+	tt.Move(800, 500)
+	tt.Advance(biliImmTopBarHideDelay + 300*time.Millisecond)
+	tt.Frame()
+
+	// Floating top bar is hidden while actively playing away from top.
+	if err := tt.Click("经典布局"); err == nil {
+		t.Fatal("expected floating top bar auto-hidden while playing away from top")
+	}
+
+	// Fly a bright white top-lane bullet and verify pixels appear right at the
+	// window's top edge (y < 30, well above topBarHeight = 56).
+	fp := bp.pl.vp.(landscapePlayer).fakeHGVideoPlayer
+	fp.mu.Lock()
+	fp.pos, fp.playing = 10*time.Second, true
+	fp.mu.Unlock()
+	bp.paused, bp.dmLoading, bp.dmLoaded = false, false, true
+	bp.danmaku = []bili.Danmaku{{At: 9500 * time.Millisecond, Text: "最顶上弹幕测试最顶上弹幕测试", Color: 0xFFFFFF}}
+	bp.dm = dmField{}
+	tt.Frame()
+
+	minLitY := firstBrightYInBand(tt.Image(), 20, 1580, 0, int(topBarHeight))
+	if minLitY < 0 || minLitY >= 30 {
+		t.Fatalf("with dmOverBars=true in immersive stage, expected danmaku pixels near y=0 (<30), got first bright y=%d", minLitY)
+	}
+
+	// Turning off dmOverBars keeps that same top edge clear of danmaku.
+	a.dmOverBars = false
+	bp.dm = dmField{}
+	tt.Frame()
+	if yOff := firstBrightYInBand(tt.Image(), 20, 1580, 0, 30); yOff >= 0 {
+		t.Fatalf("with dmOverBars=false, expected top 30px clear of danmaku, got bright pixel at y=%d", yOff)
+	}
+
+	// Pausing while pointer is still away from top reveals the floating top bar.
+	bp.paused = true
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.Access("返回"); !ok {
+		t.Fatal("expected floating top bar visible when playback is paused")
+	}
+
+	// Resume playback, let it hide again, then hover near the top edge to reveal and switch back to classic.
+	bp.paused = false
+	tt.Move(800, 500)
+	tt.Advance(biliImmTopBarHideDelay + 300*time.Millisecond)
+	tt.Frame()
+	tt.Move(200, 20)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("经典布局"); err != nil {
+		t.Fatalf("expected floating top bar clickable on top hover: %v", err)
+	}
+	tt.Frame()
+	if a.biliImmersiveWatch() {
+		t.Fatal("expected classic layout restored via floating top bar")
+	}
+}
+
+func firstBrightYInBand(img *image.RGBA, x0, x1, y0, y1 int) int {
+	if img == nil {
+		return -1
+	}
+	b := img.Bounds()
+	x0 = max(b.Min.X, x0)
+	x1 = min(b.Max.X, x1)
+	y0 = max(b.Min.Y, y0)
+	y1 = min(b.Max.Y, y1)
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R >= 180 && c.G >= 180 && c.B >= 180 {
+				return y
+			}
+		}
+	}
+	return -1
 }
