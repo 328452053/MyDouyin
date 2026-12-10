@@ -98,6 +98,8 @@ func (c *Core) routes() http.Handler {
 	h("DELETE /api/v1/companion/pair", c.compUnpair)
 	h("GET /api/v1/companion/status", c.compStatus)
 	h("POST /api/v1/companion/sync", c.compSync)
+	h("POST /api/v1/companion/activate", c.compActivate)
+	h("DELETE /api/v1/companion/saved/{id}", c.compRemoveSaved)
 	mux.HandleFunc("GET /api/v1/events", c.ws(c.env.events.serve))
 	mux.HandleFunc("GET /api/v1/native/bridge", c.ws(c.env.bridge.serve))
 	return c.auth(mux)

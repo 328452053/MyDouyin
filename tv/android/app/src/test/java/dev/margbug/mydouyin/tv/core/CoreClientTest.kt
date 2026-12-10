@@ -206,4 +206,37 @@ class CoreClientTest {
         assertEquals("SubUA/1.0", sources.subscriptions.single().userAgent)
         assertEquals("AptvPlayer/1.4.10", sources.lives.single().userAgent)
     }
+
+    @Test
+    fun companionHistoryActivateAndRemoveEndpoints() = runBlocking {
+        server.enqueue(
+            json(
+                """{"paired":true,"online":true,"peerId":"peer-nas","peerName":"MyDouyin NAS","host":"192.168.1.20","port":43220,"capabilities":["export"],"lastSyncAt":"2026-12-03T18:00:00Z","saved":[{"peerId":"peer-nas","peerName":"MyDouyin NAS","host":"192.168.1.20","port":43220,"version":"1","active":true,"online":true,"capabilities":["export"],"lastSyncAt":"2026-12-03T18:00:00Z","hasSnapshot":true,"snapshotFiles":2},{"peerId":"peer-pc","peerName":"书房电脑","host":"192.168.1.10","port":43220,"version":"1","active":false,"online":false,"capabilities":["handoff"],"lastSyncAt":"2026-12-02T10:00:00Z","hasSnapshot":true,"snapshotFiles":3}]}""",
+            ),
+        )
+        val status = client.companionStatus()
+        assertEquals(2, status.saved.size)
+        assertEquals("peer-pc", status.saved[1].peerId)
+        assertEquals(3, status.saved[1].snapshotFiles)
+        assertEquals("/api/v1/companion/status", server.takeRequest().path)
+
+        server.enqueue(
+            json(
+                """{"ok":true,"peerId":"peer-pc","peerName":"书房电脑","online":false,"appliedSnapshot":true,"lastSyncAt":"2026-12-02T10:00:00Z"}""",
+            ),
+        )
+        val res = client.activateCompanion("peer-pc")
+        assertTrue(res.ok && res.appliedSnapshot && !res.online)
+        assertEquals("书房电脑", res.peerName)
+        val actReq = server.takeRequest()
+        assertEquals("POST", actReq.method)
+        assertEquals("/api/v1/companion/activate", actReq.path)
+        assertEquals("peer-pc", CoreJson.decodeFromString(ActivateCompanionRequest.serializer(), actReq.body.readUtf8()).peerId)
+
+        server.enqueue(json("""{"ok":true}"""))
+        client.removeSavedCompanion("peer-pc")
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertEquals("/api/v1/companion/saved/peer-pc", delReq.path)
+    }
 }

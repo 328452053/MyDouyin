@@ -201,6 +201,11 @@ class CoreClient(
     suspend fun companionStatus(): CompanionStatus = get(v1("companion", "status"))
     suspend fun companionSync() { post<Map<String, String>, Unit>(v1("companion", "sync"), emptyMap()) }
     suspend fun unpair() { send<Unit>("DELETE", v1("companion", "pair")) }
+    suspend fun activateCompanion(peerId: String): ActivateCompanionResult =
+        post(v1("companion", "activate"), ActivateCompanionRequest(peerId))
+    suspend fun removeSavedCompanion(peerId: String) {
+        send<Unit>("DELETE", v1("companion", "saved", peerId))
+    }
 
     // --- events ---
 

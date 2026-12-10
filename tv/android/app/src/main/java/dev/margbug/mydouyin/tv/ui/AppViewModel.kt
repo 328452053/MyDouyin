@@ -759,7 +759,10 @@ class AppViewModel internal constructor(
                 playOrigin = event.card
                 play(req, live = event.card.isLive || event.card.source == Mode.LIVE, startAtSec = event.positionSec)
             }
-            is CoreEvent.CompanionChanged -> companion = companion.copy(paired = event.paired, online = event.online, peerName = event.peerName)
+            is CoreEvent.CompanionChanged -> {
+                companion = companion.copy(paired = event.paired, online = event.online, peerName = event.peerName)
+                if (page == Page.COMPANION) viewModelScope.launch { refreshCompanion() }
+            }
             is CoreEvent.AuthUpdated -> {
                 modes = modes.map { if (it.id == event.mode) it.copy(signedIn = event.signedIn, needsLogin = !event.signedIn && it.needsLogin) else it }
                 if (event.signedIn) showToast("${event.mode.fallbackLabel} 已登录 ${event.account}")
@@ -2207,7 +2210,7 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- companion
 
-    private suspend fun refreshCompanion() {
+    internal suspend fun refreshCompanion() {
         val c = client ?: return
         runCatching { c.companionStatus() }.onSuccess { companion = it }
     }
@@ -2263,6 +2266,7 @@ class AppViewModel internal constructor(
                         loadModes()
                         invalidateAllModes()
                         refreshSources()
+                        runCatching { c.settings() }.onSuccess { settings = it }
                     } else {
                         pairing = p.copy(code = "", busy = false, error = "配对码不对，请看电脑上的 6 位数字")
                     }
@@ -2281,6 +2285,38 @@ class AppViewModel internal constructor(
                 loadModes()
                 invalidateAllModes()
                 refreshSources()
+                runCatching { c.settings() }.onSuccess { settings = it }
+            }.onFailure(::showError)
+        }
+    }
+
+    fun activateCompanion(peerId: String, fallbackName: String = "") {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.activateCompanion(peerId) }.onSuccess { res ->
+                val name = res.peerName.ifEmpty { fallbackName.ifEmpty { res.peerId } }
+                val msg = if (res.appliedSnapshot && !res.online) {
+                    "已切换至 ${name}（离线配置已生效）"
+                } else {
+                    "已切换至 $name"
+                }
+                showToast(msg)
+                refreshCompanion()
+                refreshAuth()
+                loadModes()
+                invalidateAllModes()
+                refreshSources()
+                runCatching { c.settings() }.onSuccess { settings = it }
+            }.onFailure(::showError)
+        }
+    }
+
+    fun removeSavedCompanion(peerId: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.removeSavedCompanion(peerId) }.onSuccess {
+                showToast("已移除该客厅伴侣记录")
+                refreshCompanion()
             }.onFailure(::showError)
         }
     }
@@ -2288,7 +2324,7 @@ class AppViewModel internal constructor(
     fun unpairCompanion() {
         val c = client ?: return
         viewModelScope.launch {
-            runCatching { c.unpair() }.onSuccess { showToast("已解除配对"); refreshCompanion() }.onFailure(::showError)
+            runCatching { c.unpair() }.onSuccess { showToast("已断开当前客厅伴侣连接"); refreshCompanion() }.onFailure(::showError)
         }
     }
 

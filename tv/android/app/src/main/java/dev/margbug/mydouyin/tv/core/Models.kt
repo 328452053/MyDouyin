@@ -681,12 +681,43 @@ data class PairRequest(val host: String, val port: Int, val code: String)
 data class PairResult(val paired: Boolean = false, val peerId: String = "", val peerName: String = "")
 
 @Serializable
+data class SavedCompanion(
+    val peerId: String = "",
+    val peerName: String = "",
+    val host: String = "",
+    val port: Int = 0,
+    val version: String = "",
+    val active: Boolean = false,
+    val online: Boolean = false,
+    val capabilities: List<String> = emptyList(),
+    val lastSyncAt: String = "",
+    val hasSnapshot: Boolean = false,
+    val snapshotFiles: Int = 0,
+)
+
+@Serializable
 data class CompanionStatus(
     val paired: Boolean = false,
     val online: Boolean = false,
     val peerId: String = "",
     val peerName: String = "",
+    val host: String = "",
+    val port: Int = 0,
     val capabilities: List<String> = emptyList(),
+    val lastSyncAt: String = "",
+    val saved: List<SavedCompanion> = emptyList(),
+)
+
+@Serializable
+data class ActivateCompanionRequest(val peerId: String)
+
+@Serializable
+data class ActivateCompanionResult(
+    val ok: Boolean = false,
+    val peerId: String = "",
+    val peerName: String = "",
+    val online: Boolean = false,
+    val appliedSnapshot: Boolean = false,
     val lastSyncAt: String = "",
 )
 

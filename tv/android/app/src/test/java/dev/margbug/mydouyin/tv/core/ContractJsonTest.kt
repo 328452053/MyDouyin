@@ -189,7 +189,25 @@ class ContractJsonTest {
 
         val compStatus = fixture("companionStatus", CompanionStatus.serializer())
         assertTrue(compStatus.paired && compStatus.online)
+        assertEquals("192.168.1.10", compStatus.host)
+        assertEquals(43220, compStatus.port)
         assertEquals(listOf("handoff", "history"), compStatus.capabilities)
+        assertEquals(2, compStatus.saved.size)
+        val saved0: SavedCompanion = compStatus.saved[0]
+        assertTrue(saved0.active && saved0.online && saved0.hasSnapshot)
+        assertEquals(3, saved0.snapshotFiles)
+        val saved1: SavedCompanion = compStatus.saved[1]
+        assertEquals("peer-2", saved1.peerId)
+        assertEquals("MyDouyin NAS", saved1.peerName)
+        assertFalse(saved1.active)
+        assertTrue(saved1.hasSnapshot)
+        assertEquals(2, saved1.snapshotFiles)
+
+        val activateReq = fixture("activateCompanionRequest", ActivateCompanionRequest.serializer())
+        assertEquals("peer-2", activateReq.peerId)
+        val activateRes = fixture("activateCompanionResult", ActivateCompanionResult.serializer())
+        assertTrue(activateRes.ok && activateRes.appliedSnapshot && !activateRes.online)
+        assertEquals("MyDouyin NAS", activateRes.peerName)
     }
 
     @Test
