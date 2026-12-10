@@ -2189,9 +2189,10 @@ const (
 	tvBarSplit // 分屏 (#166)
 	tvBarSkip
 	tvBarExt
+	tvBarRotate
 )
 
-const tvBarBase = 20 + 32 + 110 + 32 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
+const tvBarBase = 20 + 32 + 110 + 32 + 32 + 32 + 5*4 + 8
 
 func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, alpha float32, active bool) {
 	if alpha <= 0.01 && !active {
@@ -2214,6 +2215,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 		tvBarCast:   onOff(tp.cast != nil, float32(62), 49),
 		tvBarSkip:   onOff(!tp.live, float32(74), 0),
 		tvBarExt:    110,
+		tvBarRotate: onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
 	})
 	col := ui.Column(c.Key("tv-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -2288,7 +2290,9 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
-			a.rotateVideoButton(c)
+			if show[tvBarRotate] {
+				a.rotateVideoButton(c)
+			}
 			if iconButton(c.Key("tv-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}

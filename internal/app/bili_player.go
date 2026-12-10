@@ -2332,6 +2332,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 		biliBarSplit: 36, biliBarPip: 36, biliBarDownload: 36, biliBarStealth: 36, biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
 		biliBarSponsor: onOff(strings.TrimSpace(a.sponsor.server) != "", float32(49), 0),
 		biliBarAccel:   onOff(bp.pb.DASH != nil, float32(49), 0),
+		biliBarRotate:  onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
 	})
 	col := ui.Column(c.Key("bili-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2444,7 +2445,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
-			a.rotateVideoButton(c)
+			if show[biliBarRotate] {
+				a.rotateVideoButton(c)
+			}
 			if iconButton(c.Key("bili-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2475,12 +2478,13 @@ const (
 	biliBarClear
 	biliBarSponsor // 空降 (#278), once a server is set
 	biliBarStealth // 隐身模式 (#370)
+	biliBarRotate
 )
 
 // biliBarBase is what the bar always shows, the time as long as an hour's
 // (measured 2026-11-29): padding, play, time, volume, the two fills, gaps, the
 // least room between.
-const biliBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
+const biliBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
 
 func (a *app) biliProgress(c *ui.Context, bp *biliPlayer, at, dur time.Duration) {
 	bar := ui.Box(c.Key("bili-progress")).Height(18).Margin(0, 12).Cursor(ui.CursorPointer).Label(tl("进度"))

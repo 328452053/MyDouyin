@@ -54,7 +54,11 @@ func (a *app) rotationVideo() (rotationTarget, videoPlayer) {
 	switch {
 	case a.hgPlaying() && a.hg.player != nil:
 		p := a.hg.player
-		return rotationTarget{p, p.epIdx}, p.pl.vp
+		vp := p.pl.vp
+		if a.pipOn {
+			vp = nil
+		}
+		return rotationTarget{p, p.epIdx}, vp
 	case a.biliPlaying() && a.bili.player != nil:
 		p := a.bili.player
 		vp := p.pl.vp
@@ -83,6 +87,9 @@ func (a *app) rotationVideo() (rotationTarget, videoPlayer) {
 	case a.pluginPlaying():
 		if p := a.activePlugin(); p != nil && p.player != nil {
 			pl := p.player
+			if pl.isAudioStage() {
+				return rotationTarget{}, nil
+			}
 			return rotationTarget{pl, pl.epIdx}, pl.pl.vp
 		}
 	}
@@ -132,15 +139,34 @@ const (
 var iconRotateVideo = strokeIcon(`<rect x="4" y="8" width="12" height="12" rx="2"/><path d="M10 4h5a5 5 0 0 1 5 5v3m-3-3 3 3 3-3"/>`)
 var iconRotationLock = strokeIcon(`<path d="M16 10a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3M10 4h5a5 5 0 0 1 5 5v3m-3-3 3 3 3-3"/><rect x="12" y="17" width="9" height="5" rx="1"/><path d="M14 17v-1a2.5 2.5 0 0 1 5 0v1"/>`)
 
+func (a *app) canShowRotateButton() bool {
+	return a.videoRotation.target.item != nil && !a.pipOn && !a.listen
+}
+
 func (a *app) rotateVideoButton(c *ui.Context) {
 	r := &a.videoRotation
-	if r.player == nil {
+	if !a.canShowRotateButton() {
+		r.pressSince = time.Time{}
+		r.pressFired = false
 		return
 	}
+	disabled := r.player == nil
+	color := onOff(r.keep, vid.accent, white)
+	if disabled {
+		color = vid.faint
+	}
 	tip := onOff(r.keep, "旋转画面 · %d°（已锁定，长按解锁）", "旋转画面 · %d°（长按锁定角度）")
-	b := iconButton(c.Key("rotate-video"), onOff(r.keep, iconRotationLock, iconRotateVideo), rotationButtonSize-16, onOff(r.keep, vid.accent, white), "旋转画面").
+	b := iconButton(c.Key("rotate-video"), onOff(r.keep, iconRotationLock, iconRotateVideo), rotationButtonSize-16, color, "旋转画面").
 		Tooltip(tl(fmt.Sprintf(tip, r.turns*90)))
+	if disabled {
+		b.Disabled(true)
+		r.pressSince = time.Time{}
+		r.pressFired = false
+		return
+	}
 	clicked := b.Clicked()
+	btn, down := b.PressedButton()
+	primaryDown := down && btn == 0
 	if b.Pressed() {
 		if r.pressSince.IsZero() {
 			r.pressSince = c.Now()
@@ -155,6 +181,10 @@ func (a *app) rotateVideoButton(c *ui.Context) {
 				c.After(0)
 			}
 		}
+		return
+	}
+	if primaryDown {
+		r.pressSince = time.Time{}
 		return
 	}
 	if clicked && !r.pressFired {

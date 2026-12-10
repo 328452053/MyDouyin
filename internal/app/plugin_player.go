@@ -2876,9 +2876,10 @@ const (
 	pluginPlayerBarSubtitle
 	pluginPlayerBarDanmakuSet
 	pluginPlayerBarClear
+	pluginPlayerBarRotate
 )
 
-const pluginPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
+const pluginPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
 
 func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, dur time.Duration, w, alpha float32, active bool) {
 	if alpha <= 0.01 && !active {
@@ -2902,6 +2903,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 		pluginPlayerBarSubtitle:   49,
 		pluginPlayerBarDanmakuSet: onOff(hasDM, float32(34), 0),
 		pluginPlayerBarClear:      73,
+		pluginPlayerBarRotate:     onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
 	})
 	col := ui.Column(c.Key(prefix+"-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2989,7 +2991,9 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
-			a.rotateVideoButton(c)
+			if show[pluginPlayerBarRotate] {
+				a.rotateVideoButton(c)
+			}
 			if iconButton(c.Key(prefix+"-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}

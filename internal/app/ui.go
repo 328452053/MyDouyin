@@ -2382,7 +2382,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
 	ordered := len(a.pages) > 0 && a.cur().ordered()
 	hasChapters := !live && !s.v.IsAlbum() && len(s.v.Chapters) > 0
-	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom())
+	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom(), a.canShowRotateButton())
 	of := slotDuration(s)
 	shown := at
 	if !live && a.dragging {
@@ -2503,7 +2503,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
-			a.rotateVideoButton(c)
+			if show[barRotate] {
+				a.rotateVideoButton(c)
+			}
 			full := a.fullScreen()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
@@ -2529,6 +2531,7 @@ const (
 	barReverse // 倒序连播, in an ordered page alone (#229)
 	barPip
 	barLater
+	barRotate
 	barInput
 	barDanmakuSet
 	barStealth // 隐身模式 (#370)
@@ -2537,14 +2540,14 @@ const (
 
 // barWidth is how much of the bar each takes with the gap before it, as laid
 // out (measured 2026-11-24, the definition's widest, 1080P).
-var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, 270, 36, 39}
+var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, rotationButtonSize + 6, 270, 36, 39}
 
 // barFit is which items a bar w wide shows: as many as fit, in barItem's
 // order, so that a narrower video, as with the comments open beside it,
 // drops the least needed first rather than pushing 全屏 out of sight. A
 // live stream's bar has its own few, and none of the rest; before the bar
 // is laid out (w 0) all show. 倒序 shows in an ordered page alone.
-func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded bool) (show [barItems]bool) {
+func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, canRotate bool) (show [barItems]bool) {
 	room := w - barBase(live)
 	for it := range barItems {
 		if it == barReverse && (live || !ordered) {
@@ -2553,8 +2556,11 @@ func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded bo
 		if it == barChapters && (live || !hasChapters) {
 			continue
 		}
+		if it == barRotate && !canRotate {
+			continue
+		}
 		if live {
-			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barStealth && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
+			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barRotate && it != barStealth && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
 				continue
 			}
 		} else if it == barSkipLive {
@@ -2584,9 +2590,9 @@ func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded bo
 // line, its 弹幕 and 互动 for the time.
 func barBase(live bool) float32 {
 	if live {
-		return 20 + 32 + 180 + 51 + 51 + 33 + 32 + 32 + 6*6 + 24 + rotationButtonSize + 6
+		return 20 + 32 + 180 + 51 + 51 + 33 + 32 + 32 + 6*6 + 24
 	}
-	return 20 + 32 + 88 + 33 + 32 + 32 + 4*6 + 24 + rotationButtonSize + 6
+	return 20 + 32 + 88 + 33 + 32 + 32 + 4*6 + 24
 }
 
 // commentsPanel is the comments theaterSide shows beside a short video.

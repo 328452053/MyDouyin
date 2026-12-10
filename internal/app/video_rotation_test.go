@@ -93,10 +93,59 @@ func TestVideoRotationControls(t *testing.T) {
 	}
 	wantAngle(90)
 	holdRotation(false)
+	// Dragging off the button cancels a pending hold without locking or rotating.
+	button, ok := tt.Find("旋转画面")
+	if !ok {
+		t.Fatal("rotation button not found")
+	}
+	bx, by := button.X+button.W/2, button.Y+button.H/2
+	tt.Press(bx, by)
+	tt.Frame()
+	tt.Move(bx-120, by-80)
+	tt.Advance(rotationHoldDelay)
+	tt.Release(bx-120, by-80)
+	wantAngle(90)
+	if a.videoRotation.keep {
+		t.Fatal("dragging outside the button should cancel lock hold")
+	}
+	// After a hold toggles lock, dragging out and back in before release must not re-toggle or rotate.
+	tt.Press(bx, by)
+	tt.Frame()
+	tt.Advance(rotationHoldDelay)
+	wantAngle(90)
+	if !a.videoRotation.keep {
+		t.Fatal("hold did not lock rotation")
+	}
+	tt.Move(bx-120, by-80)
+	tt.Frame()
+	tt.Move(bx, by)
+	tt.Frame()
+	tt.Release(bx, by)
+	wantAngle(90)
+	if !a.videoRotation.keep {
+		t.Fatal("dragging out and back in unlocked or rotated on release")
+	}
+	holdRotation(false)
 	a.settingsOpen = true
 	tt.Frame()
 	tt.Key(0, ui.KeyR)
 	wantAngle(90)
+}
+
+func TestVideoRotationEnglishTooltips(t *testing.T) {
+	prev := uiLang()
+	setUILang(langEnglish)
+	t.Cleanup(func() { setUILang(prev) })
+
+	for zh, want := range map[string]string{
+		"旋转画面": "Rotate",
+		"旋转画面 · 90°（长按锁定角度）":   "Rotate · 90° (hold to lock the angle)",
+		"旋转画面 · 90°（已锁定，长按解锁）": "Rotate · 90° (locked, hold to unlock)",
+	} {
+		if got := tl(zh); got != want {
+			t.Fatalf("tl(%q) = %q, want %q", zh, got, want)
+		}
+	}
 }
 
 func TestRotationKeepsCustomShortcuts(t *testing.T) {

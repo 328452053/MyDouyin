@@ -1061,7 +1061,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 			// 收起栏 / 展开栏 only in 网页全屏 and 全屏, as the video's (#296): elsewhere the
 			// chat's × closes it and 展开互动 over the video opens it again.
 			show := fitBar(bounds.W-fit.width(), biliLiveBarBase, []float32{
-				biliLiveBarDrawer: onOff(a.theater, float32(63), 0), biliLiveBarSplit: 38, biliLiveBarPip: 38, biliLiveBarExt: 38, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarSubtitle: 49, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
+				biliLiveBarDrawer: onOff(a.theater, float32(63), 0), biliLiveBarSplit: 38, biliLiveBarPip: 38, biliLiveBarExt: 38, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarSubtitle: 49, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75, biliLiveBarRotate: onOff(a.canShowRotateButton(), float32(rotationButtonSize+6), 0),
 			})
 			bar.Children(func() {
 				if iconButton(c.Key("blive-toggle"), onOff(lp.paused, iconPlay, iconPause), 16, white, onOff(lp.paused, "继续", "暂停")).Clicked() {
@@ -1121,7 +1121,9 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 					a.toggleTheater()
 				}
 				full := a.fullScreen()
-				a.rotateVideoButton(c)
+				if show[biliLiveBarRotate] {
+					a.rotateVideoButton(c)
+				}
 				if iconButton(c.Key("blive-full"), onOff(full, iconShrink, iconExpand), 16, white, "全屏").Clicked() {
 					a.toggleFullScreen()
 				}
@@ -1199,11 +1201,12 @@ const (
 	biliLiveBarReload
 	biliLiveBarDanmakuSet
 	biliLiveBarClear
+	biliLiveBarRotate
 )
 
 // biliLiveBarBase is what the live bar always shows: padding, play, volume,
 // the two fills, gaps, the least room between.
-const biliLiveBarBase = 24 + 32 + 33 + 32 + 32 + 4*6 + 8 + rotationButtonSize + 6
+const biliLiveBarBase = 24 + 32 + 33 + 32 + 32 + 4*6 + 8
 
 func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 	icon := iconVolume

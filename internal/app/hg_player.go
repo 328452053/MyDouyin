@@ -2457,7 +2457,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 		return
 	}
 	fit := a.fitFor(c, hp.pl.vp, w, hgBarBase, a.drawerPanel(&hp.drawerOpen, hgDrawerWidth))
-	show := hgBarFit(w - fit.width())
+	show := hgBarFit(w-fit.width(), a.canShowRotateButton())
 	col := ui.Column(c.Key("hg-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -2544,7 +2544,9 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
-			a.rotateVideoButton(c)
+			if show[hgBarRotate] {
+				a.rotateVideoButton(c)
+			}
 			if iconButton(c.Key("hg-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2584,21 +2586,38 @@ const (
 	hgBarInput
 	hgBarDownload // 下载这一集 (#315), first to give way: 选集's 下载全部 and the V key also save
 	hgBarStealth  // 隐身模式 (#370), gives way on narrow stages before 弹幕 input
+	hgBarRotate
 	hgBarItems
 )
 
 // hgBarWidth is how much of the bar each takes with the gap before it, as
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P; the
 // 弹幕 input as Douyin's barInput).
-var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 36, 49, 36, 49, 76, 49, 34, 73, 270, 36, 36}
+var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 36, 49, 36, 49, 76, 49, 34, 73, 270, 36, 36, rotationButtonSize + 4}
 
 // hgBarBase is what the bar always shows: padding, play, the time, the
 // volume, the two fills, gaps, the least room between.
-const hgBarBase = 20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
+const hgBarBase = 20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8
 
 // hgBarFit is which items a bar w wide shows.
-func hgBarFit(w float32) []bool {
-	return fitBar(w, hgBarBase, hgBarWidth[:])
+func hgBarFit(w float32, canRotate bool) []bool {
+	show := make([]bool, hgBarItems)
+	room := w - hgBarBase
+	for it := range hgBarItems {
+		if it == hgBarRotate && !canRotate {
+			continue
+		}
+		iw := hgBarWidth[it]
+		if w > 0 && room < iw {
+			if it == hgBarInput {
+				continue
+			}
+			break
+		}
+		room -= iw
+		show[it] = true
+	}
+	return show
 }
 
 // fitBar is which of a bar's items show in w: as many as fit after base,

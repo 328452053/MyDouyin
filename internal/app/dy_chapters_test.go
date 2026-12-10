@@ -267,7 +267,7 @@ func TestDouyinChaptersShortcutFocusAndDismissal(t *testing.T) {
 	}
 
 	// Typing into the danmaku input blocks KeyO from toggling the menu.
-	tt.SetSize(1360, 800)
+	tt.SetSize(1400, 800)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click("弹幕内容"); err != nil {
