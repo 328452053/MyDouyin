@@ -608,6 +608,7 @@ data class TvSettings(
     val theme: String = "dark",
     @SerialName("oledBlack") val oledPureBlack: Boolean = false,
     val proxyUrl: String = "",
+    val tvboxUseProxy: Boolean = false,
     val skipLive: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,
     @SerialName("danmaku") val danmakuEnabled: Boolean = true,
