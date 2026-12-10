@@ -71,6 +71,7 @@ type settings struct {
 	HGNextSeason          *bool         `json:"hgNextSeason,omitempty"`          // nil or true: a season's last episode goes on to the next season's first (#189)
 	HGSourceReader        bool          `json:"hgSourceReader,omitempty"`        // Media Engine here rejected 红果's HEVC (#52)
 	HGDenseGrid           bool          `json:"hgDenseGrid,omitempty"`           // 红果's series grids show smaller cards, more to a screen (#199)
+	HGTrackWaterfall      bool          `json:"hgTrackWaterfall,omitempty"`      // 红果追剧/最近观看/预约瀑布流视图 (#509)
 	ExtPlayer             string        `json:"extPlayer,omitempty"`             // 外部播放器's ID, "" for the first found (#185)
 	ExtPlayerPath         string        `json:"extPlayerPath,omitempty"`         // the player program picked by hand
 	ExtPlayerArgs         string        `json:"extPlayerArgs,omitempty"`         // the options it starts with: 超分, 插帧
@@ -232,6 +233,7 @@ func (s settings) equal(other settings) bool {
 		eqBoolPtr(s.HGNextSeason, other.HGNextSeason, true) &&
 		s.HGSourceReader == other.HGSourceReader &&
 		s.HGDenseGrid == other.HGDenseGrid &&
+		s.HGTrackWaterfall == other.HGTrackWaterfall &&
 		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
 		s.DownloadDir == other.DownloadDir &&
 		s.DownloadCover == other.DownloadCover &&
@@ -421,6 +423,10 @@ func (a *app) loadSettings(file string) {
 	a.hgNextSeasonOff = s.HGNextSeason != nil && !*s.HGNextSeason
 	a.hgSourceReader = s.HGSourceReader
 	a.hgDenseGrid = s.HGDenseGrid
+	a.settingsSave.hgTrackWaterfall = s.HGTrackWaterfall
+	if a.hg != nil {
+		a.hg.trackWaterfall = s.HGTrackWaterfall
+	}
 	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
 	setDownloadDir(s.DownloadDir)
 	a.dl.saveCover = s.DownloadCover
@@ -649,6 +655,7 @@ func (a *app) current() settings {
 		HGNextSeason:          nextSeason,
 		HGSourceReader:        a.hgSourceReader,
 		HGDenseGrid:           a.hgDenseGrid,
+		HGTrackWaterfall:      a.hgTrackWaterfallValue(),
 		ExtPlayer:             a.ext.id,
 		ExtPlayerPath:         a.ext.path,
 		ExtPlayerArgs:         a.ext.args,
@@ -728,6 +735,9 @@ type settingsWriter struct {
 	// Reader comment preferences held per-app before ensureFQ initializes a.fq.
 	fqCommentsLayout string
 	fqParaBubblesOff bool
+
+	// Hongguo track layout preference persisted across restarts (#509).
+	hgTrackWaterfall bool
 }
 
 func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
