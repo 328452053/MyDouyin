@@ -507,10 +507,12 @@ func (r syncResult) summary() string {
 }
 
 type companionDesktopSettings struct {
-	HasSettings  bool     `json:"hasSettings,omitempty"`
-	ProxyURL     string   `json:"proxyUrl"`
-	TikTokRegion string   `json:"tiktokRegion,omitempty"`
-	DanmakuBlock []string `json:"danmakuBlock,omitempty"`
+	HasSettings  bool            `json:"hasSettings,omitempty"`
+	ProxyURL     string          `json:"proxyUrl"`
+	TikTokRegion string          `json:"tiktokRegion,omitempty"`
+	DanmakuBlock []string        `json:"danmakuBlock,omitempty"`
+	TTS          json.RawMessage `json:"tts,omitempty"`
+	FQTTS        json.RawMessage `json:"fqTTS,omitempty"`
 }
 
 type companionSnapshot struct {
@@ -526,6 +528,7 @@ type appliedCompanionManifest struct {
 	PeerID       string   `json:"peerId,omitempty"`
 	ManagedFiles []string `json:"managedFiles,omitempty"`
 	ManagedProxy bool     `json:"managedProxy,omitempty"`
+	ManagedTTS   bool     `json:"managedTTS,omitempty"`
 }
 
 func safeSnapshotName(peerID string) string {
@@ -769,7 +772,7 @@ func (c *Core) applyCompanionFilesLocked(peerID string, files []companion.File, 
 			stale = append(stale, rel)
 		}
 	}
-	n, managed, setProxy, err := c.importFilesWithCleanup(files, ds, stale, prev.ManagedProxy)
+	n, managed, setProxy, setTTS, err := c.importFilesWithCleanup(files, ds, stale, prev.ManagedProxy, prev.ManagedTTS)
 	if err != nil {
 		return n, err
 	}
@@ -777,16 +780,17 @@ func (c *Core) applyCompanionFilesLocked(peerID string, files []companion.File, 
 		PeerID:       peerID,
 		ManagedFiles: managed,
 		ManagedProxy: setProxy,
+		ManagedTTS:   setTTS,
 	})
 	return n, nil
 }
 
 func (c *Core) importFiles(files []companion.File) (int, error) {
-	n, _, _, err := c.importFilesWithCleanup(files, companionDesktopSettings{}, nil, false)
+	n, _, _, _, err := c.importFilesWithCleanup(files, companionDesktopSettings{}, nil, false, false)
 	return n, err
 }
 
-func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDesktopSettings, staleManaged []string, clearManagedProxy bool) (int, []string, bool, error) {
+func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDesktopSettings, staleManaged []string, clearManagedProxy, clearManagedTTS bool) (int, []string, bool, bool, error) {
 	root := filepath.Dir(c.env.profileDir) // the TV's os.UserConfigDir()
 	valid := make([]companion.File, 0, len(files))
 	for _, f := range files {
@@ -794,8 +798,8 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 			valid = append(valid, companion.File{Path: rel, Data: f.Data})
 		}
 	}
-	if len(valid) == 0 && len(staleManaged) == 0 && !ds.HasSettings && !clearManagedProxy {
-		return 0, nil, false, nil
+	if len(valid) == 0 && len(staleManaged) == 0 && !ds.HasSettings && !clearManagedProxy && !clearManagedTTS {
+		return 0, nil, false, false, nil
 	}
 
 	// Close may flush local state. Do it before mutating any profile file.
@@ -823,50 +827,53 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 	var managed []string
 	sawSettings := false
 	setProxy := false
+	setTTS := false
 	for _, f := range valid {
 		rel := f.Path
 		if rel == "Douyin/settings.json" {
 			parsed, err := parseDesktopSettings(f.Data)
 			if err != nil {
-				return n, managed, setProxy, err
+				return n, managed, setProxy, setTTS, err
 			}
-			sp, err := c.applyDesktopSettings(parsed, clearManagedProxy)
+			sp, st, err := c.applyDesktopSettings(parsed, clearManagedProxy, clearManagedTTS)
 			if err != nil {
-				return n, managed, setProxy, err
+				return n, managed, setProxy, setTTS, err
 			}
 			setProxy = sp
+			setTTS = st
 			sawSettings = true
 			n++
 			continue
 		}
 		if rel == "Douyin/live-follows.json" {
 			if err := c.importLiveFollows(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
-				return n, managed, setProxy, err
+				return n, managed, setProxy, setTTS, err
 			}
 			n++
 			continue
 		}
 		if rel == "Douyin/fanqie/fanqie-shelf.json" {
 			if err := c.importFanqieShelf(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
-				return n, managed, setProxy, err
+				return n, managed, setProxy, setTTS, err
 			}
 			n++
 			continue
 		}
 		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
-			return n, managed, setProxy, err
+			return n, managed, setProxy, setTTS, err
 		}
 		managed = append(managed, rel)
 		n++
 	}
-	if !sawSettings && (ds.HasSettings || clearManagedProxy) {
-		sp, err := c.applyDesktopSettings(ds, clearManagedProxy)
+	if !sawSettings && (ds.HasSettings || clearManagedProxy || clearManagedTTS) {
+		sp, st, err := c.applyDesktopSettings(ds, clearManagedProxy, clearManagedTTS)
 		if err != nil {
-			return n, managed, setProxy, err
+			return n, managed, setProxy, setTTS, err
 		}
 		setProxy = sp
+		setTTS = st
 	}
-	return n, managed, setProxy, nil
+	return n, managed, setProxy, setTTS, nil
 }
 
 // importPath allows only the desktop's own data: a clean relative path in
@@ -882,11 +889,21 @@ func importPath(p string) (string, bool) {
 	return clean, true
 }
 
+func nonNullRawJSON(raw json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	return append(json.RawMessage(nil), []byte(trimmed)...)
+}
+
 func parseDesktopSettings(raw []byte) (companionDesktopSettings, error) {
 	var d struct {
-		ProxyURL     string   `json:"proxyUrl"`
-		TikTokRegion string   `json:"tiktokRegion"`
-		DanmakuBlock []string `json:"danmakuBlock"`
+		ProxyURL     string          `json:"proxyUrl"`
+		TikTokRegion string          `json:"tiktokRegion"`
+		DanmakuBlock []string        `json:"danmakuBlock"`
+		TTS          json.RawMessage `json:"tts"`
+		FQTTS        json.RawMessage `json:"fqTTS"`
 	}
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return companionDesktopSettings{}, errors.New("电脑设置读不出来")
@@ -896,13 +913,15 @@ func parseDesktopSettings(raw []byte) (companionDesktopSettings, error) {
 		ProxyURL:     d.ProxyURL,
 		TikTokRegion: d.TikTokRegion,
 		DanmakuBlock: d.DanmakuBlock,
+		TTS:          nonNullRawJSON(d.TTS),
+		FQTTS:        nonNullRawJSON(d.FQTTS),
 	}, nil
 }
 
 // applyDesktopSettings takes from the desktop's settings what the TV shares
-// with it, clearing a previously companion-managed proxy when switching to a
-// companion with no proxy.
-func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedProxy bool) (bool, error) {
+// with it, clearing a previously companion-managed proxy or TTS config when
+// switching to a companion without one.
+func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedProxy, clearManagedTTS bool) (bool, bool, error) {
 	patch := map[string]any{}
 	setProxy := false
 	if ds.HasSettings {
@@ -923,12 +942,52 @@ func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedPro
 	} else if clearManagedProxy {
 		patch["proxyUrl"] = ""
 	}
-	if len(patch) == 0 {
-		return setProxy, nil
+	if len(patch) > 0 {
+		b, _ := json.Marshal(patch)
+		if _, err := c.applySettings(b); err != nil {
+			return setProxy, false, err
+		}
 	}
-	b, _ := json.Marshal(patch)
-	_, err := c.applySettings(b)
-	return setProxy, err
+	setTTS, err := c.applyDesktopTTSSettings(ds, clearManagedTTS)
+	return setProxy, setTTS, err
+}
+
+// applyDesktopTTSSettings persists companion-provided tts/fqTTS sections into
+// <profileDir>/settings.json so core readers (e.g. Fanqie TTS) see them on disk
+// while keeping any unrelated keys intact.
+func (c *Core) applyDesktopTTSSettings(ds companionDesktopSettings, clearManagedTTS bool) (bool, error) {
+	ttsRaw := nonNullRawJSON(ds.TTS)
+	fqTTSRaw := nonNullRawJSON(ds.FQTTS)
+	hasTTS := len(ttsRaw) > 0 || len(fqTTSRaw) > 0
+	if !hasTTS && !clearManagedTTS {
+		return false, nil
+	}
+	if c.env == nil || c.env.profileDir == "" {
+		return hasTTS, nil
+	}
+	settingsPath := filepath.Join(c.env.profileDir, "settings.json")
+	doc := map[string]json.RawMessage{}
+	if existing, err := os.ReadFile(settingsPath); err == nil {
+		_ = json.Unmarshal(existing, &doc)
+	}
+	if len(ttsRaw) > 0 {
+		doc["tts"] = ttsRaw
+	} else if clearManagedTTS {
+		delete(doc, "tts")
+	}
+	if len(fqTTSRaw) > 0 {
+		doc["fqTTS"] = fqTTSRaw
+	} else if clearManagedTTS {
+		delete(doc, "fqTTS")
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return hasTTS, err
+	}
+	if err := writeFileAtomic(settingsPath, raw); err != nil {
+		return hasTTS, err
+	}
+	return hasTTS, nil
 }
 
 // importFanqieShelf merges desktop Fanqie shelf and reading progress into the

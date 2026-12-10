@@ -450,6 +450,39 @@ func (t *tvApp) initImages(a *app) {
 	}
 	im.releasePixels = a.win != nil
 	t.img = im
+	if a.companionClientEngineURL() != "" {
+		a.tvApplyCompanionEngine(t)
+	}
+}
+
+func (a *app) tvEffectiveCompanionConfig(t *tvApp) (dir, javaPath, extURL string) {
+	if u := a.companionClientEngineURL(); u != "" {
+		return "", "", u
+	}
+	if t == nil {
+		return "", "", ""
+	}
+	return t.state.CompanionDir, t.state.CompanionJavaPath, t.state.CompanionURL
+}
+
+func (a *app) tvApplyCompanionEngine(t *tvApp) {
+	if t == nil {
+		return
+	}
+	cs := t.companion()
+	if cs == nil {
+		return
+	}
+	dir, javaPath, extURL := a.tvEffectiveCompanionConfig(t)
+	t.compStatus = cs.ConfigureCompanion(dir, javaPath, extURL)
+	t.compPolled = time.Now()
+}
+
+func (a *app) tvSyncCompanionEngine() {
+	if a.tv == nil {
+		return
+	}
+	a.tvApplyCompanionEngine(a.tv)
 }
 
 func (t *tvApp) top() *tvPage {
@@ -1896,7 +1929,8 @@ func (a *app) tvRefreshCompanion() {
 	if cs == nil || t.compInstallBusy {
 		return
 	}
-	st := cs.ConfigureCompanion(t.state.CompanionDir, t.state.CompanionJavaPath, t.state.CompanionURL)
+	dir, javaPath, extURL := a.tvEffectiveCompanionConfig(t)
+	st := cs.ConfigureCompanion(dir, javaPath, extURL)
 	t.compStatus, t.compPolled = st, time.Now()
 	t.compOK, t.compMsg = st.Err == "", onOff(st.Err == "", "已重新探测安卓源引擎", "")
 }
@@ -2330,7 +2364,8 @@ func (a *app) tvSaveCompanionConfig(dir, javaPath, extURL string) {
 	}
 	t.state = st
 	t.compEdited = false
-	cst := cs.ConfigureCompanion(st.CompanionDir, st.CompanionJavaPath, st.CompanionURL)
+	effDir, effJava, effURL := a.tvEffectiveCompanionConfig(t)
+	cst := cs.ConfigureCompanion(effDir, effJava, effURL)
 	a.tvCompanionDone(t, cst, cst.Err == "", tvFirst(cst.Err, "已保存引擎配置"), true)
 }
 

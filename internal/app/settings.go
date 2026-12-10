@@ -97,6 +97,7 @@ type settings struct {
 	DockAway           bool          `json:"dockAway,omitempty"`           // 播放时隐藏侧栏: the dock out of the way while a video plays (#331)
 	SoftwareRender     bool          `json:"softwareRender,omitempty"`     // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
 	Companion          bool          `json:"companion,omitempty"`          // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
+	CompanionMode      string        `json:"companionMode,omitempty"`      // "off", "server", or "client" (#416)
 	UIScale            float32       `json:"uiScale,omitempty"`            // 界面大小, one of uiScales; 0 for 100%
 	YTQuality          int           `json:"ytQuality,omitempty"`          // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
 	YTTheater          bool          `json:"ytTheater,omitempty"`          // MyYouTube opens videos in 剧场 (#130)
@@ -251,6 +252,7 @@ func (s settings) equal(other settings) bool {
 		s.DockAway == other.DockAway &&
 		s.SoftwareRender == other.SoftwareRender &&
 		s.Companion == other.Companion &&
+		normalizeCompanionMode(s.CompanionMode, s.Companion) == normalizeCompanionMode(other.CompanionMode, other.Companion) &&
 		s.UIScale == other.UIScale &&
 		s.YTQuality == other.YTQuality &&
 		s.YTTheater == other.YTTheater &&
@@ -416,7 +418,8 @@ func (a *app) loadSettings(file string) {
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels, a.dockAwayWhilePlaying = s.DockLabels, s.DockAway
 	a.softwareRender = s.SoftwareRender
-	a.comp.on = s.Companion // started once the hub's log is open (Run)
+	a.comp.mode = normalizeCompanionMode(s.CompanionMode, s.Companion)
+	a.comp.on = a.comp.mode == companionModeServer // started once the hub's log is open (Run)
 	if slices.Contains(uiScales, s.UIScale) {
 		a.uiScale = s.UIScale
 	}
@@ -506,6 +509,7 @@ func (a *app) current() settings {
 	}
 	modeOrder, hiddenModes := a.modes.names()
 	dockOrder, hiddenDock := a.dyDock.names()
+	compMode := a.comp.effectiveMode()
 	return settings{
 		AutoNext:           a.autoNext,
 		ReverseNext:        a.reverseNext,
@@ -577,7 +581,8 @@ func (a *app) current() settings {
 		DockLabels:         a.dockLabels,
 		DockAway:           a.dockAwayWhilePlaying,
 		SoftwareRender:     a.softwareRender,
-		Companion:          a.comp.on,
+		Companion:          compMode == companionModeServer,
+		CompanionMode:      onOff(compMode == companionModeOff, "", compMode),
 		UIScale:            onOff(a.uiScale == 1, 0, a.uiScale),
 		YTQuality:          a.ytQuality,
 		YTTheater:          a.ytTheater,
@@ -2004,9 +2009,9 @@ func (a *app) settingsNetworkBody(s *settingsUI) {
 	})
 
 	s.group("跨设备协同", func() {
-		compPill := onOff(a.comp.on, "运行中", "未开启")
-		s.disclosure("companion", "客厅电视伴侣", "局域网同步订阅、登录与观看记录至电视版", compPill, a.comp.on, &a.settingsCompOpen, func() {
-			a.companionRows(c, s.row)
+		compPill, compPillOK := a.companionStatusPill()
+		s.disclosure("companion", "客厅电视伴侣", "局域网同步订阅、登录与观看记录，支持作为服务端或连接外部伴侣", compPill, compPillOK, &a.settingsCompOpen, func() {
+			a.companionRows(c, s.row, s.seg)
 		})
 	})
 }

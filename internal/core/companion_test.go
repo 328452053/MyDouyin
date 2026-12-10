@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -509,5 +510,113 @@ func TestCompanionMultiHistoryOfflineSnapshotSwitchAndRemove(t *testing.T) {
 	}
 	if len(status.Saved) != 2 {
 		t.Fatalf("saved count after remove A = %d, want 2", len(status.Saved))
+	}
+}
+
+func TestCompanionSyncPreservesTTSConfigOnDisk(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	srvTTS := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "NAS-TTS"}, companion.Handlers{
+		Export: func(context.Context, []string) (companion.Export, error) {
+			return companion.Export{Files: []companion.File{
+				{
+					Path: "Douyin/settings.json",
+					Data: []byte(`{
+						"tiktokRegion": "JP",
+						"tts": {"provider":"openai","apiUrl":"https://tts.nas.local/v1","apiKey":"sk-nas-tts","model":"tts-1","voice":"nova"},
+						"fqTTS": {"provider":"openai","openAIBaseURL":"https://tts.nas.local/v1","openAIModel":"tts-1","openAIVoice":"nova"}
+					}`),
+				},
+			}}, nil
+		},
+	})
+	if err := srvTTS.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srvTTS.Close()
+
+	srvNoTTS := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "PC-NoTTS"}, companion.Handlers{
+		Export: func(context.Context, []string) (companion.Export, error) {
+			return companion.Export{Files: []companion.File{
+				{Path: "Douyin/settings.json", Data: []byte(`{"tiktokRegion":"US"}`)},
+			}}, nil
+		},
+	})
+	if err := srvNoTTS.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srvNoTTS.Close()
+
+	c := startCore(t, Config{DeviceID: "tv-tts", DeviceName: "客厅电视"})
+	events := dialWS(t, c, "/api/v1/events")
+
+	// Seed an unrelated key in <profileDir>/settings.json to prove companion sync preserves it.
+	settingsPath := filepath.Join(c.env.profileDir, "settings.json")
+	if err := writeFileAtomic(settingsPath, []byte(`{"customLocal":"keep-me"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	codeA, _ := srvTTS.NewCode()
+	var pairA struct {
+		PeerID string `json:"peerId"`
+	}
+	if st := call(t, c, "POST", "/api/v1/companion/pair", map[string]any{"host": "127.0.0.1", "port": srvTTS.Port(), "code": codeA}, &pairA); st != http.StatusOK {
+		t.Fatalf("pair A: %d", st)
+	}
+	_ = readEvent(t, events, EvToast)
+
+	readSettingsDoc := func() map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatalf("read %s: %v", settingsPath, err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal %s: %v (%s)", settingsPath, err, raw)
+		}
+		return doc
+	}
+
+	doc := readSettingsDoc()
+	if doc["customLocal"] != "keep-me" {
+		t.Fatalf("unrelated key lost: %+v", doc)
+	}
+	ttsObj, _ := doc["tts"].(map[string]any)
+	fqTTSObj, _ := doc["fqTTS"].(map[string]any)
+	if ttsObj["apiUrl"] != "https://tts.nas.local/v1" || ttsObj["apiKey"] != "sk-nas-tts" || ttsObj["voice"] != "nova" {
+		t.Fatalf("synced tts = %+v", ttsObj)
+	}
+	if fqTTSObj["openAIBaseURL"] != "https://tts.nas.local/v1" || fqTTSObj["openAIModel"] != "tts-1" || fqTTSObj["openAIVoice"] != "nova" {
+		t.Fatalf("synced fqTTS = %+v", fqTTSObj)
+	}
+
+	// Switch to companion without TTS -> clears companion-managed tts/fqTTS while keeping customLocal.
+	codeB, _ := srvNoTTS.NewCode()
+	if st := call(t, c, "POST", "/api/v1/companion/pair", map[string]any{"host": "127.0.0.1", "port": srvNoTTS.Port(), "code": codeB}, nil); st != http.StatusOK {
+		t.Fatalf("pair B: %d", st)
+	}
+	_ = readEvent(t, events, EvToast)
+
+	doc = readSettingsDoc()
+	if doc["customLocal"] != "keep-me" {
+		t.Fatalf("unrelated key lost after switch to B: %+v", doc)
+	}
+	if _, hasTTS := doc["tts"]; hasTTS {
+		t.Fatalf("stale tts remained after switching to no-TTS companion: %+v", doc)
+	}
+	if _, hasFQTTS := doc["fqTTS"]; hasFQTTS {
+		t.Fatalf("stale fqTTS remained after switching to no-TTS companion: %+v", doc)
+	}
+
+	// Shut down srvTTS and switch back offline via cached snapshot -> TTS restored!
+	srvTTS.Close()
+	if st := call(t, c, "POST", "/api/v1/companion/activate", map[string]any{"peerId": pairA.PeerID}, nil); st != http.StatusOK {
+		t.Fatalf("offline activate A: %d", st)
+	}
+	doc = readSettingsDoc()
+	ttsObj, _ = doc["tts"].(map[string]any)
+	if ttsObj["apiUrl"] != "https://tts.nas.local/v1" || ttsObj["voice"] != "nova" {
+		t.Fatalf("tts not restored on offline snapshot switch: %+v", doc)
 	}
 }
