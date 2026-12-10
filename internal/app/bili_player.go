@@ -2063,7 +2063,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		bounds := box.Bounds()
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, rotationVODBottom))
+		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && bp.hud.overlayHovered
 		pinned := bp.paused || bp.dragging || (bp.loading && !a.clear) || bp.errMsg != "" ||
 			bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.favOpen || overBar || overOverlay ||
@@ -2415,6 +2415,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
+			a.rotateVideoButton(c)
 			if iconButton(c.Key("bili-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2422,7 +2423,6 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 				bp.drawerOpen = !bp.drawerOpen
 			}
 		})
-		a.rotateVideoButton(c, rotationVODBottom)
 	})
 }
 
@@ -2450,7 +2450,7 @@ const (
 // biliBarBase is what the bar always shows, the time as long as an hour's
 // (measured 2026-11-29): padding, play, time, volume, the two fills, gaps, the
 // least room between.
-const biliBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
+const biliBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
 
 func (a *app) biliProgress(c *ui.Context, bp *biliPlayer, at, dur time.Duration) {
 	bar := ui.Box(c.Key("bili-progress")).Height(18).Margin(0, 12).Cursor(ui.CursorPointer).Label(tl("进度"))

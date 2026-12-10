@@ -1826,7 +1826,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		bounds := box.Bounds()
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, rotationVODBottom))
+		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && rp.hud.overlayHovered
 		pinned := rp.paused || rp.dragging || rp.loading || rp.errMsg != "" ||
 			rp.qualityOpen || rp.speedOpen || rp.volumeOpen || rp.subtitleOpen || rp.dmSettingsOpen || overBar || overOverlay
@@ -2000,7 +2000,7 @@ const (
 	rrPlayerBarClear
 )
 
-const rrPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
+const rrPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
 
 func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Duration, w, alpha float32, active bool) {
 	if alpha <= 0.01 && !active {
@@ -2098,6 +2098,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
+			a.rotateVideoButton(c)
 			if iconButton(c.Key("rr-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2105,7 +2106,6 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 				rp.drawerOpen = !rp.drawerOpen
 			}
 		})
-		a.rotateVideoButton(c, rotationVODBottom)
 	})
 }
 

@@ -25,6 +25,11 @@ func TestVideoRotationControls(t *testing.T) {
 		}
 	}
 	wantAngle(0)
+	rotation, hasRotation := tt.Find("旋转画面")
+	fullscreen, hasFullscreen := tt.Find("全屏")
+	if !hasRotation || !hasFullscreen || rotation.Y != fullscreen.Y || rotation.X+rotation.W > fullscreen.X {
+		t.Fatalf("rotation button at %+v, want it in the toolbar immediately before fullscreen at %+v", rotation, fullscreen)
+	}
 	if err := tt.Click("旋转画面"); err != nil {
 		t.Fatal(err)
 	}

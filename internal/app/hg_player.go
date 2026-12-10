@@ -2086,7 +2086,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		bounds := box.Bounds()
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, rotationVODBottom))
+		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && hp.hud.overlayHovered
 		// 清屏 and 全屏 keep the next episode picture-only: no bars woken
 		// by it, none pinned while it loads, as the cover and status overlay
@@ -2479,6 +2479,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
+			a.rotateVideoButton(c)
 			if iconButton(c.Key("hg-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2494,7 +2495,6 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				}
 			}
 		})
-		a.rotateVideoButton(c, rotationVODBottom)
 	})
 }
 
@@ -2529,7 +2529,7 @@ var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 36, 49, 36, 49, 76, 49, 34,
 
 // hgBarBase is what the bar always shows: padding, play, the time, the
 // volume, the two fills, gaps, the least room between.
-const hgBarBase = 20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8
+const hgBarBase = 20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
 
 // hgBarFit is which items a bar w wide shows.
 func hgBarFit(w float32) []bool {

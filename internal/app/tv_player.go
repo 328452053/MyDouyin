@@ -1931,7 +1931,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		picture := ui.Box(c.Key("tv-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.tvTogglePlay))
 		bounds := box.Bounds()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, onOff(tp.live, rotationLiveBottom, rotationVODBottom)))
+		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		pinned := tp.paused || tp.dragging || tp.loading || tp.errMsg != "" || tp.detailErr != "" ||
 			tp.menuOpen() || overBar || tp.hud.overlayHovered
 		wantControls, hideIn := tp.hud.want(tp.stageKey(), c.Now(), px, py, over, pinned)
@@ -2190,7 +2190,7 @@ const (
 	tvBarExt
 )
 
-const tvBarBase = 20 + 32 + 110 + 32 + 32 + 32 + 5*4 + 8
+const tvBarBase = 20 + 32 + 110 + 32 + 32 + 32 + 5*4 + 8 + rotationButtonSize + 4
 
 func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, alpha float32, active bool) {
 	if alpha <= 0.01 && !active {
@@ -2287,6 +2287,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
+			a.rotateVideoButton(c)
 			if iconButton(c.Key("tv-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2294,7 +2295,6 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				tp.drawerOpen = !tp.drawerOpen
 			}
 		})
-		a.rotateVideoButton(c, onOff(tp.live, rotationLiveBottom, rotationVODBottom))
 	})
 }
 

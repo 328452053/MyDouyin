@@ -1781,7 +1781,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-68 || a.overVideoRotation(px, py, bounds, onOff(s.v.Live != nil, rotationLiveBottom, rotationVODBottom)))
+		overBar := over && bounds.H > 0 && py >= bounds.H-68
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
 		pinned := (!a.clear && (a.keepOverlay || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen ||
@@ -2372,12 +2372,12 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
+			a.rotateVideoButton(c)
 			full := a.fullScreen()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
 		})
-		a.rotateVideoButton(c, onOff(live, rotationLiveBottom, rotationVODBottom))
 	})
 }
 
@@ -2453,9 +2453,9 @@ func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded bo
 // line, its 弹幕 and 互动 for the time.
 func barBase(live bool) float32 {
 	if live {
-		return 20 + 32 + 180 + 51 + 51 + 33 + 32 + 32 + 6*6 + 24
+		return 20 + 32 + 180 + 51 + 51 + 33 + 32 + 32 + 6*6 + 24 + rotationButtonSize + 6
 	}
-	return 20 + 32 + 88 + 33 + 32 + 32 + 4*6 + 24
+	return 20 + 32 + 88 + 33 + 32 + 32 + 4*6 + 24 + rotationButtonSize + 6
 }
 
 // commentsPanel is the comments theaterSide shows beside a short video.

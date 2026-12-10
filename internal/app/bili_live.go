@@ -961,7 +961,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 		bounds := box.Bounds()
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-64 || a.overVideoRotation(px, py, bounds, rotationLiveBottom))
+		overBar := over && bounds.H > 0 && py >= bounds.H-64
 		pinned := lp.paused || lp.loading || lp.errMsg != "" || lp.qualityOpen || lp.volumeOpen || lp.subtitleOpen || lp.dmSettingsOpen || overBar
 		wantControls, hideIn := lp.hud.want(fmt.Sprintf("live:%d", lp.room.RoomID), now, px, py, over, pinned)
 		a.clearStage = true
@@ -1118,13 +1118,13 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 					a.toggleTheater()
 				}
 				full := a.fullScreen()
+				a.rotateVideoButton(c)
 				if iconButton(c.Key("blive-full"), onOff(full, iconShrink, iconExpand), 16, white, "全屏").Clicked() {
 					a.toggleFullScreen()
 				}
 				if a.theater && show[biliLiveBarDrawer] && chip(c.Key("blive-drawer-toggle"), onOff(lp.drawerOpen, "收起栏", "展开栏"), lp.drawerOpen).Label(tl("切换侧栏")).Clicked() {
 					lp.drawerOpen = !lp.drawerOpen
 				}
-				a.rotateVideoButton(c, rotationLiveBottom)
 			})
 		}
 		a.stageIndicator(c)
@@ -1200,7 +1200,7 @@ const (
 
 // biliLiveBarBase is what the live bar always shows: padding, play, volume,
 // the two fills, gaps, the least room between.
-const biliLiveBarBase = 24 + 32 + 33 + 32 + 32 + 4*6 + 8
+const biliLiveBarBase = 24 + 32 + 33 + 32 + 32 + 4*6 + 8 + rotationButtonSize + 6
 
 func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 	icon := iconVolume
