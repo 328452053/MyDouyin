@@ -449,4 +449,34 @@ class ContractJsonTest {
         assertEquals(nova, roundTripped.defaultMode)
         assertTrue(nova in roundTripped.knownModes)
     }
+
+    @Test
+    fun tvboxAddSourceAndCustomUserAgentRoundTrip() {
+        val req = AddSourceRequest(
+            kind = "live",
+            name = "家用直播",
+            url = "https://iptv.example/live.m3u",
+            userAgent = "AptvPlayer/1.4.10",
+        )
+        val encoded = CoreJson.encodeToString(AddSourceRequest.serializer(), req)
+        val reqObj = CoreJson.parseToJsonElement(encoded).jsonObject
+        assertEquals("live", reqObj["kind"]!!.jsonPrimitive.content)
+        assertEquals("AptvPlayer/1.4.10", reqObj["userAgent"]!!.jsonPrimitive.content)
+        assertEquals(req, CoreJson.decodeFromString(AddSourceRequest.serializer(), encoded))
+
+        val res = CoreJson.decodeFromString(
+            AddSourceResult.serializer(),
+            """{"id":"live-1","kind":"live","name":"家用直播"}""",
+        )
+        assertEquals("live-1", res.id)
+        assertEquals("live", res.kind)
+        assertEquals("家用直播", res.name)
+
+        val sources = CoreJson.decodeFromString(
+            TvboxSources.serializer(),
+            """{"subscriptions":[{"id":"sub-1","name":"订阅","url":"https://box.example/tv.json","userAgent":"SubUA/1.0","active":true}],"disks":[],"lives":[{"id":"live-1","name":"家用直播","url":"https://iptv.example/live.m3u","userAgent":"AptvPlayer/1.4.10","fromSub":false}],"activeSubId":"sub-1","tmdbKey":""}""",
+        )
+        assertEquals("SubUA/1.0", sources.subscriptions.single().userAgent)
+        assertEquals("AptvPlayer/1.4.10", sources.lives.single().userAgent)
+    }
 }

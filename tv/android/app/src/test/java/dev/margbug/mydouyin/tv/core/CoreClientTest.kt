@@ -177,4 +177,33 @@ class CoreClientTest {
         assertEquals(listOf(CoreEvent.Toast("conn 1"), CoreEvent.Toast("conn 2")), events)
         assertTrue(connects >= 2)
     }
+
+    @Test
+    fun addSourceAndSourcesCarryCustomUserAgent() = runBlocking {
+        server.enqueue(json("""{"id":"live-1","kind":"live","name":"自定义直播"}"""))
+        val added = client.addSource(
+            AddSourceRequest(
+                kind = "live",
+                name = "自定义直播",
+                url = "https://iptv.example/live.m3u",
+                userAgent = "AptvPlayer/1.4.10",
+            ),
+        )
+        assertEquals("live-1", added.id)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/tvbox/sources", req.path)
+        val body = CoreJson.decodeFromString(AddSourceRequest.serializer(), req.body.readUtf8())
+        assertEquals("live", body.kind)
+        assertEquals("AptvPlayer/1.4.10", body.userAgent)
+
+        server.enqueue(
+            json(
+                """{"subscriptions":[{"id":"sub-1","name":"订阅","url":"https://box.example/tv.json","userAgent":"SubUA/1.0","active":true}],"disks":[],"lives":[{"id":"live-1","name":"自定义直播","url":"https://iptv.example/live.m3u","userAgent":"AptvPlayer/1.4.10","fromSub":false}],"activeSubId":"sub-1","tmdbKey":""}""",
+            ),
+        )
+        val sources = client.tvboxSources()
+        assertEquals("SubUA/1.0", sources.subscriptions.single().userAgent)
+        assertEquals("AptvPlayer/1.4.10", sources.lives.single().userAgent)
+    }
 }

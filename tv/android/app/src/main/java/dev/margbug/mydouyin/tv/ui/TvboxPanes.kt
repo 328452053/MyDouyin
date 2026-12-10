@@ -1,10 +1,12 @@
 package dev.margbug.mydouyin.tv.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,15 +28,22 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -42,12 +52,21 @@ import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.LiveGroup
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.SourceEntry
+import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 
-/** Subscriptions, disks and live sources. Adding happens on the phone; the TV switches and prunes. */
+/** Subscriptions, disks and live sources. Supports both phone push and inline adding with custom User-Agent. */
 @Composable
 fun SourcesPane(vm: AppViewModel) {
     val isTv = LocalIsTv.current
+    var addFormOpen by rememberSaveable { mutableStateOf(false) }
+    var addKind by rememberSaveable { mutableStateOf("live") }
+    var addName by rememberSaveable { mutableStateOf("") }
+    var addUrl by rememberSaveable { mutableStateOf("") }
+    var addUserAgent by rememberSaveable { mutableStateOf("") }
+    var addError by rememberSaveable { mutableStateOf("") }
+    var submitting by rememberSaveable { mutableStateOf(false) }
+
     Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("片源管理", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
@@ -68,7 +87,75 @@ fun SourcesPane(vm: AppViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         PillButton("用手机添加订阅 / 网盘 / 直播", vm::openPhoneRemote, selected = true, leading = "📱")
+                        PillButton(
+                            if (addFormOpen) "收起添加表单" else "添加直播 / 订阅",
+                            {
+                                addFormOpen = !addFormOpen
+                                addError = ""
+                            },
+                            selected = addFormOpen,
+                        )
                         PillButton("从电脑同步", { vm.showPage(Page.COMPANION) })
+                    }
+                }
+                if (addFormOpen) {
+                    item {
+                        AddSourceForm(
+                            kind = addKind,
+                            name = addName,
+                            url = addUrl,
+                            userAgent = addUserAgent,
+                            error = addError,
+                            submitting = submitting,
+                            onKindChange = {
+                                addKind = it
+                                addError = ""
+                            },
+                            onNameChange = {
+                                addName = it
+                                addError = ""
+                            },
+                            onUrlChange = {
+                                addUrl = it
+                                addError = ""
+                            },
+                            onUserAgentChange = {
+                                addUserAgent = it
+                                addError = ""
+                            },
+                            onSubmit = {
+                                if (submitting) return@AddSourceForm
+                                val cleanUrl = addUrl.trim()
+                                if (cleanUrl.isEmpty()) {
+                                    addError = "请填写片源地址"
+                                    return@AddSourceForm
+                                }
+                                submitting = true
+                                addError = ""
+                                vm.addSource(
+                                    kind = addKind,
+                                    name = addName,
+                                    url = cleanUrl,
+                                    userAgent = addUserAgent,
+                                    onError = { msg ->
+                                        submitting = false
+                                        addError = msg
+                                    },
+                                    onDone = {
+                                        submitting = false
+                                        addName = ""
+                                        addUrl = ""
+                                        addUserAgent = ""
+                                        addError = ""
+                                        addFormOpen = false
+                                    },
+                                )
+                            },
+                            onCancel = {
+                                addFormOpen = false
+                                addError = ""
+                            },
+                        )
                     }
                 }
                 item { SourceRow("订阅", "sub", s.value.subscriptions, s.value.activeSubId, vm) { vm.activateSource(it.id) } }
@@ -96,7 +183,116 @@ fun SourcesPane(vm: AppViewModel) {
 }
 
 @Composable
+private fun AddSourceForm(
+    kind: String,
+    name: String,
+    url: String,
+    userAgent: String,
+    error: String,
+    submitting: Boolean,
+    onKindChange: (String) -> Unit,
+    onNameChange: (String) -> Unit,
+    onUrlChange: (String) -> Unit,
+    onUserAgentChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TvColors.surface, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            if (kind == "live") "添加直播源（M3U / TXT）" else "添加 TVBox 订阅",
+            style = MaterialTheme.typography.titleMedium,
+            color = TvColors.text,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton("直播源（M3U / TXT）", { onKindChange("live") }, selected = kind == "live")
+            PillButton("TVBox 订阅", { onKindChange("sub") }, selected = kind == "sub")
+        }
+        SourceInputField(
+            label = "名称（选填）",
+            value = name,
+            placeholder = if (kind == "live") "例如：家用直播" else "例如：家用订阅",
+            onValueChange = onNameChange,
+        )
+        SourceInputField(
+            label = "地址",
+            value = url,
+            placeholder = "https://...",
+            keyboardType = KeyboardType.Uri,
+            onValueChange = onUrlChange,
+        )
+        SourceInputField(
+            label = "User-Agent（选填）",
+            value = userAgent,
+            placeholder = "例如：AptvPlayer/1.4.10（留空使用默认）",
+            imeAction = ImeAction.Done,
+            onDone = onSubmit,
+            onValueChange = onUserAgentChange,
+        )
+        if (error.isNotEmpty()) {
+            Text(error, color = TvColors.danger, style = MaterialTheme.typography.bodySmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PillButton(
+                text = if (submitting) "添加中…" else if (kind == "live") "添加直播源" else "添加订阅",
+                onClick = onSubmit,
+                selected = true,
+            )
+            PillButton("取消", onCancel)
+        }
+    }
+}
+
+@Composable
+private fun SourceInputField(
+    label: String,
+    value: String,
+    placeholder: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    onDone: () -> Unit = {},
+    onValueChange: (String) -> Unit,
+) {
+    val accent = LocalAccent.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvColors.ground, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TvColors.text),
+                cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+                keyboardActions = KeyboardActions(onDone = { onDone() }),
+                decorationBox = { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(placeholder, color = TvColors.textFaint, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        field()
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun SourceRow(title: String, kind: String, list: List<SourceEntry>, activeId: String, vm: AppViewModel, onOpen: (SourceEntry) -> Unit) {
+    val accent = LocalAccent.current
     Column {
         SectionTitle("$title · ${list.size}")
         if (list.isEmpty()) {
@@ -109,11 +305,34 @@ private fun SourceRow(title: String, kind: String, list: List<SourceEntry>, acti
                 TvSurface(
                     onClick = { onOpen(src) },
                     onLongClick = { vm.deleteSource(src.id, src.kind.ifEmpty { kind }) },
-                    modifier = Modifier.size(width = 220.dp, height = 78.dp),
+                    modifier = Modifier.size(width = 236.dp, height = 84.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text((if (active) "✓ " else "") + src.name.ifEmpty { src.id }, style = MaterialTheme.typography.titleSmall, color = TvColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                (if (active) "✓ " else "") + src.name.ifEmpty { src.id },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TvColors.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (src.userAgent.isNotEmpty()) {
+                                Text(
+                                    "自定义 UA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .background(accent.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
                         Text(src.url, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

@@ -488,7 +488,24 @@ data class SourceEntry(
     val name: String = "",
     val url: String = "",
     val kind: String = "",
+    val userAgent: String = "",
     val active: Boolean = false,
+    val fromSub: Boolean = false,
+)
+
+@Serializable
+data class AddSourceRequest(
+    val kind: String,
+    val name: String = "",
+    val url: String,
+    val userAgent: String = "",
+)
+
+@Serializable
+data class AddSourceResult(
+    val id: String = "",
+    val kind: String = "",
+    val name: String = "",
 )
 
 @Serializable

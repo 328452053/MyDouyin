@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
+import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
@@ -2414,6 +2415,49 @@ class AppViewModel internal constructor(
     fun refreshSources() {
         val c = client ?: return
         viewModelScope.launch { sources = runCatching { c.tvboxSources() }.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }) }
+    }
+
+    fun addSource(
+        kind: String,
+        name: String,
+        url: String,
+        userAgent: String = "",
+        onError: (String) -> Unit = ::showErrorMessage,
+        onDone: () -> Unit = {},
+    ) {
+        val c = client ?: return
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) {
+            onError("请填写片源地址")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                c.addSource(
+                    AddSourceRequest(
+                        kind = kind,
+                        name = name.trim(),
+                        url = cleanUrl,
+                        userAgent = userAgent.trim(),
+                    ),
+                )
+            }.onSuccess { res ->
+                showToast("已添加 ${res.name.ifEmpty { cleanUrl }}")
+                refreshSources()
+                invalidateMode(Mode.TVBOX)
+                if (kind == "sub") loadChannels(Mode.TVBOX)
+                if (kind == "live") refreshLiveGroups()
+                onDone()
+            }.onFailure { err ->
+                val detail = errorOf(err)
+                onError(detail.message)
+                showToast(detail.message, ToastLevel.ERROR)
+            }
+        }
+    }
+
+    private fun showErrorMessage(message: String) {
+        if (message.isNotEmpty()) showToast(message, ToastLevel.ERROR)
     }
 
     fun activateSource(id: String) {
