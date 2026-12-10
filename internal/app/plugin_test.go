@@ -1425,9 +1425,15 @@ export async function browseCatalog(_q: { query?: string }) { return { cards: []
 		t.Fatalf("click 插件市场 tab: %v; texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.settingsPage != settingsPlugins || !tt.HasText("直链拉取与市场源") || !tt.HasText("懂片帝") {
-		t.Fatalf("Plugin Market tab did not render expected header/seed item: page=%v texts=%q", a.settingsPage, tt.Texts())
+	if a.settingsPage != settingsPlugins || !tt.HasText("直链拉取与市场源") || !tt.HasText("懂片帝") || !tt.HasText("网络电台") {
+		t.Fatalf("Plugin Market tab did not render expected header/seed items: page=%v texts=%q", a.settingsPage, tt.Texts())
 	}
+
+	// Filter to 影视剧集 so 懂片帝 and 星幕影院 stay at the top of the viewport.
+	if err := tt.Click("影视剧集"); err != nil {
+		t.Fatalf("click 影视剧集 filter: %v", err)
+	}
+	tt.Frame()
 
 	// 2. Uninstall built-in seed plugin "懂片帝" in 1 click -> vanishes from active modes, card shows "一键安装".
 	if err := tt.Click("卸载"); err != nil {
@@ -2193,5 +2199,196 @@ func TestPluginBackgroundUpdateNotificationDotUpdateAllAndSilentHotUpdate(t *tes
 	})
 	if !reloaded.pluginAutoUpdate {
 		t.Fatal("reloaded app did not restore pluginAutoUpdate == true from settings.json")
+	}
+}
+
+type fakeRadioPluginInstance struct {
+	plugin.BaseInstance
+	detail   plugin.WorkDetail
+	episodes []plugin.EpisodeItem
+	stream   plugin.ResolvedStream
+}
+
+func (f *fakeRadioPluginInstance) HomeFeed(context.Context, string) (plugin.HomeFeed, error) {
+	return plugin.HomeFeed{
+		Sections: []plugin.FeedSection{{
+			ID:    "cn_hot",
+			Title: "华语热门电台",
+			Cards: []plugin.CatalogCard{f.detail.Card},
+		}},
+	}, nil
+}
+
+func (f *fakeRadioPluginInstance) Detail(context.Context, string) (plugin.WorkDetail, error) {
+	return f.detail, nil
+}
+
+func (f *fakeRadioPluginInstance) Episodes(context.Context, string, int, int) (plugin.EpisodePage, error) {
+	return plugin.EpisodePage{
+		Episodes:   f.episodes,
+		TotalCount: len(f.episodes),
+	}, nil
+}
+
+func (f *fakeRadioPluginInstance) AllEpisodes(context.Context, string) ([]plugin.EpisodeItem, error) {
+	return f.episodes, nil
+}
+
+func (f *fakeRadioPluginInstance) ResolvePlayable(context.Context, string, string) (plugin.ResolvedStream, error) {
+	return f.stream, nil
+}
+
+type fakeRadioAudioVideo struct {
+	*fakePluginClockVideo
+}
+
+func (f *fakeRadioAudioVideo) Size() (int, int) { return 0, 0 }
+
+func TestPluginPlayerLiveAudioRadioStageAndTransportBar(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "Douyin", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	radioManifest := plugin.Manifest{
+		ID:           "radio",
+		Version:      "0.1.0",
+		Name:         "MyRadio",
+		Label:        "网络电台",
+		Group:        plugin.GroupReadListen,
+		AccentColor:  "#0EA5E9",
+		Capabilities: []string{plugin.CapHome, plugin.CapCatalog, plugin.CapDetail, plugin.CapSearch},
+		Channels:     []plugin.ChannelSpec{{ID: "home", Title: "推荐", Kind: "shelves"}},
+	}
+
+	card := plugin.CatalogCard{
+		ID:          "st-cnr-1",
+		Title:       "CNR-1 中国之声",
+		ContentKind: "radio",
+		Area:        "中国大陆",
+		Language:    "chinese",
+		Genres:      []string{"news", "talk"},
+		Remarks:     "AAC · 192k",
+		Playable:    true,
+	}
+	inst := &fakeRadioPluginInstance{
+		BaseInstance: plugin.BaseInstance{M: radioManifest},
+		detail: plugin.WorkDetail{
+			Card:                card,
+			Description:         "地区：中国大陆\n流格式：AAC · 192 kbps",
+			CurrentEpisodeCount: 1,
+			TotalEpisodeCount:   1,
+			EpisodeProgressText: "正在直播",
+		},
+		episodes: []plugin.EpisodeItem{{
+			ID:     "st-cnr-1",
+			Number: 1,
+			Title:  "正在直播",
+			Token:  "st-cnr-1",
+		}},
+		stream: plugin.ResolvedStream{
+			StreamURL:    "https://radio.example/cnr1.aac",
+			URLKind:      "live_audio",
+			IsLive:       true,
+			ProviderID:   "primary",
+			Label:        "主线路 · AAC 192kbps",
+			EpisodeID:    "st-cnr-1",
+			EpisodeToken: "st-cnr-1",
+			DisplayName:  "正在直播",
+			Lines: []plugin.LineOption{
+				{ID: "primary", ProviderID: "primary", Label: "主线路 · AAC 192kbps", URL: "https://radio.example/cnr1.aac", URLKind: "live_audio"},
+				{ID: "fallback", ProviderID: "fallback", Label: "备用线路 · MP3 128kbps", URL: "https://radio.example/cnr1.mp3", URLKind: "live_audio"},
+			},
+		},
+	}
+
+	var openedURL string
+	baseClock := newFakePluginClockVideo(7 * time.Hour)
+	baseClock.setPos(18 * time.Second)
+	fakeAudio := &fakeRadioAudioVideo{fakePluginClockVideo: baseClock}
+
+	a := withRoots(&app{
+		pages:  []*page{stub("推荐", 1)},
+		posted: make(chan func(), 128),
+		openPluginStream: func(_ context.Context, rawURL string, _ media.StreamOptions, _ bool) (players, error) {
+			openedURL = rawURL
+			fakeAudio.Play()
+			return players{vp: fakeAudio}, nil
+		},
+	})
+	a.loadSettings(settingsPath)
+	reg := a.ensurePluginRegistry()
+	reg.RegisterCustom(radioManifest, func(_ plugin.Manifest, _ plugin.RuntimeConfig, h *plugin.HistoryStore) (plugin.Instance, error) {
+		inst.Hist = h
+		return inst, nil
+	})
+	internPluginManifest(radioManifest)
+	t.Cleanup(func() {
+		a.pluginsClose()
+		if a.pluginReg != nil {
+			_ = a.pluginReg.Close()
+		}
+	})
+
+	tt := newTester(a)
+	tt.SetSize(1180, 780)
+	a.switchMode(pluginMode("radio"))
+	p := a.ensurePlugin("radio")
+	a.pluginOpenCardFor(p, card)
+
+	waitPluginCond(t, a, tt, "live radio audio stream opened", func() bool {
+		return p.player != nil && !p.player.loading && p.player.pl.vp != nil
+	})
+
+	if openedURL != "https://radio.example/cnr1.aac" {
+		t.Fatalf("openedURL = %q", openedURL)
+	}
+	pl := p.player
+	if !pl.isLive() || !pl.isAudioStage() {
+		t.Fatalf("expected isLive=true and isAudioStage=true, got live=%v audioStage=%v", pl.isLive(), pl.isAudioStage())
+	}
+	if pl.duration() != 0 {
+		t.Fatalf("live radio duration() = %v, want 0", pl.duration())
+	}
+
+	// Render stage and verify centered radio card + live transport bar (no scrub bar or speed menu).
+	tt.Frame()
+	if !tt.HasText("CNR-1 中国之声") || !tt.HasText("直播中") || !tt.HasText("直播") {
+		t.Fatalf("radio stage missing title/live badges; texts=%q", tt.Texts())
+	}
+	if !tt.HasText("主线路 · AAC 192kbps · 中国大陆 · chinese") {
+		t.Fatalf("radio stage missing line/region subtitle; texts=%q", tt.Texts())
+	}
+	if _, hasScrub := tt.Find("进度"); hasScrub {
+		t.Fatal("live radio transport bar should hide VOD seek scrub bar")
+	}
+	if tt.HasText("倍速") {
+		t.Fatal("live radio transport bar should hide playback speed selector")
+	}
+
+	// Seeking is a no-op for live streams.
+	seekBefore := fakeAudio.Position()
+	a.pluginSeek(pl, 5*time.Minute)
+	if fakeAudio.Position() != seekBefore {
+		t.Fatalf("pluginSeek mutated live stream position: got %v, want %v", fakeAudio.Position(), seekBefore)
+	}
+
+	// History records station for quick re-open without fake VOD resume offset.
+	a.pluginCheckpointFor(p, true)
+	saved, ok := p.hist.Get("st-cnr-1")
+	if !ok {
+		t.Fatal("expected live radio station to be recorded in plugin history")
+	}
+	if saved.PositionSec != 0 || saved.DurationSec != 0 {
+		t.Fatalf("expected 0s history offset for live radio, got pos=%.1f dur=%.1f", saved.PositionSec, saved.DurationSec)
+	}
+
+	// Pausing updates the live stage badge to 已暂停.
+	a.pluginTogglePlayFor(p)
+	tt.Frame()
+	if !pl.paused || !tt.HasText("已暂停") {
+		t.Fatalf("expected paused radio stage to show 已暂停; paused=%v texts=%q", pl.paused, tt.Texts())
 	}
 }

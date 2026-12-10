@@ -1637,6 +1637,8 @@ func pluginKindLabel(kind string) string {
 		return "综艺"
 	case "short_drama":
 		return "短剧"
+	case "radio":
+		return "电台"
 	default:
 		return ""
 	}

@@ -87,6 +87,7 @@ type pluginPlayMeta struct {
 	episodeNum   int
 	episodeTitle string
 	providerID   string
+	isLive       bool
 }
 
 type pluginMode struct {
@@ -759,16 +760,63 @@ func pluginExtraString(extra map[string]any, key string) string {
 	return ""
 }
 
+func pluginURLStreamType(streamURL string) string {
+	u, err := url.Parse(strings.TrimSpace(streamURL))
+	if err != nil {
+		return ""
+	}
+	lp := strings.ToLower(u.Path)
+	switch {
+	case strings.HasSuffix(lp, ".m3u8"):
+		return "hls"
+	case strings.HasSuffix(lp, ".mpd"):
+		return "dash"
+	case strings.HasSuffix(lp, ".mp3"):
+		return "mp3"
+	case strings.HasSuffix(lp, ".aac"):
+		return "aac"
+	case strings.HasSuffix(lp, ".m4a"):
+		return "m4a"
+	case strings.HasSuffix(lp, ".flv"):
+		return "flv"
+	default:
+		return ""
+	}
+}
+
 func pluginStreamType(urlKind, streamURL string) string {
 	switch strings.ToLower(strings.TrimSpace(urlKind)) {
-	case "m3u8", "hls":
+	case "m3u8", "hls", "live_hls":
 		return "hls"
+	case "dash", "mpd":
+		return "dash"
+	case "mp3":
+		return "mp3"
+	case "aac":
+		return "aac"
+	case "m4a":
+		return "m4a"
+	case "flv":
+		return "flv"
 	case "mp4":
 		if adaptStreamType(streamURL) == "hls" {
 			return "hls"
 		}
 		return "mp4"
+	case "live_audio", "audio_live", "audio", "ogg", "flac":
+		if t := pluginURLStreamType(streamURL); t != "" {
+			return t
+		}
+		return "progressive"
+	case "live":
+		if t := pluginURLStreamType(streamURL); t != "" {
+			return t
+		}
+		return ""
 	default:
+		if t := pluginURLStreamType(streamURL); t != "" {
+			return t
+		}
 		return adaptStreamType(streamURL)
 	}
 }
@@ -872,7 +920,8 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 		return plugin.ResolvedStream{}, "", err
 	}
 	mc := p.inst.MediaClient()
-	streamURL, err := scope.Stream(ctx, res.StreamURL, media.StreamOptions{Headers: res.Headers, Client: mc}, true)
+	seekable := !res.IsLiveStream()
+	streamURL, err := scope.Stream(ctx, res.StreamURL, media.StreamOptions{Headers: res.Headers, Client: mc}, seekable)
 	if err == nil || preferredProvider != "" || ctx.Err() != nil {
 		return res, streamURL, err
 	}
@@ -914,11 +963,15 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			}
 			attempts++
 		}
-		su, serr := scope.Stream(ctx, cand.URL, media.StreamOptions{Headers: res.Headers, Client: mc}, true)
+		candSeekable := seekable && !cand.IsLiveStream()
+		su, serr := scope.Stream(ctx, cand.URL, media.StreamOptions{Headers: res.Headers, Client: mc}, candSeekable)
 		if serr == nil {
 			res.StreamURL = cand.URL
 			if cand.URLKind != "" {
 				res.URLKind = cand.URLKind
+			}
+			if cand.IsLiveStream() {
+				res.IsLive = true
 			}
 			if cand.ProviderID != "" {
 				res.ProviderID = cand.ProviderID
@@ -1012,6 +1065,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		epTitle := adaptFirst(res.DisplayName, pluginExtraString(req.Extra, "episodeTitle"), "第1集")
 		rawCoverURL := pluginExtraString(req.Extra, "cover")
 
+		isLive := res.IsLiveStream()
 		p.rememberPlay(variantID, pluginPlayMeta{
 			title:        title,
 			posterURL:    rawCoverURL,
@@ -1021,18 +1075,24 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			episodeNum:   1,
 			episodeTitle: epTitle,
 			providerID:   res.ProviderID,
+			isLive:       isLive,
 		})
 
+		resumePos := 0
+		if !isLive {
+			resumePos = p.resumePosition(variantID, realEpID, tokFromExtra, 0)
+		}
 		sess := PlaySession{
 			ID:                variantID,
 			Title:             title,
 			Subtitle:          epTitle,
 			Cover:             p.e.ImageURL(p.mode, rawCoverURL),
+			IsLive:            isLive,
 			IsVertical:        true,
 			AspectRatio:       9.0 / 16.0,
 			StreamURL:         streamURL,
 			StreamType:        pluginStreamType(res.URLKind, res.StreamURL),
-			ResumePositionSec: p.resumePosition(variantID, realEpID, tokFromExtra, 0),
+			ResumePositionSec: resumePos,
 			Qualities:         pluginQualities(res),
 			Routes:            p.routeRefs(routeSpec.ID),
 			Episodes:          []Episode{},
@@ -1103,6 +1163,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		author = strings.Join(card.Actors[:min(3, len(card.Actors))], " / ")
 	}
 
+	isLive := res.IsLiveStream()
 	p.rememberPlay(variantID, pluginPlayMeta{
 		title:        title,
 		posterURL:    rawCoverURL,
@@ -1113,19 +1174,25 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		episodeNum:   idx + 1,
 		episodeTitle: subtitle,
 		providerID:   res.ProviderID,
+		isLive:       isLive,
 	})
 
+	resumePos := 0
+	if !isLive {
+		resumePos = p.resumePosition(variantID, realEpID, token, idx)
+	}
 	sess := PlaySession{
 		ID:                  variantID,
 		Title:               title,
 		Subtitle:            subtitle,
 		Author:              author,
 		Cover:               p.e.ImageURL(p.mode, rawCoverURL),
+		IsLive:              isLive,
 		IsVertical:          isVert,
 		AspectRatio:         aspectRatio,
 		StreamURL:           streamURL,
 		StreamType:          pluginStreamType(res.URLKind, res.StreamURL),
-		ResumePositionSec:   p.resumePosition(variantID, realEpID, token, idx),
+		ResumePositionSec:   resumePos,
 		Qualities:           pluginQualities(res),
 		Routes:              p.routeRefs(routeSpec.ID),
 		Episodes:            eps,
@@ -1363,6 +1430,12 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 	}
 	providerID = adaptFirst(providerID, meta.providerID, prev.ProviderID)
 
+	posSec := float64(r.PositionSec)
+	durSec := float64(r.DurationSec)
+	if meta.isLive {
+		posSec = 0
+		durSec = 0
+	}
 	hStore.Put(plugin.HistoryEntry{
 		VariantID:    variantID,
 		Title:        adaptFirst(r.Card.Title, meta.title, prev.Title, variantID),
@@ -1374,8 +1447,8 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 		EpisodeNum:   epNum,
 		EpisodeTitle: epTitle,
 		ProviderID:   providerID,
-		PositionSec:  float64(r.PositionSec),
-		DurationSec:  float64(r.DurationSec),
+		PositionSec:  posSec,
+		DurationSec:  durSec,
 		UpdatedAt:    time.Now().UTC(),
 	})
 	return hStore.Flush()
