@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"image"
+	"sync"
 	"testing"
 	"time"
 
@@ -174,4 +176,149 @@ func firstBrightYInBand(img *image.RGBA, x0, x1, y0, y1 int) int {
 		}
 	}
 	return -1
+}
+
+// #517: 排行榜, 观看历史, and 稍后再看 share an adaptive compact multi-column grid
+// that scales to 5+ columns on wide screens (2560px) while keeping cover badges,
+// watch progress, and 稍后再看's remove button working without opening the video.
+func TestBiliCompactGridMultiColumnAndActions(t *testing.T) {
+	t.Parallel()
+
+	if got := biliWideCols(500, biliFeedInset(500)); got != 1 {
+		t.Fatalf("biliWideCols(500) = %d, want 1", got)
+	}
+	if got := biliWideCols(1440, biliFeedInset(1440)); got < 4 {
+		t.Fatalf("biliWideCols(1440) = %d, want >= 4", got)
+	}
+	if got := biliWideCols(2560, biliFeedInset(2560)); got < 5 {
+		t.Fatalf("biliWideCols(2560) = %d, want >= 5", got)
+	}
+
+	var (
+		mu         sync.Mutex
+		removedAID int64
+	)
+	rankVideos := make([]bili.Video, 8)
+	histItems := make([]bili.HistoryItem, 7)
+	wlVideos := make([]bili.Video, 7)
+	for i := range rankVideos {
+		rankVideos[i] = bili.Video{
+			AID: int64(100 + i), BVID: fmt.Sprintf("BV1rk00000%02d", i),
+			Title:    fmt.Sprintf("排行紧凑卡%d", i+1),
+			Duration: 3 * time.Minute,
+			Owner:    bili.Author{Name: fmt.Sprintf("榜单UP%d", i+1)},
+			Stat:     bili.Stat{View: 120000},
+		}
+	}
+	for i := range histItems {
+		histItems[i] = bili.HistoryItem{
+			Video: bili.Video{
+				AID: int64(200 + i), BVID: fmt.Sprintf("BV1hs00000%02d", i), CID: int64(2000 + i),
+				Title: fmt.Sprintf("历史紧凑卡%d", i+1), Duration: 10 * time.Minute,
+				Owner: bili.Author{Name: fmt.Sprintf("历史UP%d", i+1)},
+			},
+			Progress: 4 * time.Minute,
+			Business: "archive",
+		}
+	}
+	for i := range wlVideos {
+		wlVideos[i] = bili.Video{
+			AID: int64(300 + i), BVID: fmt.Sprintf("BV1wl00000%02d", i), CID: int64(3000 + i),
+			Title: fmt.Sprintf("稍后紧凑卡%d", i+1), Duration: 5 * time.Minute,
+			Owner: bili.Author{Name: fmt.Sprintf("稍后UP%d", i+1)},
+		}
+	}
+
+	svc := &stubBiliService{
+		loggedIn: true,
+		account:  bili.Account{MID: 42, Name: "测试号"},
+		rankingFn: func(context.Context, int) ([]bili.Video, error) {
+			return rankVideos, nil
+		},
+		historyFn: func(context.Context, bili.HistoryCursor) (bili.HistoryPage, error) {
+			return bili.HistoryPage{Items: histItems}, nil
+		},
+		watchLaterFn: func(context.Context) ([]bili.Video, error) {
+			return wlVideos, nil
+		},
+		remWatchLaterFn: func(_ context.Context, aid int64) error {
+			mu.Lock()
+			removedAID = aid
+			mu.Unlock()
+			return nil
+		},
+	}
+
+	a, tt, _ := newBiliTestApp(t, svc)
+	a.switchMode(modeBili)
+	tt.SetSize(2560, 1440)
+	tt.Frame()
+	waitUntil(t, a, tt, "auth checked", func() bool { return a.bili.authChecked && a.bili.signedIn })
+
+	// 1. 排行榜 at 2560px places 6 cards across row 0 and wraps the 7th to row 1.
+	a.biliSelectRoot(biliRootRank)
+	waitUntil(t, a, tt, "rank loaded", func() bool { return a.bili.rankList(0).loaded })
+	tt.Frame()
+	tt.Frame()
+	wantCols := biliWideCols(2560, biliFeedInset(2560))
+	if wantCols < 5 {
+		t.Fatalf("expected >= 5 columns at 2560px, got %d", wantCols)
+	}
+	first, ok0 := tt.Access("排行紧凑卡1")
+	lastInRow, okLast := tt.Access(fmt.Sprintf("排行紧凑卡%d", wantCols))
+	nextRow, okNext := tt.Access(fmt.Sprintf("排行紧凑卡%d", wantCols+1))
+	if !ok0 || !okLast || !okNext {
+		t.Fatalf("rank compact cards missing: first=%v last=%v next=%v", ok0, okLast, okNext)
+	}
+	if first.Bounds.Y != lastInRow.Bounds.Y {
+		t.Fatalf("expected cards 1..%d on same row: #1=%+v #%d=%+v", wantCols, first.Bounds, wantCols, lastInRow.Bounds)
+	}
+	if nextRow.Bounds.Y <= first.Bounds.Y {
+		t.Fatalf("expected card %d wrapped onto row 2: #1=%+v #%d=%+v", wantCols+1, first.Bounds, wantCols+1, nextRow.Bounds)
+	}
+
+	// 2. 观看历史 at 2560px shares the same multi-column compact grid and keeps progress text.
+	a.biliOpenMineTab(biliMineTabHistory)
+	waitUntil(t, a, tt, "history loaded", func() bool { return a.bili.mine.history.loaded })
+	tt.Frame()
+	tt.Frame()
+	h1, okH1 := tt.Access("历史紧凑卡1")
+	h5, okH5 := tt.Access("历史紧凑卡5")
+	if !okH1 || !okH5 || h1.Bounds.Y != h5.Bounds.Y {
+		t.Fatalf("expected >=5 history cards on first row at 2560px: h1=%+v(%v) h5=%+v(%v)", h1.Bounds, okH1, h5.Bounds, okH5)
+	}
+	if !tt.HasText("看到 04:00") {
+		t.Fatalf("expected history progress text shown: %q", tt.Texts())
+	}
+
+	// 3. 稍后再看 at 2560px shares the multi-column compact grid; clicking 移除
+	// removes the video without opening the player, while clicking a card opens it.
+	a.biliOpenMineTab(biliMineTabWatchLater)
+	waitUntil(t, a, tt, "watch later loaded", func() bool { return a.bili.mine.watchLaterLoaded })
+	tt.Frame()
+	tt.Frame()
+	w1, okW1 := tt.Access("稍后紧凑卡1")
+	w5, okW5 := tt.Access("稍后紧凑卡5")
+	if !okW1 || !okW5 || w1.Bounds.Y != w5.Bounds.Y {
+		t.Fatalf("expected >=5 watch-later cards on first row at 2560px: w1=%+v(%v) w5=%+v(%v)", w1.Bounds, okW1, w5.Bounds, okW5)
+	}
+	if err := tt.Click("从稍后再看移除"); err != nil {
+		t.Fatalf("click 从稍后再看移除: %v", err)
+	}
+	waitUntil(t, a, tt, "watch later item removed", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return removedAID == 300
+	})
+	if a.bili.player != nil {
+		t.Fatal("clicking 从稍后再看移除 unexpectedly opened the video player")
+	}
+
+	if err := tt.Click("稍后紧凑卡2"); err != nil {
+		t.Fatalf("click 稍后紧凑卡2: %v", err)
+	}
+	tt.Frame()
+	if a.bili.player == nil || a.bili.player.video.BVID != "BV1wl0000001" {
+		t.Fatalf("expected clicking card 2 to open BV1wl0000001, got %+v", a.bili.player)
+	}
 }

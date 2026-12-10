@@ -1944,8 +1944,8 @@ func TestBiliWatchPlayerFillsHeight(t *testing.T) {
 	}
 }
 
-// 排行榜 lays its videos two across where the window has room, and in one
-// column where it has not.
+// 排行榜 lays its videos in a multi-column compact grid where the window has room,
+// and collapses to one column when very narrow (#517).
 func TestBiliRankTwoColumns(t *testing.T) {
 	t.Parallel()
 	svc := &stubBiliService{rankingFn: func(context.Context, int) ([]bili.Video, error) {
@@ -1959,7 +1959,7 @@ func TestBiliRankTwoColumns(t *testing.T) {
 	for _, c := range []struct {
 		w       int
 		sideway bool
-	}{{1620, true}, {900, false}} {
+	}{{1620, true}, {500, false}} {
 		tt.SetSize(c.w, 800)
 		tt.Frame()
 		tt.Frame()
