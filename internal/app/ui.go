@@ -3771,7 +3771,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		} else {
 			shares = "分享"
 		}
-		if s.v.Live != nil || a.isTikTok() { // a room's link is all there is to share
+		if a.isTikTok() {
 			if action("share", iconShare, "分享：复制链接", shares, white).Clicked() {
 				a.copyLink(s.v)
 			}
@@ -3843,7 +3843,7 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 						continue
 					}
 					shown++
-					state := a.shared[s.v.ID+"|"+u.ID]
+					state := a.shared[shareKey(s.v, u)]
 					ui.Row(c.Key("to:" + u.ID)).Height(56).PaddingX(16).Gap(12).AlignItems(ui.Center).Children(func() {
 						a.avatar(c, vid, u.Avatar, u.Name, 40)
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
@@ -3919,9 +3919,9 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 }
 
 // canSave reports whether s can be saved to Downloads now: a video once
-// opened, a 图文 post at once, neither while a save is on its way.
+// opened, a 图文 post at once, never a live room or while a save is on its way.
 func canSave(s *slot) bool {
-	return (s.vp != nil || s.v.IsAlbum()) && s.saved != "保存中…"
+	return s.v.Live == nil && (s.vp != nil || s.v.IsAlbum()) && s.saved != "保存中…"
 }
 
 // moreMenu drops from the rail's 更多: saving the video to Downloads,
@@ -4061,6 +4061,10 @@ func (a *app) videoURL(v dy.Video) string {
 func (a *app) copyLink(v dy.Video) {
 	if err := copyText(a.videoURL(v)); err != nil {
 		a.toast = "复制失败：" + err.Error()
+		return
+	}
+	if v.Live != nil {
+		a.toast = "已复制直播间链接"
 		return
 	}
 	a.toast = "已复制视频链接"
