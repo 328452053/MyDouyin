@@ -660,6 +660,7 @@ func (a *app) tvOpenVodAt(siteKey string, v tvbox.Vod, epIdx int, route string, 
 		}
 		t.pendingOpen = &tvOpenReq{siteKey: siteKey, vod: v, epIdx: epIdx, route: route, progress: progress}
 		a.tvEnsureActiveLoaded()
+		a.tvEnsureSubLoaded()
 		return
 	}
 	site, ok := t.site(siteKey)

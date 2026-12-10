@@ -219,17 +219,19 @@ type tvApp struct {
 	vodList     *tvVodList
 
 	// 直播
-	liveSrc      int
-	liveGroups   []tvbox.LiveGroup
-	liveLoading  bool
-	liveLoaded   bool
-	liveErr      string
-	liveGen      int
-	liveGroupIdx int
-	liveFilter   string
-	liveFiltered tvLiveFilterCache
-	liveFilterBx ui.Handle
-	liveList     ui.ListState
+	liveSrc            int
+	liveGroups         []tvbox.LiveGroup
+	liveLoading        bool
+	liveLoaded         bool
+	liveErr            string
+	liveGen            int
+	liveGroupIdx       int
+	liveFilter         string
+	liveFiltered       tvLiveFilterCache
+	liveFilterBx       ui.Handle
+	liveList           ui.ListState
+	liveSearchMu       sync.RWMutex
+	liveSearchChannels map[string]tvbox.LiveChannel
 
 	searchBox     ui.Handle
 	searchFieldEl ui.Element
@@ -597,6 +599,24 @@ func (a *app) tvEscape() {
 	default:
 		a.tvPop()
 	}
+}
+
+// tvEnsureSubLoaded makes sure the active subscription's config is loading or
+// loaded even when MyTV is shown in the secondary split pane rather than a.mode.
+func (a *app) tvEnsureSubLoaded() bool {
+	t := a.ensureTV()
+	if t.svc == nil {
+		return false
+	}
+	if t.loaded != nil {
+		return true
+	}
+	if !t.configLoading && t.configErr == "" {
+		if sub, ok := t.initialSub(); ok {
+			a.tvActivateSub(sub)
+		}
+	}
+	return false
 }
 
 // tvEnsureActiveLoaded loads whatever the visible MyTV surface still lacks:
@@ -2896,14 +2916,7 @@ func (t *tvApp) liveChannels() []tvbox.LiveChannel {
 		}
 		return nil
 	}
-	var out []tvbox.LiveChannel
-	for _, g := range t.liveGroups {
-		for _, ch := range g.Channels {
-			if strings.Contains(strings.ToLower(ch.Name), q) {
-				out = append(out, ch)
-			}
-		}
-	}
+	out := tvMatchLiveChannels(t.liveGroups, q)
 	t.liveFiltered = tvLiveFilterCache{filter: t.liveFilter, channels: out}
 	return out
 }
@@ -2989,17 +3002,161 @@ func tvHubDecodeID(id string) (siteKey, vodID string, ok bool) {
 	return siteKey, vodID, ok && siteKey != "" && vodID != ""
 }
 
-// tvHubProvider serves MyTV: its local watch history, and a search over the
-// subscription's first searchable sites. The hub calls it off the main
-// goroutine, so it holds a snapshot of the sites taken when it was made.
-type tvHubProvider struct {
-	store *tvbox.Store
-	svc   tvbox.Service
-	sites []tvbox.Site
+const tvHubLivePrefix = "tvlive::"
+
+func tvHubEncodeLiveID(group, name string) string {
+	return tvHubLivePrefix + strings.TrimSpace(group) + "::" + strings.TrimSpace(name)
 }
 
-func newTVHubProvider(t *tvApp) tvHubProvider {
-	return tvHubProvider{store: t.store, svc: t.svc, sites: t.searchSites(tvHubSearchSites)}
+func tvHubIsLiveID(id string) bool {
+	return strings.HasPrefix(id, tvHubLivePrefix)
+}
+
+func tvCompactQuery(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range strings.ToLower(s) {
+		switch r {
+		case ' ', '\t', '-', '_':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func tvLiveMatches(text, ql, qCompact string) bool {
+	if text == "" {
+		return false
+	}
+	tl := strings.ToLower(text)
+	if strings.Contains(tl, ql) {
+		return true
+	}
+	return qCompact != "" && strings.Contains(tvCompactQuery(tl), qCompact)
+}
+
+// tvMatchLiveChannels returns live channels matching q by channel name first,
+// then by group name, deduplicated by group + channel name.
+func tvMatchLiveChannels(groups []tvbox.LiveGroup, q string) []tvbox.LiveChannel {
+	ql := strings.ToLower(strings.TrimSpace(q))
+	if ql == "" {
+		return nil
+	}
+	qCompact := tvCompactQuery(ql)
+	seen := map[string]bool{}
+	var nameHits, groupHits []tvbox.LiveChannel
+	for _, g := range groups {
+		for _, ch := range g.Channels {
+			if strings.TrimSpace(ch.Name) == "" {
+				continue
+			}
+			grp := tvFirst(ch.Group, g.Name)
+			key := tvHubEncodeLiveID(grp, ch.Name)
+			if seen[key] {
+				continue
+			}
+			nameMatch := tvLiveMatches(ch.Name, ql, qCompact)
+			groupMatch := !nameMatch && tvLiveMatches(grp, ql, qCompact)
+			if !nameMatch && !groupMatch {
+				continue
+			}
+			seen[key] = true
+			matched := ch
+			matched.Group = grp
+			if nameMatch {
+				nameHits = append(nameHits, matched)
+			} else {
+				groupHits = append(groupHits, matched)
+			}
+		}
+	}
+	return append(nameHits, groupHits...)
+}
+
+func (t *tvApp) rememberLiveChannel(id string, ch tvbox.LiveChannel) {
+	if t == nil || id == "" {
+		return
+	}
+	t.liveSearchMu.Lock()
+	if t.liveSearchChannels == nil {
+		t.liveSearchChannels = map[string]tvbox.LiveChannel{}
+	}
+	t.liveSearchChannels[id] = ch
+	t.liveSearchMu.Unlock()
+}
+
+func (t *tvApp) lookupLiveChannel(it hub.Item) (tvbox.LiveChannel, bool) {
+	if t == nil || (!it.Live && !tvHubIsLiveID(it.ID)) {
+		return tvbox.LiveChannel{}, false
+	}
+	t.liveSearchMu.RLock()
+	ch, ok := t.liveSearchChannels[it.ID]
+	t.liveSearchMu.RUnlock()
+	if ok && len(ch.URLs) > 0 {
+		return ch, true
+	}
+	for _, g := range t.liveGroups {
+		for _, c := range g.Channels {
+			grp := tvFirst(c.Group, g.Name)
+			if tvHubEncodeLiveID(grp, c.Name) == it.ID || (it.Title != "" && c.Name == it.Title) {
+				matched := c
+				matched.Group = grp
+				return matched, true
+			}
+		}
+	}
+	return ch, ok
+}
+
+// tvHubProvider serves MyTV: its local watch history, live channels, and a
+// search over the subscription's first searchable sites. The hub calls it off
+// the main goroutine, so it holds snapshots taken when it was made.
+type tvHubProvider struct {
+	t            *tvApp
+	store        *tvbox.Store
+	svc          tvbox.Service
+	sites        []tvbox.Site
+	liveGroups   []tvbox.LiveGroup
+	lives        []tvbox.LiveSource
+	liveSrc      int
+	sub          tvbox.Subscription
+	hasSub       bool
+	depot        string
+	onLiveLoaded func(srcIdx int, groups []tvbox.LiveGroup)
+}
+
+func newTVHubProvider(a *app, t *tvApp) tvHubProvider {
+	p := tvHubProvider{
+		t:          t,
+		store:      t.store,
+		svc:        t.svc,
+		sites:      t.searchSites(tvHubSearchSites),
+		liveGroups: slices.Clone(t.liveGroups),
+		liveSrc:    t.liveSrc,
+		depot:      t.state.ActiveDepotURL,
+	}
+	if t.loaded != nil {
+		p.lives = slices.Clone(t.loaded.Lives)
+	} else {
+		p.sub, p.hasSub = t.initialSub()
+	}
+	if a != nil {
+		p.onLiveLoaded = func(srcIdx int, groups []tvbox.LiveGroup) {
+			a.post(func() {
+				if a.tv != t || t.liveLoaded || t.liveSrc != srcIdx {
+					return
+				}
+				t.liveLoaded = true
+				t.liveLoading = false
+				t.liveErr = ""
+				t.liveGroups = groups
+				t.liveFiltered = tvLiveFilterCache{}
+			})
+		}
+	}
+	return p
 }
 
 func (p tvHubProvider) Source() hub.Source { return hub.TVBox }
@@ -3030,22 +3187,62 @@ func (p tvHubProvider) Recent(context.Context) ([]hub.Item, error) {
 }
 
 func (p tvHubProvider) Search(ctx context.Context, q string) ([]hub.Item, error) {
-	if len(p.sites) == 0 {
+	q = strings.TrimSpace(q)
+	if q == "" {
 		return nil, nil
 	}
-	var out []hub.Item
-	for _, h := range p.svc.SearchSites(ctx, p.sites, q, nil) {
-		for _, v := range h.Items {
-			if v.ID == "" {
-				continue
+	sites, liveGroups, lives, liveSrc := p.sites, p.liveGroups, p.lives, p.liveSrc
+	if len(sites) == 0 && len(liveGroups) == 0 && len(lives) == 0 && p.hasSub && p.svc != nil {
+		if cfg, err := tvLoadSubscription(ctx, p.svc, p.sub, p.depot); err == nil && cfg != nil {
+			for _, s := range cfg.Sites {
+				if len(sites) >= tvHubSearchSites {
+					break
+				}
+				if (s.Type.Supported() || s.Type == tvbox.SiteSpider) && s.API != "" && s.CanSearch() {
+					sites = append(sites, s)
+				}
 			}
-			out = append(out, hub.Item{
-				Source: hub.TVBox,
-				ID:     tvHubEncodeID(tvFirst(v.SiteKey, h.SiteKey), v.ID),
-				Title:  v.Title,
-				Author: tvJoin(tvFirst(v.SiteName, h.SiteName), v.Year, v.Remarks),
-				Cover:  v.CoverURL,
-			})
+			lives = cfg.Lives
+		}
+	}
+	if len(liveGroups) == 0 && len(lives) > 0 && p.svc != nil {
+		if liveSrc < 0 || liveSrc >= len(lives) {
+			liveSrc = 0
+		}
+		if groups, err := p.svc.LoadLive(ctx, lives[liveSrc]); err == nil && len(groups) > 0 {
+			liveGroups = groups
+			if p.onLiveLoaded != nil {
+				p.onLiveLoaded(liveSrc, groups)
+			}
+		}
+	}
+	var out []hub.Item
+	for _, ch := range tvMatchLiveChannels(liveGroups, q) {
+		id := tvHubEncodeLiveID(ch.Group, ch.Name)
+		p.t.rememberLiveChannel(id, ch)
+		out = append(out, hub.Item{
+			Source: hub.TVBox,
+			ID:     id,
+			Title:  ch.Name,
+			Author: tvJoin("直播", ch.Group),
+			Cover:  ch.Logo,
+			Live:   true,
+		})
+	}
+	if len(sites) > 0 && p.svc != nil {
+		for _, h := range p.svc.SearchSites(ctx, sites, q, nil) {
+			for _, v := range h.Items {
+				if v.ID == "" {
+					continue
+				}
+				out = append(out, hub.Item{
+					Source: hub.TVBox,
+					ID:     tvHubEncodeID(tvFirst(v.SiteKey, h.SiteKey), v.ID),
+					Title:  v.Title,
+					Author: tvJoin(tvFirst(v.SiteName, h.SiteName), v.Year, v.Remarks),
+					Cover:  v.CoverURL,
+				})
+			}
 		}
 	}
 	return out, nil
@@ -3053,11 +3250,15 @@ func (p tvHubProvider) Search(ctx context.Context, q string) ([]hub.Item, error)
 
 // tvHubOpen resumes a timeline or search entry in MyTV.
 func (a *app) tvHubOpen(it hub.Item) {
+	t := a.ensureTV()
+	if ch, ok := t.lookupLiveChannel(it); ok {
+		a.tvOpenLive(ch)
+		return
+	}
 	siteKey, vodID, ok := tvHubDecodeID(it.ID)
 	if !ok {
 		return
 	}
-	t := a.ensureTV()
 	epIdx, route, pos := max(0, it.Episode-1), "", it.Progress
 	if t.store != nil {
 		if h, ok := t.store.LookupHistory(siteKey, vodID); ok {
