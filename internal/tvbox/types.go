@@ -63,10 +63,28 @@ func (t SiteType) Label() string {
 	}
 }
 
+// ProxyMode controls how Client routes external requests (local, LAN, mDNS,
+// and Tailscale/CGNAT addresses always connect directly).
+type ProxyMode int32
+
+const (
+	// ProxyAuto is the default desktop behavior: use ProxyURL if set,
+	// otherwise keep API hosts direct (except overseas-only TMDB) and let
+	// media fallback use OS/environment proxies.
+	ProxyAuto ProxyMode = iota
+	// ProxyDirect forces all requests to connect directly, bypassing ProxyURL,
+	// runtime/OS system proxies, and HTTP(S)_PROXY environment variables.
+	ProxyDirect
+	// ProxyEnabled routes external requests through ProxyURL if set, or falls
+	// back to runtime/OS system proxies and HTTP(S)_PROXY environment variables.
+	ProxyEnabled
+)
+
 // Config configures the pure-Go TVBox client.
 type Config struct {
 	ProfileDir string
 	ProxyURL   string
+	ProxyMode  ProxyMode
 	UserAgent  string
 }
 

@@ -694,6 +694,9 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 // then HTTP(S)_PROXY environment variables. Non-HTTP proxies (e.g. socks5) are
 // skipped because FallbackProxySelector constructs an HTTP Proxy.
 func (c *Client) fallbackProxyURL() *url.URL {
+	if c.proxyModeValue() == ProxyDirect {
+		return nil
+	}
 	isHTTPProxy := func(u *url.URL) bool {
 		if u == nil || u.Host == "" {
 			return false
@@ -711,7 +714,7 @@ func (c *Client) fallbackProxyURL() *url.URL {
 		return u
 	}
 	if req, err := http.NewRequest(http.MethodGet, "https://example.com/", nil); err == nil {
-		if u, _ := http.ProxyFromEnvironment(req); isHTTPProxy(u) {
+		if u, _ := envProxyFor(req); isHTTPProxy(u) {
 			return u
 		}
 	}

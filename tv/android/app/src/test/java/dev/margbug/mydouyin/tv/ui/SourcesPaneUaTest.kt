@@ -14,6 +14,7 @@ import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.CoreJson
+import dev.margbug.mydouyin.tv.core.TvSettings
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -21,6 +22,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -39,15 +41,22 @@ class SourcesPaneUaTest {
 
     private lateinit var server: MockWebServer
     private val postedSources = CopyOnWriteArrayList<AddSourceRequest>()
+    private val savedSettings = CopyOnWriteArrayList<TvSettings>()
 
     @Before
     fun setUp() {
         postedSources.clear()
+        savedSettings.clear()
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.requestUrl?.encodedPath.orEmpty()
                 return when {
+                    request.method == "PUT" && path == "/api/v1/settings" -> {
+                        val body = request.body.readUtf8()
+                        savedSettings.add(CoreJson.decodeFromString(TvSettings.serializer(), body))
+                        MockResponse().setResponseCode(200).setBody(body)
+                    }
                     request.method == "POST" && path == "/api/v1/tvbox/sources" -> {
                         val req = CoreJson.decodeFromString(AddSourceRequest.serializer(), request.body.readUtf8())
                         postedSources.add(req)
@@ -120,5 +129,19 @@ class SourcesPaneUaTest {
         assertEquals("live", postedSources[0].kind)
         assertEquals("https://iptv.example/new.m3u", postedSources[0].url)
         assertEquals("AptvPlayer/1.4.10", postedSources[0].userAgent)
+
+        // MyTV proxy toggle defaults off (direct) and persists tvboxUseProxy=true on click.
+        composeRule.onNodeWithText("MyTV 使用代理").assertIsDisplayed()
+        composeRule.onNodeWithText("关（默认直连）").assertIsDisplayed()
+        composeRule.onNodeWithText("MyTV 使用代理").performClick()
+
+        val settingsDeadline = System.currentTimeMillis() + 5_000
+        while (savedSettings.isEmpty() && System.currentTimeMillis() < settingsDeadline) {
+            ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
+        }
+        assertEquals(1, savedSettings.size)
+        assertTrue(savedSettings[0].tvboxUseProxy)
+        composeRule.onNodeWithText("开 · 跟随系统代理").assertIsDisplayed()
     }
 }

@@ -849,6 +849,16 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 			}
 		}
 	}
+	if old.ProxyURL != cur.ProxyURL || old.TVBoxUseProxy != cur.TVBoxUseProxy {
+		if l := c.lazyModeOf(ModeTVBox); l != nil {
+			if tv, ok := l.loaded().(*tvboxMode); ok {
+				_ = tv.applyProxySettings(cur)
+				if old.TVBoxUseProxy != cur.TVBoxUseProxy {
+					tv.Trim()
+				}
+			}
+		}
+	}
 	return cur, nil
 }
 

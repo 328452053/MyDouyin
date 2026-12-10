@@ -167,6 +167,15 @@ fun SourcesPane(vm: AppViewModel) {
                 item { SourceRow("订阅", "sub", s.value.subscriptions, s.value.activeSubId, vm) { vm.activateSource(it.id) } }
                 item { SourceRow("网盘", "disk", s.value.disks, "", vm) { vm.openDisk(it.id, it.name) } }
                 item { SourceRow("直播源", "live", s.value.lives, "", vm) { vm.channels.valueOrNull?.firstOrNull { it.kind == ChannelKind.LIVE }?.let(vm::selectChannel) } }
+                item(key = "tvbox-proxy") {
+                    SettingRow(
+                        label = "MyTV 使用代理",
+                        value = tvboxProxySummary(vm.settings),
+                        valueColor = if (vm.settings.tvboxUseProxy) LocalAccent.current else TvColors.textDim,
+                    ) {
+                        vm.updateSettings { it.copy(tvboxUseProxy = !it.tvboxUseProxy) }
+                    }
+                }
                 if (s.value.skippedType3.isNotEmpty()) item {
                     val names = s.value.skippedType3
                     Text(

@@ -26,6 +26,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"douyin/internal/netproxy"
@@ -53,6 +54,7 @@ type Client struct {
 	media        *http.Client
 	liveMedia    *http.Client
 	proxy        atomic.Pointer[url.URL]
+	proxyMode    atomic.Int32
 
 	// Discovery endpoints; tests point them at httptest servers.
 	doubanBase    string
@@ -107,25 +109,43 @@ func overseasOnlyHost(host string) bool {
 	return false
 }
 
+func envProxyFor(req *http.Request) (*url.URL, error) {
+	if req == nil || req.URL == nil {
+		return nil, nil
+	}
+	return httpproxy.FromEnvironment().ProxyFunc()(req.URL)
+}
+
+func (c *Client) proxyModeValue() ProxyMode {
+	return ProxyMode(c.proxyMode.Load())
+}
+
 func (c *Client) proxyFor(req *http.Request) (*url.URL, error) {
+	mode := c.proxyModeValue()
+	if mode == ProxyDirect {
+		return nil, nil
+	}
 	if req != nil && req.URL != nil && isDirectHost(req.URL.Hostname()) {
 		return nil, nil
 	}
 	if u := c.proxy.Load(); u != nil {
 		return u, nil
 	}
-	if req != nil && req.URL != nil && overseasOnlyHost(req.URL.Hostname()) {
+	if req != nil && req.URL != nil && (mode == ProxyEnabled || overseasOnlyHost(req.URL.Hostname())) {
 		if u := netproxy.System(req.URL.Scheme); u != nil {
 			return u, nil
 		}
 	}
-	return http.ProxyFromEnvironment(req)
+	return envProxyFor(req)
 }
 
 // mediaProxyFor resolves the fallback proxy for direct-first media playback:
 // explicit setting, then OS system proxy (macOS scutil / Windows registry),
 // then HTTP(S)_PROXY environment variables.
 func (c *Client) mediaProxyFor(req *http.Request) (*url.URL, error) {
+	if c.proxyModeValue() == ProxyDirect {
+		return nil, nil
+	}
 	if req != nil && req.URL != nil && isDirectHost(req.URL.Hostname()) {
 		return nil, nil
 	}
@@ -137,7 +157,26 @@ func (c *Client) mediaProxyFor(req *http.Request) (*url.URL, error) {
 			return u, nil
 		}
 	}
-	return http.ProxyFromEnvironment(req)
+	return envProxyFor(req)
+}
+
+func (c *Client) resetProxyConnections() {
+	c.mu.Lock()
+	c.proxyHosts = nil
+	c.mu.Unlock()
+	if c.tr != nil {
+		c.tr.CloseIdleConnections()
+	}
+	if c.mediaProxyTr != nil {
+		c.mediaProxyTr.CloseIdleConnections()
+	}
+}
+
+// SetProxyMode updates how external requests use proxies and resets cached
+// proxy preferences and idle connections.
+func (c *Client) SetProxyMode(mode ProxyMode) {
+	c.proxyMode.Store(int32(mode))
+	c.resetProxyConnections()
 }
 
 // SetProxy updates the proxy for external requests while keeping local, LAN,
@@ -148,15 +187,7 @@ func (c *Client) SetProxy(raw string) error {
 		return err
 	}
 	c.proxy.Store(u)
-	c.mu.Lock()
-	c.proxyHosts = nil
-	c.mu.Unlock()
-	if c.tr != nil {
-		c.tr.CloseIdleConnections()
-	}
-	if c.mediaProxyTr != nil {
-		c.mediaProxyTr.CloseIdleConnections()
-	}
+	c.resetProxyConnections()
 	return nil
 }
 
@@ -173,6 +204,7 @@ func New(cfg Config) *Client {
 		tmdbBase:      "https://api.themoviedb.org/3",
 		tmdbImageBase: "https://image.tmdb.org/t/p/w500",
 	}
+	c.proxyMode.Store(int32(cfg.ProxyMode))
 	if u, err := netproxy.Parse(cfg.ProxyURL); err == nil && u != nil {
 		c.proxy.Store(u)
 	}
@@ -453,7 +485,7 @@ func (r *slowSwitchReader) Read(p []byte) (int, error) {
 }
 
 func (r *slowSwitchReader) trySwitchToProxy(offset int64) bool {
-	if r.req.Context().Err() != nil {
+	if r.c.proxyModeValue() == ProxyDirect || r.req.Context().Err() != nil {
 		r.mu.Lock()
 		r.settled = true
 		r.stopTimerLocked()
