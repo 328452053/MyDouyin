@@ -491,7 +491,8 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
                         modifier = mod,
                         shape = RoundedCornerShape(50),
                         container = TvColors.danger.copy(alpha = 0.22f),
-                        focusedContainer = TvColors.danger.copy(alpha = 0.45f),
+                        focusedContainer = TvColors.danger.copy(alpha = 0.65f),
+                        focusScale = 1.02f,
                     ) {
                         Text(
                             text = listOfNotNull(action.leading, action.label).joinToString(" "),

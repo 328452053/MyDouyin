@@ -25,6 +25,7 @@ import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -253,10 +255,19 @@ private fun RailItem(
 ) {
     val accent = LocalAccent.current
     val isTv = LocalIsTv.current
+    var focused by remember { mutableStateOf(false) }
     val touchLabel = if (isTv) Modifier else Modifier.semantics { contentDescription = label }
+    val itemInk = when {
+        focused -> Color.White
+        selected -> accent
+        else -> TvColors.text
+    }
     TvSurface(
         onClick = onClick,
-        onFocus = onFocus,
+        onFocus = {
+            focused = it
+            onFocus?.invoke(it)
+        },
         onPointerClick = afterPointerClick?.let { afterClick ->
             {
                 onClick()
@@ -266,7 +277,8 @@ private fun RailItem(
         modifier = Modifier.fillMaxWidth().height(if (isTv) 38.dp else 46.dp).then(touchLabel),
         shape = RoundedCornerShape(12.dp),
         container = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
-        focusedContainer = if (selected) accent.copy(alpha = 0.4f) else TvColors.focusFill,
+        focusedContainer = if (selected) accent.copy(alpha = 0.5f) else TvColors.focusFill,
+        focusScale = 1.0f,
     ) {
         Row(Modifier.padding(horizontal = if (isTv) 10.dp else 20.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -282,14 +294,20 @@ private fun RailItem(
                         contentDescription = null,
                         modifier = Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)),
                     )
-                    glyph != null -> Text(glyph, style = MaterialTheme.typography.labelLarge, color = if (selected) accent else TvColors.text)
-                    icon != null -> Image(icon, null, colorFilter = ColorFilter.tint(if (selected) accent else TvColors.text), modifier = Modifier.size(22.dp))
+                    glyph != null -> Text(glyph, style = MaterialTheme.typography.labelLarge, color = itemInk)
+                    icon != null -> Image(icon, null, colorFilter = ColorFilter.tint(itemInk), modifier = Modifier.size(22.dp))
                 }
                 if (dot != null) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(dot, CircleShape))
             }
             if (expanded) {
                 Spacer(Modifier.width(12.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge, color = TvColors.text, maxLines = 1)
+                val labelStyle = MaterialTheme.typography.labelLarge
+                Text(
+                    label,
+                    style = if (focused) labelStyle.copy(fontWeight = FontWeight.Bold) else labelStyle,
+                    color = if (focused) Color.White else TvColors.text,
+                    maxLines = 1,
+                )
             }
         }
     }

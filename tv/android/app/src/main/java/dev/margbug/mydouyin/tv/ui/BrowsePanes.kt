@@ -82,7 +82,7 @@ internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = if (isTv) 4.dp else 8.dp),
+            .padding(top = 4.dp, end = 4.dp, bottom = if (isTv) 4.dp else 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
