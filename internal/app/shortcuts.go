@@ -266,7 +266,7 @@ type fixedKey struct{ name, what string }
 // macOS): 切换模式, 置顶, 透明度 and 缩放.
 var windowKeys = []keyCombo{
 	{ui.Cmd, ui.Key1}, {ui.Cmd, ui.Key2}, {ui.Cmd, ui.Key3}, {ui.Cmd, ui.Key4}, {ui.Cmd, ui.Key5}, {ui.Cmd, ui.Key6}, {ui.Cmd, ui.Key7}, {ui.Cmd, ui.Key8}, {ui.Cmd, ui.Key9},
-	{ui.Cmd | ui.Shift, ui.Key0}, {ui.Cmd | ui.Shift, ui.KeyT}, {ui.Cmd | ui.Shift, ui.KeyBracketLeft}, {ui.Cmd | ui.Shift, ui.KeyBracketRight},
+	{ui.Cmd | ui.Shift, ui.KeyT}, {ui.Cmd | ui.Shift, ui.KeyBracketLeft}, {ui.Cmd | ui.Shift, ui.KeyBracketRight},
 	{ui.Cmd, ui.KeyEqual}, {ui.Cmd | ui.Shift, ui.KeyEqual}, {ui.Cmd, ui.KeyMinus}, {ui.Cmd, ui.Key0},
 }
 

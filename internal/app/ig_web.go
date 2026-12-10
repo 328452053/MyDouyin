@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,8 +16,10 @@ import (
 )
 
 const (
-	igHomeURL  = "https://www.instagram.com/reels/"
-	igLoginURL = "https://www.instagram.com/accounts/login/"
+	igHomeURL     = "https://www.instagram.com/reels/"
+	igLoginURL    = "https://www.instagram.com/accounts/login/"
+	igWebIdleInIG = 5 * time.Minute
+	igWebIdleAway = 15 * time.Second
 )
 
 // igSniffJS runs before Instagram's own scripts in every document and records
@@ -29,6 +32,15 @@ const igSniffJS = `(function () {
   window.__igSniff = window.__igSniff || [];
   function interesting(u) {
     u = String(u || "");
+    var same = (u.charAt(0) === "/" && u.charAt(1) !== "/");
+    if (!same) {
+      try {
+        var parsed = new URL(u, location.origin);
+        var h = parsed.hostname.toLowerCase();
+        same = parsed.protocol === "https:" && (h === "instagram.com" || h.endsWith(".instagram.com"));
+      } catch (e) { return false; }
+    }
+    if (!same) return false;
     return u.indexOf("/graphql/query") >= 0 || u.indexOf("/api/v1/") >= 0 || u.indexOf("/api/graphql") >= 0;
   }
   function normHeaders(h) {
@@ -117,22 +129,26 @@ const igSniffJS = `(function () {
 // igWeb is MyInstagram's instagram.com page. It is never the interface: it
 // keeps the sign-in and asks Instagram's own endpoints from inside the
 // origin, so their bot checks see the browser that signed in. It shows only
-// as the login overlay.
+// as the login overlay, and tears down when idle or when leaving MyInstagram.
 type igWeb struct {
-	a      *app
-	v      *mygo.WebView
-	closed bool
+	a       *app
+	v       *mygo.WebView
+	idle    *time.Timer
+	idleGen int
+	busy    int
+	closed  atomic.Bool
 }
 
-// ensure makes the page, loading Instagram's home.
+// ensure makes the page on the UI thread, loading Instagram's home.
 func (w *igWeb) ensure() error {
-	if w.closed {
+	if w.closed.Load() {
 		return errors.New("窗口已关闭")
 	}
+	defer w.touch()
 	if w.v != nil {
 		return nil
 	}
-	if w.a.win == nil {
+	if w.a == nil || w.a.win == nil {
 		return errors.New("窗口还没打开")
 	}
 	// The page is never on screen but must keep asking Instagram; a throttled
@@ -147,7 +163,7 @@ func (w *igWeb) ensure() error {
 	}
 	v.Page().SetAudioMuted(true)
 	v.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if !allowIGPopup(req.URL) {
+		if w.a.ig == nil || !w.a.ig.login || !allowIGPopup(req.URL) {
 			return nil
 		}
 		width, height := req.Width, req.Height
@@ -161,6 +177,81 @@ func (w *igWeb) ensure() error {
 	})
 	w.v = v
 	return nil
+}
+
+func (w *igWeb) idleTimeout() time.Duration {
+	if w.a != nil && w.a.mode == modeInstagram {
+		return igWebIdleInIG
+	}
+	return igWebIdleAway
+}
+
+func (w *igWeb) touch() {
+	w.idleGen++
+	if w.idle != nil {
+		w.idle.Stop()
+		w.idle = nil
+	}
+	if w.v == nil || w.closed.Load() || w.a == nil {
+		return
+	}
+	gen := w.idleGen
+	w.idle = time.AfterFunc(w.idleTimeout(), func() {
+		w.a.post(func() { w.expire(gen) })
+	})
+}
+
+func (w *igWeb) expire(gen int) {
+	if gen != w.idleGen || w.v == nil {
+		return
+	}
+	if w.busy > 0 || (w.a != nil && w.a.ig != nil && w.a.ig.login) {
+		w.touch()
+		return
+	}
+	w.destroy()
+}
+
+func (w *igWeb) warmIdle() bool {
+	return w != nil && w.v != nil && !w.closed.Load() && w.busy == 0 && (w.a == nil || w.a.ig == nil || !w.a.ig.login)
+}
+
+func (w *igWeb) use() (func(), error) {
+	if w.closed.Load() {
+		return nil, errors.New("窗口已关闭")
+	}
+	var err error
+	w.a.call(func() {
+		if w.closed.Load() {
+			err = errors.New("窗口已关闭")
+			return
+		}
+		w.busy++
+		w.touch()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		if w.closed.Load() {
+			return
+		}
+		w.a.call(func() {
+			if w.busy > 0 {
+				w.busy--
+			}
+			w.touch()
+		})
+	}, nil
+}
+
+func allowIGNavigation(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "instagram.com" || strings.HasSuffix(host, ".instagram.com")
 }
 
 // allowIGPopup permits Meta's and its sign-in partners' popups, so a login
@@ -186,11 +277,15 @@ func allowIGPopup(rawURL string) bool {
 	return false
 }
 
-// Load takes the page to u.
+// Load takes the page to u on the UI thread.
 func (w *igWeb) Load(u string) error {
+	if !allowIGNavigation(u) {
+		return errors.New("invalid instagram url")
+	}
 	if err := w.ensure(); err != nil {
 		return err
 	}
+	w.touch()
 	return w.v.Page().LoadURL(u)
 }
 
@@ -200,19 +295,21 @@ func (w *igWeb) Navigate(ctx context.Context, u string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if w.closed {
-		return errors.New("窗口已关闭")
+	if !allowIGNavigation(u) {
+		return errors.New("invalid instagram url")
 	}
-	w.a.call(func() { _ = w.Load(u) })
-	return nil
+	done, err := w.use()
+	if err != nil {
+		return err
+	}
+	defer done()
+	var loadErr error
+	w.a.call(func() { loadErr = w.Load(u) })
+	return loadErr
 }
 
-// Eval runs js in the page and returns its JSON result.
-func (w *igWeb) Eval(ctx context.Context, js string) ([]byte, error) {
-	if w.v == nil {
-		return nil, errors.New("Instagram 页面还没打开")
-	}
-	v, err := w.v.Page().EvalContext(ctx, "return JSON.stringify(await (async () => {\n"+js+"\n})())")
+func (w *igWeb) evalPage(ctx context.Context, p *mygo.Page, js string) ([]byte, error) {
+	v, err := p.EvalContext(ctx, "return JSON.stringify(await (async () => {\n"+js+"\n})())")
 	if err != nil {
 		return nil, err
 	}
@@ -223,6 +320,29 @@ func (w *igWeb) Eval(ctx context.Context, js string) ([]byte, error) {
 	return []byte(s), nil
 }
 
+// Eval runs js in the page and returns its JSON result.
+func (w *igWeb) Eval(ctx context.Context, js string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	done, err := w.use()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var p *mygo.Page
+	w.a.call(func() {
+		if w.v != nil && !w.closed.Load() {
+			w.touch()
+			p = w.v.Page()
+		}
+	})
+	if p == nil {
+		return nil, errors.New("Instagram 页面还没打开")
+	}
+	return w.evalPage(ctx, p, js)
+}
+
 // Ready makes sure the page is signed in and has asked for its timeline.
 // The client waits for that request before it replays one.
 //
@@ -230,13 +350,38 @@ func (w *igWeb) Eval(ctx context.Context, js string) ([]byte, error) {
 // scripts run, so Ready watches for the timeline request itself rather than
 // for document.readyState: a settled page is not needed, only one that asked.
 func (w *igWeb) Ready(ctx context.Context) error {
-	if err := w.ensure(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if w.v == nil {
+	done, err := w.use()
+	if err != nil {
+		return err
+	}
+	defer done()
+	var p *mygo.Page
+	var openErr error
+	w.a.call(func() {
+		openErr = w.ensure()
+		if openErr == nil && w.v != nil {
+			p = w.v.Page()
+		}
+	})
+	if openErr != nil {
+		return openErr
+	}
+	if p == nil {
 		return errors.New("窗口还没打开")
 	}
-	p := w.v.Page()
+	reloadHome := func() {
+		if w.closed.Load() {
+			return
+		}
+		w.a.call(func() {
+			if w.v != nil && !w.closed.Load() {
+				_ = w.v.Page().LoadURL(igHomeURL)
+			}
+		})
+	}
 	// Let the document run for a moment before asking it anything: an Eval
 	// during a navigation waits for the new document.
 	if !sleepCtx(ctx, 5*time.Second) {
@@ -247,35 +392,35 @@ func (w *igWeb) Ready(ctx context.Context) error {
 	sessionChecked := false
 	loginChecked := false
 	for {
-		has := w.hasTemplate(ctx)
+		has := w.hasTemplateOn(ctx, p)
 		elapsed := time.Since(start)
 		if has {
 			return nil
 		}
 		if !sessionChecked && elapsed > 8*time.Second {
 			sessionChecked = true
-			if loggedIn, err := w.loggedIn(ctx); err == nil && !loggedIn {
+			if loggedIn, err := w.loggedInOn(ctx, p); err == nil && !loggedIn {
 				// The page can be the sign-in page it was left on, with a
 				// session that would restore it from home: ask for home before
 				// calling the session dead.
 				reloaded = true
-				_ = p.LoadURL(igHomeURL)
+				reloadHome()
 			}
 		}
 		if !reloaded && elapsed > 12*time.Second {
 			// Opened at some other address: the home page asks for the
 			// timeline, and that is the request the client replays.
 			reloaded = true
-			_ = p.LoadURL(igHomeURL)
+			reloadHome()
 		}
 		if !loginChecked && elapsed > 22*time.Second {
 			loginChecked = true
-			if loggedIn, err := w.loggedIn(ctx); err == nil && !loggedIn {
+			if loggedIn, err := w.loggedInOn(ctx, p); err == nil && !loggedIn {
 				return igsvc.ErrNeedLogin
 			}
 		}
 		if elapsed > 45*time.Second {
-			if loggedIn, err := w.loggedIn(ctx); err == nil && !loggedIn {
+			if loggedIn, err := w.loggedInOn(ctx, p); err == nil && !loggedIn {
 				return igsvc.ErrNeedLogin
 			}
 			return nil // the client reports the missing feed
@@ -288,19 +433,21 @@ func (w *igWeb) Ready(ctx context.Context) error {
 
 // sleepCtx waits d, or returns false once ctx ends.
 func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(d):
+	case <-t.C:
 		return true
 	}
 }
 
-// loggedIn reports whether the page holds an Instagram session and is not
+// loggedInOn reports whether p holds an Instagram session and is not
 // showing its sign-in form. A stale ds_user_id cookie can outlive a signed-out
 // session, and Instagram sends such a page to /accounts/login/.
-func (w *igWeb) loggedIn(ctx context.Context) (bool, error) {
-	raw, err := w.Eval(ctx, `const ck = (n) => { const m = document.cookie.match(new RegExp("(?:^|; )" + n + "=([^;]*)")); return m ? decodeURIComponent(m[1]) : ""; };
+func (w *igWeb) loggedInOn(ctx context.Context, p *mygo.Page) (bool, error) {
+	raw, err := w.evalPage(ctx, p, `const ck = (n) => { const m = document.cookie.match(new RegExp("(?:^|; )" + n + "=([^;]*)")); return m ? decodeURIComponent(m[1]) : ""; };
 return {ds: ck("ds_user_id") !== "", login: location.pathname.indexOf("/accounts/login") === 0};`)
 	if err != nil {
 		return false, err
@@ -315,12 +462,12 @@ return {ds: ck("ds_user_id") !== "", login: location.pathname.indexOf("/accounts
 	return st.DS && !st.Login, nil
 }
 
-// hasTemplate reports whether the page has asked for its timeline.
-func (w *igWeb) hasTemplate(ctx context.Context) bool {
+// hasTemplateOn reports whether p has asked for its timeline.
+func (w *igWeb) hasTemplateOn(ctx context.Context, p *mygo.Page) bool {
 	// A page still navigating can hold an Eval; don't let one hold the loop.
 	cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	raw, err := w.Eval(cctx, `return (window.__igSniff || []).some(function (e) {
+	raw, err := w.evalPage(cctx, p, `return (window.__igSniff || []).some(function (e) {
   return e && String(e.body || "").indexOf("PolarisFeedTimelineRootV2Query") >= 0;
 });`)
 	if err != nil {
@@ -333,9 +480,6 @@ func (w *igWeb) hasTemplate(ctx context.Context) bool {
 // Session reports the page's sign-in for the login overlay. A stale
 // ds_user_id cookie on the sign-in page is not a session.
 func (w *igWeb) Session(ctx context.Context) (igsvc.Session, error) {
-	if w.v == nil {
-		return igsvc.Session{}, igsvc.ErrNeedLogin
-	}
 	raw, err := w.Eval(ctx, `const ck = (n) => { const m = document.cookie.match(new RegExp("(?:^|; )" + n + "=([^;]*)")); return m ? decodeURIComponent(m[1]) : ""; };
 const html = document.documentElement ? document.documentElement.innerHTML : "";
 const rh = html.match(/"rollout_hash":"([^"]+)"/);
@@ -356,13 +500,22 @@ return {ds: ck("ds_user_id"), login: location.pathname.indexOf("/accounts/login"
 	return igsvc.Session{LoggedIn: out.DS != "" && !out.Login, UserID: out.DS}, nil
 }
 
-// destroy releases the page.
+// destroy releases the page so it can be lazily recreated later.
 func (w *igWeb) destroy() {
-	w.closed = true
 	if w.v != nil {
 		w.v.Destroy()
 		w.v = nil
 	}
+	if w.a != nil && w.a.ig != nil && w.a.ig.svc != nil {
+		w.a.ig.svc.ResetTemplate()
+	}
+	w.touch()
+}
+
+// close permanently shuts down the page on window close.
+func (w *igWeb) close() {
+	w.closed.Store(true)
+	w.destroy()
 }
 
 // igOpenLogin shows Instagram's own login in the page, and puts the overlay
@@ -390,6 +543,9 @@ func (a *app) igCloseLogin() {
 		return
 	}
 	a.ig.login = false
+	if a.ig.web != nil {
+		a.ig.web.touch()
+	}
 }
 
 // igPollLogin watches the login page for a session, then loads the timeline.
@@ -398,23 +554,36 @@ func (a *app) igPollLogin(ig *igApp) {
 		return
 	}
 	ig.loginBusy = true
+	baseCtx := ig.baseCtx()
 	go func() {
 		defer func() {
-			ig.loginBusy = false
+			if baseCtx.Err() == nil && !ig.web.closed.Load() {
+				a.post(func() {
+					ig.loginBusy = false
+				})
+			}
 		}()
 		deadline := time.Now().Add(5 * time.Minute)
 		for time.Now().Before(deadline) {
-			time.Sleep(900 * time.Millisecond)
+			if !sleepCtx(baseCtx, 900*time.Millisecond) {
+				return
+			}
+			if ig.web.closed.Load() {
+				return
+			}
 			var open bool
 			a.call(func() { open = ig.login && !ig.closed })
 			if !open {
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			ctx, cancel := context.WithTimeout(baseCtx, 6*time.Second)
 			sess, err := ig.web.Session(ctx)
 			cancel()
 			if err == nil && sess.LoggedIn {
 				a.post(func() {
+					if ig.closed || a.ig != ig {
+						return
+					}
 					ig.login = false
 					ig.loaded = false
 					// A request made before the sign-in no longer counts.
@@ -431,11 +600,13 @@ func (a *app) igPollLogin(ig *igApp) {
 				return
 			}
 		}
-		a.post(func() {
-			if ig.login {
-				ig.login = false
-				a.toast = "Instagram 登录超时，可再试一次"
-			}
-		})
+		if baseCtx.Err() == nil && !ig.web.closed.Load() {
+			a.post(func() {
+				if ig.login && !ig.closed {
+					ig.login = false
+					a.toast = "Instagram 登录超时，可再试一次"
+				}
+			})
+		}
 	}()
 }

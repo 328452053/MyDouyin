@@ -16,10 +16,12 @@ import (
 // igApp is MyInstagram: Instagram's timeline, read through a signed-in
 // WebView page, shown and played by MyDouyin's own pages.
 type igApp struct {
-	a   *app
-	web *igWeb
-	svc *igsvc.Client
-	img *images
+	a      *app
+	web    *igWeb
+	svc    *igsvc.Client
+	img    *images
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	grid   []igsvc.Reel
 	cursor string
@@ -94,7 +96,8 @@ func (a *app) ensureIG() *igApp {
 	if a.ig != nil {
 		return a.ig
 	}
-	ig := &igApp{a: a}
+	ctx, cancel := context.WithCancel(context.Background())
+	ig := &igApp{a: a, ctx: ctx, cancel: cancel}
 	ig.svc = igsvc.New(igsvc.Config{
 		ProfileDir: a.igDir(),
 		ProxyURL:   strings.TrimSpace(a.proxyURL),
@@ -102,9 +105,9 @@ func (a *app) ensureIG() *igApp {
 	ig.web = &igWeb{a: a}
 	ig.svc.SetWeb(ig.web)
 	ig.img = newImages(func(rawURL string) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		return ig.svc.Image(ctx, rawURL)
+		cctx, ccancel := context.WithTimeout(ig.baseCtx(), 20*time.Second)
+		defer ccancel()
+		return ig.svc.Image(cctx, rawURL)
 	}, a.post)
 	ig.img.cacheDir = a.coverCacheDir()
 	if a.win != nil {
@@ -114,38 +117,67 @@ func (a *app) ensureIG() *igApp {
 	return ig
 }
 
-// igResume brings MyInstagram back as its mode shows: the page unmuted, and
-// its timeline loaded if this is the first look.
+func (ig *igApp) baseCtx() context.Context {
+	if ig != nil && ig.ctx != nil {
+		return ig.ctx
+	}
+	return context.Background()
+}
+
+func (a *app) igModalOpen() bool {
+	return a.mode == modeInstagram && a.ig != nil && (a.ig.login || a.ig.comments.open)
+}
+
+func (a *app) igSweepImages() {
+	if a.ig != nil && a.ig.img != nil {
+		a.ig.img.sweep()
+	}
+}
+
+// igResume brings MyInstagram back as its mode shows, loading its timeline if
+// this is the first look. The hidden WebView is only created when a request or
+// login needs it.
 func (a *app) igResume() {
-	ig := a.ensureIG()
-	// The page is made here, on the main thread, before the feed asks for it
-	// from a goroutine.
-	_ = ig.web.ensure()
+	a.ensureIG()
 	a.igEnsureLoaded()
 }
 
-// igSuspend releases MyInstagram's playback as another mode shows, keeping the
-// timeline and the signed-in page for the way back.
+// igSuspend releases MyInstagram's playback, images, and idle WebView when
+// another mode shows so leaving MyInstagram does not keep browser memory alive.
 func (a *app) igSuspend() {
 	if a.ig == nil {
 		return
 	}
+	a.ig.login = false
 	a.igReleasePlayer()
-	if a.ig.web.v != nil {
-		a.ig.web.v.Page().SetAudioMuted(true)
+	if a.ig.web != nil {
+		if a.ig.web.warmIdle() {
+			a.ig.web.destroy()
+		} else {
+			if a.ig.web.v != nil {
+				a.ig.web.v.Page().SetAudioMuted(true)
+			}
+			a.ig.web.touch()
+		}
 	}
-	a.ig.img.clear()
+	if a.ig.img != nil {
+		a.ig.img.clear()
+	}
 }
 
-// igClose releases MyInstagram's page and player on window close.
+// igClose releases MyInstagram's page, in-flight tasks, and player on close.
 func (a *app) igClose() {
 	if a.ig == nil {
 		return
 	}
 	a.ig.closed = true
+	a.ig.login = false
+	if a.ig.cancel != nil {
+		a.ig.cancel()
+	}
 	a.igReleasePlayer()
 	if a.ig.web != nil {
-		a.ig.web.destroy()
+		a.ig.web.close()
 	}
 	if a.ig.img != nil {
 		a.ig.img.clear()
@@ -175,18 +207,22 @@ func (a *app) igRefresh() {
 	gen := ig.gen
 	svc := ig.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 75*time.Second)
 		defer cancel()
 		var page igsvc.Page
 		var err error
 		// The first replay can come back empty while the page warms up; a few
 		// tries, each reading the page's latest request, usually get the timeline.
 		for try := 0; try < 6; try++ {
+			if ctx.Err() != nil {
+				err = ctx.Err()
+				break
+			}
 			if try > 0 {
 				svc.ResetTemplate()
-				select {
-				case <-ctx.Done():
-				case <-time.After(1200 * time.Millisecond):
+				if !sleepCtx(ctx, 1200*time.Millisecond) {
+					err = ctx.Err()
+					break
 				}
 			}
 			page, err = svc.Feed(ctx, "", 12)
@@ -200,7 +236,7 @@ func (a *app) igRefresh() {
 			}
 		}
 		a.post(func() {
-			if ig.gen != gen {
+			if ig.closed || ig.gen != gen {
 				return
 			}
 			ig.busy = false
@@ -230,11 +266,11 @@ func (a *app) igLoadMore() {
 	gen := ig.gen
 	svc, cursor := ig.svc, ig.cursor
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 75*time.Second)
 		page, err := svc.Feed(ctx, cursor, 12)
 		cancel()
 		a.post(func() {
-			if ig.gen != gen {
+			if ig.closed || ig.gen != gen {
 				return
 			}
 			ig.busy = false
@@ -382,11 +418,14 @@ func (a *app) igToggleLike(id string) {
 	})
 	svc := ig.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 40*time.Second)
 		err := svc.SetLiked(ctx, id, reel.Token, on)
 		cancel()
 		if err != nil {
 			a.post(func() {
+				if ig.closed {
+					return
+				}
 				ig.igEachReel(id, func(r *igsvc.Reel) {
 					r.Liked = !on
 					if on {
@@ -414,11 +453,14 @@ func (a *app) igToggleSave(id string) {
 	ig.igEachReel(id, func(r *igsvc.Reel) { r.Saved = on })
 	svc := ig.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 40*time.Second)
 		err := svc.SetSaved(ctx, id, reel.Token, on)
 		cancel()
 		if err != nil {
 			a.post(func() {
+				if ig.closed {
+					return
+				}
 				ig.igEachReel(id, func(r *igsvc.Reel) { r.Saved = !on })
 				a.toast = "收藏失败：" + igErrText(err)
 			})
@@ -449,11 +491,14 @@ func (a *app) igSetFollowed(userID string, on bool) {
 	ig.igEachAuthor(userID, func(u *igsvc.Author) { u.Followed = on })
 	svc := ig.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 20*time.Second)
 		err := svc.SetFollowed(ctx, userID, on)
 		cancel()
 		if err != nil {
 			a.post(func() {
+				if ig.closed {
+					return
+				}
 				ig.igEachAuthor(userID, func(u *igsvc.Author) { u.Followed = !on })
 				a.toast = "关注失败：" + igErrText(err)
 			})
@@ -481,11 +526,11 @@ func (a *app) igRunSearch(q string) {
 	ig.search.busy, ig.search.err, ig.search.forQ = true, "", q
 	svc := ig.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 75*time.Second)
 		found, err := svc.SearchKeyword(ctx, q)
 		cancel()
 		a.post(func() {
-			if !ig.search.open || ig.search.forQ != q {
+			if ig.closed || !ig.search.open || ig.search.forQ != q {
 				return
 			}
 			ig.search.busy = false
@@ -523,11 +568,11 @@ func (a *app) igLoadProfile(gen int, u igsvc.User) {
 	ig := a.ensureIG()
 	svc := ig.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 60*time.Second)
 		p, err := svc.UserProfile(ctx, u.Username)
 		cancel()
 		a.post(func() {
-			if ig.profile.gen != gen {
+			if ig.closed || ig.profile.gen != gen {
 				return
 			}
 			ig.profile.busy = false
@@ -562,11 +607,11 @@ func (a *app) igLoadProfileMore() {
 	gen := p.gen
 	svc, cursor := ig.svc, p.cursor
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 45*time.Second)
 		page, err := svc.ProfileMore(ctx, cursor)
 		cancel()
 		a.post(func() {
-			if ig.profile.gen != gen {
+			if ig.closed || ig.profile.gen != gen {
 				return
 			}
 			p := &ig.profile
@@ -619,12 +664,12 @@ func (a *app) igOpenComments(id string) {
 	ig.comments = igCommentList{open: true, mediaID: id, busy: true}
 	svc := ig.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 45*time.Second)
 		page, err := svc.Comments(ctx, id, "")
 		cancel()
 		a.post(func() {
 			c := &ig.comments
-			if !c.open || c.mediaID != id {
+			if ig.closed || !c.open || c.mediaID != id {
 				return
 			}
 			c.busy = false
@@ -647,11 +692,11 @@ func (a *app) igLoadComments() {
 	c.busy = true
 	svc, id, cursor := ig.svc, c.mediaID, c.cursor
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(ig.baseCtx(), 45*time.Second)
 		page, err := svc.Comments(ctx, id, cursor)
 		cancel()
 		a.post(func() {
-			if !c.open || c.mediaID != id {
+			if ig.closed || !c.open || c.mediaID != id {
 				return
 			}
 			c.busy = false

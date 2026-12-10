@@ -4207,6 +4207,9 @@ func (a *app) syncAwake() {
 	case (a.tvPlaying() || a.tvLivePlaying()) && a.tv.player != nil:
 		vp := a.tv.player.pl.vp
 		on, display = vp != nil && vp.Playing(), true
+	case a.igPlaying() && a.ig.player != nil:
+		vp := a.ig.player.pl.vp
+		on, display = vp != nil && vp.Playing(), true
 	case a.mode == modeLive && a.liveAnyCellPlaying():
 		on, display = true, true
 	case a.mode == modeXimalaya && a.xmActivelyPlaying():

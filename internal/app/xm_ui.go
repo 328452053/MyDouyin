@@ -1500,6 +1500,10 @@ func (a *app) otherModeAudioPlaying() bool {
 		if tp := a.tv.player; tp != nil && !tp.paused && !tp.finished {
 			return true
 		}
+	case a.igPlaying():
+		if ip := a.ig.player; ip != nil && !ip.paused && ip.pl.vp != nil {
+			return true
+		}
 	case a.mode == modeLive && a.liveAnyCellPlaying():
 		return true
 	case a.mode == modeFanqie && a.fq != nil && a.fq.tts.state.Playing && !a.fq.tts.state.Paused:

@@ -3900,6 +3900,7 @@ var enText = map[string]string{
 	"Instagram 暂不接受这个操作，请稍后再试":    "Instagram didn't accept that action. Try again later",
 	"搜索 Instagram 用户":             "Search Instagram users",
 	"搜索帖子、视频或用户":                  "Search Instagram posts, videos and users",
+	"搜索 Instagram 的帖子、视频和用户":      "Search Instagram posts, videos, and users",
 	"帖子":                          "Posts",
 	"输入用户名搜索 Instagram 用户":        "Type a username to search Instagram users",
 	"没有找到相关用户":                    "No matching users found",

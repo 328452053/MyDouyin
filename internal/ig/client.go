@@ -6,9 +6,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,8 +111,64 @@ func (c *Client) SetProxy(raw string) error {
 	if err := c.resolver.Set(raw); err != nil {
 		return err
 	}
-	c.media.Transport = netproxy.NewTransport(c.resolver.Proxy)
+	c.media.CloseIdleConnections()
 	return nil
+}
+
+// validateIGRequestURL ensures credential-bearing in-page fetches only target
+// Instagram's own origin (either a root-relative path or https://*.instagram.com).
+func validateIGRequestURL(rawURL string) (string, error) {
+	s := strings.TrimSpace(rawURL)
+	if s == "" {
+		return "", ErrUnavailable
+	}
+	if strings.HasPrefix(s, "/") {
+		if strings.HasPrefix(s, "//") || strings.ContainsAny(s, "\r\n") {
+			return "", ErrUnavailable
+		}
+		return s, nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") {
+		return "", ErrUnavailable
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "instagram.com" && !strings.HasSuffix(host, ".instagram.com") {
+		return "", ErrUnavailable
+	}
+	return u.String(), nil
+}
+
+// validateMediaURL rejects non-HTTP(S) schemes and loopback/private/link-local
+// literal hosts before fetching remote cover/avatar images.
+func validateMediaURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ErrNotFound
+	}
+	if !strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http") {
+		return ErrNotFound
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return ErrNotFound
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			return ErrNotFound
+		}
+	}
+	return nil
+}
+
+// jsJSON serializes v as a JavaScript-safe JSON literal (unlike strconv.Quote,
+// it handles non-BMP Unicode/emoji without invalid \U escapes and escapes U+2028/U+2029).
+func jsJSON(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 // MediaHeaders are what Instagram's CDN wants for a video or cover URL.
@@ -131,6 +187,9 @@ func (c *Client) MediaClient() *http.Client { return c.media }
 func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
 	if rawURL == "" {
 		return nil, ErrNotFound
+	}
+	if err := validateMediaURL(rawURL); err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -612,7 +671,12 @@ func (c *Client) SearchKeyword(ctx context.Context, query string) (Search, error
 		if tpl == nil {
 			return Search{}, ErrUnavailable
 		}
-		raw, err := c.web.Eval(ctx, searchReplayJS(tpl, q))
+		js, err := searchReplayJS(tpl, q)
+		if err != nil {
+			c.leave(ctx)
+			return Search{}, err
+		}
+		raw, err := c.web.Eval(ctx, js)
 		if err != nil {
 			c.leave(ctx)
 			return Search{}, err
@@ -666,7 +730,7 @@ func (c *Client) profile(ctx context.Context, username string, wait time.Duratio
 		return Profile{}, ErrNeedLogin
 	}
 	name := strings.TrimSpace(strings.TrimPrefix(username, "@"))
-	if name == "" {
+	if !looksLikeUsername(name) || name == "." || name == ".." {
 		return Profile{}, ErrNotFound
 	}
 	if err := c.web.Navigate(ctx, igSiteURL+url.PathEscape(name)+"/"); err != nil {
@@ -700,7 +764,11 @@ func (c *Client) ProfileMore(ctx context.Context, cursor string) (Page, error) {
 	if tpl == nil {
 		return Page{}, ErrUnavailable
 	}
-	raw, err := c.web.Eval(ctx, postsMoreJS(tpl, cursor))
+	js, err := postsMoreJS(tpl, cursor)
+	if err != nil {
+		return Page{}, err
+	}
+	raw, err := c.web.Eval(ctx, js)
 	if err != nil {
 		return Page{}, err
 	}
@@ -712,7 +780,11 @@ func (c *Client) mutationFrom(ctx context.Context, name string) (*gqlMutation, e
 	if c.web == nil {
 		return nil, ErrNeedLogin
 	}
-	js := `const e = (window.__igSniff || []).filter(function (x) { return String(x.body || "").indexOf(` + strconv.Quote(name) + `) >= 0; }).pop();
+	quotedName, err := jsJSON(name)
+	if err != nil {
+		return nil, err
+	}
+	js := `const e = (window.__igSniff || []).filter(function (x) { return String(x.body || "").indexOf(` + quotedName + `) >= 0; }).pop();
 if (!e) return null;
 return {url: e.url || "/api/graphql", headers: e.headers || {}, body: String(e.body || "")};`
 	raw, err := c.web.Eval(ctx, js)
@@ -729,12 +801,24 @@ return {url: e.url || "/api/graphql", headers: e.headers || {}, body: String(e.b
 	if m.Body == "" {
 		return nil, ErrNoFeed
 	}
+	if m.URL == "" {
+		m.URL = "/api/graphql"
+	}
+	safeURL, err := validateIGRequestURL(m.URL)
+	if err != nil {
+		return nil, err
+	}
+	m.URL = safeURL
 	return &m, nil
 }
 
 // waitSniff waits for the page to have made the request whose body holds name.
 func (c *Client) waitSniff(ctx context.Context, name string, d time.Duration) error {
-	js := `return (window.__igSniff || []).filter(function (e) { return String(e.body || "").indexOf(` + strconv.Quote(name) + `) >= 0; }).length;`
+	quotedName, err := jsJSON(name)
+	if err != nil {
+		return err
+	}
+	js := `return (window.__igSniff || []).filter(function (e) { return String(e.body || "").indexOf(` + quotedName + `) >= 0; }).length;`
 	deadline := time.Now().Add(d)
 	for {
 		if raw, err := c.web.Eval(ctx, js); err == nil {
@@ -848,6 +932,11 @@ return hit;`
 	if e.URL == "" {
 		e.URL = "/graphql/query"
 	}
+	safeURL, err := validateIGRequestURL(e.URL)
+	if err != nil {
+		return nil, ErrNoFeed
+	}
+	e.URL = safeURL
 	if e.Headers == nil {
 		e.Headers = map[string]string{}
 	}
@@ -890,7 +979,11 @@ func (c *Client) call(ctx context.Context, rawURL, method string, headers map[st
 	if c.web == nil {
 		return nil, ErrNeedLogin
 	}
-	req := map[string]any{"url": rawURL, "method": method, "headers": headers, "body": body}
+	safeURL, err := validateIGRequestURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	req := map[string]any{"url": safeURL, "method": method, "headers": headers, "body": body}
 	b, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -1010,10 +1103,27 @@ const collectUsers = function (o, out, seen) {
 };`
 
 // searchReplayJS asks the search query again with another keyword.
-func searchReplayJS(tpl *gqlMutation, query string) string {
-	b, _ := json.Marshal(tpl)
-	return `const tpl = ` + string(b) + `;
-const q = ` + strconv.Quote(query) + `;
+func searchReplayJS(tpl *gqlMutation, query string) (string, error) {
+	safeURL := "/api/graphql"
+	if tpl.URL != "" {
+		u, err := validateIGRequestURL(tpl.URL)
+		if err != nil {
+			return "", err
+		}
+		safeURL = u
+	}
+	cp := *tpl
+	cp.URL = safeURL
+	b, err := jsJSON(cp)
+	if err != nil {
+		return "", err
+	}
+	q, err := jsJSON(query)
+	if err != nil {
+		return "", err
+	}
+	return `const tpl = ` + b + `;
+const q = ` + q + `;
 ` + igSlimJS + `
 try {
   const params = new URLSearchParams(tpl.body);
@@ -1033,7 +1143,7 @@ try {
     collectUsers(n, out.users, seen);
   }
   return out;
-} catch (e) { return {error: String(e)}; }`
+} catch (e) { return {error: String(e)}; }`, nil
 }
 
 // profileReplayJS asks the account page's own two queries again, so their
@@ -1041,12 +1151,22 @@ try {
 const profileReplayJS = `const pick = function (name) {
   return (window.__igSniff || []).filter(function (x) { return String(x.body || "").indexOf(name) >= 0; }).pop();
 };
+const safeURL = function (u) {
+  u = String(u || "");
+  if (u.charAt(0) === "/" && u.charAt(1) !== "/") return u;
+  try {
+    const p = new URL(u, location.origin);
+    const h = p.hostname.toLowerCase();
+    if (p.protocol === "https:" && (h === "instagram.com" || h.endsWith(".instagram.com"))) return p.toString();
+  } catch (e) {}
+  return "/api/graphql";
+};
 ` + igSlimJS + `
 const out = {user: null, items: [], cursor: "", more: false};
 try {
   const pc = pick("PolarisProfilePageContentQuery");
   if (!pc) return {error: "profile request missing"};
-  const r = await fetch(pc.url || "/api/graphql", {method: "POST", headers: pc.headers, credentials: "include", body: pc.body});
+  const r = await fetch(safeURL(pc.url), {method: "POST", headers: pc.headers, credentials: "include", body: pc.body});
   const j = await r.json();
   const u = j.data && j.data.user;
   if (u) out.user = {id: String(u.id || u.pk || ""), username: u.username || "", full_name: u.full_name || "",
@@ -1056,7 +1176,7 @@ try {
   const pp = pick("PolarisProfilePostsQuery");
   if (pp) out.posts = 1;
   if (pp) {
-    const q = await fetch(pp.url || "/api/graphql", {method: "POST", headers: pp.headers, credentials: "include", body: pp.body});
+    const q = await fetch(safeURL(pp.url), {method: "POST", headers: pp.headers, credentials: "include", body: pp.body});
     const jj = await q.json();
     const d = jj.data || {};
     let conn = d.xdt_api__v1__feed__user_timeline_graphql_connection;
@@ -1072,10 +1192,27 @@ try {
 } catch (e) { return {error: String(e)}; }`
 
 // postsMoreJS replays the profile's posts request after cursor.
-func postsMoreJS(tpl *gqlMutation, cursor string) string {
-	b, _ := json.Marshal(tpl)
-	return `const tpl = ` + string(b) + `;
-const after = ` + strconv.Quote(cursor) + `;
+func postsMoreJS(tpl *gqlMutation, cursor string) (string, error) {
+	safeURL := "/api/graphql"
+	if tpl.URL != "" {
+		u, err := validateIGRequestURL(tpl.URL)
+		if err != nil {
+			return "", err
+		}
+		safeURL = u
+	}
+	cp := *tpl
+	cp.URL = safeURL
+	b, err := jsJSON(cp)
+	if err != nil {
+		return "", err
+	}
+	after, err := jsJSON(cursor)
+	if err != nil {
+		return "", err
+	}
+	return `const tpl = ` + b + `;
+const after = ` + after + `;
 ` + igSlimJS + `
 try {
   const params = new URLSearchParams(tpl.body);
@@ -1096,5 +1233,5 @@ try {
     out.more = !!pi.has_next_page;
   }
   return out;
-} catch (e) { return {error: String(e)}; }`
+} catch (e) { return {error: String(e)}; }`, nil
 }

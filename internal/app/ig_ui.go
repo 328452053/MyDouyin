@@ -21,7 +21,6 @@ var iconIGSave = strokeIcon(`<path d="M6 3.5h12v17l-6-4.2-6 4.2z"/>`)
 // the hidden signed-in page and drawn by MyDouyin's own pages.
 func (a *app) igView(c *ui.Context) {
 	ig := a.ensureIG()
-	_ = ig.web.ensure()
 	a.igEnsureLoaded()
 
 	_, winH := a.roomSize(c)

@@ -922,6 +922,9 @@ func (a *app) releaseIdleWebViews() {
 	if a.ytWeb.warmIdle() {
 		a.ytWeb.destroy()
 	}
+	if a.ig != nil && a.ig.web != nil && a.ig.web.warmIdle() {
+		a.ig.web.destroy()
+	}
 	a.destroyGuestLiveSignerIfIdle()
 }
 
