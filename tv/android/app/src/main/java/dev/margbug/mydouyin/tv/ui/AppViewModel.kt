@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
 import coil3.ImageLoader
 import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
@@ -47,6 +48,7 @@ import dev.margbug.mydouyin.tv.core.PairRequest
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.QrStart
+import dev.margbug.mydouyin.tv.core.QualityOption
 import dev.margbug.mydouyin.tv.core.ReadChapter
 import dev.margbug.mydouyin.tv.core.ReadProgress
 import dev.margbug.mydouyin.tv.core.SearchResponse
@@ -65,6 +67,7 @@ import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.remote.Effect
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
+import dev.margbug.mydouyin.tv.remote.LongPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.OpenAction
@@ -433,6 +436,15 @@ internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
     return LiveList(groups, flatIndex)
 }
 
+internal const val MAX_LIVE_AUTO_DOWNGRADES = 4
+
+/** Picks the next lower quality tier from a finest-first live quality list, or null at the lowest tier. */
+internal fun nextLowerLiveQuality(qualities: List<QualityOption>): QualityOption? {
+    if (qualities.size < 2) return null
+    val activeIdx = qualities.indexOfFirst { it.active }
+    return if (activeIdx >= 0) qualities.getOrNull(activeIdx + 1) else qualities.getOrNull(1)
+}
+
 class AppViewModel internal constructor(
     app: Application,
     sleepScope: CoroutineScope? = null,
@@ -497,12 +509,24 @@ class AppViewModel internal constructor(
     // --- playback ---
     var settings by mutableStateOf(TvSettings())
         private set
-    val playback = PlaybackController(app, viewModelScope, { client }, { settings }, ::onPlaybackEnded)
+    val playback = PlaybackController(
+        app,
+        viewModelScope,
+        { client },
+        { settings },
+        ::onPlaybackEnded,
+        ::onLivePlayerError,
+        ::onLivePlayerStall,
+    )
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
         private set
     var liveList by mutableStateOf<LiveList?>(null)
         private set
+    private val livePreferredQualityBySource = HashMap<Mode, String>()
+    private var liveRecoveryRoomKey = ""
+    private var liveAutoDowngradeCount = 0
+    private var liveFreshReconnectAttempted = false
     private var resolveJob: Job? = null
     private val prefetched = HashMap<String, PlaySession>()
     var comments by mutableStateOf<Load<List<Comment>>?>(null)
@@ -638,6 +662,11 @@ class AppViewModel internal constructor(
             return false
         }
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && remote == RemoteState.BrowseContent && backInsidePage()) return true
+        val longLive = remote as? RemoteState.LongPlayer
+        if (longLive != null && longLive.live && longLive.phase == LongPhase.Playing && playback.error != null && input.key == RemoteKey.OK) {
+            if (input.phase == KeyPhase.DOWN && input.repeat == 0) reconnectLive()
+            return true
+        }
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) showPlayerChrome()
         return apply(RemoteMachine.onKey(remote, input))
     }
@@ -699,6 +728,8 @@ class AppViewModel internal constructor(
                 playback.close()
                 playbackQueue = null
                 liveList = null
+                livePreferredQualityBySource.clear()
+                resetLiveRecoveryState()
                 comments = null
                 relatedWorks = null
                 relatedWorksForId = null
@@ -1359,7 +1390,12 @@ class AppViewModel internal constructor(
 
     fun switchQuality(id: String) {
         val r = playback.request ?: return
-        val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
+        val isLive = playback.session?.isLive == true
+        if (isLive) {
+            livePreferredQualityBySource[r.source] = id
+            resetLiveRecoveryState()
+        }
+        val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(quality = id), resumeSec)
     }
 
@@ -1700,12 +1736,79 @@ class AppViewModel internal constructor(
 
     // --- live ---
 
+    internal fun liveRequestFor(card: MediaCard): PlayRequest {
+        val preferred = livePreferredQualityBySource[card.source]
+            ?: playback.request?.takeIf { playback.session?.isLive == true && it.source == card.source }?.quality
+        return requestFor(card).copy(quality = preferred.orEmpty())
+    }
+
+    private fun resetLiveRecoveryState() {
+        liveRecoveryRoomKey = ""
+        liveAutoDowngradeCount = 0
+        liveFreshReconnectAttempted = false
+    }
+
+    private fun ensureLiveRecoveryRoom(session: PlaySession) {
+        val key = "${session.source.id}|${session.id}"
+        if (liveRecoveryRoomKey != key) {
+            liveRecoveryRoomKey = key
+            liveAutoDowngradeCount = 0
+            liveFreshReconnectAttempted = false
+        }
+    }
+
+    internal fun onLivePlayerError(e: PlaybackException): Boolean {
+        val s = playback.session ?: return false
+        val r = playback.request ?: return false
+        if (!s.isLive) return false
+        ensureLiveRecoveryRoom(s)
+        val next = nextLowerLiveQuality(s.qualities)
+        if (next != null && liveAutoDowngradeCount < MAX_LIVE_AUTO_DOWNGRADES) {
+            liveAutoDowngradeCount++
+            showToast("直播流中断，已自动切换至${next.label}")
+            playback.prepareSwitch(playOrigin)
+            resolve(r.copy(quality = next.id), startAtSec = null)
+            return true
+        }
+        if (!liveFreshReconnectAttempted) {
+            liveFreshReconnectAttempted = true
+            showToast("直播连接中断，正在自动重连…")
+            playback.prepareSwitch(playOrigin)
+            resolve(r, startAtSec = null)
+            return true
+        }
+        return false
+    }
+
+    internal fun onLivePlayerStall(): Boolean {
+        val s = playback.session ?: return false
+        val r = playback.request ?: return false
+        if (!s.isLive) return false
+        ensureLiveRecoveryRoom(s)
+        val next = nextLowerLiveQuality(s.qualities) ?: return false
+        if (liveAutoDowngradeCount >= MAX_LIVE_AUTO_DOWNGRADES) return false
+        liveAutoDowngradeCount++
+        showToast("网络卡顿，已自动降低画质至${next.label}")
+        resolve(r.copy(quality = next.id), startAtSec = null)
+        return true
+    }
+
+    fun reconnectLive() {
+        val r = playback.request ?: return
+        resetLiveRecoveryState()
+        playback.prepareSwitch(playOrigin)
+        showToast("正在刷新重连直播…")
+        resolve(r, startAtSec = null)
+    }
+
     fun playLiveChannel(index: Int) {
         val l = liveList ?: return
         val card = l.flat.getOrNull(index) ?: return
         liveList = l.copy(index = index)
         playOrigin = card
-        resolve(requestFor(card))
+        resetLiveRecoveryState()
+        playback.resetLiveRecovery()
+        resolve(liveRequestFor(card))
     }
 
     /** ↑↓, CH± or a swipe on live (#352): the channel's name shows at once, before its stream resolves. */

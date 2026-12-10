@@ -70,6 +70,7 @@ const (
 	dyQRSSOFallbackWait      = 6 * time.Second
 	dyQREmptyTimeout         = 20 * time.Second
 	dyFollowLiveTimeout      = 4 * time.Second
+	dyLiveFreshTTL           = 2 * time.Minute
 )
 
 // dyMode is MyDouyin: dy's client, its writes through the broker's page
@@ -638,21 +639,72 @@ func (m *dyMode) Hot(context.Context) ([]string, error) {
 
 // video is id's video: the one a list brought, else read again.
 func (m *dyMode) video(ctx context.Context, id string) (dy.Video, error) {
+	v, _, err := m.lookupVideo(ctx, id)
+	return v, err
+}
+
+func (m *dyMode) lookupVideo(ctx context.Context, id string) (dy.Video, bool, error) {
 	if v, ok := m.videos.get(id); ok {
-		return v, nil
+		return v, false, nil
 	}
 	if rid, ok := strings.CutPrefix(id, "live:"); ok {
 		v, err := m.api().LiveRoom(ctx, rid)
 		if errors.Is(err, dy.ErrLiveEnded) {
-			return dy.Video{}, errNotFound("主播已下播")
+			return dy.Video{}, true, errNotFound("主播已下播")
 		}
-		return v, err
+		if err == nil {
+			if v.Live != nil && v.Live.FetchedAt.IsZero() {
+				v.Live.FetchedAt = m.now()
+			}
+			m.videos.put(cardID(v), v)
+			if id != cardID(v) {
+				m.videos.put(id, v)
+			}
+		}
+		return v, true, err
 	}
 	v, err := m.c.Video(id)
 	if err == nil {
 		m.videos.put(cardID(v), v)
 	}
-	return v, err
+	return v, false, err
+}
+
+func (m *dyMode) refreshLiveRoom(ctx context.Context, prev dy.Video, rid, reqID string) (dy.Video, error) {
+	fresh, ferr := m.api().LiveRoom(ctx, rid)
+	if errors.Is(ferr, dy.ErrLiveEnded) {
+		return dy.Video{}, errNotFound("主播已下播")
+	}
+	if ferr != nil {
+		return dy.Video{}, ferr
+	}
+	if fresh.Author == "" {
+		fresh.Author = prev.Author
+	}
+	if fresh.AuthorID == "" {
+		fresh.AuthorID = prev.AuthorID
+	}
+	if fresh.AuthorUID == "" {
+		fresh.AuthorUID = prev.AuthorUID
+	}
+	fresh.AuthorFollow = max(fresh.AuthorFollow, prev.AuthorFollow)
+	if fresh.Avatar == "" {
+		fresh.Avatar = prev.Avatar
+	}
+	if fresh.Cover == "" {
+		fresh.Cover = firstNonEmptyString(prev.Cover, prev.Poster)
+	}
+	if fresh.Desc == "" {
+		fresh.Desc = prev.Desc
+	}
+	if fresh.Live != nil && fresh.Live.FetchedAt.IsZero() {
+		fresh.Live.FetchedAt = m.now()
+	}
+	m.videos.put(cardID(fresh), fresh)
+	if reqID != "" && reqID != cardID(fresh) {
+		m.videos.put(reqID, fresh)
+	}
+	return fresh, nil
 }
 
 func (m *dyMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
@@ -672,45 +724,50 @@ func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 }
 
 func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (PlaySession, error) {
-	v, err := m.video(ctx, req.ID)
+	v, refreshed, err := m.lookupVideo(ctx, req.ID)
 	if err != nil {
 		return PlaySession{}, dyErr(err)
 	}
 	if v.Live != nil {
 		rid := firstNonEmptyString(v.Live.WebRID, strings.TrimPrefix(cardID(v), "live:"), v.Live.RoomID)
-		if v.Live.HLS == "" && v.Live.H264HLS == "" && len(v.Live.Streams) == 0 && rid != "" {
-			fresh, ferr := m.api().LiveRoom(ctx, rid)
-			if errors.Is(ferr, dy.ErrLiveEnded) {
-				return PlaySession{}, errNotFound("主播已下播")
-			}
+		canRefresh := (m.testAPI != nil || m.c != nil) && rid != ""
+		noStreams := v.Live.HLS == "" && v.Live.H264HLS == "" && len(v.Live.Streams) == 0
+		stale := !v.Live.FetchedAt.IsZero() && m.now().Sub(v.Live.FetchedAt) > dyLiveFreshTTL
+		if !refreshed && canRefresh && (noStreams || stale) {
+			fresh, ferr := m.refreshLiveRoom(ctx, v, rid, req.ID)
 			if ferr != nil {
-				return PlaySession{}, dyErr(ferr)
+				if noStreams {
+					return PlaySession{}, dyErr(ferr)
+				}
+				var ce *Error
+				if errors.As(ferr, &ce) && ce.Status == http.StatusNotFound {
+					return PlaySession{}, ferr
+				}
+			} else {
+				v = fresh
+				refreshed = true
 			}
-			if fresh.Author == "" {
-				fresh.Author = v.Author
-			}
-			if fresh.AuthorID == "" {
-				fresh.AuthorID = v.AuthorID
-			}
-			if fresh.AuthorUID == "" {
-				fresh.AuthorUID = v.AuthorUID
-			}
-			fresh.AuthorFollow = max(fresh.AuthorFollow, v.AuthorFollow)
-			if fresh.Avatar == "" {
-				fresh.Avatar = v.Avatar
-			}
-			if fresh.Cover == "" {
-				fresh.Cover = firstNonEmptyString(v.Cover, v.Poster)
-			}
-			if fresh.Desc == "" {
-				fresh.Desc = v.Desc
-			}
-			v = fresh
-			m.videos.put(cardID(v), v)
 		}
 		s := shortSession(m.e, ModeDouyin, v, m.signedIn())
-		if err := playLive(ctx, scope, &s, v, req.Quality, media.StreamOptions{Headers: dyLiveHeaders}); err != nil {
-			return PlaySession{}, dyErr(err)
+		playErr := playLive(ctx, scope, &s, v, req.Quality, media.StreamOptions{Headers: dyLiveHeaders})
+		if playErr != nil && !refreshed && canRefresh && ctx.Err() == nil {
+			fresh, ferr := m.refreshLiveRoom(ctx, v, rid, req.ID)
+			if ferr != nil {
+				var ce *Error
+				if errors.As(ferr, &ce) && ce.Status == http.StatusNotFound {
+					return PlaySession{}, ferr
+				}
+				if errors.Is(ferr, dy.ErrVerify) {
+					return PlaySession{}, dyErr(ferr)
+				}
+				return PlaySession{}, dyErr(playErr)
+			}
+			v = fresh
+			s = shortSession(m.e, ModeDouyin, v, m.signedIn())
+			playErr = playLive(ctx, scope, &s, v, req.Quality, media.StreamOptions{Headers: dyLiveHeaders})
+		}
+		if playErr != nil {
+			return PlaySession{}, dyErr(playErr)
 		}
 		if m.e != nil && m.e.hub != nil {
 			m.e.hub.Record(hub.Item{
@@ -1657,8 +1714,10 @@ func playVOD(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video, 
 	}
 	pick, ok := vodQuality(v, quality)
 	u := v.PlayURL
+	backups := v.PlayBackupURLs
 	if ok {
 		u = pick.URL
+		backups = pick.BackupURLs
 	}
 	s.Qualities = append(s.Qualities, Quality{ID: smartQuality, Label: smartQuality, Active: !ok})
 	for _, q := range v.Qualities {
@@ -1668,6 +1727,9 @@ func playVOD(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video, 
 		return ErrUnsupported("这个作品没有可播放的视频")
 	}
 	opts.Loudness = v.Loudness
+	if len(backups) > 0 {
+		opts.FallbackSources = backups
+	}
 	lu, err := scope.Stream(ctx, u, opts, true)
 	if err != nil {
 		return err
@@ -1676,10 +1738,58 @@ func playVOD(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video, 
 	return nil
 }
 
-// playLive exposes the room's HLS: the stream quality names, else the
-// H.264 one the room advertises, else any; then its FLV, which the proxy
-// serves as HLS (a TikTok room may have only FLV); each tried until one
-// answers.
+// livePreferH264 reports whether live stream selection should prioritize H.264
+// variants over HEVC/ByteVC1. Swapped in tests to exercise both device classes.
+var livePreferH264 = func() bool { return !media.SupportsHEVCHardware() }
+
+var liveQualityRanks = map[string]int{
+	"原画": 6,
+	"蓝光": 5,
+	"超清": 4,
+	"高清": 3,
+	"标清": 2,
+	"流畅": 1,
+}
+
+func liveStreamRank(st dy.LiveStream) int {
+	if r := liveQualityRanks[st.Name]; r > 0 {
+		return r
+	}
+	return st.Level
+}
+
+// matchLiveStreamIndex finds the stream index matching want: exact name first,
+// else the finest available tier at or below want's rank, else 0 (highest).
+func matchLiveStreamIndex(streams []dy.LiveStream, want string) int {
+	if want == "" || len(streams) == 0 {
+		return -1
+	}
+	for i, st := range streams {
+		if st.Name == want {
+			return i
+		}
+	}
+	wantRank := liveQualityRanks[want]
+	if wantRank > 0 {
+		bestIdx := -1
+		bestRank := -1
+		for i, st := range streams {
+			r := liveStreamRank(st)
+			if r > 0 && r <= wantRank && r > bestRank {
+				bestIdx, bestRank = i, r
+			}
+		}
+		if bestIdx >= 0 {
+			return bestIdx
+		}
+	}
+	return 0
+}
+
+// playLive exposes the room's stream through the loopback proxy. On HEVC-capable
+// devices (Android TV, etc.), it selects the requested quality (or finest-first
+// stream, e.g. 原画) trying FLV (auto-reconnecting fMP4-HLS) and HLS variants
+// before falling down to lower tiers. H.264-only devices prioritize H.264 first.
 func playLive(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video, quality string, opts media.StreamOptions) error {
 	l := v.Live
 	var cands []string
@@ -1692,37 +1802,58 @@ func playLive(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video,
 			}
 		}
 	}
-	for _, st := range l.Streams {
-		if quality != "" && st.Name == quality {
-			add(st.URL, st.BackupURL)
-			if st.URL == "" {
-				add(st.FLV, st.BackupFLV)
+	addStream := func(st dy.LiveStream) {
+		add(st.FLV, st.URL, st.BackupFLV, st.BackupURL)
+	}
+
+	idx := matchLiveStreamIndex(l.Streams, quality)
+	if livePreferH264() {
+		if idx >= 0 {
+			addStream(l.Streams[idx])
+		}
+		add(l.H264HLS)
+		for _, st := range l.Streams {
+			if st.H264 {
+				addStream(st)
 			}
 		}
-	}
-	add(l.H264HLS)
-	for _, st := range l.Streams {
-		if st.H264 {
-			add(st.URL, st.BackupURL)
+		add(l.HLS)
+		for _, st := range l.Streams {
+			addStream(st)
 		}
-	}
-	add(l.HLS)
-	for _, st := range l.Streams {
-		add(st.URL, st.BackupURL)
-	}
-	for _, st := range l.Streams {
-		add(st.FLV, st.BackupFLV)
+	} else {
+		if idx >= 0 {
+			addStream(l.Streams[idx])
+			for _, st := range l.Streams[idx+1:] {
+				addStream(st)
+			}
+			for _, st := range l.Streams[:idx] {
+				addStream(st)
+			}
+		} else {
+			for _, st := range l.Streams {
+				addStream(st)
+			}
+		}
+		add(l.HLS, l.H264HLS)
 	}
 	if len(cands) == 0 {
 		return ErrUnsupported("这个直播间没有可播放的流")
 	}
 	var err error
-	for _, u := range cands[:min(len(cands), 4)] {
+	for _, u := range cands[:min(len(cands), 8)] {
+		if ctx.Err() != nil {
+			break
+		}
 		var lu string
 		if lu, err = scope.Stream(ctx, u, opts, false); err == nil {
 			s.StreamURL, s.StreamType = lu, streamType(lu)
 			for _, st := range l.Streams {
-				s.Qualities = append(s.Qualities, Quality{ID: st.Name, Label: st.Name, Active: u == st.URL || u == st.BackupURL || u == st.FLV || u == st.BackupFLV})
+				s.Qualities = append(s.Qualities, Quality{
+					ID:     st.Name,
+					Label:  st.Name,
+					Active: u == st.URL || u == st.BackupURL || u == st.FLV || u == st.BackupFLV,
+				})
 			}
 			return nil
 		}

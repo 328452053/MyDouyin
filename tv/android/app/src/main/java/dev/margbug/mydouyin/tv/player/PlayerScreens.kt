@@ -419,15 +419,24 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
         } else {
             if (pb.buffering && audio == null) Text("缓冲中…", color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
             pb.error?.let {
-                val errMod = if (audio != null) {
-                    Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = if (phase == LongPhase.BottomDrawer) 210.dp else 148.dp)
-                        .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                if (state.live && audio == null) {
+                    LiveErrorOverlay(
+                        message = it,
+                        isTv = true,
+                        onRetry = vm::reconnectLive,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
                 } else {
-                    Modifier.align(Alignment.Center).padding(top = 60.dp)
+                    val errMod = if (audio != null) {
+                        Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = if (phase == LongPhase.BottomDrawer) 210.dp else 148.dp)
+                            .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 18.dp, vertical = 8.dp)
+                    } else {
+                        Modifier.align(Alignment.Center).padding(top = 60.dp)
+                    }
+                    Text(it, color = TvColors.danger, modifier = errMod)
                 }
-                Text(it, color = TvColors.danger, modifier = errMod)
             }
             val chrome = rememberChromeVisible(vm, pinned = phase != LongPhase.Playing || !pb.isPlaying || pointerSeekMs != null)
             AnimatedVisibility(chrome && phase !is LongPhase.ChannelList && phase != LongPhase.BottomDrawer, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
@@ -504,16 +513,25 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
         } else {
             if (pb.buffering && audio == null) Text("缓冲中…", color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
             pb.error?.let {
-                val errMod = if (audio != null) {
-                    Modifier.align(Alignment.BottomCenter)
-                        .safeDrawingPadding()
-                        .padding(bottom = if (showPanel || chrome) 148.dp else 28.dp)
-                        .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                if (state.live && audio == null) {
+                    LiveErrorOverlay(
+                        message = it,
+                        isTv = false,
+                        onRetry = vm::reconnectLive,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
                 } else {
-                    Modifier.align(Alignment.Center).padding(top = 60.dp)
+                    val errMod = if (audio != null) {
+                        Modifier.align(Alignment.BottomCenter)
+                            .safeDrawingPadding()
+                            .padding(bottom = if (showPanel || chrome) 148.dp else 28.dp)
+                            .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    } else {
+                        Modifier.align(Alignment.Center).padding(top = 60.dp)
+                    }
+                    Text(it, color = TvColors.danger, modifier = errMod)
                 }
-                Text(it, color = TvColors.danger, modifier = errMod)
             }
             when (phase) {
                 LongPhase.BottomDrawer -> BottomDrawer(vm, session, Modifier.align(Alignment.BottomCenter), activeTab)
@@ -974,6 +992,28 @@ private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
 }
 
 @Composable
+private fun LiveErrorOverlay(
+    message: String,
+    isTv: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .background(Color(0xD9141414), RoundedCornerShape(16.dp))
+            .padding(horizontal = 24.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(message, color = TvColors.danger, fontSize = 16.sp)
+        if (isTv) {
+            Text("按确认键重新连接", color = TvColors.textDim, fontSize = 13.sp)
+        }
+        PillButton("重试", onRetry)
+    }
+}
+
+@Composable
 private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, initialTab: DrawerTab? = null) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
@@ -1003,6 +1043,11 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
             items(tabs) { t ->
                 val text = if (t == DrawerTab.SLEEP) sleepTimerButtonLabel(vm.sleepTimer.state) else t.labelFor(s.source)
                 PillButton(text, { tab = t }, if (isTv && t == tabs.first()) Modifier.focusRequester(first) else Modifier, selected = t == tab, onFocus = { if (it) tab = t })
+            }
+            if (s.isLive) {
+                item(key = "reconnect-live") {
+                    PillButton("刷新重连", { vm.reconnectLive(); picked() })
+                }
             }
             item(key = "switch-mode") {
                 PillButton("切换平台", vm::openModePickerFromContextMenu)
