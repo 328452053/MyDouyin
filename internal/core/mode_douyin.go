@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"douyin/internal/dy"
@@ -55,6 +56,10 @@ type dyMode struct {
 	cookieSignedIn bool
 	qrSession      string
 	qrExpires      time.Time
+
+	usersVerifyUntil atomic.Int64
+	liveVerifyUntil  atomic.Int64
+	nowFunc          func() time.Time
 }
 
 func newDYMode(e *env) (adapter, error) {
@@ -170,7 +175,28 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 const (
 	dySearchInitialMinVideos = 12
 	dySearchAuxTimeout       = 6 * time.Second
+	dySearchAuxCooldown      = 10 * time.Minute
 )
+
+func (m *dyMode) now() time.Time {
+	if m.nowFunc != nil {
+		return m.nowFunc()
+	}
+	return time.Now()
+}
+
+func (m *dyMode) auxBlocked(until *atomic.Int64) bool {
+	return m.now().UnixNano() < until.Load()
+}
+
+func (m *dyMode) markAuxVerify(until *atomic.Int64) {
+	until.Store(m.now().Add(dySearchAuxCooldown).UnixNano())
+}
+
+func (m *dyMode) resetAuxVerify() {
+	m.usersVerifyUntil.Store(0)
+	m.liveVerifyUntil.Store(0)
+}
 
 func (m *dyMode) Search(ctx context.Context, q, cursor string) (SearchSection, error) {
 	cards, next, err := m.searchVideos(ctx, q, cursor, 1, 2)
@@ -185,6 +211,9 @@ func (m *dyMode) SearchMulti(ctx context.Context, q, cursor string) ([]SearchSec
 		if strings.HasPrefix(cursor, "search-live:") {
 			vs, next, err := m.pages.page(ctx, "search-live:"+q, cursor, nil)
 			if err != nil {
+				if errors.Is(err, dy.ErrVerify) {
+					m.markAuxVerify(&m.liveVerifyUntil)
+				}
 				return nil, dyErr(err)
 			}
 			return []SearchSection{{
@@ -202,44 +231,71 @@ func (m *dyMode) SearchMulti(ctx context.Context, q, cursor string) ([]SearchSec
 		}}, nil
 	}
 
+	// Run primary video search first instead of fanning out 3 signed Douyin
+	// search endpoints simultaneously, which trips Douyin's per-cookie anti-bot
+	// verification on consecutive searches (#459).
+	videoCards, videoNext, videoErr := m.searchVideos(ctx, q, "", dySearchInitialMinVideos, 2)
+	if videoErr != nil && len(videoCards) == 0 && (errors.Is(videoErr, dy.ErrVerify) || errors.Is(videoErr, dy.ErrNeedLogin)) {
+		return nil, dyErr(videoErr)
+	}
+
 	auxCtx, auxCancel := context.WithTimeout(ctx, dySearchAuxTimeout)
 	defer auxCancel()
 
 	var (
-		videoCards []MediaCard
-		videoNext  string
-		videoErr   error
-		liveCards  []MediaCard
-		liveNext   string
-		liveErr    error
-		userCards  []MediaCard
-		usersErr   error
-		wg         sync.WaitGroup
+		userCards   []MediaCard
+		usersErr    error
+		liveCards   []MediaCard
+		liveNext    string
+		liveErr     error
+		seenLiveIDs = map[string]bool{}
 	)
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		videoCards, videoNext, videoErr = m.searchVideos(ctx, q, "", dySearchInitialMinVideos, 2)
-	}()
-	go func() {
-		defer wg.Done()
-		vs, next, err := m.pages.page(auxCtx, "search-live:"+q, "", func() dy.Pager[dy.Video] { return m.api().SearchLive(q) })
-		if err != nil {
-			liveErr = err
-			return
+	appendLive := func(cards []MediaCard) {
+		for _, c := range cards {
+			if c.ID != "" && !seenLiveIDs[c.ID] {
+				seenLiveIDs[c.ID] = true
+				liveCards = append(liveCards, c)
+			}
 		}
-		liveCards, liveNext = shortCards(m.e, ModeDouyin, m.videos, vs, false), next
-	}()
-	go func() {
-		defer wg.Done()
+	}
+
+	skipLiveThisSearch := false
+	if !m.auxBlocked(&m.usersVerifyUntil) && auxCtx.Err() == nil {
 		us, err := m.fetchUsers(auxCtx, q)
 		if err != nil {
 			usersErr = err
-			return
+			if errors.Is(err, dy.ErrVerify) {
+				m.markAuxVerify(&m.usersVerifyUntil)
+				skipLiveThisSearch = true
+			} else if errors.Is(err, dy.ErrNeedLogin) {
+				skipLiveThisSearch = true
+			}
+		} else {
+			userCards = dyUserCards(m.e, m.videos, m.users, us, m.signedIn())
+			var userLives []dy.Video
+			for _, u := range us {
+				if u.Live != nil {
+					userLives = append(userLives, *u.Live)
+				}
+			}
+			if len(userLives) > 0 {
+				appendLive(shortCards(m.e, ModeDouyin, m.videos, userLives, false))
+			}
 		}
-		userCards = dyUserCards(m.e, m.videos, m.users, us, m.signedIn())
-	}()
-	wg.Wait()
+	}
+
+	if !skipLiveThisSearch && !m.auxBlocked(&m.liveVerifyUntil) && auxCtx.Err() == nil {
+		vs, next, err := m.pages.page(auxCtx, "search-live:"+q, "", func() dy.Pager[dy.Video] { return m.api().SearchLive(q) })
+		if err != nil {
+			liveErr = err
+			if errors.Is(err, dy.ErrVerify) {
+				m.markAuxVerify(&m.liveVerifyUntil)
+			}
+		} else {
+			appendLive(shortCards(m.e, ModeDouyin, m.videos, vs, false))
+			liveNext = next
+		}
+	}
 
 	var sections []SearchSection
 	if len(userCards) > 0 {
@@ -669,6 +725,7 @@ func (m *dyMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 				return QRPoll{Status: QRFailed, Message: "无法保存抖音登录态：" + err.Error()}, nil
 			}
 			m.qrSession, m.account = "", ""
+			m.resetAuxVerify()
 			return QRPoll{Status: QRConfirmed, Message: "抖音登录成功"}, nil
 		}
 	}
@@ -710,6 +767,7 @@ func (m *dyMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 	m.mu.Lock()
 	m.account = acc
 	m.mu.Unlock()
+	m.resetAuxVerify()
 	return AuthState{SignedIn: true, Account: acc, CanImport: true}, nil
 }
 
@@ -717,6 +775,7 @@ func (m *dyMode) Logout(context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.account, m.qrSession = "", ""
+	m.resetAuxVerify()
 	return m.c.Logout()
 }
 

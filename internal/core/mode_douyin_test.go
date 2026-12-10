@@ -11,7 +11,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"douyin/internal/dy"
 )
@@ -444,4 +448,226 @@ func TestDouyinSearchAndAuthorFeedHTTP(t *testing.T) {
 	if feed.Hero == nil || feed.Hero.Title != "猫奴" || len(feed.Items) != 4 {
 		t.Fatalf("unexpected author feed: hero=%+v items=%d", feed.Hero, len(feed.Items))
 	}
+}
+
+type tracingDYAPI struct {
+	mu           sync.Mutex
+	inFlight     atomic.Int32
+	maxInFlight  atomic.Int32
+	order        []string
+	videoPages   func(q string) dy.Pager[dy.Video]
+	usersFn      func(q string) ([]dy.User, error)
+	livePages    func(q string) dy.Pager[dy.Video]
+	usersCalls   int
+	liveCalls    int
+	videoQueries []string
+}
+
+func (f *tracingDYAPI) enter(name string) func() {
+	cur := f.inFlight.Add(1)
+	for {
+		prev := f.maxInFlight.Load()
+		if cur <= prev || f.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	f.mu.Lock()
+	f.order = append(f.order, name)
+	f.mu.Unlock()
+	time.Sleep(5 * time.Millisecond)
+	return func() { f.inFlight.Add(-1) }
+}
+
+func (f *tracingDYAPI) SearchGeneralElseVideos(q string) dy.Pager[dy.Video] {
+	f.mu.Lock()
+	f.videoQueries = append(f.videoQueries, q)
+	f.mu.Unlock()
+	base := f.videoPages(q)
+	return func() ([]dy.Video, error) {
+		defer f.enter("videos:" + q)()
+		return base()
+	}
+}
+
+func (f *tracingDYAPI) SearchUsers(q string) ([]dy.User, error) {
+	defer f.enter("users:" + q)()
+	f.mu.Lock()
+	f.usersCalls++
+	f.mu.Unlock()
+	return f.usersFn(q)
+}
+
+func (f *tracingDYAPI) SearchLive(q string) dy.Pager[dy.Video] {
+	f.mu.Lock()
+	f.liveCalls++
+	f.mu.Unlock()
+	base := f.livePages(q)
+	return func() ([]dy.Video, error) {
+		defer f.enter("live:" + q)()
+		return base()
+	}
+}
+
+func (f *tracingDYAPI) Profile(string) (dy.User, error) { return dy.User{}, errors.New("unused") }
+func (f *tracingDYAPI) Posts(string) dy.Pager[dy.Video] { return slicePager(nil, nil) }
+func (f *tracingDYAPI) SetFollowed(string, string, bool) (int, error) {
+	return 0, errors.New("unused")
+}
+
+// #459: SearchMulti serializes video -> users -> live instead of fanning out
+// simultaneous signed requests, puts throttled aux endpoints on cooldown when
+// ErrVerify fires, skips live in the same search after a users verify block,
+// and still surfaces videos + user-embedded live rooms on consecutive searches.
+func TestDouyinSearchMultiSerializesAndCoolsDownAuxVerify(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	usersErr := error(nil)
+	liveErr := error(nil)
+	userLive := dy.Video{
+		ID: "live:r-user", Desc: "博主直播", Author: "主播甲", AuthorID: "sec-u1",
+		Live: &dy.Live{RoomID: "r-user", WebRID: "w-user", Viewers: "321", HLS: "https://example.com/u.m3u8"},
+	}
+	api := &tracingDYAPI{
+		videoPages: func(q string) dy.Pager[dy.Video] {
+			return slicePager([][]dy.Video{makeDYVideos(q+"-", 1, 12)}, nil)
+		},
+		usersFn: func(q string) ([]dy.User, error) {
+			if usersErr != nil {
+				return nil, usersErr
+			}
+			return []dy.User{{ID: "sec-u1", UID: "1", Name: "主播甲", Live: &userLive}}, nil
+		},
+		livePages: func(q string) dy.Pager[dy.Video] {
+			if liveErr != nil {
+				return slicePager(nil, liveErr)
+			}
+			return slicePager([][]dy.Video{{userLive}}, nil)
+		},
+	}
+	m := newTestDYMode(t, api, true)
+	m.nowFunc = func() time.Time { return now }
+
+	// Search 1: runs videos, then users, then live sequentially (never >1 in flight)
+	// and deduplicates userLive returned by both users and live search.
+	secs, err := m.SearchMulti(t.Context(), "猫", "")
+	if err != nil {
+		t.Fatalf("search 1: %v", err)
+	}
+	if api.maxInFlight.Load() != 1 {
+		t.Fatalf("maxInFlight = %d, want 1 (no simultaneous fan-out)", api.maxInFlight.Load())
+	}
+	wantOrder := []string{"videos:猫", "users:猫", "live:猫"}
+	if !slices.Equal(api.order, wantOrder) {
+		t.Fatalf("call order = %v, want %v", api.order, wantOrder)
+	}
+	if len(secs) != 3 || secs[1].Kind != "live" || len(secs[1].Items) != 1 {
+		t.Fatalf("unexpected sections / live dedupe: %+v", secs)
+	}
+
+	// Search 2: SearchUsers hits ErrVerify -> skips SearchLive in this search and puts users on cooldown.
+	usersErr = dy.ErrVerify
+	api.order = nil
+	secs, err = m.SearchMulti(t.Context(), "狗", "")
+	if err != nil {
+		t.Fatalf("search 2 should keep videos when users hits verify: %v", err)
+	}
+	if len(secs) != 1 || secs[0].Kind != "video" || len(secs[0].Items) != 12 {
+		t.Fatalf("search 2 sections = %+v", secs)
+	}
+	if !slices.Equal(api.order, []string{"videos:狗", "users:狗"}) {
+		t.Fatalf("search 2 order = %v, want live skipped after users ErrVerify", api.order)
+	}
+
+	// Search 3 (during cooldown): skips SearchUsers completely, runs videos then live.
+	api.order = nil
+	liveErr = dy.ErrVerify
+	secs, err = m.SearchMulti(t.Context(), "鱼", "")
+	if err != nil || len(secs) != 1 || secs[0].Kind != "video" {
+		t.Fatalf("search 3 = %+v, %v", secs, err)
+	}
+	if !slices.Equal(api.order, []string{"videos:鱼", "live:鱼"}) {
+		t.Fatalf("search 3 order = %v, want users skipped on cooldown", api.order)
+	}
+
+	// Search 4 (both aux endpoints on cooldown): only video search runs.
+	api.order = nil
+	secs, err = m.SearchMulti(t.Context(), "鸟", "")
+	if err != nil || len(secs) != 1 || secs[0].Kind != "video" {
+		t.Fatalf("search 4 = %+v, %v", secs, err)
+	}
+	if !slices.Equal(api.order, []string{"videos:鸟"}) {
+		t.Fatalf("search 4 order = %v, want both aux skipped on cooldown", api.order)
+	}
+
+	// After cooldown expires, aux endpoints run again.
+	now = now.Add(dySearchAuxCooldown + time.Second)
+	usersErr, liveErr = nil, nil
+	api.order = nil
+	secs, err = m.SearchMulti(t.Context(), "花", "")
+	if err != nil || len(secs) != 3 {
+		t.Fatalf("search 5 after cooldown = %d sections, %v", len(secs), err)
+	}
+	if !slices.Equal(api.order, []string{"videos:花", "users:花", "live:花"}) {
+		t.Fatalf("search 5 order = %v", api.order)
+	}
+}
+
+// #459: SearchMulti returns ErrVerify directly without poking aux endpoints
+// when primary video search itself fails with ErrVerify, and preserves the
+// pagination cursor when a top-up fetch hits a transient error.
+func TestDouyinSearchMultiPrimaryVerifyAndCursorPreservation(t *testing.T) {
+	t.Run("primary ErrVerify short-circuits aux calls", func(t *testing.T) {
+		api := &tracingDYAPI{
+			videoPages: func(string) dy.Pager[dy.Video] { return slicePager(nil, dy.ErrVerify) },
+			usersFn:    func(string) ([]dy.User, error) { return nil, nil },
+			livePages:  func(string) dy.Pager[dy.Video] { return slicePager(nil, nil) },
+		}
+		m := newTestDYMode(t, api, true)
+		if _, err := m.SearchMulti(t.Context(), "猫", ""); err == nil {
+			t.Fatal("expected verify error")
+		}
+		if api.usersCalls != 0 || api.liveCalls != 0 {
+			t.Fatalf("aux endpoints should not be called after primary ErrVerify: users=%d live=%d", api.usersCalls, api.liveCalls)
+		}
+	})
+
+	t.Run("low-yield initial fetch keeps valid cursor if page 2 fails transiently", func(t *testing.T) {
+		calls := 0
+		api := &tracingDYAPI{
+			videoPages: func(string) dy.Pager[dy.Video] {
+				return func() ([]dy.Video, error) {
+					calls++
+					switch calls {
+					case 1:
+						return makeDYVideos("v", 1, 5), nil
+					case 2:
+						return nil, errors.New("temporary timeout")
+					case 3:
+						return makeDYVideos("v", 6, 7), nil
+					default:
+						return nil, nil
+					}
+				}
+			},
+			usersFn:   func(string) ([]dy.User, error) { return nil, nil },
+			livePages: func(string) dy.Pager[dy.Video] { return slicePager(nil, nil) },
+		}
+		m := newTestDYMode(t, api, true)
+
+		secs, err := m.SearchMulti(t.Context(), "稀缺", "")
+		if err != nil {
+			t.Fatalf("initial search failed: %v", err)
+		}
+		if len(secs) != 1 || len(secs[0].Items) != 5 || secs[0].NextCursor == "" {
+			t.Fatalf("expected 5 items with preserved cursor, got %+v", secs)
+		}
+
+		// Retrying with the returned cursor succeeds and yields page 2 items cleanly.
+		more, err := m.SearchMulti(t.Context(), "稀缺", secs[0].NextCursor)
+		if err != nil {
+			t.Fatalf("next page retry failed: %v", err)
+		}
+		if len(more) != 1 || len(more[0].Items) != 7 || more[0].Items[0].ID != "v6" {
+			t.Fatalf("unexpected retry page: %+v", more)
+		}
+	})
 }
