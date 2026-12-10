@@ -15,6 +15,7 @@ import (
 const (
 	portableFlagFileName = "portable.flag"
 	portableDataDirName  = "data"
+	devProfileDirName    = "Douyin-dev"
 )
 
 type portablePaths struct {
@@ -27,11 +28,25 @@ type portablePaths struct {
 	webviewDir string
 }
 
+type devProfilePaths struct {
+	active     bool
+	configRoot string
+	cacheRoot  string
+	userData   string
+	logsDir    string
+	webviewDir string
+}
+
 var (
 	portableState          atomic.Pointer[portablePaths]
+	devProfileState        atomic.Pointer[devProfilePaths]
 	portableExecutablePath = os.Executable
 	portableSetMygoPath    = func(name mygo.PathName, path string) {
 		mygo.App.SetPath(name, path)
+	}
+	devBuildIsDev   = mygo.IsDev
+	devBuildVersion = func() string {
+		return mygo.App.Version()
 	}
 )
 
@@ -138,9 +153,16 @@ func initPortablePaths() portablePaths {
 	logsDir := filepath.Join(st.dataDir, "logs")
 	st.webviewDir = filepath.Join(st.dataDir, "WebView2")
 
+	applyRedirectedPaths(st.configRoot, st.cacheRoot, userData, logsDir, st.webviewDir)
+
+	portableState.Store(&st)
+	return st
+}
+
+func applyRedirectedPaths(configRoot, cacheRoot, userData, logsDir, webviewDir string) {
 	for _, d := range []string{
-		filepath.Join(st.configRoot, "Douyin"),
-		filepath.Join(st.cacheRoot, "Douyin"),
+		filepath.Join(configRoot, "Douyin"),
+		filepath.Join(cacheRoot, "Douyin"),
 		userData,
 		logsDir,
 	} {
@@ -148,23 +170,86 @@ func initPortablePaths() portablePaths {
 	}
 
 	portableSetMygoPath(mygo.PathUserData, userData)
-	portableSetMygoPath(mygo.PathCache, st.cacheRoot)
+	portableSetMygoPath(mygo.PathCache, cacheRoot)
 	portableSetMygoPath(mygo.PathLogs, logsDir)
 
 	switch runtime.GOOS {
 	case "windows":
-		_ = os.Setenv("AppData", st.configRoot)
-		_ = os.Setenv("LocalAppData", st.cacheRoot)
+		_ = os.Setenv("AppData", configRoot)
+		_ = os.Setenv("LocalAppData", cacheRoot)
 	case "linux":
-		_ = os.Setenv("XDG_CONFIG_HOME", st.configRoot)
-		_ = os.Setenv("XDG_CACHE_HOME", st.cacheRoot)
+		_ = os.Setenv("XDG_CONFIG_HOME", configRoot)
+		_ = os.Setenv("XDG_CACHE_HOME", cacheRoot)
 	}
-	if strings.TrimSpace(os.Getenv("WEBVIEW2_USER_DATA_FOLDER")) == "" {
-		_ = os.Setenv("WEBVIEW2_USER_DATA_FOLDER", st.webviewDir)
+	if webviewDir != "" && strings.TrimSpace(os.Getenv("WEBVIEW2_USER_DATA_FOLDER")) == "" {
+		_ = os.Setenv("WEBVIEW2_USER_DATA_FOLDER", webviewDir)
 	}
+}
 
-	portableState.Store(&st)
+// isDevBuild reports whether the current binary is a debug/development build
+// rather than a packaged production release (#504).
+func isDevBuild() bool {
+	if strings.TrimSpace(os.Getenv("MYGO_DEV")) != "" {
+		return true
+	}
+	v := strings.TrimSpace(devBuildVersion())
+	if v == "" || strings.Contains(strings.ToLower(v), "-dev") {
+		return true
+	}
+	return devBuildIsDev()
+}
+
+// initDevProfilePaths isolates debug/development builds into their own profile
+// directory (Douyin-dev) so running a debug build never modifies or resets the
+// installed release build's configuration (#504).
+func initDevProfilePaths() devProfilePaths {
+	if cur := devProfileState.Load(); cur != nil && cur.active {
+		return *cur
+	}
+	baseConfig, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(baseConfig) == "" {
+		st := devProfilePaths{}
+		devProfileState.Store(&st)
+		return st
+	}
+	configRoot := filepath.Clean(baseConfig)
+	if filepath.Base(configRoot) != devProfileDirName {
+		configRoot = filepath.Join(configRoot, devProfileDirName)
+	}
+	var cacheRoot string
+	if baseCache, err := os.UserCacheDir(); err == nil && strings.TrimSpace(baseCache) != "" {
+		cacheRoot = filepath.Clean(baseCache)
+		if filepath.Base(cacheRoot) != devProfileDirName {
+			cacheRoot = filepath.Join(cacheRoot, devProfileDirName)
+		}
+	} else {
+		cacheRoot = filepath.Join(configRoot, "cache")
+	}
+	st := devProfilePaths{
+		active:     true,
+		configRoot: configRoot,
+		cacheRoot:  cacheRoot,
+		userData:   filepath.Join(configRoot, "userdata"),
+		logsDir:    filepath.Join(configRoot, "logs"),
+		webviewDir: filepath.Join(cacheRoot, "WebView2"),
+	}
+	applyRedirectedPaths(st.configRoot, st.cacheRoot, st.userData, st.logsDir, st.webviewDir)
+	devProfileState.Store(&st)
 	return st
+}
+
+// initRuntimePaths resolves portable mode first and falls back to dev profile
+// isolation for debug/dev builds (#479, #504).
+func initRuntimePaths() {
+	if st := initPortablePaths(); st.active {
+		devProfileState.Store(nil)
+		return
+	}
+	if isDevBuild() {
+		initDevProfilePaths()
+		return
+	}
+	devProfileState.Store(nil)
 }
 
 func currentPortablePaths() portablePaths {
@@ -197,8 +282,43 @@ func portableCacheRoot() string {
 	return ""
 }
 
-func appUserCacheDir() (string, error) {
+func devProfileConfigRoot() string {
+	if p := devProfileState.Load(); p != nil && p.active {
+		return p.configRoot
+	}
+	return ""
+}
+
+func devProfileCacheRoot() string {
+	if p := devProfileState.Load(); p != nil && p.active {
+		return p.cacheRoot
+	}
+	return ""
+}
+
+func activeConfigRoot() string {
+	if dir := portableConfigRoot(); dir != "" {
+		return dir
+	}
+	return devProfileConfigRoot()
+}
+
+func activeCacheRoot() string {
 	if dir := portableCacheRoot(); dir != "" {
+		return dir
+	}
+	return devProfileCacheRoot()
+}
+
+func appUserConfigDir() (string, error) {
+	if dir := activeConfigRoot(); dir != "" {
+		return dir, nil
+	}
+	return os.UserConfigDir()
+}
+
+func appUserCacheDir() (string, error) {
+	if dir := activeCacheRoot(); dir != "" {
 		return dir, nil
 	}
 	return os.UserCacheDir()

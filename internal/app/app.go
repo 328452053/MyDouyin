@@ -4969,7 +4969,7 @@ func (a *app) startDouyinServices() {
 
 // Run opens the window and blocks until it closes.
 func Run() error {
-	initPortablePaths()
+	initRuntimePaths()
 	// One runs: two would share the login, and Douyin's scripts in each page
 	// renew the device's signing keys, which Douyin then holds the other's
 	// writes against, answering 用户未登录 and ending the session (2026-11-17,
@@ -4985,7 +4985,7 @@ func Run() error {
 		c   *dy.Client
 		err error
 	)
-	if cfgRoot := portableConfigRoot(); cfgRoot != "" {
+	if cfgRoot := activeConfigRoot(); cfgRoot != "" {
 		tr := &http.Transport{}
 		if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
 			tr = dt.Clone()

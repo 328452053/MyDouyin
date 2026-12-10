@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -875,5 +876,67 @@ func TestSettingsKeysScopeFilterPills(t *testing.T) {
 	tt.Frame()
 	if a.settingsKeyScope != "all" || !tt.HasText("老板键") || !tt.HasText("三连") {
 		t.Fatalf("all scope filter did not restore groups: scope=%q texts=%q", a.settingsKeyScope, tt.Texts())
+	}
+}
+
+func TestSettingsPreserveUnknownFieldsOnSave(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	initial := `{
+  "autoNext": true,
+  "danmaku": true,
+  "volume": 0.8,
+  "playbackSpeed": 1,
+  "autoUpdate": true,
+  "theme": "dark",
+  "closeToTray": true,
+  "futureFeatureFlag": true,
+  "futureNumeric": 42,
+  "futureNested": {
+    "endpoint": "https://example.test/v2",
+    "tags": ["alpha", "beta"]
+  }
+}`
+	if err := os.WriteFile(file, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	a.loadSettings(file)
+	if !a.autoNext || a.orbit.theme != "dark" || !a.closeToTray {
+		t.Fatalf("loaded known fields mismatch: autoNext=%v theme=%q closeToTray=%v", a.autoNext, a.orbit.theme, a.closeToTray)
+	}
+
+	// Mutate known fields, including clearing omitempty fields so we verify they are not resurrected.
+	a.setVolume(0.55, false)
+	a.orbit.theme = ""
+	a.closeToTray = false
+	flushTestSettings(t, a)
+
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal saved settings: %v\n%s", err, raw)
+	}
+	if got["volume"] != 0.55 {
+		t.Fatalf("volume = %v, want 0.55", got["volume"])
+	}
+	if _, exists := got["theme"]; exists {
+		t.Fatalf("cleared omitempty field theme was resurrected: %v", got["theme"])
+	}
+	if _, exists := got["closeToTray"]; exists {
+		t.Fatalf("cleared omitempty field closeToTray was resurrected: %v", got["closeToTray"])
+	}
+	if got["futureFeatureFlag"] != true {
+		t.Fatalf("futureFeatureFlag = %v, want true", got["futureFeatureFlag"])
+	}
+	if got["futureNumeric"] != float64(42) {
+		t.Fatalf("futureNumeric = %v, want 42", got["futureNumeric"])
+	}
+	nested, ok := got["futureNested"].(map[string]any)
+	if !ok || nested["endpoint"] != "https://example.test/v2" {
+		t.Fatalf("futureNested = %#v, want preserved object", got["futureNested"])
 	}
 }
