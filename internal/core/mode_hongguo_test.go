@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -395,5 +396,49 @@ func TestHongguoPlayLastEpisodeGuardsUnplayableAndCyclicSeasons(t *testing.T) {
 				t.Fatalf("NextCard = %+v, want nil", sess.NextCard)
 			}
 		})
+	}
+}
+
+type fakeHGByteVC2Service struct {
+	hg.Service
+	series   hg.Series
+	episodes []hg.Episode
+}
+
+func (f *fakeHGByteVC2Service) MediaClient() *http.Client { return nil }
+func (f *fakeHGByteVC2Service) GetSeries(context.Context, string) (hg.Series, error) {
+	return f.series, nil
+}
+func (f *fakeHGByteVC2Service) ListEpisodes(context.Context, string) ([]hg.Episode, error) {
+	return f.episodes, nil
+}
+func (f *fakeHGByteVC2Service) ResolvePlayback(_ context.Context, epID string) (hg.Playback, error) {
+	return hg.Playback{
+		EpisodeID: epID,
+		Duration:  51 * time.Second,
+		Streams: []hg.Stream{
+			{Definition: "1080p", Codec: "bytevc2", URL: "https://cdn.example/ep83-vvc.mp4", Width: 1922, Height: 1080},
+		},
+	}, nil
+}
+
+func TestHongguoPlayRejectsByteVC2OnlyAsUnsupported(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	svc := &fakeHGByteVC2Service{
+		series:   hg.Series{ID: "7703172063460084798", Title: "末世星主：一切从零开始", EpisodeCount: 1, ReleaseStatus: hg.ReleaseFinished},
+		episodes: []hg.Episode{{ID: "7703172116828408856", Index: 83, Title: "第83集", Duration: 51 * time.Second}},
+	}
+	swap(t, &newHGService, func(hg.Config) (hg.Service, error) { return svc, nil })
+	c := startCore(t, Config{})
+
+	var errBody struct {
+		Error Error `json:"error"`
+	}
+	status := call(t, c, "POST", "/api/v1/play", PlayRequest{Source: ModeHongguo, ID: svc.series.ID, EpisodeIndex: 0}, &errBody)
+	if status != http.StatusNotImplemented || errBody.Error.Code != "unsupported" {
+		t.Fatalf("POST /api/v1/play = HTTP %d (%+v), want 501 unsupported", status, errBody.Error)
+	}
+	if !strings.Contains(errBody.Error.Message, "ByteVC2") || strings.Contains(errBody.Error.Message, "HEVC") {
+		t.Fatalf("POST /api/v1/play message = %q, want ByteVC2 and no HEVC", errBody.Error.Message)
 	}
 }

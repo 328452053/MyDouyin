@@ -590,6 +590,9 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 	if err != nil {
 		return PlaySession{}, hgError(err)
 	}
+	if codec := hg.UnsupportedCodec(pb); codec != "" {
+		return PlaySession{}, hgError(&hg.UnsupportedCodecError{Codec: codec})
+	}
 	var key []byte
 	if pb.Protected {
 		if key, err = hg.DecodeKeyHex(pb.KeyHex); err != nil {
