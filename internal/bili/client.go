@@ -78,6 +78,10 @@ type Client struct {
 	buvidMu   sync.Mutex
 	wbiMu     sync.Mutex
 
+	appAuthMu  sync.Mutex // one Web-to-App token exchange at a time
+	appAuthMID string     // account of the last exchange attempt
+	appAuthAt  time.Time
+
 	// Test hooks.
 	nowFn     func() time.Time
 	backoffFn func(ctx context.Context, attempt int) error
