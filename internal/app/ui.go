@@ -425,8 +425,8 @@ func (a *app) view(c *ui.Context) {
 							a.mineHeader(c)
 						case p.user != nil:
 							a.profileHeader(c, *p.user, false)
-						case len(p.users) > 0:
-							a.usersRow(c.Key("users"), p.users, nil)
+						case len(p.users) > 0 || len(p.searchLive) > 0:
+							a.usersRow(c.Key("users"), p.users, a.searchLiveRooms(p))
 						}
 					}
 					ui.Row(c).Grow(1).Padding(0, 16, 16, 0).Gap(16).AlignItems(ui.Stretch).Children(func() {
@@ -866,7 +866,10 @@ func (a *app) mineHeader(c *ui.Context) {
 		}
 		if a.mineTab == "观看历史" && a.mine["观看历史"] != nil {
 			ui.Box(c).Grow(1)
-			a.historyFindField(c)
+			ui.Row(c.Key("history-tools")).Gap(8).AlignItems(ui.Center).Children(func() {
+				a.historyFilterSelect(c)
+				a.historyFindField(c)
+			})
 		}
 		if p := a.mine[a.mineTab]; (a.mineTab == "喜欢" || a.mineTab == "收藏") && p != nil && len(p.list) > 0 {
 			ui.Box(c).Grow(1)
@@ -883,7 +886,7 @@ func (a *app) historyFindField(c *ui.Context) {
 		AlignItems(ui.Center).Background(pal.searchTint).Border(1, pal.searchBorder).Children(func() {
 		ui.Icon(c, iconSearch).Size(13, 13).TextColor(pal.faint)
 		in := ui.TextInputBase(c.Key("history-find-in"), &a.historyFind).Grow(1).MinWidth(0).
-			Placeholder(tl("搜看过的视频：标题、作者")).FontSize(13).Label(tl("搜索观看历史"))
+			Placeholder(tl("搜看过的视频或直播：标题、主播")).FontSize(13).Label(tl("搜索观看历史"))
 		if in.Submitted() && !in.Composing() {
 			a.findInHistory(a.historyFind)
 		}
@@ -1042,10 +1045,10 @@ func (a *app) topBar(c *ui.Context, p *page) {
 				ui.Text(c, tl("我的")).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
 			} else if a.pages[0] != p || p.grid && p.playing {
 				ui.Text(c, tl(p.title)).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
-				if p.query != "" && !(p.grid && p.playing) { // 综合 as Douyin's search opens, or 视频 only (#358)
-					tab := onOff(a.searchVideos, "视频", "综合")
-					if trSelect(c.Key("search-tab"), &tab, []string{"综合", "视频"}).Width(112).Label(tl("搜索分类")).Changed() {
-						a.setSearchVideos(p, tab == "视频")
+				if p.query != "" && !(p.grid && p.playing) { // 综合 as Douyin's search opens, or 视频 / 直播 (#358, #467)
+					tab := a.searchTabLabel(p)
+					if trSelect(c.Key("search-tab"), &tab, []string{"综合", "视频", "直播"}).Width(112).Label(tl("搜索分类")).Changed() {
+						a.setSearchTab(p, tab)
 					}
 				}
 			} else { // a root, which the dock names: the mark, where 引力场 has it
@@ -1056,11 +1059,12 @@ func (a *app) topBar(c *ui.Context, p *page) {
 						a.refresh(p)
 					}
 				}
-				if p == a.follow { // 综合排序 as Douyin orders it, or 最新发布 first (#227)
+				if p == a.follow { // 综合排序 as Douyin orders it, or 最新发布 first (#227), plus 全部/直播中/视频 filter (#467)
 					order := onOff(a.followLatest, "最新发布", "综合排序")
 					if trSelect(c.Key("follow-order"), &order, []string{"综合排序", "最新发布"}).Width(112).Label(tl("关注排序")).Changed() {
 						a.setFollowLatest(order == "最新发布")
 					}
+					a.followFilterSelect(c)
 				}
 			}
 		})
@@ -1335,7 +1339,11 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 			ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(18, 10, 7, 10).AlignItems(ui.Center).
 				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.55), 180).Children(func() {
 				if v.Live != nil {
-					ui.Text(c, tl(v.Live.Viewers+" 人在看")).FontSize(12).FontWeight(500).TextColor(white)
+					if v.Live.Viewers != "" {
+						ui.Text(c, tl(v.Live.Viewers+" 人在看")).FontSize(12).FontWeight(500).TextColor(white)
+					} else {
+						ui.Text(c, tl("直播")).FontSize(12).FontWeight(500).TextColor(white)
+					}
 					return
 				}
 				ui.Icon(c, iconHeart).Size(13, 13).TextColor(white)

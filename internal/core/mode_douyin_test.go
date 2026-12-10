@@ -12,12 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"douyin/internal/dy"
+	"douyin/internal/hub"
 )
 
 // A failed page keeps its cursor: the retry gets the page, not 列表已过期 (#267).
@@ -126,19 +128,28 @@ func TestPreferredQualityPlaysDouyinVideosOnly(t *testing.T) {
 }
 
 type fakeDYAPI struct {
-	videoPages [][]dy.Video
-	videoErr   error
-	livePages  [][]dy.Video
-	liveErr    error
-	users      []dy.User
-	usersErr   error
-	profiles   map[string]dy.User
-	profileErr error
-	postPages  map[string][][]dy.Video
-	postErr    error
+	followPages  [][]dy.Video
+	followErr    error
+	followLive   []dy.Video
+	followLiveEr error
+	historyPages [][]dy.Video
+	historyErr   error
+	liveRooms    map[string]dy.Video
+	liveRoomErr  error
+	videoPages   [][]dy.Video
+	videoErr     error
+	livePages    [][]dy.Video
+	liveErr      error
+	users        []dy.User
+	usersErr     error
+	profiles     map[string]dy.User
+	profileErr   error
+	postPages    map[string][][]dy.Video
+	postErr      error
 
-	profileCalls int
-	followCalls  []struct {
+	profileCalls  int
+	liveRoomCalls int
+	followCalls   []struct {
 		uid, sec string
 		on       bool
 	}
@@ -157,6 +168,29 @@ func slicePager(pages [][]dy.Video, err error) dy.Pager[dy.Video] {
 		idx++
 		return p, nil
 	}
+}
+
+func (f *fakeDYAPI) FollowFeed() dy.Pager[dy.Video] {
+	return slicePager(f.followPages, f.followErr)
+}
+
+func (f *fakeDYAPI) FollowLive() ([]dy.Video, error) {
+	return f.followLive, f.followLiveEr
+}
+
+func (f *fakeDYAPI) History() dy.Pager[dy.Video] {
+	return slicePager(f.historyPages, f.historyErr)
+}
+
+func (f *fakeDYAPI) LiveRoom(_ context.Context, webRID string) (dy.Video, error) {
+	f.liveRoomCalls++
+	if f.liveRoomErr != nil {
+		return dy.Video{}, f.liveRoomErr
+	}
+	if v, ok := f.liveRooms[webRID]; ok {
+		return v, nil
+	}
+	return dy.Video{}, dy.ErrLiveEnded
 }
 
 func (f *fakeDYAPI) SearchGeneralElseVideos(string) dy.Pager[dy.Video] {
@@ -508,6 +542,12 @@ func (f *tracingDYAPI) SearchLive(q string) dy.Pager[dy.Video] {
 	}
 }
 
+func (f *tracingDYAPI) FollowFeed() dy.Pager[dy.Video]  { return slicePager(nil, nil) }
+func (f *tracingDYAPI) FollowLive() ([]dy.Video, error) { return nil, nil }
+func (f *tracingDYAPI) History() dy.Pager[dy.Video]     { return slicePager(nil, nil) }
+func (f *tracingDYAPI) LiveRoom(context.Context, string) (dy.Video, error) {
+	return dy.Video{}, errors.New("unused")
+}
 func (f *tracingDYAPI) Profile(string) (dy.User, error) { return dy.User{}, errors.New("unused") }
 func (f *tracingDYAPI) Posts(string) dy.Pager[dy.Video] { return slicePager(nil, nil) }
 func (f *tracingDYAPI) SetFollowed(string, string, bool) (int, error) {
@@ -670,4 +710,209 @@ func TestDouyinSearchMultiPrimaryVerifyAndCursorPreservation(t *testing.T) {
 			t.Fatalf("unexpected retry page: %+v", more)
 		}
 	})
+}
+
+// #477: Android 9 WebViews can fail to boot creator.douyin.com's React bundle,
+// leaving LoginStateJS returning empty Src. QRPoll falls back from creator ->
+// sso.douyin.com direct QR -> www.douyin.com/user/self, and fails cleanly after
+// the empty-QR timeout instead of hanging forever.
+func TestDouyinQRFallbackToSSOAndConfirm(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	client, err := dy.NewAt(dir, &http.Transport{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssoStep := 0
+	var seenPages []string
+	m := &dyMode{
+		e:       &env{profileDir: dir, settings: openSettings(filepath.Join(dir, "settings.json"))},
+		c:       client,
+		pages:   newCursorPages[dy.Video](),
+		notes:   newCursorPages[dy.Comment](),
+		videos:  newVideoCache(),
+		users:   newUserCache(),
+		nowFunc: func() time.Time { return now },
+		qrEval: func(_ context.Context, pageURL, js string) (WebResult, error) {
+			seenPages = append(seenPages, pageURL)
+			switch {
+			case strings.HasPrefix(pageURL, "https://creator.douyin.com/"):
+				return WebResult{Value: []byte(`{"src":"","scanned":false,"expired":false,"verify":false}`)}, nil
+			case strings.HasPrefix(pageURL, "https://sso.douyin.com/"):
+				if strings.Contains(js, "/get_qrcode/") {
+					return WebResult{Value: []byte(`{"ok":true,"token":"tok-1","qrcode":"QUJD"}`)}, nil
+				}
+				ssoStep++
+				if ssoStep == 1 {
+					return WebResult{Value: []byte(`{"ok":true,"status":"2","redirectUrl":""}`)}, nil
+				}
+				return WebResult{Value: []byte(`{"ok":true,"status":"3","redirectUrl":"https://www.douyin.com/passport/sso/login?ticket=1"}`)}, nil
+			case strings.HasPrefix(pageURL, "https://www.douyin.com/passport/sso/login"):
+				return WebResult{Value: []byte(`true`)}, nil
+			case pageURL == dy.LoginURL:
+				return WebResult{
+					Value:   []byte(`"valid"`),
+					Cookies: []webCookie{{Name: "sessionid", Value: "sid-sso", Domain: ".douyin.com", Path: "/"}},
+				}, nil
+			default:
+				return WebResult{}, fmt.Errorf("unexpected page %s", pageURL)
+			}
+		},
+	}
+
+	start, err := m.QRStart(t.Context())
+	if err != nil {
+		t.Fatalf("QRStart: %v", err)
+	}
+	// Poll 1: creator returns empty -> stays waiting on creator.
+	p1, err := m.QRPoll(t.Context(), start.SessionID)
+	if err != nil || p1.Status != QRWaiting || p1.QRURL != "" {
+		t.Fatalf("poll 1 = %+v, %v", p1, err)
+	}
+	// Poll 2: creator empty again (2 empty polls) -> advances to SSO in the same poll and yields data URI QR.
+	now = now.Add(2 * time.Second)
+	p2, err := m.QRPoll(t.Context(), start.SessionID)
+	if err != nil || p2.Status != QRWaiting || p2.QRURL != "data:image/png;base64,QUJD" {
+		t.Fatalf("poll 2 = %+v, %v; want SSO data URI QR", p2, err)
+	}
+	// Poll 3: SSO reports scanned.
+	now = now.Add(2 * time.Second)
+	p3, err := m.QRPoll(t.Context(), start.SessionID)
+	if err != nil || p3.Status != QRScanned {
+		t.Fatalf("poll 3 = %+v, %v; want scanned", p3, err)
+	}
+	// Poll 4: SSO reports confirmed with redirect -> confirms LoginCheckJS and saves cookies.
+	now = now.Add(2 * time.Second)
+	p4, err := m.QRPoll(t.Context(), start.SessionID)
+	if err != nil || p4.Status != QRConfirmed {
+		t.Fatalf("poll 4 = %+v, %v; want confirmed", p4, err)
+	}
+	if !m.signedIn() {
+		t.Fatal("cookies were not saved after SSO confirmation")
+	}
+}
+
+func TestDouyinQRFallsBackToWebAndBoundsTimeout(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	var stages []string
+	webReturnQR := false
+	m := &dyMode{
+		e:       &env{profileDir: dir, settings: openSettings(filepath.Join(dir, "settings.json"))},
+		pages:   newCursorPages[dy.Video](),
+		notes:   newCursorPages[dy.Comment](),
+		videos:  newVideoCache(),
+		users:   newUserCache(),
+		nowFunc: func() time.Time { return now },
+		qrEval: func(_ context.Context, pageURL, _ string) (WebResult, error) {
+			stages = append(stages, pageURL)
+			if pageURL == dy.LoginURL && webReturnQR {
+				return WebResult{Value: []byte(`{"src":"data:image/png;base64,V0VC","scanned":false,"expired":false,"verify":false}`)}, nil
+			}
+			if strings.HasPrefix(pageURL, "https://sso.douyin.com/") {
+				return WebResult{Value: []byte(`{"ok":false,"errorCode":-1}`)}, nil
+			}
+			return WebResult{Value: []byte(`{"src":"","scanned":false,"expired":false,"verify":false}`)}, nil
+		},
+	}
+
+	// Case 1: creator fails empty -> SSO fails empty -> www.douyin.com/user/self succeeds.
+	webReturnQR = true
+	start, err := m.QRStart(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = m.QRPoll(t.Context(), start.SessionID) // creator #1
+	now = now.Add(2 * time.Second)
+	_, _ = m.QRPoll(t.Context(), start.SessionID) // creator #2 -> SSO #1
+	now = now.Add(2 * time.Second)
+	p, err := m.QRPoll(t.Context(), start.SessionID) // SSO #2 -> web LoginURL succeeds
+	if err != nil || p.Status != QRWaiting || p.QRURL != "data:image/png;base64,V0VC" {
+		t.Fatalf("web fallback poll = %+v, %v; stages=%v", p, err, stages)
+	}
+
+	// Case 2: all stages yield empty QR past 20s -> returns QRFailed with actionable guidance.
+	webReturnQR = false
+	start2, err := m.QRStart(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(dyQREmptyTimeout + time.Second)
+	failed, err := m.QRPoll(t.Context(), start2.SessionID)
+	if err != nil || failed.Status != QRFailed || !strings.Contains(failed.Message, "手机遥控") {
+		t.Fatalf("timeout poll = %+v, %v; want actionable QRFailed", failed, err)
+	}
+}
+
+// #459 / #467: 关注 channel prepends live followed creators (and survives FollowLive
+// errors), 关注直播 channel lists live followed creators, Play refreshes preview live
+// rooms and records them to hub history, and 历史 merges watched live rooms with badge.
+func TestDouyinFollowLivePlayAndHistoryMerge(t *testing.T) {
+	hls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.ts\n")
+	}))
+	t.Cleanup(hls.Close)
+
+	livePreview := dy.Video{
+		ID: "live:r1", Desc: "深夜聊天", Author: "主播甲", AuthorID: "sec-live1",
+		Avatar: "https://example.com/a.jpg", Cover: "https://example.com/live.jpg",
+		Live: &dy.Live{RoomID: "r1", WebRID: "w1", Viewers: "2.3万"},
+	}
+	liveFull := livePreview
+	liveFull.Live = &dy.Live{
+		RoomID: "r1", WebRID: "w1", Viewers: "2.3万",
+		HLS: hls.URL + "/live.m3u8", Streams: []dy.LiveStream{{Name: "蓝光", URL: hls.URL + "/live.m3u8", H264: true}},
+	}
+	api := &fakeDYAPI{
+		followLive:   []dy.Video{livePreview},
+		followPages:  [][]dy.Video{makeDYVideos("f", 1, 3)},
+		historyPages: [][]dy.Video{makeDYVideos("h", 1, 2)},
+		liveRooms:    map[string]dy.Video{"w1": liveFull},
+	}
+	m := newTestDYMode(t, api, true)
+	hlog, err := hub.OpenLog(filepath.Join(m.e.profileDir, "hub.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.e.hub = hlog
+
+	// 1. 关注 page 1 prepends live followed creator with 直播中 badge ahead of videos.
+	fp, err := m.Feed(t.Context(), FeedQuery{Channel: "follow"})
+	if err != nil {
+		t.Fatalf("follow feed: %v", err)
+	}
+	if len(fp.Items) != 4 || !fp.Items[0].IsLive || fp.Items[0].ID != "live:w1" || fp.Items[0].Badge != "直播中" {
+		t.Fatalf("follow feed items = %+v", fp.Items)
+	}
+
+	// 2. 关注直播 channel returns only live followed creators.
+	flp, err := m.Feed(t.Context(), FeedQuery{Channel: "follow_live"})
+	if err != nil || len(flp.Items) != 1 || flp.Items[0].ID != "live:w1" {
+		t.Fatalf("follow_live feed = %+v, %v", flp, err)
+	}
+
+	// 3. Playing the preview live card fetches fresh stream URLs via LiveRoom and records to hub.
+	scope := newScope(m.e)
+	t.Cleanup(scope.release)
+	sess, err := m.Play(t.Context(), scope, PlayRequest{Source: ModeDouyin, ID: "live:w1"})
+	if err != nil || !sess.IsLive || api.liveRoomCalls != 1 {
+		t.Fatalf("play live preview = %+v, err=%v, liveRoomCalls=%d", sess, err, api.liveRoomCalls)
+	}
+
+	// 4. 历史 channel merges the watched Douyin live room at the top with 直播 badge.
+	hp, err := m.Feed(t.Context(), FeedQuery{Channel: "history"})
+	if err != nil {
+		t.Fatalf("history feed: %v", err)
+	}
+	if len(hp.Items) != 3 || !hp.Items[0].IsLive || hp.Items[0].ID != "live:w1" || hp.Items[0].Badge != "直播" {
+		t.Fatalf("history feed items = %+v", hp.Items)
+	}
+
+	// 5. If FollowLive fails with ErrVerify, 关注 feed still returns videos cleanly.
+	api.followLiveEr = dy.ErrVerify
+	fp2, err := m.Feed(t.Context(), FeedQuery{Channel: "follow"})
+	if err != nil || len(fp2.Items) != 3 || fp2.Items[0].IsLive {
+		t.Fatalf("follow feed should survive FollowLive verify error: %+v, %v", fp2.Items, err)
+	}
 }
