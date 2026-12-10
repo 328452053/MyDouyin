@@ -487,3 +487,111 @@ func TestFQCustomBookSourceGracefullyDisablesAppComments(t *testing.T) {
 		t.Fatalf("expected custom source notice in reader comments drawer, got %q", tt.Texts())
 	}
 }
+
+func TestFQReaderCommentSummaryDoesNotMutateParagraphTextOrLayout(t *testing.T) {
+	a, tt := newFQTestApp(t, nil)
+	tt.SetSize(1080, 640)
+	a.switchMode(modeFanqie)
+
+	const (
+		bookID = "7143038691944959099"
+		itemID = "7173216089122439099"
+	)
+	paras := make([]string, 40)
+	for i := range paras {
+		paras[i] = fmt.Sprintf("第%d段测试正文内容，用于验证段评汇总异步到达时不会改写段落文本或触发整章重排。", i+1)
+	}
+
+	f := a.ensureFQ()
+	f.push(&fqPage{kind: fqPageReader, title: "阅读"})
+	rd := &f.reader
+	rd.sourceID = fq.BuiltinSourceID
+	rd.bookID = bookID
+	rd.itemID = itemID
+	rd.order = 1
+	rd.chapter = &fq.ChapterContent{
+		SourceID:   fq.BuiltinSourceID,
+		BookID:     bookID,
+		ItemID:     itemID,
+		Title:      "第一章 稳定排版测试",
+		Paragraphs: paras,
+	}
+	tt.Frame()
+	tt.Frame()
+
+	p0Shown := "\u3000\u3000" + paras[0]
+	p1Shown := "\u3000\u3000" + paras[1]
+	p0Before, ok := tt.Find(p0Shown)
+	if !ok {
+		t.Fatalf("missing paragraph 0 before summary: %q", tt.Texts())
+	}
+	p1Before, ok := tt.Find(p1Shown)
+	if !ok {
+		t.Fatalf("missing paragraph 1 before summary")
+	}
+
+	// Simulate async ChapterCommentSummary arriving mid-scroll for all 40 paragraphs.
+	sum := &fq.ChapterCommentSummary{
+		ItemID:     itemID,
+		Paragraphs: make(map[int]fq.ParagraphCommentMeta, len(paras)),
+	}
+	for i := range paras {
+		sum.Paragraphs[i] = fq.ParagraphCommentMeta{Count: 100 + i, IsAuthorComment: i == 0}
+	}
+	rd.comments.summary = sum
+	rd.comments.summaryItemID = itemID
+	tt.Frame()
+
+	// Paragraph text must never be mutated with trailing NBSP padding, and bounds must stay identical.
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "\u00a0") {
+			t.Fatalf("rendered text unexpectedly contains NBSP trailing reserve: %q", txt)
+		}
+	}
+	p0After, ok := tt.Find(p0Shown)
+	if !ok {
+		t.Fatalf("paragraph 0 text mutated after summary loaded")
+	}
+	p1After, ok := tt.Find(p1Shown)
+	if !ok {
+		t.Fatalf("paragraph 1 text mutated after summary loaded")
+	}
+	if p0After != p0Before || p1After != p1Before {
+		t.Fatalf("paragraph bounds shifted after summary loaded: p0 %+v->%+v, p1 %+v->%+v", p0Before, p0After, p1Before, p1After)
+	}
+
+	// Visible paragraph bubble sits in the right gutter without overlapping text and is clickable.
+	b0, ok := tt.Find("段评 100")
+	if !ok {
+		t.Fatalf("missing visible paragraph 0 comment bubble: %q", tt.Texts())
+	}
+	if b0.X < p0After.X+p0After.W-0.5 {
+		t.Fatalf("paragraph 0 bubble overlaps text: bubble=%+v para=%+v", b0, p0After)
+	}
+	if b0.X+b0.W > 1080.5 {
+		t.Fatalf("paragraph 0 bubble overflows viewport: %+v", b0)
+	}
+	tt.Click("段评 100")
+	tt.Frame()
+	if !rd.comments.open || rd.comments.scope != fqCommentScopePara || rd.comments.paraIdx != 0 {
+		t.Fatalf("clicking paragraph 0 bubble did not open para 0 comments: open=%v scope=%v paraIdx=%d",
+			rd.comments.open, rd.comments.scope, rd.comments.paraIdx)
+	}
+	rd.comments.open = false
+	tt.Frame()
+
+	// Far off-screen paragraph bubble should stay unmounted while at top of chapter,
+	// and appear once scrolled into range.
+	lastIdx := len(paras) - 1
+	lastBubble := fmt.Sprintf("段评 %d", 100+lastIdx)
+	if rd.paraMeasured && rd.paraY[lastIdx] > rd.scroll.Y+2*rd.viewportH {
+		if _, ok := tt.Find(lastBubble); ok {
+			t.Fatalf("off-screen bubble %q should not be mounted while scrolled at top", lastBubble)
+		}
+		rd.scroll.Y = rd.scroll.MaxY
+		tt.Frame()
+		if _, ok := tt.Find(lastBubble); !ok {
+			t.Fatalf("bubble %q did not appear after scrolling to bottom", lastBubble)
+		}
+	}
+}

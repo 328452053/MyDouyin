@@ -126,6 +126,13 @@ func (th *fqCommentThread) appendUnique(items []fq.Comment) int {
 	return added
 }
 
+type fqParaBubbleText struct {
+	count     int
+	countText string
+	label     string
+	tip       string
+}
+
 type fqReaderCommentsState struct {
 	open      bool
 	scope     fqCommentScope
@@ -139,6 +146,8 @@ type fqReaderCommentsState struct {
 	summaryLoading bool
 	summaryErr     string
 	summaryGen     int
+	bubbleCache    map[int]fqParaBubbleText
+	bubbleCacheEng bool
 
 	paraThread fqCommentThread
 	chapThread fqCommentThread
@@ -161,6 +170,7 @@ func (cs *fqReaderCommentsState) onChapterChanging(sameBook, sameChapter bool) {
 		cs.summaryItemID = ""
 		cs.summaryLoading = false
 		cs.summaryErr = ""
+		clear(cs.bubbleCache)
 		cs.paraThread.reset("", cs.paraThread.effectiveSort())
 		cs.chapThread.reset("", cs.chapThread.effectiveSort())
 	}
@@ -316,6 +326,7 @@ func (a *app) fqLoadChapterCommentSummary(force bool) {
 			}
 			rc.summary = sum
 			rc.summaryItemID = itemID
+			clear(rc.bubbleCache)
 		})
 	}()
 }
@@ -815,16 +826,34 @@ func (a *app) fqReaderCommentsBarButton(c *ui.Context, f *fqApp, rd *fqReaderSta
 	}
 }
 
+func (cs *fqReaderCommentsState) paraBubbleText(paraIdx, count int) fqParaBubbleText {
+	eng := uiEnglish.Load()
+	if cs.bubbleCache == nil || cs.bubbleCacheEng != eng {
+		cs.bubbleCache = make(map[int]fqParaBubbleText)
+		cs.bubbleCacheEng = eng
+	}
+	if cached, ok := cs.bubbleCache[paraIdx]; ok && cached.count == count {
+		return cached
+	}
+	cached := fqParaBubbleText{
+		count:     count,
+		countText: fqFormatCompactCount(int64(count)),
+		label:     tl(fmt.Sprintf("段评 %d", count)),
+		tip:       tl(fmt.Sprintf("查看第 %d 段想法（%d 条）", paraIdx+1, count)),
+	}
+	cs.bubbleCache[paraIdx] = cached
+	return cached
+}
+
 func (a *app) fqReaderParaBubble(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, paraIdx int, meta fq.ParagraphCommentMeta, bottomOffset float32) {
 	isSelected := rd.comments.open && rd.comments.scope == fqCommentScopePara && rd.comments.paraIdx == paraIdx
-	countText := fqFormatCompactCount(int64(meta.Count))
-	tip := fmt.Sprintf("查看第 %d 段想法（%d 条）", paraIdx+1, meta.Count)
+	bt := rd.comments.paraBubbleText(paraIdx, meta.Count)
 
-	pill := ui.ButtonBase(c.Key(fmt.Sprintf("fq-para-bubble:%d", paraIdx))).
+	pill := ui.ButtonBase(c.Key("fq-para-bubble")).
 		Absolute().Right(0).Bottom(bottomOffset).
 		Row().Height(20).PaddingX(7).Gap(3).Radius(10).AlignItems(ui.Center).
 		FocusRing(false).AccessSelected(isSelected).
-		Label(tl(fmt.Sprintf("段评 %d", meta.Count))).Tooltip(tl(tip))
+		Label(rawStr(bt.label)).Tooltip(rawStr(bt.tip))
 	switch {
 	case isSelected:
 		pill.Background(rp.accent).Border(1, rp.accent)
@@ -842,7 +871,7 @@ func (a *app) fqReaderParaBubble(c *ui.Context, rd *fqReaderState, rp fqReaderPa
 			ui.Icon(c, fqIconComment).Size(10, 10).TextColor(fg.Alpha(onOff[float32](isSelected, 0.95, 0.80)))
 		}
 		if meta.Count > 0 {
-			rawText(c, countText).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+			rawText(c, bt.countText).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
 		}
 	})
 	if pill.Clicked() {
