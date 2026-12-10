@@ -375,8 +375,9 @@ func newFQDetailState(sum fq.BookSummary) *fqDetailState {
 }
 
 func (d *fqDetailState) currentSummary() fq.BookSummary {
+	var s fq.BookSummary
 	if d.detail != nil {
-		s := d.detail.BookSummary
+		s = d.detail.BookSummary
 		s.SourceID = fqNormSource(fqFirstNonEmpty(s.SourceID, d.sourceID))
 		if s.BookID == "" {
 			s.BookID = d.bookID
@@ -393,9 +394,15 @@ func (d *fqDetailState) currentSummary() fq.BookSummary {
 		if s.Category == "" {
 			s.Category = fqFirstNonEmpty(fqReadableCategory(d.detail.CategoryV2), d.summary.Category)
 		}
-		return s
+	} else {
+		s = d.summary
 	}
-	return d.summary
+	s.Score = fqFirstNonEmpty(
+		fq.NormalizeBookScore(s.Score),
+		fq.NormalizeBookScore(d.summary.Score),
+		fq.NormalizeBookScore(d.reviews.score),
+	)
+	return s
 }
 
 func (d *fqDetailState) chapterTotal() int {
@@ -673,8 +680,10 @@ type fqApp struct {
 	tts            fqTTSState
 	shelfSync      fqShelfSyncState
 	progressSync   fqProgressSyncState
-	batch          fqBatchState
-	paraBubblesOff bool
+	batch                 fqBatchState
+	paraBubblesOff        bool
+	shelfScoreEnriching   bool
+	shelfScoreEnrichTried map[string]bool
 }
 
 func newFQApp(cfg fq.Config) *fqApp {
@@ -868,8 +877,10 @@ func (a *app) fqSelectRoot(root fqRootKind) {
 	case fqRootShelf:
 		f.reloadLocal()
 		a.fqMaybeAutoSyncShelf(true)
+		a.fqMaybeEnrichShelfScores(f)
 	case fqRootRecent:
 		f.reloadLocal()
+		a.fqMaybeEnrichShelfScores(f)
 	case fqRootMall:
 		if sameRoot {
 			a.fqReloadMallTab()
@@ -933,6 +944,9 @@ func (a *app) fqEnsureActiveLoaded() {
 	switch f.root {
 	case fqRootShelf:
 		a.fqMaybeAutoSyncShelf(false)
+		a.fqMaybeEnrichShelfScores(f)
+	case fqRootRecent:
+		a.fqMaybeEnrichShelfScores(f)
 	case fqRootMall:
 		a.fqEnsureMallLoaded()
 	case fqRootRank:
@@ -940,6 +954,54 @@ func (a *app) fqEnsureActiveLoaded() {
 			a.fqLoadRanks(false)
 		}
 	}
+}
+
+func (a *app) fqMaybeEnrichShelfScores(f *fqApp) {
+	if f == nil || f.svc == nil || f.shelfScoreEnriching {
+		return
+	}
+	var pending []string
+	check := func(items []fq.ShelfItem) {
+		for _, it := range items {
+			if fqNormSource(it.SourceID) != fq.BuiltinSourceID || it.BookID == "" {
+				continue
+			}
+			if fq.NormalizeBookScore(it.Score) != "" {
+				continue
+			}
+			if f.shelfScoreEnrichTried[it.BookID] {
+				continue
+			}
+			pending = append(pending, it.BookID)
+		}
+	}
+	check(f.shelf)
+	check(f.recent)
+	if len(pending) == 0 {
+		return
+	}
+	if f.shelfScoreEnrichTried == nil {
+		f.shelfScoreEnrichTried = make(map[string]bool, len(pending))
+	}
+	for _, id := range pending {
+		f.shelfScoreEnrichTried[id] = true
+	}
+	f.shelfScoreEnriching = true
+	svc := f.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
+		defer cancel()
+		updated := svc.EnrichShelfScores(ctx)
+		a.post(func() {
+			if a.fq != f {
+				return
+			}
+			f.shelfScoreEnriching = false
+			if updated > 0 {
+				f.reloadLocal()
+			}
+		})
+	}()
 }
 
 // --- Bookmall (书城) loaders ---
@@ -1622,6 +1684,14 @@ func (a *app) fqLoadDetail(d *fqDetailState, refreshDir bool) {
 					return
 				}
 				d.detail = det
+				if det.Score != "" && fq.NormalizeBookScore(d.summary.Score) == "" {
+					d.summary.Score = fq.NormalizeBookScore(det.Score)
+				}
+				if det.Score != "" && f.svc != nil {
+					if _, onShelf := f.shelfLookup(srcID, bookID); onShelf {
+						f.reloadLocal()
+					}
+				}
 				if det.Title != "" {
 					for _, pg := range f.stack {
 						if pg.detail == d {
@@ -1684,6 +1754,7 @@ func (a *app) fqToggleShelf(sum fq.BookSummary, chapterTotal int) {
 		Author:       sum.Author,
 		CoverURL:     sum.CoverURL,
 		Category:     sum.Category,
+		Score:        fq.NormalizeBookScore(sum.Score),
 		ChapterTotal: max(chapterTotal, sum.ChapterCount),
 		InShelf:      true,
 	})
@@ -1754,6 +1825,7 @@ func (a *app) fqResumeShelfItem(it fq.ShelfItem) {
 		Author:       it.Author,
 		CoverURL:     it.CoverURL,
 		Category:     it.Category,
+		Score:        fq.NormalizeBookScore(it.Score),
 		ChapterCount: it.ChapterTotal,
 	}
 	if it.LastItemID != "" {
@@ -1792,6 +1864,7 @@ func (a *app) fqRecordReadProgressOnOpen(sourceID, bookID, itemID, chapterTitle 
 		item.Author = ex.Author
 		item.CoverURL = ex.CoverURL
 		item.Category = ex.Category
+		item.Score = ex.Score
 		item.ChapterTotal = ex.ChapterTotal
 		item.InShelf = ex.InShelf
 		if preserveReopenTime && ex.LastItemID == itemID {
@@ -1805,6 +1878,7 @@ func (a *app) fqRecordReadProgressOnOpen(sourceID, bookID, itemID, chapterTitle 
 		item.Author = fqFirstNonEmpty(s.Author, item.Author)
 		item.CoverURL = fqFirstNonEmpty(s.CoverURL, item.CoverURL)
 		item.Category = fqFirstNonEmpty(s.Category, item.Category)
+		item.Score = fqFirstNonEmpty(fq.NormalizeBookScore(s.Score), item.Score)
 		if tot := d.chapterTotal(); tot > item.ChapterTotal {
 			item.ChapterTotal = tot
 		}

@@ -567,10 +567,34 @@ func (a *app) fqLoadCommentThread(
 				th.total = int64(len(th.items))
 			}
 			if page.Score != "" {
-				th.score = page.Score
+				if norm := fq.NormalizeBookScore(page.Score); norm != "" {
+					th.score = norm
+				} else {
+					th.score = page.Score
+				}
 			}
 			if page.ScoreCount > 0 {
 				th.scoreCount = page.ScoreCount
+			}
+			if th.score != "" || th.scoreCount > 0 {
+				if norm := fq.NormalizeBookScore(th.score); norm != "" {
+					for _, pg := range f.stack {
+						if pg != nil && pg.detail != nil && &pg.detail.reviews == th {
+							if fq.NormalizeBookScore(pg.detail.summary.Score) == "" {
+								pg.detail.summary.Score = norm
+							}
+							if pg.detail.detail != nil {
+								if fq.NormalizeBookScore(pg.detail.detail.Score) == "" {
+									pg.detail.detail.Score = norm
+								}
+								if th.scoreCount > 0 && pg.detail.detail.ScoreCount <= 0 {
+									pg.detail.detail.ScoreCount = th.scoreCount
+								}
+							}
+						}
+					}
+					f.reloadLocal()
+				}
 			}
 			if page.ParaQuote != "" {
 				th.paraQuote = page.ParaQuote

@@ -62,4 +62,5 @@ func init() {
 	add("%s万", "%s0k")
 	add("点赞失败：%s", "Like failed: %s")
 	add("友", "U")
+	add("★ %s 分", "★ %s")
 }
