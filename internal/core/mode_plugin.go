@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -22,10 +23,117 @@ import (
 )
 
 const (
-	pluginPageSize        = 24
-	pluginShortPageSize   = 12
-	pluginAISearchTimeout = 6 * time.Second
+	pluginPageSize            = 24
+	pluginShortPageSize       = 12
+	pluginAISearchTimeout     = 6 * time.Second
+	pluginCoreLiveOpenTimeout = 12 * time.Second
+
+	// Aspect1x1 is the square card shape used by audio / radio stations.
+	Aspect1x1 = "1:1"
 )
+
+var (
+	pluginCoreDirectOnce sync.Once
+	pluginCoreDirectInst *http.Client
+)
+
+func pluginCoreDirectClient() *http.Client {
+	pluginCoreDirectOnce.Do(func() {
+		pluginCoreDirectInst = &http.Client{
+			Transport: &http.Transport{
+				Proxy: nil,
+				DialContext: (&net.Dialer{
+					Timeout:   2500 * time.Millisecond,
+					KeepAlive: 30 * time.Second,
+				}).DialContext,
+				ResponseHeaderTimeout: 5 * time.Second,
+				MaxIdleConns:          32,
+				MaxIdleConnsPerHost:   16,
+				IdleConnTimeout:       60 * time.Second,
+			},
+		}
+	})
+	return pluginCoreDirectInst
+}
+
+func isDomesticPluginMediaHost(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || host == "localhost" {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return false
+	}
+	if host == "cn" || strings.HasSuffix(host, ".cn") {
+		return true
+	}
+	for _, suf := range []string{
+		"qingting.fm",
+		"myalicdn.com",
+		"hndt.com",
+		"xmcdn.com",
+		"ximalaya.com",
+		"fm891.net",
+		"alicdn.com",
+	} {
+		if host == suf || strings.HasSuffix(host, "."+suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLoopbackPluginMediaURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool) (string, error) {
+	if seekable || isLoopbackPluginMediaURL(rawURL) {
+		return scope.Stream(ctx, rawURL, media.StreamOptions{Headers: headers, Client: base}, seekable)
+	}
+	direct := pluginCoreDirectClient()
+	var clients []*http.Client
+	if isDomesticPluginMediaHost(rawURL) {
+		clients = []*http.Client{direct}
+		if base != nil && base != direct {
+			clients = append(clients, base)
+		}
+	} else {
+		clients = []*http.Client{base}
+		if base != direct {
+			clients = append(clients, direct)
+		}
+	}
+	var lastErr error
+	for _, cl := range clients {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, pluginCoreLiveOpenTimeout)
+		su, err := scope.Stream(attemptCtx, rawURL, media.StreamOptions{Headers: headers, Client: cl}, false)
+		cancel()
+		if err == nil {
+			return su, nil
+		}
+		lastErr = err
+	}
+	return "", lastErr
+}
 
 // PluginInfo summarizes an installed or built-in plugin on GET /api/v1/plugins.
 type PluginInfo struct {
@@ -249,20 +357,32 @@ func (p *pluginMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	}
 }
 
+func (p *pluginMode) isAudioPlugin() bool {
+	return p.manifest().EffectiveGroup() == plugin.GroupReadListen || string(p.mode) == "radio"
+}
+
+func (p *pluginMode) cardAspect(contentKind string) string {
+	kind := strings.ToLower(strings.TrimSpace(contentKind))
+	if kind == "short_drama" || p.manifest().IsVertical {
+		return Aspect9x16
+	}
+	if kind == "radio" || p.isAudioPlugin() {
+		return Aspect1x1
+	}
+	return Aspect2x3
+}
+
 func (p *pluginMode) homeFeed(ctx context.Context, cursor string) (FeedPage, error) {
 	hf, err := p.inst.HomeFeed(ctx, cursor)
 	if err != nil {
 		return FeedPage{}, err
-	}
-	shelfAspect := Aspect2x3
-	if p.manifest().IsVertical {
-		shelfAspect = Aspect9x16
 	}
 	var out FeedPage
 	for _, sec := range hf.Sections {
 		if len(sec.Cards) == 0 {
 			continue
 		}
+		shelfAspect := p.cardAspect(sec.Cards[0].ContentKind)
 		out.Shelves = append(out.Shelves, Shelf{
 			ID:     adaptFirst(sec.ID, sec.Title),
 			Title:  adaptFirst(sec.Title, sec.ID),
@@ -499,10 +619,7 @@ func pluginCardMeta(c plugin.CatalogCard) string {
 
 func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 	isVert := c.ContentKind == "short_drama" || p.manifest().IsVertical
-	aspect := Aspect2x3
-	if isVert {
-		aspect = Aspect9x16
-	}
+	aspect := p.cardAspect(c.ContentKind)
 	author := strings.Join(c.Directors, " / ")
 	if author == "" && len(c.Actors) > 0 {
 		author = strings.Join(c.Actors[:min(3, len(c.Actors))], " / ")
@@ -691,10 +808,7 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		year = strconv.Itoa(det.Card.Year)
 	}
 
-	relAspect := Aspect2x3
-	if p.manifest().IsVertical {
-		relAspect = Aspect9x16
-	}
+	relAspect := p.cardAspect(det.Card.ContentKind)
 	related := make([]MediaCard, 0, len(det.Variants))
 	for _, v := range det.Variants {
 		if v.ID == "" || v.ID == det.Card.ID {
@@ -921,7 +1035,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 	}
 	mc := p.inst.MediaClient()
 	seekable := !res.IsLiveStream()
-	streamURL, err := scope.Stream(ctx, res.StreamURL, media.StreamOptions{Headers: res.Headers, Client: mc}, seekable)
+	streamURL, err := openPluginCoreStream(ctx, scope, res.StreamURL, res.Headers, mc, seekable)
 	if err == nil || preferredProvider != "" || ctx.Err() != nil {
 		return res, streamURL, err
 	}
@@ -929,9 +1043,13 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 	triedURL := strings.TrimSpace(res.StreamURL)
 	triedProvider := strings.TrimSpace(res.ProviderID)
 	triedLabel := strings.TrimSpace(res.Label)
+	maxAttempts := 3
+	if !seekable {
+		maxAttempts = 5
+	}
 	attempts := 0
 	for _, ln := range res.Lines {
-		if ctx.Err() != nil || attempts >= 3 {
+		if ctx.Err() != nil || attempts >= maxAttempts {
 			break
 		}
 		if triedProvider != "" && strings.EqualFold(strings.TrimSpace(ln.ProviderID), triedProvider) && ln.ResolveRequired {
@@ -964,7 +1082,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			attempts++
 		}
 		candSeekable := seekable && !cand.IsLiveStream()
-		su, serr := scope.Stream(ctx, cand.URL, media.StreamOptions{Headers: res.Headers, Client: mc}, candSeekable)
+		su, serr := openPluginCoreStream(ctx, scope, cand.URL, res.Headers, mc, candSeekable)
 		if serr == nil {
 			res.StreamURL = cand.URL
 			if cand.URLKind != "" {

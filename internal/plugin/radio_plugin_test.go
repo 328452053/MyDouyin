@@ -316,3 +316,140 @@ func TestRadioPluginSeedInstallBrowseAndResolve(t *testing.T) {
 		t.Fatalf("unexpected pls expanded stream: url=%q lines=%+v", plsStream.StreamURL, plsStream.Lines)
 	}
 }
+
+func TestRadioPluginRepairsQingtingURLsAndMergesDuplicateStations(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	var sawLastCheckOK atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/json/stations/search":
+			if r.URL.Query().Get("lastcheckok") == "1" {
+				sawLastCheckOK.Store(true)
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"stationuuid":  "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					"name":         "CNR-1 中国之声",
+					"url":          "https://lhttp.qtfm.cn/live/15318317/64k.mp3",
+					"url_resolved": "https://lhttp.qtfm.cn/live/15318317/64k.mp3",
+					"favicon":      "",
+					"countrycode":  "CN",
+					"codec":        "MP3",
+					"bitrate":      64,
+					"clickcount":   900,
+				},
+				{
+					"stationuuid":  "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+					"name":         "CNR-1  中国之声",
+					"url":          "http://ngcdn002.cnr.cn/live/zgzs/index.m3u8",
+					"url_resolved": "http://ngcdn002.cnr.cn/live/zgzs/index.m3u8",
+					"favicon":      "https://cnvod.cnr.cn/logo.jpg",
+					"countrycode":  "CN",
+					"codec":        "AAC",
+					"hls":          1,
+					"clickcount":   500,
+				},
+				{
+					"stationuuid":  "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+					"name":         "怀集音乐之声",
+					"url":          "https://lhttp.qingting.fm/live/4804/64k.mp3",
+					"url_resolved": "https://lhttp.qingting.fm/live/4804/64k.mp3",
+					"favicon":      "http://www.hj0758.cn/favicon.ico",
+					"countrycode":  "CN",
+					"codec":        "MP3",
+					"bitrate":      64,
+				},
+			})
+		case "/json/stations/byuuid":
+			switch r.URL.Query().Get("uuids") {
+			case "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa":
+				_ = json.NewEncoder(w).Encode([]map[string]any{{
+					"stationuuid":  "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					"name":         "CNR-1 中国之声",
+					"url":          "https://lhttp.qtfm.cn/live/15318317/64k.mp3",
+					"url_resolved": "https://lhttp.qtfm.cn/live/15318317/64k.mp3",
+					"countrycode":  "CN",
+					"codec":        "MP3",
+					"bitrate":      64,
+				}})
+			case "cccccccc-cccc-4ccc-8ccc-cccccccccccc":
+				_ = json.NewEncoder(w).Encode([]map[string]any{{
+					"stationuuid":  "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+					"name":         "怀集音乐之声",
+					"url":          "https://lhttp.qingting.fm/live/4804/64k.mp3",
+					"url_resolved": "https://lhttp.qingting.fm/live/4804/64k.mp3",
+					"countrycode":  "CN",
+					"codec":        "MP3",
+					"bitrate":      64,
+				}})
+			default:
+				_, _ = w.Write([]byte(`[]`))
+			}
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer srv.Close()
+
+	reg, err := NewRegistry(RegistryOptions{
+		PluginsDir: filepath.Join(t.TempDir(), "plugins"),
+		ProfileDir: filepath.Join(t.TempDir(), "profile"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	bundle, ok := BuiltinBundle("radio")
+	if !ok {
+		t.Fatal("BuiltinBundle(radio) missing")
+	}
+	if _, err := reg.Install(bundle); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := reg.NewInstance("radio", RuntimeConfig{BaseURL: srv.URL, Direct: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	bp, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "cn", Page: 1, Limit: 10})
+	if err != nil {
+		t.Fatalf("BrowseCatalog: %v", err)
+	}
+	if !sawLastCheckOK.Load() {
+		t.Fatal("expected lastcheckok=1 on search query")
+	}
+	if len(bp.Cards) != 2 {
+		t.Fatalf("merged card count = %d, want 2 (deduped CNR-1 + 怀集): %+v", len(bp.Cards), bp.Cards)
+	}
+	if bp.Cards[0].PosterURL != "https://cnvod.cnr.cn/logo.jpg" {
+		t.Fatalf("merged CNR-1 poster = %q, want inherited logo.jpg", bp.Cards[0].PosterURL)
+	}
+
+	cnr, err := inst.ResolvePlayable(ctx, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "")
+	if err != nil {
+		t.Fatalf("ResolvePlayable(CNR-1): %v", err)
+	}
+	if cnr.StreamURL != "http://lhttp.qtfm.cn/live/15318317/64k.mp3" {
+		t.Fatalf("CNR-1 repaired primary = %q, want http://lhttp.qtfm.cn/...", cnr.StreamURL)
+	}
+	if len(cnr.Lines) < 2 || cnr.Lines[1].URL != "http://ngcdn002.cnr.cn/live/zgzs/index.m3u8" || cnr.Lines[1].URLKind != "live_hls" {
+		t.Fatalf("CNR-1 merged backup lines = %+v", cnr.Lines)
+	}
+
+	huaiji, err := inst.ResolvePlayable(ctx, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "")
+	if err != nil {
+		t.Fatalf("ResolvePlayable(怀集): %v", err)
+	}
+	if huaiji.StreamURL != "http://lhttp.qtfm.cn/live/4804/64k.mp3" {
+		t.Fatalf("怀集 migrated primary = %q, want http://lhttp.qtfm.cn/live/4804/64k.mp3", huaiji.StreamURL)
+	}
+	if len(huaiji.Lines) < 2 || huaiji.Lines[1].URL != "https://lhttp.qingting.fm/live/4804/64k.mp3" {
+		t.Fatalf("怀集 fallback lines = %+v", huaiji.Lines)
+	}
+}

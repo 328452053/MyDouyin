@@ -983,7 +983,15 @@ func TestPluginModeLiveRadioStreamSessionAndNonRangeRelay(t *testing.T) {
 		"network": {"baseUrl": "https://radio.example", "proxyPolicy": "direct", "allowedHosts": ["*"]}
 	}`)
 	radioTS := []byte(fmt.Sprintf(`
-export async function homeFeed() { return { sections: [] }; }
+export async function homeFeed() {
+  return {
+    sections: [{
+      id: "cn_hot",
+      title: "华语热门电台",
+      cards: [{ id: "st_aac", title: "爵士直播台", content_kind: "radio", remarks: "AAC · 320k" }],
+    }],
+  };
+}
 export async function browseCatalog() { return { cards: [], page: 1, has_more: false }; }
 export async function detail(id: string) {
   return {
@@ -1026,6 +1034,15 @@ export async function resolvePlayable(token: string) {
 		Files:        map[string][]byte{"plugin.ts": radioTS},
 	}, nil); st != http.StatusOK {
 		t.Fatalf("POST /api/v1/plugins radio_test status = %d", st)
+	}
+
+	// Home feed shelves and cards for radio use square 1:1 aspect.
+	var radioFeed FeedPage
+	if st := call(t, c, "GET", "/api/v1/modes/radio_test/feed?channel=home", nil, &radioFeed); st != http.StatusOK {
+		t.Fatalf("GET /api/v1/modes/radio_test/feed status = %d", st)
+	}
+	if len(radioFeed.Shelves) != 1 || radioFeed.Shelves[0].Aspect != Aspect1x1 || len(radioFeed.Shelves[0].Items) != 1 || radioFeed.Shelves[0].Items[0].Aspect != Aspect1x1 {
+		t.Fatalf("unexpected radio home feed aspects: %+v", radioFeed.Shelves)
 	}
 
 	// Play extensionless Icecast live_audio: must NOT send Range probe, must mark IsLive=true, StreamType=progressive.

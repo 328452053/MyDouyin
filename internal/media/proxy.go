@@ -114,6 +114,11 @@ type proxyRoute struct {
 	headers       map[string]string
 	client        *http.Client // fetches source upstream
 	filterAds     bool
+	live          bool
+	liveEndless   bool
+	liveType      string
+	liveHead      []byte
+	liveRest      io.ReadCloser
 	split         *hlsSplit // see StreamOptions.SplitAudio; nil for none
 	mp4           *mp4Split
 	// passthrough: see StreamOptions.passthrough.
@@ -430,6 +435,21 @@ func (r *proxyRoute) takeHeadRest() io.ReadCloser {
 
 func (r *proxyRoute) dropHeadRest() {
 	if b := r.takeHeadRest(); b != nil {
+		b.Close()
+	}
+}
+
+func (r *proxyRoute) takeLiveRest() ([]byte, io.ReadCloser) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	head := r.liveHead
+	b := r.liveRest
+	r.liveRest = nil
+	return head, b
+}
+
+func (r *proxyRoute) dropLiveRest() {
+	if _, b := r.takeLiveRest(); b != nil {
 		b.Close()
 	}
 }
@@ -938,10 +958,31 @@ func urlExt(rawURL, fallback string) string {
 	}
 	ext := strings.ToLower(path.Ext(u.Path))
 	switch ext {
-	case ".mp4", ".m4v", ".m4a", ".mov", ".m3u8", ".mpd", ".ts", ".m4s", ".aac", ".mp3", ".webm", ".mkv", ".key":
+	case ".mp4", ".m4v", ".m4a", ".mov", ".m3u8", ".mpd", ".ts", ".m4s", ".aac", ".mp3", ".ogg", ".flac", ".webm", ".mkv", ".key":
 		return ext
 	default:
 		return fallback
+	}
+}
+
+func inferLiveMediaExt(finalURL, contentType string) string {
+	if ext := urlExt(finalURL, ""); ext != "" && ext != ".m3u8" && ext != ".mpd" {
+		return ext
+	}
+	ct := strings.ToLower(contentType)
+	switch {
+	case strings.Contains(ct, "audio/mpeg"), strings.Contains(ct, "audio/mp3"), queryNamesMP3(finalURL):
+		return ".mp3"
+	case strings.Contains(ct, "audio/aac"), strings.Contains(ct, "audio/x-aac"):
+		return ".aac"
+	case strings.Contains(ct, "audio/mp4"), strings.Contains(ct, "audio/x-m4a"):
+		return ".m4a"
+	case strings.Contains(ct, "audio/ogg"), strings.Contains(ct, "application/ogg"):
+		return ".ogg"
+	case strings.Contains(ct, "audio/flac"), strings.Contains(ct, "audio/x-flac"):
+		return ".flac"
+	default:
+		return ""
 	}
 }
 
@@ -1148,6 +1189,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		headers:       hdrs,
 		client:        client,
 		filterAds:     opts.FilterAds && vod,
+		live:          !vod,
 		passthrough:   opts.passthrough,
 		ctx:           routeCtx,
 		cancel:        routeCancel,
@@ -1528,10 +1570,40 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			}
 			VideoDiagf("proxy preflight HTTP %d head=%d total=%d headRest=%v", resp.StatusCode, len(route.headData), route.headTotal, route.headRest != nil)
 		} else {
-			resp.Body.Close()
+			if isNonMediaTextHead(ct, peek64) {
+				resp.Body.Close()
+				routeCancel()
+				return "", nil, errors.New("media: upstream returned non-media text instead of stream")
+			}
+			finalURL := resp.Request.URL.String()
+			if !vod && ext == ".m3u8" && urlExt(source, "") == "" {
+				ext = inferLiveMediaExt(finalURL, ct)
+			}
+			if !vod && ct != "" {
+				route.liveType = ct
+			}
+			if finalURL != "" && finalURL != source {
+				route.setSource(finalURL)
+			}
+			if !vod && resp.ContentLength < 0 && detach() {
+				route.liveEndless = true
+				if len(peek64) > 0 {
+					// Drain the already-peeked bytes from br so liveRest continues right after liveHead.
+					head := make([]byte, len(peek64))
+					if _, rerr := io.ReadFull(resp.Body, head); rerr == nil {
+						route.liveHead = head
+					}
+				}
+				route.liveRest = resp.Body
+			} else {
+				resp.Body.Close()
+			}
 		}
 		if route.headRest != nil {
 			context.AfterFunc(routeCtx, route.dropHeadRest)
+		}
+		if route.liveRest != nil {
+			context.AfterFunc(routeCtx, route.dropLiveRest)
 		}
 	}
 
@@ -1804,12 +1876,68 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if method != http.MethodHead {
 		method = http.MethodGet
 	}
+	if isRoot && route.liveEndless {
+		ct := route.liveType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		if method == http.MethodHead {
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		// AVFoundation probes progressive URLs with GET Range: bytes=0-1 before
+		// opening the real live stream (Icy-Metadata: 1). Answer the probe
+		// immediately from the preflight head bytes without consuming liveRest
+		// or opening another upstream connection.
+		if strings.TrimSpace(r.Header.Get("Range")) == "bytes=0-1" && len(route.liveHead) > 0 {
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(route.liveHead)
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+			if _, rest := route.takeLiveRest(); rest != nil {
+				defer rest.Close()
+				stopLive := context.AfterFunc(reqCtx, func() { _ = rest.Close() })
+				defer stopLive()
+				copyLiveFlushing(w, &progressReader{r: rest, onBytes: route.noteBytes})
+			}
+			return
+		}
+		if head, rest := route.takeLiveRest(); rest != nil {
+			defer rest.Close()
+			stopLive := context.AfterFunc(reqCtx, func() { _ = rest.Close() })
+			defer stopLive()
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			if len(head) > 0 {
+				_, _ = w.Write(head)
+				route.noteBytes(len(head))
+				if fl, ok := w.(http.Flusher); ok {
+					fl.Flush()
+				}
+			}
+			copyLiveFlushing(w, &progressReader{r: rest, onBytes: route.noteBytes})
+			return
+		}
+	}
 	var resp *http.Response
 	if isRoot {
 		extra := http.Header{}
-		for _, h := range []string{"Range", "If-Range", "If-Modified-Since", "If-None-Match"} {
-			if v := r.Header.Get(h); v != "" {
-				extra.Set(h, v)
+		if !route.liveEndless {
+			for _, h := range []string{"Range", "If-Range", "If-Modified-Since", "If-None-Match"} {
+				if v := r.Header.Get(h); v != "" {
+					extra.Set(h, v)
+				}
 			}
 		}
 		resp, err = route.fetchRoot(reqCtx, method, extra)
@@ -1907,6 +2035,9 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", ct)
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if isRoot && route.live && resp.StatusCode == http.StatusOK && resp.ContentLength < 0 {
+		w.Header().Set("Accept-Ranges", "none")
+	}
 	w.WriteHeader(resp.StatusCode)
 	if method == http.MethodGet {
 		body = &progressReader{r: body, onBytes: route.noteBytes}
@@ -1916,7 +2047,33 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = pw.Flush()
 			return
 		}
+		if route.live && resp.ContentLength < 0 {
+			copyLiveFlushing(w, body)
+			return
+		}
 		_, _ = io.Copy(w, body)
+	}
+}
+
+func copyLiveFlushing(w http.ResponseWriter, body io.Reader) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		_, _ = io.Copy(w, body)
+		return
+	}
+	fl.Flush()
+	buf := make([]byte, 8<<10)
+	for {
+		n, rerr := body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			fl.Flush()
+		}
+		if rerr != nil {
+			return
+		}
 	}
 }
 

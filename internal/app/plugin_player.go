@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -27,7 +31,91 @@ const (
 	pluginPlayerFirstEpisodeBatch = 48
 	pluginPlayerSaveEvery         = 5 * time.Second
 	pluginResolvedLineTTL         = 50 * time.Second
+	pluginLiveOpenAttemptTimeout  = 12 * time.Second
 )
+
+var (
+	pluginDirectClientOnce sync.Once
+	pluginDirectClientInst *http.Client
+)
+
+func pluginDirectMediaClient() *http.Client {
+	pluginDirectClientOnce.Do(func() {
+		tr := &http.Transport{
+			Proxy: nil,
+			DialContext: (&net.Dialer{
+				Timeout:   2500 * time.Millisecond,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			ResponseHeaderTimeout: 5 * time.Second,
+			MaxIdleConns:          32,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       60 * time.Second,
+		}
+		pluginDirectClientInst = &http.Client{Transport: tr}
+	})
+	return pluginDirectClientInst
+}
+
+func pluginURLHost(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(u.Hostname()))
+}
+
+func isLoopbackURLHost(host string) bool {
+	if host == "" || host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+func isDomesticRadioHost(rawURL string) bool {
+	host := pluginURLHost(rawURL)
+	if host == "" || isLoopbackURLHost(host) {
+		return false
+	}
+	if host == "cn" || strings.HasSuffix(host, ".cn") {
+		return true
+	}
+	for _, suf := range []string{
+		"qingting.fm",
+		"myalicdn.com",
+		"hndt.com",
+		"xmcdn.com",
+		"ximalaya.com",
+		"fm891.net",
+		"alicdn.com",
+	} {
+		if host == suf || strings.HasSuffix(host, "."+suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func pluginLiveStreamClients(rawURL string, base *http.Client) []*http.Client {
+	host := pluginURLHost(rawURL)
+	if isLoopbackURLHost(host) {
+		return []*http.Client{base}
+	}
+	direct := pluginDirectMediaClient()
+	if isDomesticRadioHost(rawURL) {
+		if base != nil && base != direct {
+			return []*http.Client{direct, base}
+		}
+		return []*http.Client{direct}
+	}
+	if base != nil && base != direct {
+		return []*http.Client{base, direct}
+	}
+	return []*http.Client{base, direct}
+}
 
 var pluginPlayerSpeeds = []float64{2, 1.5, 1.25, 1, 0.75, 0.5}
 
@@ -127,9 +215,17 @@ func isPluginAudioPlayer(vp videoPlayer) bool {
 	return ok
 }
 
-func openPluginAudioPlayers(ctx context.Context, rawURL string, opts media.StreamOptions) (players, error) {
+func openPluginAudioPlayers(ctx context.Context, rawURL string, live bool, opts media.StreamOptions) (players, error) {
 	opts.LoudnessNorm = loudnessNormNow.Load()
-	m, err := media.OpenAudio(ctx, rawURL, opts)
+	var (
+		m   *media.Music
+		err error
+	)
+	if live {
+		m, err = media.OpenLiveAudio(ctx, rawURL, opts)
+	} else {
+		m, err = media.OpenAudio(ctx, rawURL, opts)
+	}
 	if err != nil {
 		return players{}, err
 	}
@@ -153,17 +249,48 @@ func (a *app) openPluginResolvedStream(
 	}
 	live := isLive || plugin.IsLiveURLKind(urlKind)
 	audioOnly := plugin.IsAudioURLKind(urlKind) || (live && isAudioCard)
+	if live {
+		var lastErr error
+		for _, cl := range pluginLiveStreamClients(rawURL, opts.Client) {
+			if ctx.Err() != nil {
+				return players{}, ctx.Err()
+			}
+			attemptCtx, attemptCancel := context.WithTimeout(ctx, pluginLiveOpenAttemptTimeout)
+			attemptOpts := opts
+			attemptOpts.Client = cl
+			var (
+				pl  players
+				err error
+			)
+			if audioOnly {
+				pl, err = openPluginAudioPlayers(attemptCtx, rawURL, true, attemptOpts)
+				if err != nil && runtime.GOOS != "darwin" && attemptCtx.Err() == nil && ctx.Err() == nil {
+					// Fallback for platforms where IMFSourceReader cannot demux a
+					// redirected live HLS playlist (.m3u8 on Windows).
+					pl, err = openStreamPlayers(attemptCtx, rawURL, attemptOpts, native, false)
+				}
+			} else {
+				pl, err = openStreamPlayers(attemptCtx, rawURL, attemptOpts, native, false)
+			}
+			attemptCancel()
+			if err == nil {
+				return pl, nil
+			}
+			lastErr = err
+		}
+		return players{}, lastErr
+	}
 	if audioOnly {
-		pl, err := openPluginAudioPlayers(ctx, rawURL, opts)
+		pl, err := openPluginAudioPlayers(ctx, rawURL, false, opts)
 		if err == nil || ctx.Err() != nil {
 			return pl, err
 		}
+		if runtime.GOOS == "darwin" {
+			return players{}, err
+		}
 		// Fallback for platforms where media.OpenAudio cannot demux a redirected
 		// playlist (e.g. HLS .m3u8 on Windows IMFSourceReader).
-		return openStreamPlayers(ctx, rawURL, opts, native, !live)
-	}
-	if live {
-		return openStreamPlayers(ctx, rawURL, opts, native, false)
+		return openStreamPlayers(ctx, rawURL, opts, native, true)
 	}
 	return a.openHGStreamDefault(ctx, rawURL, opts, native)
 }
@@ -1324,9 +1451,13 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 					triedURL := strings.TrimSpace(stream.StreamURL)
 					triedProv := strings.TrimSpace(stream.ProviderID)
 					triedLbl := strings.TrimSpace(stream.Label)
+					maxAttempts := 4
+					if stream.IsLiveStream() || isAudioCard {
+						maxAttempts = 6
+					}
 					attempts := 0
 					for _, ln := range stream.Lines {
-						if ctx.Err() != nil || attempts >= 4 {
+						if ctx.Err() != nil || attempts >= maxAttempts {
 							break
 						}
 						if triedProv != "" && strings.EqualFold(strings.TrimSpace(ln.ProviderID), triedProv) && ln.ResolveRequired {
@@ -2567,7 +2698,7 @@ func (a *app) pluginAudioStageCard(c *ui.Context, p *pluginApp, pl *pluginPlayer
 				if bmp != nil {
 					ui.Image(c, bmp).Fill().Fit(ui.Cover).PassThrough()
 				} else {
-					ui.Icon(c, iconLive).Size(40, 40).TextColor(ui.Hex("#38BDF8")).PassThrough()
+					renderRadioProceduralCover(c, prefix+"-stage-art", card, 84, true)
 				}
 			})
 

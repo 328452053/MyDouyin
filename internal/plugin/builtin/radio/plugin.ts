@@ -13,7 +13,7 @@ import type {
   WorkDetail,
 } from "../../types/mydouyin-plugin";
 
-const USER_AGENT = "MyDouyin-Radio/0.1.0";
+const USER_AGENT = "MyDouyin-Radio/0.1.1";
 const MIRROR_KV_KEY = "radio_working_mirror";
 const DEFAULT_MIRRORS = [
   "https://de1.api.radio-browser.info",
@@ -86,12 +86,189 @@ const POPULAR_SUGGESTIONS: Suggestion[] = [
   { label: "France Info", subtitle: "法国新闻电台" },
 ];
 
+interface CuratedStation {
+  keys: string[];
+  urls: string[];
+  favicon?: string;
+}
+
+// Verified multi-line stream URLs and official logos for flagship Chinese stations
+// whose Radio Browser entries frequently contain broken TLS or retired hosts.
+const CURATED_STATIONS: CuratedStation[] = [
+  {
+    keys: ["cnr-1中国之声", "cnr1中国之声", "中国之声", "中央人民广播电台中国之声"],
+    urls: [
+      "https://ngcdn001.cnr.cn/live/zgzs/index.m3u8",
+      "http://ngcdn002.cnr.cn/live/zgzs/index.m3u8",
+      "http://lhttp.qtfm.cn/live/15318317/64k.mp3",
+    ],
+    favicon: "https://cnvod.cnr.cn/audio2017/ondemand/media/1100/20210425/1619317448858.jpg",
+  },
+  {
+    keys: ["cnr-2经济之声", "cnr2经济之声", "经济之声"],
+    urls: ["https://ngcdn002.cnr.cn/live/jjzs/index.m3u8"],
+  },
+  {
+    keys: ["cnr-3音乐之声", "cnr3音乐之声", "音乐之声", "musicradio音乐之声"],
+    urls: ["https://ngcdn001.cnr.cn/live/yyzs/index.m3u8"],
+    favicon: "https://cnvod.cnr.cn/audio2017/ondemand/img/1100/20191224/1577155745280.png",
+  },
+  {
+    keys: ["cctv-13新闻(伴音)", "cctv-13新闻伴音", "cctv13新闻(伴音)", "cctv13新闻伴音", "cctv-13新闻"],
+    urls: ["https://piccpndali.v.myalicdn.com/audio/cctv13_2.m3u8"],
+  },
+  {
+    keys: ["cctv-4中文国际伴音", "cctv-4中文国际(伴音)", "cctv4中文国际伴音", "cctv-4中文国际"],
+    urls: ["https://piccpndali.v.myalicdn.com/audio/cctv4_2.m3u8"],
+  },
+  {
+    keys: ["cctv-1综合伴音", "cctv-1综合(伴音)", "cctv1综合伴音"],
+    urls: ["https://piccpndali.v.myalicdn.com/audio/cctv1_2.m3u8"],
+  },
+  {
+    keys: ["环球资讯", "环球资讯广播", "crinewsradio"],
+    urls: ["http://sk.cri.cn/905.m3u8"],
+    favicon: "https://ytweb.radio.cn/favicon.ico",
+  },
+  {
+    keys: ["cri中文环球广播·crichineseservice", "cri中文环球广播", "中文环球广播"],
+    urls: ["http://sk.cri.cn/hyhq.m3u8"],
+    favicon: "https://ytweb.radio.cn/favicon.ico",
+  },
+  {
+    keys: ["第一财经", "第一财经广播"],
+    urls: ["http://lhttp.qtfm.cn/live/276/64k.mp3"],
+  },
+  {
+    keys: ["国际新闻"],
+    urls: ["http://lhttp.qtfm.cn/live/20500172/64k.mp3"],
+    favicon: "https://pic.qtfm.cn/sso/48/1678171152584_a6BwhQSVz.png",
+  },
+  {
+    keys: ["清晨音乐台"],
+    urls: ["http://lhttp.qtfm.cn/live/4915/64k.mp3"],
+    favicon: "https://pic.qtfm.cn/2022/0211/20220211102019.jpeg",
+  },
+  {
+    keys: ["怀集音乐之声"],
+    urls: ["http://lhttp.qtfm.cn/live/4804/64k.mp3"],
+  },
+  {
+    keys: ["rthkradio1", "rthkradio-1", "香港电台第一台", "香港電台第一台"],
+    urls: [
+      "https://rthkradio1-live.akamaized.net/hls/live/2035313/radio1/master.m3u8",
+      "http://stm.rthk.hk/radio1",
+    ],
+  },
+  {
+    keys: ["rthkradio2", "rthkradio-2", "香港电台第二台", "香港電台第二台"],
+    urls: [
+      "https://rthkradio2-live.akamaized.net/hls/live/2040078/radio2/master.m3u8",
+      "http://stm.rthk.hk/radio2",
+    ],
+  },
+  {
+    keys: ["asiafm亚洲音乐台(新)", "asiafm亚洲音乐台"],
+    urls: ["https://live.xmcdn.com/live/764/64.m3u8"],
+  },
+  {
+    keys: ["891线上音乐台高清", "891线上音乐台"],
+    urls: ["https://live.fm891.net/192k.aac"],
+    favicon: "https://pic.qtfm.cn/2025/1001/20251001070637.png",
+  },
+  {
+    keys: ["中广新闻网", "中廣新聞網"],
+    urls: ["https://n03.rcs.revma.com/78fm9wyy2tzuv"],
+    favicon: "https://www.bcc.com.tw/images/lg1.jpg",
+  },
+  {
+    keys: ["中广流行网", "中廣流行網"],
+    urls: ["https://n03.rcs.revma.com/aw9uqyxy2tzuv"],
+    favicon: "https://www.bcc.com.tw/images/lg2.jpg",
+  },
+  {
+    keys: ["怀旧音乐广播"],
+    urls: ["https://live.ximalaya.com/radio-first-page-app/live/2629/64.m3u8"],
+  },
+  {
+    keys: ["天籁之音-经典正流行", "天籁之音"],
+    urls: ["http://play-radio-stream3.hndt.com/now/WUBA5hW2/chunklist.m3u8"],
+  },
+];
+
 const stationCache = new Map<string, RadioStation>();
+const stationExtraURLsByUUID = new Map<string, string[]>();
+const stationExtraURLsByName = new Map<string, string[]>();
+
+function isUsingDefaultMirrors(): boolean {
+  const cfgBase = (host.config().baseUrl || "").trim().replace(/\/+$/, "");
+  return !cfgBase || isDefaultMirror(cfgBase);
+}
+
+function normalizeStationName(name?: string): string {
+  return (name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[（）]/g, (ch) => (ch === "（" ? "(" : ")"))
+    .replace(/[－—–]/g, "-")
+    .replace(/\s+/g, "");
+}
+
+function findCuratedStation(name?: string): CuratedStation | undefined {
+  if (!isUsingDefaultMirrors()) return undefined;
+  const key = normalizeStationName(name);
+  if (!key) return undefined;
+  return CURATED_STATIONS.find((entry) => entry.keys.includes(key));
+}
+
+function rememberExtraURLs(uuid: string, name: string, urls: string[]): void {
+  if (urls.length === 0) return;
+  const mergeInto = (store: Map<string, string[]>, key: string) => {
+    if (!key) return;
+    if (store.size >= MAX_STATION_CACHE && !store.has(key)) {
+      const firstKey = store.keys().next().value;
+      if (firstKey !== undefined) {
+        store.delete(firstKey);
+      }
+    }
+    const prev = store.get(key) || [];
+    const seen = new Set(prev.map((u) => u.toLowerCase()));
+    const next = prev.slice();
+    for (const u of urls) {
+      const k = u.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        next.push(u);
+      }
+    }
+    store.set(key, next.slice(0, 8));
+  };
+  mergeInto(stationExtraURLsByUUID, uuid.trim());
+  mergeInto(stationExtraURLsByName, normalizeStationName(name));
+}
+
+function getRememberedExtraURLs(uuid: string, name: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (list?: string[]) => {
+    if (!list) return;
+    for (const u of list) {
+      const k = u.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(u);
+      }
+    }
+  };
+  add(stationExtraURLsByUUID.get(uuid.trim()));
+  add(stationExtraURLsByName.get(normalizeStationName(name)));
+  return out;
+}
 
 function cacheStation(st: RadioStation): void {
   const id = (st.stationuuid || "").trim();
   if (!id) return;
-  if (stationCache.size >= MAX_STATION_CACHE) {
+  if (stationCache.size >= MAX_STATION_CACHE && !stationCache.has(id)) {
     const firstKey = stationCache.keys().next().value;
     if (firstKey !== undefined) {
       stationCache.delete(firstKey);
@@ -105,9 +282,65 @@ function cleanURL(raw?: string): string {
   if (!s) return "";
   const lower = s.toLowerCase();
   if (lower.startsWith("http://") || lower.startsWith("https://")) {
-    return s;
+    return s.replace(/ /g, "%20");
   }
   return "";
+}
+
+// Repair broken/migrated Qingting FM stream URLs commonly indexed by Radio Browser:
+// - https://lhttp.qtfm.cn drops TLS on port 443; http://lhttp.qtfm.cn works in ~50ms.
+// - lhttp.qingting.fm was migrated to http://lhttp.qtfm.cn.
+function repairStreamURLs(raw?: string): { primary: string[]; fallback: string[] } {
+  const cleaned = cleanURL(raw);
+  if (!cleaned) return { primary: [], fallback: [] };
+  try {
+    const u = new URL(cleaned);
+    const hostLower = u.hostname.toLowerCase();
+    if (hostLower === "lhttp.qtfm.cn") {
+      if (u.protocol === "https:") {
+        u.protocol = "http:";
+        return { primary: [u.toString()], fallback: [] };
+      }
+      return { primary: [cleaned], fallback: [] };
+    }
+    if (hostLower === "lhttp.qingting.fm") {
+      const migrated = new URL(cleaned);
+      migrated.protocol = "http:";
+      migrated.hostname = "lhttp.qtfm.cn";
+      return { primary: [migrated.toString()], fallback: [cleaned] };
+    }
+  } catch {
+    // Fall through to returning cleaned URL verbatim.
+  }
+  return { primary: [cleaned], fallback: [] };
+}
+
+function faviconScore(raw?: string): number {
+  const u = cleanURL(raw);
+  if (!u) return 0;
+  let score = u.toLowerCase().startsWith("https://") ? 2 : 1;
+  const pathPart = u.toLowerCase().split("?")[0].split("#")[0];
+  if (pathPart.endsWith(".svg")) {
+    return score; // Go image.Decode cannot decode SVG; prefer raster images.
+  }
+  if (pathPart.endsWith(".ico")) {
+    return score + 4;
+  }
+  if (
+    pathPart.endsWith(".png") ||
+    pathPart.endsWith(".jpg") ||
+    pathPart.endsWith(".jpeg") ||
+    pathPart.endsWith(".webp")
+  ) {
+    return score + 8;
+  }
+  return score + 6;
+}
+
+function pickBestFavicon(a?: string, b?: string): string {
+  const ca = cleanURL(a);
+  const cb = cleanURL(b);
+  return faviconScore(cb) > faviconScore(ca) ? cb : ca;
 }
 
 function isDefaultMirror(base: string): boolean {
@@ -209,18 +442,27 @@ function normalizeCodec(raw?: string): string {
 }
 
 function isHLSStream(rawURL: string, st?: RadioStation): boolean {
-  if (st && st.hls === 1) return true;
-  const codec = normalizeCodec(st?.codec);
-  if (codec === "HLS") return true;
   try {
     const u = new URL(rawURL);
     const p = u.pathname.toLowerCase();
     if (p.endsWith(".m3u8") || p.includes(".m3u8/")) return true;
     if (u.search.toLowerCase().includes(".m3u8")) return true;
+    if (
+      p.endsWith(".mp3") ||
+      p.endsWith(".aac") ||
+      p.endsWith(".m4a") ||
+      p.endsWith(".ogg") ||
+      p.endsWith(".flac")
+    ) {
+      return false;
+    }
   } catch {
     const lower = rawURL.toLowerCase();
     if (lower.includes(".m3u8")) return true;
   }
+  if (st && st.hls === 1) return true;
+  const codec = normalizeCodec(st?.codec);
+  if (codec === "HLS") return true;
   return false;
 }
 
@@ -329,25 +571,74 @@ function stationQualityBadge(st: RadioStation): string {
 }
 
 function stationStreamURL(st: RadioStation): string {
+  const r = repairStreamURLs(st.url_resolved);
+  if (r.primary.length > 0) return r.primary[0];
+  const f = repairStreamURLs(st.url);
+  if (f.primary.length > 0) return f.primary[0];
   return cleanURL(st.url_resolved) || cleanURL(st.url);
 }
 
 function filterValidStations(list: RadioStation[]): RadioStation[] {
   if (!Array.isArray(list)) return [];
   const out: RadioStation[] = [];
+  const byNormName = new Map<string, RadioStation>();
   const seenUUID = new Set<string>();
   const seenURL = new Set<string>();
-  for (const st of list) {
-    if (!st || typeof st !== "object") continue;
-    const uuid = (st.stationuuid || "").trim();
-    const name = (st.name || "").trim();
-    const stream = stationStreamURL(st);
+
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const uuid = (raw.stationuuid || "").trim();
+    const name = (raw.name || "").trim();
+    const stream = stationStreamURL(raw);
     if (!uuid || !name || !stream) continue;
     if (seenUUID.has(uuid)) continue;
+    seenUUID.add(uuid);
+
+    const curated = findCuratedStation(name);
+    const repairedResolved = repairStreamURLs(raw.url_resolved);
+    const repairedFallback = repairStreamURLs(raw.url);
+    const candidateURLs = [
+      ...repairedResolved.primary,
+      ...repairedFallback.primary,
+      ...repairedResolved.fallback,
+      ...repairedFallback.fallback,
+    ];
+
+    const normName = normalizeStationName(name);
+    const existing = normName ? byNormName.get(normName) : undefined;
+    if (existing) {
+      rememberExtraURLs(existing.stationuuid, existing.name, candidateURLs);
+      existing.favicon = pickBestFavicon(existing.favicon, raw.favicon);
+      if (curated?.favicon) {
+        existing.favicon = pickBestFavicon(existing.favicon, curated.favicon);
+      }
+      if ((raw.bitrate || 0) > (existing.bitrate || 0)) {
+        existing.bitrate = raw.bitrate;
+      }
+      if ((raw.votes || 0) > (existing.votes || 0)) {
+        existing.votes = raw.votes;
+      }
+      if ((raw.clickcount || 0) > (existing.clickcount || 0)) {
+        existing.clickcount = raw.clickcount;
+      }
+      cacheStation(existing);
+      continue;
+    }
+
     const urlKey = stream.toLowerCase();
     if (seenURL.has(urlKey)) continue;
-    seenUUID.add(uuid);
     seenURL.add(urlKey);
+
+    const st: RadioStation = {
+      ...raw,
+      favicon: curated?.favicon ? pickBestFavicon(raw.favicon, curated.favicon) : cleanURL(raw.favicon),
+    };
+    if (normName) {
+      byNormName.set(normName, st);
+    }
+    if (candidateURLs.length > 1) {
+      rememberExtraURLs(uuid, name, candidateURLs);
+    }
     cacheStation(st);
     out.push(st);
   }
@@ -456,6 +747,7 @@ async function fetchStationsSearch(
 ): Promise<RadioStation[]> {
   const { data } = await apiGetJSON<RadioStation[]>("/json/stations/search", {
     hidebroken: true,
+    lastcheckok: 1,
     ...params,
   });
   return filterValidStations(data);
@@ -472,8 +764,14 @@ async function loadStationByUUID(uuid: string): Promise<RadioStation> {
       uuids: id,
     });
     if (Array.isArray(data) && data.length > 0 && data[0]) {
-      cacheStation(data[0]);
-      return data[0];
+      const fresh = { ...data[0] };
+      const curated = findCuratedStation(fresh.name);
+      fresh.favicon = pickBestFavicon(fresh.favicon, cached?.favicon);
+      if (curated?.favicon) {
+        fresh.favicon = pickBestFavicon(fresh.favicon, curated.favicon);
+      }
+      cacheStation(fresh);
+      return fresh;
     }
   } catch (err) {
     if (cached) return cached;
@@ -522,8 +820,10 @@ function formatLineLabel(prefix: string, streamURL: string, st: RadioStation): s
 }
 
 async function buildStationLines(st: RadioStation): Promise<LineOption[]> {
-  const rawPrimary = cleanURL(st.url_resolved);
-  const rawFallback = cleanURL(st.url);
+  const repairedPrimary = repairStreamURLs(st.url_resolved);
+  const repairedFallback = repairStreamURLs(st.url);
+  const rememberedExtras = getRememberedExtraURLs(st.stationuuid, st.name);
+  const curated = findCuratedStation(st.name);
 
   const candidates: Array<{ url: string; primary: boolean }> = [];
   const seen = new Set<string>();
@@ -531,24 +831,40 @@ async function buildStationLines(st: RadioStation): Promise<LineOption[]> {
     if (!raw) return;
     const expanded = await expandStreamURL(raw);
     for (const u of expanded) {
-      const key = u.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        candidates.push({ url: u, primary });
+      const rep = repairStreamURLs(u);
+      for (const ru of [...rep.primary, ...rep.fallback]) {
+        const key = ru.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          candidates.push({ url: ru, primary });
+        }
       }
     }
   };
 
-  await addExpanded(rawPrimary, true);
-  if (rawFallback && rawFallback.toLowerCase() !== rawPrimary.toLowerCase()) {
-    await addExpanded(rawFallback, candidates.length === 0);
+  // Curated verified streams go first for known flagship Chinese stations.
+  if (curated) {
+    for (const cu of curated.urls) {
+      await addExpanded(cu, candidates.length === 0);
+    }
+  }
+  for (const pu of repairedPrimary.primary) {
+    await addExpanded(pu, candidates.length === 0);
+  }
+  for (const fu of repairedFallback.primary) {
+    await addExpanded(fu, candidates.length === 0);
+  }
+  for (const eu of rememberedExtras) {
+    await addExpanded(eu, false);
+  }
+  // Low-priority retired/unmigrated fallbacks last.
+  for (const lf of [...repairedPrimary.fallback, ...repairedFallback.fallback]) {
+    await addExpanded(lf, false);
   }
 
-  // Prefer HTTPS candidates first when both HTTP and HTTPS mirror the same station,
-  // while keeping primary url_resolved precedence when schemes match.
   const lines: LineOption[] = [];
   const quality = stationQualityBadge(st);
-  candidates.forEach((cand, idx) => {
+  candidates.slice(0, 8).forEach((cand, idx) => {
     const hls = isHLSStream(cand.url, st);
     const urlKind = hls ? "live_hls" : "live_audio";
     const isPrimary = idx === 0;
@@ -584,7 +900,7 @@ export async function homeFeed(_cursor: string): Promise<HomeFeed> {
           language: "chinese",
           order: "clickcount",
           reverse: true,
-          limit: 16,
+          limit: 32,
         }),
     },
     {
@@ -594,6 +910,7 @@ export async function homeFeed(_cursor: string): Promise<HomeFeed> {
       load: async () => {
         const { data } = await apiGetJSON<RadioStation[]>("/json/stations/topvote/16", {
           hidebroken: true,
+          lastcheckok: 1,
         });
         return filterValidStations(data);
       },
@@ -607,7 +924,7 @@ export async function homeFeed(_cursor: string): Promise<HomeFeed> {
           tag: "music",
           order: "votes",
           reverse: true,
-          limit: 16,
+          limit: 24,
         }),
     },
     {
@@ -619,7 +936,7 @@ export async function homeFeed(_cursor: string): Promise<HomeFeed> {
           tag: "news",
           order: "clickcount",
           reverse: true,
-          limit: 16,
+          limit: 24,
         }),
     },
     {
@@ -631,7 +948,7 @@ export async function homeFeed(_cursor: string): Promise<HomeFeed> {
           bitrateMin: 192,
           order: "votes",
           reverse: true,
-          limit: 16,
+          limit: 24,
         }),
     },
   ];
