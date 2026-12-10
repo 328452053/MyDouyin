@@ -199,6 +199,111 @@ class ShortStageTest {
     }
 
     @Test
+    fun inSeriesEpisodeSwitchHoldsFrameWithoutPosterCoverAndPreservesCrossCardCover() {
+        val pb = controller()
+        val episodes = listOf(
+            Episode(index = 0, id = "ep-1", title = "第1集"),
+            Episode(index = 1, id = "ep-2", title = "第2集"),
+            Episode(index = 2, id = "ep-3", title = "第3集"),
+        )
+        val dramaA = MediaCard(Mode.HONGGUO, "hg-1001", aspect = Aspect.VERTICAL, isVertical = true, totalEpisodes = 3)
+        val dramaB = MediaCard(Mode.HONGGUO, "hg-2002", aspect = Aspect.VERTICAL, isVertical = true, totalEpisodes = 3)
+        fun hgSession(id: String, ep: Int) = PlaySession(
+            sessionId = "s-$id-$ep",
+            source = Mode.HONGGUO,
+            id = id,
+            streamUrl = "http://127.0.0.1/$id-$ep.m3u8",
+            aspectRatio = 9f / 16f,
+            episodes = episodes,
+            currentEpisodeIndex = ep,
+        )
+        fun hgReq(id: String, ep: Int) = PlayRequest(Mode.HONGGUO, id, episodeIndex = ep, episodeId = "ep-${ep + 1}")
+
+        // Cold entry before any frame renders still uses the opaque poster cover (#265).
+        pb.prepareSwitch(dramaA)
+        assertFalse(pb.canSeamlessEpisodeSwitch())
+        assertEquals(
+            ShortStageOverlay.LOADING,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+        pb.applyOpenedState(hgSession("hg-1001", 0), hgReq("hg-1001", 0), startAtSec = 0, origin = dramaA)
+        assertFalse(pb.preserveSeriesFrame)
+        assertFalse(pb.canSeamlessEpisodeSwitch())
+        assertEquals(
+            ShortStageOverlay.LOADING,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+
+        // First frame renders: live surface is uncovered and seamless switching is armed.
+        pb.onFirstFrameRendered()
+        assertTrue(pb.renderedFirstFrame)
+        assertFalse(pb.preserveSeriesFrame)
+        assertTrue(pb.canSeamlessEpisodeSwitch())
+        assertEquals(
+            ShortStageOverlay.NONE,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+
+        // Prefetch-hit episode handoff (direct open without prepareSwitch): holds previous frame with no poster cover.
+        pb.applyOpenedState(hgSession("hg-1001", 1), hgReq("hg-1001", 1), startAtSec = 0, origin = dramaA)
+        assertFalse(pb.switching)
+        assertFalse(pb.renderedFirstFrame)
+        assertTrue(pb.preserveSeriesFrame)
+        assertEquals(
+            ShortStageOverlay.SEAMLESS_LOADING,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+        pb.onFirstFrameRendered()
+        assertTrue(pb.renderedFirstFrame)
+        assertFalse(pb.preserveSeriesFrame)
+        assertEquals(
+            ShortStageOverlay.NONE,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+
+        // Prefetch-miss episode handoff (prepareEpisodeSwitch -> open): holds previous frame without flashing cover.
+        pb.prepareEpisodeSwitch()
+        assertTrue(pb.switching)
+        assertFalse(pb.renderedFirstFrame)
+        assertTrue(pb.preserveSeriesFrame)
+        assertEquals(
+            ShortStageOverlay.SEAMLESS_LOADING,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+        pb.applyOpenedState(hgSession("hg-1001", 2), hgReq("hg-1001", 2), startAtSec = 0, origin = dramaA)
+        assertFalse(pb.switching)
+        assertTrue(pb.preserveSeriesFrame)
+        assertEquals(
+            ShortStageOverlay.SEAMLESS_LOADING,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+
+        // Failed seamless episode switch dims for error text without flashing the poster cover.
+        pb.prepareEpisodeSwitch()
+        pb.failSwitch("剧集加载失败")
+        assertFalse(pb.switching)
+        assertEquals("剧集加载失败", pb.error)
+        assertEquals(
+            ShortStageOverlay.SEAMLESS_ERROR,
+            shortStageOverlay(pb.session, dramaA.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+
+        // Switching to a different drama clears preserveSeriesFrame and restores the #265 opaque cover.
+        pb.prepareSwitch(dramaB)
+        assertFalse(pb.preserveSeriesFrame)
+        assertEquals(
+            ShortStageOverlay.LOADING,
+            shortStageOverlay(pb.session, dramaB.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+        pb.applyOpenedState(hgSession("hg-2002", 0), hgReq("hg-2002", 0), startAtSec = 0, origin = dramaB)
+        assertFalse(pb.preserveSeriesFrame)
+        assertEquals(
+            ShortStageOverlay.LOADING,
+            shortStageOverlay(pb.session, dramaB.id, pb.switching, pb.renderedFirstFrame, pb.error != null, pb.preserveSeriesFrame),
+        )
+    }
+
+    @Test
     fun ximalayaAudioStageTracksPlaybackStateAndLeavesVideoModesUntouched() {
         val origin = MediaCard(
             source = Mode.XIMALAYA,

@@ -353,21 +353,49 @@ internal sealed interface EndOfPlaybackAction {
     data object ShowLastEpisodeToast : EndOfPlaybackAction
 }
 
+private fun PlaySession.nextEpisode(): Episode? {
+    val pos = episodes.indexOfFirst { it.index == currentEpisodeIndex }
+    return if (pos >= 0) {
+        episodes.getOrNull(pos + 1)
+    } else {
+        episodes.firstOrNull { it.index > currentEpisodeIndex }
+    }
+}
+
+private fun PlaySession.playableNextCard(): MediaCard? = nextCard?.takeIf { next ->
+    !next.reservationOnly() &&
+        !(next.source == source && next.id == id && next.episodeIndex == currentEpisodeIndex)
+}
+
+internal fun prefetchKey(r: PlayRequest): String =
+    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}"
+
+internal fun nextPrefetchRequest(
+    session: PlaySession?,
+    request: PlayRequest?,
+    queue: PlaybackQueue?,
+    queuedRequest: (MediaCard) -> PlayRequest,
+): PlayRequest? {
+    if (session != null) {
+        if (session.episodes.size > 1) {
+            val nextEp = session.nextEpisode()
+            if (nextEp != null && request != null) {
+                return request.copy(episodeIndex = nextEp.index, episodeId = nextEp.id)
+            }
+        }
+        session.playableNextCard()?.let { return queuedRequest(it) }
+    }
+    val next = queue?.cards?.getOrNull(queue.index + 1) ?: return null
+    return queuedRequest(next)
+}
+
 internal fun nextPlaybackAfterEnd(
     session: PlaySession,
     isShortFeed: Boolean,
     autoplayNext: Boolean,
 ): EndOfPlaybackAction {
-    val pos = session.episodes.indexOfFirst { it.index == session.currentEpisodeIndex }
-    val nextEp = if (pos >= 0) {
-        session.episodes.getOrNull(pos + 1)
-    } else {
-        session.episodes.firstOrNull { it.index > session.currentEpisodeIndex }
-    }
-    val playableNextCard = session.nextCard?.takeIf { next ->
-        !next.reservationOnly() &&
-            !(next.source == session.source && next.id == session.id && next.episodeIndex == session.currentEpisodeIndex)
-    }
+    val nextEp = session.nextEpisode()
+    val playableNextCard = session.playableNextCard()
     if (isShortFeed) {
         if (nextEp != null) return EndOfPlaybackAction.Episode(nextEp.index)
         if (autoplayNext && playableNextCard != null) {
@@ -569,6 +597,7 @@ internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
 }
 
 internal const val MAX_LIVE_AUTO_DOWNGRADES = 4
+internal const val MAX_PREFETCHED = 2
 
 /** Picks the next lower quality tier from a finest-first live quality list, or null at the lowest tier. */
 internal fun nextLowerLiveQuality(qualities: List<QualityOption>): QualityOption? {
@@ -660,7 +689,8 @@ class AppViewModel internal constructor(
     private var liveAutoDowngradeCount = 0
     private var liveFreshReconnectAttempted = false
     private var resolveJob: Job? = null
-    private val prefetched = HashMap<String, PlaySession>()
+    private val prefetched = LinkedHashMap<String, PlaySession>()
+    private val prefetchInFlight = HashSet<String>()
     var comments by mutableStateOf<Load<List<Comment>>?>(null)
         private set
     var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
@@ -1491,28 +1521,11 @@ class AppViewModel internal constructor(
         val c = client ?: return
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
-            val cached = prefetched.remove(keyOf(request))
+            val cached = prefetched.remove(prefetchKey(request))
             val r = if (cached != null) Result.success(cached) else runCatching { c.play(request) }
             ensureActive()
             r.onSuccess { s ->
-                if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
-                    playback.open(s, request, startAtSec, playOrigin)
-                    if (remote is RemoteState.ShortFeed) {
-                        comments = null
-                        if (relatedWorksForId != s.id) {
-                            relatedWorksJob?.cancel()
-                            relatedWorks = null
-                            relatedWorksForId = null
-                            shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
-                        }
-                        if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
-                            loadRelatedWorks()
-                        }
-                        prefetchNext()
-                    }
-                } else {
-                    closeCorePlayAsync(s.sessionId)
-                }
+                onSessionResolved(s, request, startAtSec)
             }.onFailure { e ->
                 showError(e)
                 playback.failSwitch(errorOf(e).message)
@@ -1521,7 +1534,26 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun keyOf(r: PlayRequest) = "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.quality}"
+    private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?) {
+        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
+            playback.open(s, request, startAtSec, playOrigin)
+            if (remote is RemoteState.ShortFeed) {
+                comments = null
+                if (relatedWorksForId != s.id) {
+                    relatedWorksJob?.cancel()
+                    relatedWorks = null
+                    relatedWorksForId = null
+                    shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
+                }
+                if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
+                    loadRelatedWorks()
+                }
+                prefetchNext()
+            }
+        } else {
+            closeCorePlayAsync(s.sessionId)
+        }
+    }
 
     fun switchQuality(id: String) {
         val r = playback.request ?: return
@@ -1544,8 +1576,19 @@ class AppViewModel internal constructor(
         val s = playback.session ?: return
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
-        playback.prepareSwitch()
-        resolve(r.copy(episodeIndex = ep.index, episodeId = ep.id), 0)
+        val req = r.copy(episodeIndex = ep.index, episodeId = ep.id)
+        val cached = prefetched.remove(prefetchKey(req))
+        if (cached != null) {
+            resolveJob?.cancel()
+            onSessionResolved(cached, req, startAtSec = 0)
+            return
+        }
+        if (playback.canSeamlessEpisodeSwitch()) {
+            playback.prepareEpisodeSwitch()
+        } else {
+            playback.prepareSwitch()
+        }
+        resolve(req, 0)
     }
 
     private fun episodeStep(delta: Int) {
@@ -1719,18 +1762,44 @@ class AppViewModel internal constructor(
         }
     }
 
-    /** Resolves the next video in the background so ↓ starts at once. */
+    private fun nextPrefetchRequest(): PlayRequest? =
+        nextPrefetchRequest(playback.session, playback.request, playbackQueue, ::queuedRequestFor)
+
+    /** Resolves the next episode, season, or feed card in the background so advance starts at once. */
     private fun prefetchNext() {
-        val q = playbackQueue ?: return
-        val next = q.cards.getOrNull(q.index + 1) ?: return
-        val req = queuedRequestFor(next)
-        val key = keyOf(req)
-        if (prefetched.containsKey(key)) return
-        val c = client ?: return
+        val req = nextPrefetchRequest() ?: return
+        val key = prefetchKey(req)
+        if (prefetched.containsKey(key) || !prefetchInFlight.add(key)) return
+        val c = client ?: run {
+            prefetchInFlight.remove(key)
+            return
+        }
         viewModelScope.launch {
-            runCatching { c.play(req) }.onSuccess { s ->
-                if (remote is RemoteState.ShortFeed) prefetched[key] = s else closeCorePlayAsync(s.sessionId)
+            try {
+                runCatching { c.play(req) }.onSuccess { s ->
+                    if (remote is RemoteState.ShortFeed && nextPrefetchRequest()?.let(::prefetchKey) == key) {
+                        storePrefetched(key, s)
+                    } else {
+                        closeCorePlayAsync(s.sessionId)
+                    }
+                }
+            } finally {
+                prefetchInFlight.remove(key)
             }
+        }
+    }
+
+    private fun storePrefetched(key: String, session: PlaySession) {
+        prefetched.remove(key)?.let { previous ->
+            if (previous.sessionId != session.sessionId) closeCorePlayAsync(previous.sessionId)
+        }
+        prefetched[key] = session
+        while (prefetched.size > MAX_PREFETCHED) {
+            val iterator = prefetched.entries.iterator()
+            if (!iterator.hasNext()) break
+            val evicted = iterator.next().value
+            iterator.remove()
+            closeCorePlayAsync(evicted.sessionId)
         }
     }
 
