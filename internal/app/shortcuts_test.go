@@ -16,7 +16,7 @@ import (
 )
 
 // The player's keys are Douyin's web player's: → or D tapped goes on 5 s;
-// held past the keyboard's repeat, it plays at 2x until let go of, and the
+// held past boostHoldDelay, it plays at 2x until let go of, and the
 // speed chosen stays as it was; Z likes.
 func TestPlayerKeys(t *testing.T) {
 	t.Parallel()
@@ -35,7 +35,7 @@ func TestPlayerKeys(t *testing.T) {
 		s.seeking, s.seekTarget = false, 0
 		tt.KeyDown(key)
 		tt.Frame()
-		tt.KeyRepeat(0, key)
+		tt.Advance(boostHoldDelay)
 		tt.Frame()
 		if a.rate() != 2 || math.Float64frombits(a.speedBits.Load()) != 2 || a.playSpeed() != 1.5 {
 			t.Fatalf("%v held: playing at %gx (decoders %g), speed chosen %g; want 2x over 1.5", key, a.rate(), math.Float64frombits(a.speedBits.Load()), a.playSpeed())
@@ -116,7 +116,7 @@ func TestReboundPlayerKeys(t *testing.T) {
 	s.seeking, s.seekTarget = false, 0
 	tt.KeyDown(ui.KeyPeriod)
 	tt.Frame()
-	tt.KeyRepeat(0, ui.KeyPeriod)
+	tt.Advance(boostHoldDelay)
 	tt.Frame()
 	if a.rate() != 2 {
 		t.Fatalf(". held: %gx", a.rate())
@@ -159,22 +159,29 @@ func TestReboundKeysMyTV(t *testing.T) {
 	}
 }
 
-// 哔哩哔哩's player seeks with 前进's keys too, and holding one plays at 2x.
+// 哔哩哔哩's player seeks with 前进's keys too, and holding one plays at 2x
+// with the top-center boost capsule shown until release (#472, #475).
 func TestReboundSeekBili(t *testing.T) {
 	t.Parallel()
 	a, tt := newBiliPlayingApp(t, &stubBiliService{})
 	a.bindKey(actSeekForward, keyCombo{0, ui.KeyPeriod})
 	tt.KeyDown(ui.KeyPeriod)
 	tt.Frame()
-	tt.KeyRepeat(0, ui.KeyPeriod)
+	tt.Advance(boostHoldDelay)
 	tt.Frame()
 	if a.rate() != 2 {
 		t.Fatalf(". held in 哔哩哔哩: %gx", a.rate())
+	}
+	if !tt.HasText("2 倍速播放中 ▸▸") {
+		t.Fatalf(". held in 哔哩哔哩: missing boost capsule in texts %q", tt.Texts())
 	}
 	tt.KeyUp(ui.KeyPeriod)
 	tt.Frame()
 	if a.rate() != 1 {
 		t.Fatalf(". let go of: %gx", a.rate())
+	}
+	if tt.HasText("2 倍速播放中 ▸▸") {
+		t.Fatalf(". let go of in 哔哩哔哩: boost capsule stayed visible in texts %q", tt.Texts())
 	}
 }
 
@@ -341,12 +348,135 @@ func TestSeekKeysIndicator(t *testing.T) {
 	s.seeking, s.seekTarget = false, 0
 	tt.KeyDown(ui.KeyRight)
 	tt.Frame()
-	tt.KeyRepeat(0, ui.KeyRight)
+	tt.Advance(boostHoldDelay)
 	tt.Frame()
 	tt.KeyUp(ui.KeyRight)
 	tt.Frame()
 	if s.seeking || a.indicator.label != "" {
 		t.Fatalf("→ held release: seeking %v, indicator %+v; want no seek/indicator", s.seeking, a.indicator)
+	}
+}
+
+// #475: holding → uses the player-owned boostHoldDelay (300ms), independent of
+// OS key repeat: 350ms hold with zero repeat events enters 2x without seeking;
+// <300ms hold seeks +5s on release even if an early OS repeat arrives; release
+// from 2x restores the prior speed with zero seek.
+func TestForwardHoldTimerIndependentOfOSRepeat(t *testing.T) {
+	t.Parallel()
+	a, tt, s := newPlayingShortVideo(t)
+
+	// (a) 350ms hold with zero OS repeat events enters 2x boost without seeking.
+	s.seeking, s.seekTarget = false, 0
+	a.indicator = indicator{}
+	tt.KeyDown(ui.KeyRight)
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	if a.fwd.boosted || a.rate() != 1.5 || s.seeking {
+		t.Fatalf("at 250ms hold: boosted=%v rate=%gx seeking=%v; want no boost/seek before %v", a.fwd.boosted, a.rate(), s.seeking, boostHoldDelay)
+	}
+	tt.Advance(100 * time.Millisecond) // 350ms total, zero KeyRepeat events
+	if !a.fwd.boosted || a.rate() != 2 || s.seeking || !tt.HasText("2 倍速播放中 ▸▸") {
+		t.Fatalf("at 350ms hold without repeat: boosted=%v rate=%gx seeking=%v texts=%q", a.fwd.boosted, a.rate(), s.seeking, tt.Texts())
+	}
+
+	// (c) Releasing from 2x restores original speed with zero seek and hides capsule.
+	tt.KeyUp(ui.KeyRight)
+	tt.Frame()
+	if a.fwd.boosted || a.fwd.held || a.rate() != 1.5 || s.seeking || a.indicator.label != "" || tt.HasText("2 倍速播放中 ▸▸") {
+		t.Fatalf("release from 2x: boosted=%v held=%v rate=%gx seeking=%v indicator=%+v", a.fwd.boosted, a.fwd.held, a.rate(), s.seeking, a.indicator)
+	}
+
+	// (b) <300ms tap seeks +5s on release, even if an early OS KeyRepeat arrives at 150ms.
+	s.seeking, s.seekTarget = false, 0
+	a.indicator = indicator{}
+	tt.KeyDown(ui.KeyRight)
+	tt.Frame()
+	tt.Advance(150 * time.Millisecond)
+	tt.KeyRepeat(0, ui.KeyRight)
+	tt.Frame()
+	if a.fwd.boosted || a.rate() != 1.5 || s.seeking {
+		t.Fatalf("early OS repeat at 150ms triggered boost: boosted=%v rate=%gx seeking=%v", a.fwd.boosted, a.rate(), s.seeking)
+	}
+	tt.Advance(80 * time.Millisecond) // 230ms total (< 300ms)
+	tt.KeyUp(ui.KeyRight)
+	tt.Frame()
+	if a.fwd.boosted || !s.seeking || s.seekTarget != 5*time.Second || a.rate() != 1.5 {
+		t.Fatalf("<300ms release: boosted=%v seeking=%v target=%v rate=%gx; want +5s seek at 1.5x", a.fwd.boosted, s.seeking, s.seekTarget, a.rate())
+	}
+}
+
+// #472: every long-video player stage shows the top-center 2x boost capsule
+// while boosted and hides it when released.
+func TestBoostBadgeAcrossLongVideoStages(t *testing.T) {
+	t.Parallel()
+	const badge = "2 倍速播放中 ▸▸"
+	cases := []struct {
+		name  string
+		stage func(a *app, vp *fakeHGVideoPlayer) func(*ui.Context)
+	}{
+		{
+			name: "Bilibili",
+			stage: func(a *app, vp *fakeHGVideoPlayer) func(*ui.Context) {
+				bp := &biliPlayer{pl: players{vp: vp}}
+				a.mode, a.bili = modeBili, &biliApp{player: bp}
+				return func(c *ui.Context) { a.biliStage(c, a.bili, bp, false) }
+			},
+		},
+		{
+			name: "YouTube",
+			stage: func(a *app, vp *fakeHGVideoPlayer) func(*ui.Context) {
+				yp := &ytPlayer{pl: players{vp: vp}}
+				a.mode, a.yt = modeYouTube, &ytApp{player: yp}
+				return func(c *ui.Context) { a.ytStage(c, a.yt, yp) }
+			},
+		},
+		{
+			name: "Renren",
+			stage: func(a *app, vp *fakeHGVideoPlayer) func(*ui.Context) {
+				rp := &rrPlayer{pl: players{vp: vp}}
+				a.mode, a.rr = modeRenren, &rrApp{player: rp}
+				return func(c *ui.Context) { a.rrStage(c, a.rr, rp, false) }
+			},
+		},
+		{
+			name: "MyTV",
+			stage: func(a *app, vp *fakeHGVideoPlayer) func(*ui.Context) {
+				tp := &tvPlayer{pl: players{vp: vp}}
+				a.mode, a.tv = modeTVBox, &tvApp{player: tp}
+				return func(c *ui.Context) { a.tvStage(c, a.tv, tp) }
+			},
+		},
+		{
+			name: "Plugin",
+			stage: func(a *app, vp *fakeHGVideoPlayer) func(*ui.Context) {
+				pl := &pluginPlayer{pl: players{vp: vp}}
+				pa := &pluginApp{id: "test", player: pl}
+				return func(c *ui.Context) { a.pluginStage(c, pa, pl, false) }
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vp := &fakeHGVideoPlayer{dur: time.Minute}
+			a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+			render := tc.stage(a, vp)
+			tt := ui.NewTester(render, 800, 450)
+			tt.Frame()
+			if tt.HasText(badge) {
+				t.Fatalf("%s: boost capsule visible before boost", tc.name)
+			}
+			a.fwd.boosted = true
+			tt.Frame()
+			if !tt.HasText(badge) {
+				t.Fatalf("%s: boost capsule missing while boosted; texts=%q", tc.name, tt.Texts())
+			}
+			a.fwd.boosted = false
+			tt.Frame()
+			if tt.HasText(badge) {
+				t.Fatalf("%s: boost capsule remained visible after release", tc.name)
+			}
+		})
 	}
 }
 

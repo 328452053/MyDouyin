@@ -729,7 +729,7 @@ func (a *app) pluginSeek(pl *pluginPlayer, target time.Duration) {
 		target = max(0, target)
 	}
 	pl.jump(target)
-	pl.dm = dmField{}
+	pl.dm.seek(target)
 }
 
 func (a *app) pluginSeekRelative(d time.Duration) {
@@ -1732,10 +1732,14 @@ func (a *app) pluginLoadDanmaku(p *pluginApp, pl *pluginPlayer, episodeID string
 }
 
 func (a *app) pluginFly(p *pluginApp, pl *pluginPlayer, w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-	if p == nil || pl == nil || (pl.seeking && pl.isSeeking()) {
+	if p == nil || pl == nil {
 		return nil, seekPollEvery
 	}
-	sp := a.speedOf(p.mode())
+	if pl.seeking && pl.isSeeking() {
+		flying, _ := flyDanmakuBullets(a, &pl.dm, pl.danmaku, pl.seekTo, w, h, dmPointer{})
+		return flying, seekPollEvery
+	}
+	sp := a.rateOf(p.mode())
 	t := pl.at() - time.Duration(float64(late)*sp)
 	flying, next := flyDanmakuBullets(a, &pl.dm, pl.danmaku, t, w, h, pt)
 	if next > 0 && sp > 0 {
@@ -2351,6 +2355,7 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 		}
 
 		a.pluginStageStatusOverlay(c, p, pl)
+		a.boostBadge(c)
 		a.stageIndicator(c)
 		subBottom := onOff(wantControls, float32(78), 28)
 		a.syncAndDrawAISubtitle(c, prefix, pl.aiSubSource(), at, pl.paused, false, subBottom, bounds.H)
