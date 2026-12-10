@@ -87,6 +87,7 @@ type settings struct {
 	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
 	CloseToTray           bool          `json:"closeToTray,omitempty"`           // 关闭窗口时缩到托盘 rather than quit
 	MinimizeToTray        bool          `json:"minimizeToTray,omitempty"`        // 最小化窗口时缩到托盘 (#362)
+	AlwaysShowTray        bool          `json:"alwaysShowTray,omitempty"`        // 托盘图标常驻 (#503)
 	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`           // 缩到托盘时继续播放 rather than pause (#362)
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
@@ -244,6 +245,7 @@ func (s settings) equal(other settings) bool {
 		s.PipShape == other.PipShape &&
 		s.CloseToTray == other.CloseToTray &&
 		s.MinimizeToTray == other.MinimizeToTray &&
+		s.AlwaysShowTray == other.AlwaysShowTray &&
 		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
 		s.BlurAction == other.BlurAction &&
 		s.BiliRightClick == other.BiliRightClick &&
@@ -482,6 +484,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.closeToTray = s.CloseToTray
 	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
+	a.alwaysShowTray = s.AlwaysShowTray
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
 		a.blurAction = s.BlurAction
 	}
@@ -544,6 +547,7 @@ func (a *app) loadSettings(file string) {
 	a.backup.saved = a.backup.dav
 	a.settingsSave.setUnknown(unknown)
 	a.settingsFile, a.saved = file, a.current()
+	a.syncTray()
 }
 
 // current is the settings as they are now.
@@ -657,6 +661,7 @@ func (a *app) current() settings {
 		PipShape:              a.pipShape,
 		CloseToTray:           a.closeToTray,
 		MinimizeToTray:        a.minimizeToTray,
+		AlwaysShowTray:        a.alwaysShowTray,
 		TrayKeepsPlaying:      a.trayKeepsPlaying,
 		BlurAction:            a.blurAction,
 		BiliRightClick:        string(a.biliRight[0]),
@@ -2153,6 +2158,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		})
 		s.row("最小化窗口时缩到托盘", "最小化时也收进托盘；在托盘里不再按「切走窗口时」处理", func() {
 			ui.Switch(c.Key("minimizeToTray"), &a.minimizeToTray).Label(tl("最小化窗口时缩到托盘"))
+		})
+		s.row("托盘图标常驻", "启动后始终在系统托盘显示图标，关闭或恢复窗口后仍保持常驻", func() {
+			on := a.alwaysShowTray
+			if ui.Switch(c.Key("alwaysShowTray"), &on).Label(tl("托盘图标常驻开关")).Changed() {
+				a.setAlwaysShowTray(on)
+			}
 		})
 		s.row("缩到托盘时继续播放", "关闭或最小化到托盘后不暂停，适合听音乐", func() {
 			ui.Switch(c.Key("trayKeepsPlaying"), &a.trayKeepsPlaying).Label(tl("缩到托盘时继续播放"))

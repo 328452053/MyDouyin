@@ -940,3 +940,43 @@ func TestSettingsPreserveUnknownFieldsOnSave(t *testing.T) {
 		t.Fatalf("futureNested = %#v, want preserved object", got["futureNested"])
 	}
 }
+
+func TestAlwaysShowTraySettingToggleAndPersistence(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	factory, created := fakeTrayFactory()
+	a := withRoots(&app{
+		pages:   []*page{stub("推荐", 1)},
+		newTray: factory,
+	})
+	a.loadSettings(file)
+	tt := newTester(a)
+	tt.SetSize(1024, 720)
+	a.openSettings(settingsLook)
+	tt.Frame()
+
+	if !tt.HasText("托盘图标常驻") {
+		t.Fatalf("settings look page missing 托盘图标常驻: %q", tt.Texts())
+	}
+	tvClickScrolled(t, a, tt, "托盘图标常驻开关")
+	tt.Frame()
+	if !a.alwaysShowTray || len(*created) != 1 || a.tray == nil {
+		t.Fatalf("enabling 托盘图标常驻 in settings failed: alwaysShowTray=%v created=%d tray=%v", a.alwaysShowTray, len(*created), a.tray)
+	}
+	flushTestSettings(t, a)
+	raw, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(raw), `"alwaysShowTray": true`) {
+		t.Fatalf("expected alwaysShowTray persisted, got %s (%v)", raw, err)
+	}
+
+	next := &app{}
+	next.loadSettings(file)
+	if !next.alwaysShowTray {
+		t.Fatal("reloaded settings lost alwaysShowTray")
+	}
+
+	tvClickScrolled(t, a, tt, "托盘图标常驻开关")
+	tt.Frame()
+	if a.alwaysShowTray || a.tray != nil || !(*created)[0].destroyed {
+		t.Fatalf("disabling 托盘图标常驻 in settings did not tear down tray: alwaysShowTray=%v tray=%v destroyed=%v", a.alwaysShowTray, a.tray, (*created)[0].destroyed)
+	}
+}
