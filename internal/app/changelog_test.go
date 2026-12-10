@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,12 +84,24 @@ func TestParseRealRepoChangelogAndSettingsUI(t *testing.T) {
 	SetEmbeddedChangelog(string(raw))
 	t.Cleanup(func() { SetEmbeddedChangelog(prev) })
 
+	mygoRaw, err := os.ReadFile(filepath.Join("..", "..", "mygo.json"))
+	if err != nil {
+		t.Fatalf("read repo mygo.json: %v", err)
+	}
+	var mygoCfg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(mygoRaw, &mygoCfg); err != nil || strings.TrimSpace(mygoCfg.Version) == "" {
+		t.Fatalf("parse mygo.json version: err=%v ver=%q", err, mygoCfg.Version)
+	}
+	wantVer := strings.TrimSpace(mygoCfg.Version)
+
 	rels := embeddedChangelogReleases()
 	if len(rels) < 20 {
 		t.Fatalf("expected many releases from real CHANGELOG.md, got %d", len(rels))
 	}
-	if rels[0].Version != "0.3.2" {
-		t.Fatalf("top release = %q, want 0.3.2", rels[0].Version)
+	if rels[0].Version != wantVer {
+		t.Fatalf("top release = %q, want %s", rels[0].Version, wantVer)
 	}
 	for _, kw := range []string{"隐身", "分屏", "下载", "倍速"} {
 		hits, count := filterChangelog(rels, "", kw)
@@ -115,7 +128,7 @@ func TestParseRealRepoChangelogAndSettingsUI(t *testing.T) {
 		t.Fatalf("click 查看更新日志: %v", err)
 	}
 	tt.Frame()
-	if !a.upd.changelogOpen || !tt.HasText("历史更新日志") || !tt.HasText("全部版本") || !tt.HasText("v0.3.2") {
+	if !a.upd.changelogOpen || !tt.HasText("历史更新日志") || !tt.HasText("全部版本") || !tt.HasText("v"+wantVer) {
 		t.Fatalf("changelog viewer did not open properly: open=%v texts=%q", a.upd.changelogOpen, tt.Texts())
 	}
 
