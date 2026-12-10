@@ -93,11 +93,6 @@ func (a *app) applyProxySetting(raw string) error {
 			}
 		}
 	}
-	if a.ig != nil && a.ig.svc != nil {
-		if err := a.ig.svc.SetProxy(trimmed); err != nil {
-			return err
-		}
-	}
 	if a.pluginReg != nil {
 		if err := a.pluginReg.SetProxy(trimmed); err != nil {
 			return err
