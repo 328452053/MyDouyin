@@ -680,6 +680,9 @@ func TestBiliDownloadCoverDanmakuAndSubtitleSidecarsAndSettings(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(dlRoot, "单视频封面与字幕测试.xml")); err != nil || !strings.Contains(string(got), "名场面打卡") {
 		t.Fatalf("single video danmaku xml mismatch: err=%v got=%q", err, got)
 	}
+	if got, err := os.ReadFile(filepath.Join(dlRoot, "单视频封面与字幕测试.ass")); err != nil || !strings.Contains(string(got), "PlayResX: 1920") || !strings.Contains(string(got), "名场面打卡") {
+		t.Fatalf("single video danmaku ass mismatch: err=%v got=%q", err, got)
+	}
 	if got, err := os.ReadFile(filepath.Join(dlRoot, "单视频封面与字幕测试.zh-CN.srt")); err != nil || !strings.Contains(string(got), "00:00:01,500 --> 00:00:03,250") || !strings.Contains(string(got), "第一句字幕") {
 		t.Fatalf("single video subtitle srt mismatch: err=%v got=%q", err, got)
 	}
@@ -735,6 +738,7 @@ func TestBiliDownloadCoverDanmakuAndSubtitleSidecarsAndSettings(t *testing.T) {
 	for _, forbidden := range []string{
 		filepath.Join(dlRoot, "关闭侧车测试.jpg"),
 		filepath.Join(dlRoot, "关闭侧车测试.xml"),
+		filepath.Join(dlRoot, "关闭侧车测试.ass"),
 		filepath.Join(dlRoot, "关闭侧车测试.zh-CN.srt"),
 	} {
 		if onDiskFile(forbidden) {

@@ -74,6 +74,8 @@ type dyDownloads struct {
 
 	saveCover          bool            // persisted: 下载时保存封面 (#473)
 	saveDanmakuSub     bool            // persisted: 下载时保存字幕与弹幕 (#473)
+	danmakuFormat      string          // persisted: 弹幕保存格式 "", "both", "ass", "xml" (#473)
+	convertingASS      bool            // batch XML -> ASS conversion running in background (#473)
 	hgDetailPickSeries string          // 红果 detail page single-episode download pick mode
 	hgWholeLoading     map[string]bool // 红果 seriesIDs currently resolving multi-season episodes
 }
@@ -120,7 +122,7 @@ func (a *app) playDownloadedFile(j *dyDownloadJob) {
 		a.toast = "本地文件不存在，可能已被移动或删除"
 		return
 	}
-	if j.Platform == platformBili || onDiskFile(videoSidecarBase(j.Dst)+".xml") || len(loadLocalSubtitleSidecars(j.Dst)) > 0 {
+	if j.Platform == platformBili || onDiskFile(videoSidecarBase(j.Dst)+".xml") || onDiskFile(videoSidecarBase(j.Dst)+".ass") || len(loadLocalSubtitleSidecars(j.Dst)) > 0 {
 		a.biliPlayDownloadedJob(j)
 		return
 	}
@@ -170,7 +172,39 @@ func (a *app) downloadSidecarOpts() downloadSidecarOpts {
 	return downloadSidecarOpts{
 		SaveCover:      a.dl.saveCover,
 		SaveDanmakuSub: a.dl.saveDanmakuSub,
+		DanmakuFormat:  normalizeDanmakuFormat(a.dl.danmakuFormat),
 	}
+}
+
+// startBatchConvertDanmakuASS converts existing .xml danmaku files under the
+// current download directory into .ass files in a background goroutine (#473).
+func (a *app) startBatchConvertDanmakuASS() {
+	if a.dl.convertingASS {
+		return
+	}
+	a.dl.convertingASS = true
+	go func() {
+		dir, err := downloadsDir()
+		var converted, skipped int
+		if err == nil {
+			converted, skipped, err = convertDirDanmakuXMLToASS(dir)
+		}
+		a.post(func() {
+			a.dl.convertingASS = false
+			switch {
+			case err != nil && converted == 0:
+				a.toast = fmt.Sprintf("弹幕转换失败：%s", err.Error())
+			case converted > 0 && skipped > 0:
+				a.toast = fmt.Sprintf("已将 %d 个 XML 弹幕转换为 ASS（跳过 %d 个已存在）", converted, skipped)
+			case converted > 0:
+				a.toast = fmt.Sprintf("已将 %d 个 XML 弹幕转换为 ASS", converted)
+			case skipped > 0:
+				a.toast = fmt.Sprintf("当前下载目录的 %d 个 XML 弹幕均已有对应 ASS", skipped)
+			default:
+				a.toast = "当前下载目录没有待转换的 XML 弹幕"
+			}
+		})
+	}()
 }
 
 // A batch is 我的喜欢 or 我的收藏 downloaded whole (下载全部): one step
@@ -647,7 +681,7 @@ func (a *app) downloadsDialog(c *ui.Context) {
 }
 
 // saveDySidecars writes optional cover (<basename>.jpg), subtitles
-// (<basename>.<lang>.srt), and Douyin danmaku (<basename>.xml) beside a
+// (<basename>.<lang>.srt), and Douyin danmaku (<basename>.ass / .xml) beside a
 // downloaded Douyin/TikTok video. Best-effort: errors are logged only.
 func saveDySidecars(ctx context.Context, client dyClient, v dy.Video, dst string, opts downloadSidecarOpts) {
 	if opts.SaveCover {
@@ -713,7 +747,7 @@ func saveDySidecars(ctx context.Context, client dyClient, v dy.Video, dst string
 					Text:  d.Text,
 				})
 			}
-			writeDanmakuXMLSidecar(dst, 0, entries)
+			writeDanmakuSidecars(dst, 0, entries, opts.DanmakuFormat, v.H > v.W)
 		}
 	}
 }
