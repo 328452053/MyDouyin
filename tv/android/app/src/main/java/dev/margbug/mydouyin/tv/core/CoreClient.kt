@@ -129,6 +129,10 @@ class CoreClient(
     // --- playback ---
 
     suspend fun play(request: PlayRequest): PlaySession = post(v1("play"), request)
+    suspend fun closePlay(sessionId: String) {
+        if (sessionId.isBlank()) return
+        send<Unit>("DELETE", v1("play", sessionId))
+    }
     suspend fun reportProgress(report: ProgressReport) { post<ProgressReport, Unit>(v1("play", "progress"), report) }
     suspend fun interact(request: InteractRequest): PlayActions = post(v1("play", "interact"), request)
 

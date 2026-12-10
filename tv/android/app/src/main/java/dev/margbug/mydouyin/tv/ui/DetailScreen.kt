@@ -2,6 +2,7 @@ package dev.margbug.mydouyin.tv.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -58,7 +59,13 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
     val card = det?.card ?: ui.card
     val isTv = LocalIsTv.current
     val play = remember { FocusRequester() }
-    Box(Modifier.fillMaxSize().background(Color.Black).focusProperties { onEnter = { if (blocked) cancelFocusChange() } }) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
+            .focusGroup(),
+    ) {
         Cover(LocalCoverUrl.current(card), Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.75f).align(Alignment.TopEnd), alpha = 0.5f)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.3f to Color.Black, 0.75f to Color(0x80000000), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 0.8f to Color.Black)))
@@ -100,8 +107,8 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
             }
         }
     }
-    if (isTv) LaunchedEffect(det != null) {
-        if (det != null) {
+    if (isTv) LaunchedEffect(det != null, blocked) {
+        if (det != null && !blocked) {
             withFrameNanos { }
             runCatching { play.requestFocus() }
         }

@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             CompositionLocalProvider(LocalIsTv provides isTv) {
-                if (!isTv) BackHandler {
+                BackHandler {
                     vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN))
                     vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.UP))
                 }

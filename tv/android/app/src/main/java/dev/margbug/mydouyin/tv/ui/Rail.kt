@@ -100,9 +100,12 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         focusManager.clearFocus()
         contentSelected()
     }
+    fun enterContent() {
+        if (isTv) vm.intent(UiIntent.EnterContent) else contentSelected()
+    }
     fun openPage(page: Page) {
         vm.showPage(page)
-        if (!isTv) contentSelected()
+        enterContent()
     }
     Box(
         modifier
@@ -127,7 +130,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                 vm = vm,
                 expanded = expanded,
                 afterPointerClick = ::leaveRailAfterPointerClick,
-                onModeSwitched = { if (!isTv) contentSelected() },
+                onModeSwitched = ::enterContent,
             )
             Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(Color(0x22FFFFFF)))
             val channels = vm.channels.valueOrNull.orEmpty()
@@ -142,7 +145,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                         afterPointerClick = ::leaveRailAfterPointerClick,
                     ) {
                         vm.selectChannel(tab)
-                        if (!isTv) contentSelected()
+                        enterContent()
                     }
                 }
             }

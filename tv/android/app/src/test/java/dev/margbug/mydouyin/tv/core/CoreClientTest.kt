@@ -100,6 +100,20 @@ class CoreClientTest {
     }
 
     @Test
+    fun closePlaySendsDeleteAndSkipsBlankSessionId() = runBlocking {
+        client.closePlay("")
+        client.closePlay("   ")
+        assertEquals(0, server.requestCount)
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        client.closePlay("live-sess-42")
+        val req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/api/v1/play/live-sess-42", req.path)
+        assertEquals("Bearer t0k3n", req.getHeader("Authorization"))
+    }
+
+    @Test
     fun errorsCarryTheContractErrorBody() = runBlocking {
         server.enqueue(json("""{"error":{"code":"need_proxy","message":"需要海外代理","action":"proxy"}}""", 502))
         try {

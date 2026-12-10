@@ -4,14 +4,23 @@ import android.content.ContextWrapper
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import dev.margbug.mydouyin.tv.core.Aspect
+import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.TvSettings
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -237,5 +246,72 @@ class ShortStageTest {
         val buffering = requireNotNull(audioStageInfo(xmSession, origin, "", isPlaying = true, buffering = true))
         assertEquals("缓冲中…", buffering.statusText)
         assertFalse(buffering.active)
+    }
+
+    @Test
+    fun closingReplacingAndSuspendingSessionsSendDeletePlayRequests() {
+        val deleted = CopyOnWriteArrayList<String>()
+        var nextDeleteLatch = CountDownLatch(1)
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                if (request.method == "DELETE" && path.startsWith("/api/v1/play/")) {
+                    deleted += path
+                    nextDeleteLatch.countDown()
+                    return MockResponse().setResponseCode(if (path.endsWith("/live-4")) 404 else 204)
+                }
+                return MockResponse().setResponseCode(204)
+            }
+        }
+        server.start()
+        try {
+            val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString().trimEnd('/'), token = "tok"))
+            val pb = PlaybackController(
+                ContextWrapper(null),
+                CoroutineScope(Dispatchers.Unconfined),
+                { client },
+                { TvSettings() },
+                {},
+            )
+
+            // 1. Replacing an active session closes the previous session ID immediately.
+            val live1 = PlaySession(sessionId = "live-1", source = Mode.LIVE, id = "room1", streamUrl = "http://127.0.0.1/1.flv", isLive = true)
+            val live2 = PlaySession(sessionId = "live-2", source = Mode.LIVE, id = "room2", streamUrl = "http://127.0.0.1/2.flv", isLive = true)
+            pb.applyOpenedState(live1, PlayRequest(Mode.LIVE, "room1"))
+            pb.applyOpenedState(live2, PlayRequest(Mode.LIVE, "room2"))
+            assertTrue(nextDeleteLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf("/api/v1/play/live-1"), deleted.toList())
+
+            // 2. Suspending (Activity onStop) closes the live session and prepares a reopen request for onStart.
+            nextDeleteLatch = CountDownLatch(1)
+            pb.suspend()
+            assertTrue(nextDeleteLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf("/api/v1/play/live-1", "/api/v1/play/live-2"), deleted.toList())
+            assertEquals(PlayRequest(Mode.LIVE, "room2") to null, pb.reopenRequestAfterSuspend())
+
+            // 3. prepareSwitch tears down the outgoing session once, and close() does not duplicate it.
+            nextDeleteLatch = CountDownLatch(1)
+            val vod = PlaySession(sessionId = "vod-3", source = Mode.BILI, id = "BV1", streamUrl = "http://127.0.0.1/3.mp4")
+            pb.applyOpenedState(vod, PlayRequest(Mode.BILI, "BV1"))
+            pb.prepareSwitch()
+            assertTrue(nextDeleteLatch.await(3, TimeUnit.SECONDS))
+            pb.close()
+            Thread.sleep(100)
+            assertEquals(listOf("/api/v1/play/live-1", "/api/v1/play/live-2", "/api/v1/play/vod-3"), deleted.toList())
+
+            // 4. close() sends DELETE and tolerates an older core returning 404 without crashing.
+            nextDeleteLatch = CountDownLatch(1)
+            val live4 = PlaySession(sessionId = "live-4", source = Mode.LIVE, id = "room4", streamUrl = "http://127.0.0.1/4.flv", isLive = true)
+            pb.applyOpenedState(live4, PlayRequest(Mode.LIVE, "room4"))
+            pb.close()
+            assertTrue(nextDeleteLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(
+                listOf("/api/v1/play/live-1", "/api/v1/play/live-2", "/api/v1/play/vod-3", "/api/v1/play/live-4"),
+                deleted.toList(),
+            )
+        } finally {
+            server.shutdown()
+        }
     }
 }

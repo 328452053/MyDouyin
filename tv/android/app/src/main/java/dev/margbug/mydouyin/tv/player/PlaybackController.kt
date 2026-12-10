@@ -102,6 +102,8 @@ class PlaybackController(
     private var liveSocket: WebSocket? = null
     private val loadedSegments = HashSet<Int>()
     private var endedFired = false
+    /** Core session ID that has not yet been torn down with `DELETE /api/v1/play/{id}` (#468). */
+    private var activeCoreSessionId: String? = null
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
@@ -135,6 +137,7 @@ class PlaybackController(
         firstFrameJob?.cancel()
         firstFrameJob = null
         closeLive()
+        closeCoreSession()
         danmaku.clear()
         loadedSegments.clear()
         switching = true
@@ -172,6 +175,12 @@ class PlaybackController(
 
     internal fun applyOpenedState(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
         val previous = this.session
+        val previousCoreId = activeCoreSessionId
+        val nextCoreId = session.sessionId.takeIf { it.isNotBlank() }
+        activeCoreSessionId = nextCoreId
+        if (previousCoreId != null && previousCoreId != nextCoreId) {
+            closeCoreSession(previousCoreId)
+        }
         val keepRendered = !switching &&
             renderedFirstFrame &&
             previous != null &&
@@ -200,6 +209,7 @@ class PlaybackController(
         firstFrameJob?.cancel()
         firstFrameJob = null
         closeLive()
+        closeCoreSession()
         player?.release()
         player = null
         session = null
@@ -217,19 +227,34 @@ class PlaybackController(
         boosted = false
     }
 
-    /** Activity onStop: free the decoders, remember where we were. */
+    /** Activity onStop: free the decoders, stop the core's upstream stream, and remember where we were. */
     fun suspend() {
-        val p = player ?: return
-        resumeAtMs = p.currentPosition
-        resumePlaying = p.playWhenReady
-        if (!switching) reportProgress()
+        val p = player
+        if (p != null) {
+            resumeAtMs = p.currentPosition
+            resumePlaying = p.playWhenReady
+            if (!switching) reportProgress()
+            p.release()
+            player = null
+            renderedFirstFrame = false
+        }
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
         closeLive()
-        p.release()
-        player = null
-        renderedFirstFrame = false
+        closeCoreSession()
+    }
+
+    /**
+     * When [suspend] tore down the core's PlayScope on `onStop`, returning to the foreground needs
+     * a fresh `POST /api/v1/play` rather than re-preparing the closed session's stream URL.
+     */
+    internal fun reopenRequestAfterSuspend(): Pair<PlayRequest, Int?>? {
+        val s = session ?: return null
+        val r = request ?: return null
+        if (player != null || activeCoreSessionId != null) return null
+        val startAtSec = if (s.isLive) null else (resumeAtMs / 1000).toInt()
+        return r to startAtSec
     }
 
     /** Activity onStart: rebuild the player if a session was open. */
@@ -432,6 +457,15 @@ class PlaybackController(
     private fun closeLive() {
         liveSocket?.cancel()
         liveSocket = null
+    }
+
+    private fun closeCoreSession(sessionId: String? = activeCoreSessionId) {
+        val id = sessionId?.takeIf { it.isNotBlank() } ?: return
+        if (id == activeCoreSessionId) activeCoreSessionId = null
+        val c = client() ?: return
+        scope.launch {
+            runCatching { c.closePlay(id) }.onFailure { Log.w("Playback", "closePlay($id) failed: ${it.message}") }
+        }
     }
 
     private fun startFirstFrameFallback(sessionId: String) {

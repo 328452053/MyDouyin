@@ -2,6 +2,7 @@ package dev.margbug.mydouyin.tv.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,7 +86,8 @@ fun CreatorScreen(vm: AppViewModel, blocked: Boolean) {
 
     Box(
         Modifier.fillMaxSize().background(TvColors.ground)
-            .focusProperties { onEnter = { if (blocked) cancelFocusChange() } },
+            .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
+            .focusGroup(),
     ) {
         BoxWithConstraints(
             if (isTv) Modifier.fillMaxSize().padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV)

@@ -529,6 +529,8 @@ class AppViewModel internal constructor(
         private set
     var pairing by mutableStateOf<PairUi?>(null)
         private set
+    var companionManualOpen by mutableStateOf(false)
+        private set
     var sources by mutableStateOf<Load<TvboxSources>>(Load.Loading)
         private set
     var disk by mutableStateOf<DiskUi?>(null)
@@ -619,6 +621,13 @@ class AppViewModel internal constructor(
             }
             return false
         }
+        if (webLogin != null) {
+            if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN) {
+                closeWebLogin()
+                return true
+            }
+            return false
+        }
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && remote == RemoteState.BrowseContent && backInsidePage()) return true
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) showPlayerChrome()
         return apply(RemoteMachine.onKey(remote, input))
@@ -627,6 +636,7 @@ class AppViewModel internal constructor(
     /** Back inside a pane with its own depth (disk folders, the pairing pad, the T9 letter picker) steps back there first. */
     private fun backInsidePage(): Boolean = when {
         page == Page.COMPANION && pairing != null -> { cancelPairing(); true }
+        page == Page.COMPANION && companionManualOpen -> { closeCompanionManual(); true }
         page == Page.SEARCH && search.picking != null -> { cancelPick(); true }
         page == Page.FEED && currentChannel()?.kind == ChannelKind.DISK && disk != null -> diskUp()
         else -> false
@@ -672,7 +682,7 @@ class AppViewModel internal constructor(
                 relatedWorksForId = null
                 shortDrawerTab = ShortDrawerTab.EPISODES
                 playOrigin = null
-                prefetched.clear()
+                clearPrefetched()
             }
             Effect.TogglePlayPause -> playback.togglePlayPause()
             is Effect.SetPlaying -> playback.playWhenReady(effect.playing)
@@ -760,6 +770,7 @@ class AppViewModel internal constructor(
         }
         if (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
         closeWebLogin()
+        closeCompanionManual()
         if (remote == RemoteState.DetailSheet || remote == RemoteState.CreatorSheet || remote is RemoteState.ModePicker || remote is RemoteState.Browse) remote = RemoteState.BrowseContent
     }
 
@@ -1174,6 +1185,8 @@ class AppViewModel internal constructor(
                         }
                         prefetchNext()
                     }
+                } else {
+                    closeCorePlayAsync(s.sessionId)
                 }
             }.onFailure { e ->
                 showError(e)
@@ -1237,8 +1250,14 @@ class AppViewModel internal constructor(
     fun dismissSleepExpired() {
         if (!sleepTimer.state.isExpired) return
         sleepTimer.dismissExpired()
-        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
-            playback.resumeFromSleep()
+        when (remote) {
+            is RemoteState.LongPlayer, is RemoteState.ShortFeed -> {
+                val reopen = playback.reopenRequestAfterSuspend()
+                if (reopen != null) resolve(reopen.first, reopen.second) else playback.resumeFromSleep()
+            }
+            RemoteState.BrowseRail -> run(Effect.FocusRail)
+            RemoteState.BrowseContent -> run(Effect.FocusContent)
+            else -> Unit
         }
     }
 
@@ -1378,7 +1397,23 @@ class AppViewModel internal constructor(
         val key = keyOf(req)
         if (prefetched.containsKey(key)) return
         val c = client ?: return
-        viewModelScope.launch { runCatching { c.play(req) }.onSuccess { prefetched[key] = it } }
+        viewModelScope.launch {
+            runCatching { c.play(req) }.onSuccess { s ->
+                if (remote is RemoteState.ShortFeed) prefetched[key] = s else closeCorePlayAsync(s.sessionId)
+            }
+        }
+    }
+
+    private fun closeCorePlayAsync(sessionId: String) {
+        if (sessionId.isBlank()) return
+        val c = client ?: return
+        viewModelScope.launch { runCatching { c.closePlay(sessionId) } }
+    }
+
+    private fun clearPrefetched() {
+        val unused = prefetched.values.map { it.sessionId }
+        prefetched.clear()
+        unused.forEach(::closeCorePlayAsync)
     }
 
     fun loadComments() {
@@ -1718,15 +1753,16 @@ class AppViewModel internal constructor(
     }
 
     /** Opens the system installer on the checked APK, or asks for the permission Android 8 wants first. */
-    fun installUpdate() {
+    fun installUpdate(force: Boolean = false) {
         val r = update as? UpdateUi.Ready ?: return
         if (r.installing) return
         val app = getApplication<Application>()
-        if (!ApkInstall.allowed(app)) {
+        val allowed = ApkInstall.allowed(app)
+        if (!force && !allowed && !r.permissionAttempted) {
             update = r.copy(needsPermission = true, installing = false)
             return
         }
-        update = r.copy(needsPermission = false, installing = true)
+        update = r.copy(needsPermission = !allowed, installing = true)
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { ApkInstall.start(app, File(r.path)) } }
@@ -1750,7 +1786,18 @@ class AppViewModel internal constructor(
     }
 
     fun allowInstalls() {
-        if (!ApkInstall.openPermissionSettings(getApplication())) showToast("请在系统设置 → 安全里允许 MyDouyin 安装未知应用")
+        val ready = update as? UpdateUi.Ready
+        if (ApkInstall.openPermissionSettings(getApplication())) {
+            if (ready != null) update = ready.copy(permissionAttempted = true)
+            return
+        }
+        if (ready != null) {
+            update = ready.copy(permissionAttempted = true)
+            showToast("打不开系统权限页，正在尝试直接调用安装器…")
+            installUpdate(force = true)
+        } else {
+            showToast("请在系统设置 → 安全里允许 MyDouyin 安装未知应用")
+        }
     }
 
     /** Back from the system page that grants the install permission: carry on installing. */
@@ -1963,8 +2010,13 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun beginPairing(peer: CompanionPeer) { pairing = PairUi(peer) }
+    fun beginPairing(peer: CompanionPeer) {
+        companionManualOpen = false
+        pairing = PairUi(peer)
+    }
     fun cancelPairing() { pairing = null }
+    fun toggleCompanionManual() { companionManualOpen = !companionManualOpen }
+    fun closeCompanionManual() { companionManualOpen = false }
 
     fun pairDigit(d: String) {
         val p = pairing ?: return
@@ -2211,13 +2263,20 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- lifecycle
 
-    fun onStart() = playback.resume()
+    fun onStart() {
+        val reopen = playback.reopenRequestAfterSuspend()
+        if (reopen != null) {
+            if (!sleepTimer.state.isExpired) resolve(reopen.first, reopen.second)
+        } else {
+            playback.resume()
+        }
+    }
     fun onStop() = playback.suspend()
 
     fun trimMemory(level: Int) {
         CoreRuntime.trimMemory(level)
         val plan = planMemoryTrim(level)
-        if (plan.clearPrefetched) prefetched.clear()
+        if (plan.clearPrefetched) clearPrefetched()
         when (plan.imageCache) {
             ImageTrimAction.NONE -> Unit
             ImageTrimAction.HALF -> imageLoader?.memoryCache?.let { mc -> mc.trimToSize(mc.size / 2) }

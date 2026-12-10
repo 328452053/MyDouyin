@@ -395,7 +395,10 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(root)
-            .focusProperties { canFocus = !overlayBlocking }
+            .focusProperties {
+                canFocus = !overlayBlocking
+                onEnter = { if (overlayBlocking) cancelFocusChange() }
+            }
             .focusable()
             .playerPointerInput(vm),
     ) {
@@ -1077,7 +1080,10 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(root)
-            .focusProperties { canFocus = !docked && !drawer && !options && !overlayBlocking }
+            .focusProperties {
+                canFocus = !docked && !drawer && !options && !overlayBlocking
+                onEnter = { if (overlayBlocking) cancelFocusChange() }
+            }
             .focusable()
             .playerPointerInput(vm),
     ) {

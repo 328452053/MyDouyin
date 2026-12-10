@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -49,6 +50,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -408,6 +410,7 @@ private fun T9Keypad(vm: AppViewModel, picking: String?) {
             returnTo = null
         }
     }
+    BackHandler(enabled = picking != null) { vm.cancelPick() }
     Box {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             T9.KEYS.keys.chunked(3).forEach { row ->
@@ -594,7 +597,7 @@ fun HistoryPane(vm: AppViewModel) {
                                     onClick = { vm.openCard(card) },
                                     onLongClick = { vm.deleteHistory(card) },
                                     onFocused = { vm.onCardFocused(card, focusKey) },
-                                    restoreFocus = vm.restoreFocusKey == focusKey,
+                                    restoreFocus = vm.restoreFocusKey == focusKey || (i == 0 && vm.restoreFocusKey == FOCUS_FIRST),
                                     onRestored = { vm.restoreFocusKey = null },
                                 )
                             }
@@ -851,8 +854,8 @@ private fun updateLabel(u: UpdateUi): String = when (u) {
     is UpdateUi.Found -> "发现新版本 ${u.update.latest}"
     is UpdateUi.Downloading -> "下载中"
     is UpdateUi.Ready -> when {
-        u.needsPermission -> "等待允许安装"
         u.installing -> "准备安装中…"
+        u.needsPermission -> "等待允许安装"
         else -> "已下载"
     }
     is UpdateUi.Failed -> if (u.update == null) "${u.message} · 重试" else "更新出错"
@@ -883,31 +886,43 @@ private fun UpdateCard(vm: AppViewModel, u: UpdateUi, release: TvUpdate) {
                 )
             }
             is UpdateUi.Ready -> when {
-                u.needsPermission -> Text(
-                    "系统还没允许 MyDouyin 安装应用：在打开的设置页里允许「安装未知应用」，返回后会自动继续安装。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TvColors.textDim,
-                )
                 u.installing -> Text(
                     "正在校验并写入系统安装程序…",
                     style = MaterialTheme.typography.bodySmall,
                     color = TvColors.textDim,
                 )
+                u.needsPermission -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "系统还没允许 MyDouyin 安装应用：可点「去允许安装」在系统设置中开启；部分电视（如小米电视）无独立开关，可直接点「直接尝试安装」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvColors.textDim,
+                    )
+                    if (u.path.isNotBlank()) {
+                        Text(
+                            "安装包路径：${u.path}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TvColors.textFaint,
+                        )
+                    }
+                }
             }
             is UpdateUi.Failed -> Text(u.message, style = MaterialTheme.typography.bodySmall, color = TvColors.danger)
             else -> Unit
         }
-        val (label, action) = when (u) {
-            is UpdateUi.Downloading -> "取消下载" to vm::cancelUpdate
-            is UpdateUi.Ready -> when {
-                u.needsPermission -> "去允许安装" to vm::allowInstalls
-                u.installing -> "准备安装中…" to {}
-                else -> "安装" to vm::installUpdate
+        if (u is UpdateUi.Ready && u.needsPermission && !u.installing) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PillButton("去允许安装", vm::allowInstalls, selected = !u.permissionAttempted)
+                PillButton("直接尝试安装", { vm.installUpdate(force = true) }, selected = u.permissionAttempted)
             }
-            is UpdateUi.Failed -> "重试下载" to vm::downloadUpdate
-            else -> "下载并安装" to vm::downloadUpdate
+        } else {
+            val (label, action) = when (u) {
+                is UpdateUi.Downloading -> "取消下载" to vm::cancelUpdate
+                is UpdateUi.Ready -> if (u.installing) "准备安装中…" to {} else "安装" to { vm.installUpdate() }
+                is UpdateUi.Failed -> "重试下载" to vm::downloadUpdate
+                else -> "下载并安装" to vm::downloadUpdate
+            }
+            PillButton(label, action, selected = true)
         }
-        PillButton(label, action, selected = true)
     }
 }
 
@@ -982,16 +997,41 @@ private fun SettingRow(
 
 @Composable
 fun CompanionPane(vm: AppViewModel) {
+    val isTv = LocalIsTv.current
     val c = vm.companion
     val pairing = vm.pairing
-    var manualOpen by remember { mutableStateOf(false) }
+    val manualOpen = vm.companionManualOpen
     var manualInput by remember { mutableStateOf("") }
     var manualError by remember { mutableStateOf("") }
+    val discoverFocus = remember { FocusRequester() }
+    val manualFocus = remember { FocusRequester() }
+    var wasManualOpen by remember { mutableStateOf(false) }
+    var wasPairing by remember { mutableStateOf(false) }
+    LaunchedEffect(manualOpen, pairing != null) {
+        if (pairing != null) {
+            wasPairing = true
+        } else if (wasPairing) {
+            wasPairing = false
+            if (isTv && !runCatching { discoverFocus.requestFocus() }.getOrDefault(false)) {
+                withFrameNanos { }
+                runCatching { discoverFocus.requestFocus() }
+            }
+        }
+        if (manualOpen) {
+            wasManualOpen = true
+        } else if (wasManualOpen) {
+            wasManualOpen = false
+            if (pairing == null && isTv && !runCatching { manualFocus.requestFocus() }.getOrDefault(false)) {
+                withFrameNanos { }
+                runCatching { manualFocus.requestFocus() }
+            }
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = 8.dp, end = if (LocalIsTv.current) 80.dp else 0.dp, bottom = 24.dp)
+            .padding(top = 8.dp, end = if (isTv) 80.dp else 0.dp, bottom = 24.dp)
             .focusRestorer(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -1034,17 +1074,19 @@ fun CompanionPane(vm: AppViewModel) {
             PillButton(
                 if (vm.peers == Load.Loading) "正在搜索局域网…" else "搜索局域网里的电脑",
                 {
-                    manualOpen = false
+                    vm.closeCompanionManual()
                     vm.discoverCompanions()
                 },
+                modifier = if (isTv) Modifier.focusRequester(discoverFocus) else Modifier,
                 leading = "⌕",
             )
             PillButton(
                 "手动输入地址",
                 {
                     manualError = ""
-                    manualOpen = !manualOpen
+                    vm.toggleCompanionManual()
                 },
+                modifier = if (isTv) Modifier.focusRequester(manualFocus) else Modifier,
                 selected = manualOpen,
             )
         }
@@ -1055,12 +1097,11 @@ fun CompanionPane(vm: AppViewModel) {
                 error = manualError,
                 onError = { manualError = it },
                 onConfirm = { peer ->
-                    manualOpen = false
                     vm.beginPairing(peer)
                 },
                 onCancel = {
                     manualError = ""
-                    manualOpen = false
+                    vm.closeCompanionManual()
                 },
             )
         }
@@ -1092,6 +1133,15 @@ fun CompanionPane(vm: AppViewModel) {
 /** 6-digit pairing code typed with the D-pad (and the number keys on remotes that have them). */
 @Composable
 private fun PairingPad(vm: AppViewModel, p: PairUi) {
+    val isTv = LocalIsTv.current
+    val firstDigit = remember { FocusRequester() }
+    if (isTv) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { firstDigit.requestFocus() }
+        }
+    }
+    BackHandler { vm.cancelPairing() }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("输入「${p.peer.name.ifEmpty { p.peer.host }}」上显示的 6 位配对码", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1109,7 +1159,13 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
         if (p.busy) Text("正在配对…", color = TvColors.textDim, style = MaterialTheme.typography.bodySmall)
         listOf(listOf("1", "2", "3", "4", "5"), listOf("6", "7", "8", "9", "0", "⌫")).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { d -> PillButton(d, { vm.pairDigit(d) }) }
+                row.forEach { d ->
+                    PillButton(
+                        d,
+                        { vm.pairDigit(d) },
+                        modifier = if (isTv && d == "1") Modifier.focusRequester(firstDigit) else Modifier,
+                    )
+                }
             }
         }
         PillButton("取消", vm::cancelPairing)

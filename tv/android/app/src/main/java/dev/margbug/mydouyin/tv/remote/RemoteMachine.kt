@@ -49,6 +49,8 @@ enum class ShortPhase { FEED_PLAYING, SPEED_2X, SIDE_DRAWER, ACTION_DOCK, OPTION
 sealed interface UiIntent {
     data object FocusedRail : UiIntent
     data object FocusedContent : UiIntent
+    /** A destination was confirmed on the left rail and focus should move into the right-hand content pane. */
+    data object EnterContent : UiIntent
     data object OpenModePicker : UiIntent
     data object ModeChosen : UiIntent
     data object OpenDetail : UiIntent
@@ -123,6 +125,7 @@ object RemoteMachine {
     fun onIntent(state: RemoteState, intent: UiIntent): Transition = when (intent) {
         UiIntent.FocusedRail -> if (state is RemoteState.BrowseContent) Transition(RemoteState.BrowseRail) else Transition(state)
         UiIntent.FocusedContent -> if (state is RemoteState.BrowseRail) Transition(RemoteState.BrowseContent) else Transition(state)
+        UiIntent.EnterContent -> if (state is RemoteState.Browse) Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent)) else Transition(state)
         UiIntent.OpenModePicker -> (state as? RemoteState.Browse)?.let { Transition(RemoteState.ModePicker(it)) } ?: Transition(state)
         UiIntent.ModeChosen -> Transition(RemoteState.BrowseContent, listOf(Effect.FocusContent))
         UiIntent.OpenDetail -> Transition(RemoteState.DetailSheet)
