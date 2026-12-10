@@ -1,12 +1,9 @@
 package dev.margbug.mydouyin.tv.ui
 
 import android.app.Application
-import android.app.UiModeManager
 import android.content.Context
 import android.content.ComponentCallbacks2
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
@@ -266,11 +263,7 @@ enum class ReaderWidth(
     }
 }
 
-internal fun isTvDevice(context: Context): Boolean {
-    val mode = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType
-    return mode == Configuration.UI_MODE_TYPE_TELEVISION ||
-        !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-}
+internal fun isTvDevice(context: Context): Boolean = detectIsTvDevice(context)
 
 internal fun loadReaderFontSp(prefs: SharedPreferences, isTv: Boolean): Int {
     val bounds = readerFontBounds(isTv)

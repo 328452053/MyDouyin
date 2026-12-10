@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -170,7 +171,7 @@ fun SearchPane(vm: AppViewModel) {
             LazyColumn(
                 Modifier.width(200.dp).fillMaxHeight().focusRestorer(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp),
+                contentPadding = PaddingValues(vertical = 6.dp, horizontal = 8.dp),
             ) {
                 item { Text(if (s.text.isEmpty()) "热搜与最近" else "猜你想搜", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim) }
                 items(candidates, key = { it }) { word ->
@@ -551,6 +552,7 @@ private fun TouchSearchPane(vm: AppViewModel) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val fieldFocus = remember { FocusRequester() }
+    var fieldFocused by remember { mutableStateOf(false) }
     val accent = LocalAccent.current
     BackHandler(enabled = locked != null) { vm.exitModeSearch() }
     LaunchedEffect(locked) {
@@ -568,7 +570,11 @@ private fun TouchSearchPane(vm: AppViewModel) {
     }
     Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
-            Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .background(if (fieldFocused) TvColors.surfaceHigh else TvColors.surface, RoundedCornerShape(12.dp))
+                .border(TvDims.focusBorder, if (fieldFocused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -578,7 +584,11 @@ private fun TouchSearchPane(vm: AppViewModel) {
             BasicTextField(
                 value = state.text,
                 onValueChange = vm::setSearchText,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(fieldFocus),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .focusRequester(fieldFocus)
+                    .onFocusChanged { fieldFocused = it.isFocused },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = TvColors.text),
                 cursorBrush = SolidColor(accent),
@@ -790,7 +800,7 @@ fun SettingsPane(vm: AppViewModel) {
         LazyRow(
             modifier = Modifier.fillMaxWidth().focusRestorer(selectedTabFocus),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
+            contentPadding = PaddingValues(vertical = 6.dp, horizontal = 6.dp),
         ) {
             items(SettingsCategory.entries, key = { it.name }) { tab ->
                 PillButton(
@@ -814,7 +824,7 @@ fun SettingsPane(vm: AppViewModel) {
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth().focusRestorer(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = if (isTv) 120.dp else 20.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = if (isTv) 120.dp else 20.dp),
                 ) {
                     when (category) {
                         SettingsCategory.GENERAL -> generalSettingsItems(vm, s, hidden, ::set)
@@ -1053,7 +1063,7 @@ private fun ReleaseNotes(notes: String) {
     var focused by remember { mutableStateOf(false) }
     Box(
         Modifier.fillMaxWidth().heightIn(max = 240.dp)
-            .background(TvColors.ground, RoundedCornerShape(10.dp))
+            .background(if (focused) TvColors.surfaceHigh else TvColors.ground, RoundedCornerShape(10.dp))
             .border(TvDims.focusBorder, if (focused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
@@ -1104,10 +1114,27 @@ private fun SettingRow(
     valueColor: Color = TvColors.textDim,
     onClick: () -> Unit,
 ) {
-    TvSurface(onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(12.dp)) {
+    var focused by remember { mutableStateOf(false) }
+    val labelStyle = MaterialTheme.typography.bodyLarge
+    TvSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        shape = RoundedCornerShape(12.dp),
+        onFocus = { focused = it },
+        focusScale = 1.0f,
+    ) {
         Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = TvColors.text, modifier = Modifier.weight(1f))
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor)
+            Text(
+                label,
+                style = if (focused) labelStyle.copy(fontWeight = FontWeight.SemiBold) else labelStyle,
+                color = if (focused) Color.White else TvColors.text,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (focused && valueColor == TvColors.textDim) TvColors.text else valueColor,
+            )
         }
     }
 }
