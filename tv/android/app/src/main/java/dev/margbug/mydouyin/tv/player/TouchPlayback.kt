@@ -29,9 +29,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
+import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -102,6 +101,7 @@ internal fun TouchPlayerSurface(
     pb: PlaybackController,
     modifier: Modifier,
     scale: TouchVideoScale = TouchVideoScale.FIT,
+    keepContentOnReset: Boolean = false,
 ) {
     val targetResizeMode = when (scale) {
         TouchVideoScale.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -112,12 +112,14 @@ internal fun TouchPlayerSurface(
             useController = false
             resizeMode = targetResizeMode
             setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setKeepContentOnPlayerReset(keepContentOnReset)
             setEnableComposeSurfaceSyncWorkaround(true)
         } },
         modifier = modifier,
         onRelease = { it.player = null },
         update = { view ->
             if (view.resizeMode != targetResizeMode) view.resizeMode = targetResizeMode
+            view.setKeepContentOnPlayerReset(keepContentOnReset)
             if (view.player !== pb.player) view.player = pb.player
         },
     )
@@ -166,6 +168,11 @@ internal fun TouchPlayerHeader(title: String, visible: Boolean, modifier: Modifi
         }
     }
 }
+
+internal const val SHORT_SEEK_STEP_SEC = 10
+
+internal fun shortSeekTarget(positionMs: Long, durationMs: Long, deltaSec: Int): Long =
+    (positionMs + deltaSec * 1000L).coerceIn(0L, durationMs.coerceAtLeast(0L))
 
 internal fun touchSeekPosition(fraction: Float, durationMs: Long): Long =
     (fraction.coerceIn(0f, 1f).toDouble() * durationMs.coerceAtLeast(0)).roundToLong()
@@ -236,6 +243,67 @@ internal fun TouchSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> 
     Text("${formatTime(displayMs / 1000)} / ${formatTime(durationMs / 1000)}", style = MaterialTheme.typography.labelLarge, color = Color.White)
 }
 
+/** Compact single-row seek bar + inline timestamp for the mobile short-feed controls. */
+@Composable
+internal fun TouchShortSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+    var previewMs by remember(durationMs) { mutableStateOf<Long?>(null) }
+    val displayMs = previewMs ?: positionMs
+    val fraction = (displayMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val accent = LocalAccent.current
+    val dragging = previewMs != null
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Canvas(
+            Modifier.weight(1f).height(36.dp)
+                .semantics {
+                    contentDescription = "播放进度"
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    if (durationMs > 0) setProgress {
+                        onSeek(touchSeekPosition(it, durationMs))
+                        true
+                    }
+                }
+                .seekBarInput(durationMs, 8.dp, { previewMs = it }, onSeek),
+        ) {
+            val inset = 8.dp.toPx()
+            val stroke = (if (dragging) 5.dp else 3.dp).toPx()
+            val thumbRadius = (if (dragging) 8.dp else 6.dp).toPx()
+            val start = Offset(inset, center.y)
+            val end = Offset(size.width - inset, center.y)
+            val thumb = Offset(inset + (end.x - inset) * fraction, center.y)
+            drawLine(Color(0x66FFFFFF), start, end, stroke, StrokeCap.Round)
+            drawLine(accent, start, thumb, stroke, StrokeCap.Round)
+            drawCircle(accent, thumbRadius, thumb)
+        }
+        Text(
+            "${formatTime(displayMs / 1000)} / ${formatTime(durationMs / 1000)}",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (dragging) accent else Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Non-interactive Douyin-style bottom progress hairline shown while short-feed controls are hidden. */
+@Composable
+internal fun AmbientProgressBar(positionMs: Long, durationMs: Long, modifier: Modifier = Modifier) {
+    val fraction = (positionMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val accent = LocalAccent.current
+    Canvas(
+        modifier.fillMaxWidth().height(2.5.dp)
+            .semantics {
+                contentDescription = "播放进度条"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+            },
+    ) {
+        drawRect(Color(0x38FFFFFF))
+        drawRect(accent, size = Size(size.width * fraction, size.height))
+    }
+}
+
 /**
  * The touch players' lock against stray touches (#164). Locked, a tap on the picture only brings the
  * lock icon up; the icon unlocks. The state lives in the player screen, so leaving it unlocks.
@@ -291,7 +359,7 @@ internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, on
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
-                    if (lock.locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen, null,
+                    if (lock.locked) TvIcons.Lock else TvIcons.LockOpen, null,
                     colorFilter = ColorFilter.tint(Color.White), modifier = Modifier.size(24.dp),
                 )
             }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -657,6 +658,7 @@ func (a *app) ensureTV() *tvApp {
 // MyTV mode, keeping the player page on the stack so returning resumes.
 func (a *app) tvSuspend() {
 	if a.tv != nil {
+		a.tvClosePanLogin()
 		a.tv.subDialogOpen = false
 		a.tv.siteMenuOpen = false
 		a.tvCheckpoint(true)
@@ -780,15 +782,27 @@ func (a *app) ensureXM() *xmApp {
 	return x
 }
 
+// modeAutoPlaysOnEnter reports whether entering m immediately starts playing
+// feed video/audio without the user picking a card first.
+func modeAutoPlaysOnEnter(m appMode) bool {
+	return m == modeDouyin || m == modeTikTok
+}
+
 func (a *app) xmSuspend() {
+	a.xmSuspendKeepAudio(a.xmBgActive())
+}
+
+func (a *app) xmSuspendKeepAudio(keepAudio bool) {
 	if a.xm != nil {
 		a.xmCloseLogin()
 		a.xm.accountOpen = false
 		a.xm.manuscriptOpen = false
 		a.xm.commentsOpen = false
 		a.xmCheckpoint(true)
-		a.xmSuspendAudio()
-		a.xmClearNowPlaying(a.xm)
+		if !keepAudio {
+			a.xmSuspendAudio()
+			a.xmClearNowPlaying(a.xm)
+		}
 		if a.xm.img != nil {
 			a.xm.img.clear()
 		}
@@ -800,7 +814,7 @@ func (a *app) xmSuspend() {
 }
 
 func (a *app) xmClose() {
-	a.xmSuspend()
+	a.xmSuspendKeepAudio(false)
 	if a.xm != nil && a.xm.svc != nil {
 		_ = a.xm.svc.Close()
 	}
@@ -877,13 +891,58 @@ func (a *app) switchMode(next appMode) {
 		a.paused = a.cur().paused
 		a.fill()
 	}
+	if a.mode != modeXimalaya && a.xmBgActive() {
+		if modeAutoPlaysOnEnter(a.mode) || a.otherModeAudioPlaying() {
+			a.xmSetPaused(true)
+		} else {
+			a.xmSyncBgLoop()
+		}
+	} else if a.mode == modeXimalaya {
+		a.xmSyncBgLoop()
+	}
 	a.applyRate() // a.pages may now be the other short mode's, at its own speed (#217)
 	if a.split.on {
 		a.setVolume(a.volume, a.muted) // each player to the mute of the pane it is in now
 		a.redrawerMode(next)
 	}
 	a.saveSettings()
+	a.scheduleHeapTrim()
 	a.redraw()
+}
+
+// releaseIdleWebViews destroys background WebViews that have no active eval,
+// login modal, or pinned layout so hidden windows do not keep WebContent alive.
+func (a *app) releaseIdleWebViews() {
+	if a.web.warmIdle() && (a.sheet == nil || !a.signedIn) {
+		a.web.destroy()
+	}
+	if a.ttWeb.warmIdle() {
+		a.ttWeb.destroy()
+	}
+	if a.ytWeb.warmIdle() {
+		a.ytWeb.destroy()
+	}
+	a.destroyGuestLiveSignerIfIdle()
+}
+
+// scheduleHeapTrim coalesces an asynchronous FreeOSMemory pass after dropping
+// an outgoing mode's bitmaps or hiding the window to the tray. Headless unit
+// tests skip OS scavenging unless heapTrimFn is explicitly set.
+func (a *app) scheduleHeapTrim() {
+	fn := a.heapTrimFn
+	if fn == nil {
+		if a.win == nil {
+			return
+		}
+		fn = debug.FreeOSMemory
+	}
+	if !a.heapTrimBusy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer a.heapTrimBusy.Store(false)
+		fn()
+	}()
 }
 
 const modeCount = int(modePlugin) + 1
@@ -1807,28 +1866,6 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 	})
 }
 
-func (a *app) brandMenuPopoutButton(c *ui.Context, m appMode, size float32) {
-	if !sideable(m) {
-		return
-	}
-	inSplitWin := a.split.on && a.split.detached && a.split.side == m
-	label := "在副屏窗口打开 " + a.modeTitle(m)
-	b := ui.ButtonBase(c.Key("mode-popout:"+m.String())).Size(size, size).Radius(6).Center().Shrink(0).FocusRing(false).
-		Label(tl(label)).Tooltip(tl("在副屏窗口打开"))
-	switch {
-	case inSplitWin:
-		b.Background(pal.accent.Alpha(onOff(b.Hovered(), float32(0.24), 0.14))).Border(1, pal.accent.Alpha(0.5))
-	case b.Hovered() || b.FocusVisible():
-		b.Background(pal.press).Border(1, pal.hairline)
-	}
-	b.Children(func() {
-		ui.Icon(c, iconExternalWindow).Size(12.5, 12.5).TextColor(onOff(inSplitWin || b.Hovered(), pal.accent, pal.muted))
-	})
-	if b.Clicked() {
-		a.openSplitWindow(m)
-	}
-}
-
 func (a *app) brandMenuGroupRow(c *ui.Context, g modeGroup, groupIdx int) {
 	keyText := modeGroupKeyName(groupIdx)
 	if len(g.modes) == 1 {
@@ -1864,7 +1901,6 @@ func (a *app) brandMenuGroupRow(c *ui.Context, g modeGroup, groupIdx int) {
 				a.brandMenuOpen = false
 			}
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				a.brandMenuPopoutButton(c, m, 24)
 				if keyText != "" {
 					ui.Text(c, tl(keyText)).FontSize(11).TextColor(pal.faint).SingleLine()
 				}
@@ -1985,15 +2021,11 @@ func (a *app) brandMenuGroupRow(c *ui.Context, g modeGroup, groupIdx int) {
 					if tb.Dragging() {
 						a.brandMenuOpen = false
 					}
-					a.brandMenuPopoutButton(c, m, 20)
 				}
 			})
 		}
 
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if !hovered {
-				a.brandMenuPopoutButton(c, primary, 24)
-			}
 			if keyText != "" {
 				ui.Text(c, tl(keyText)).FontSize(11).TextColor(pal.faint).SingleLine()
 			}

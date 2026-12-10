@@ -189,16 +189,40 @@ func (a Account) IsVIP() bool {
 	return a.VIPType > 0
 }
 
-// Session persists authenticated Bilibili Web cookies and refresh token.
+// Session persists authenticated Bilibili Web cookies, refresh token, and
+// optional TV/App OAuth credentials used for personalized app.bilibili.com feeds.
 type Session struct {
-	SESSDATA      string  `json:"sessdata"`
-	BiliJCT       string  `json:"bili_jct"`
-	DedeUserID    string  `json:"dede_user_id"`
-	DedeUserIDMd5 string  `json:"dede_user_id_ckmd5"`
-	SID           string  `json:"sid,omitempty"`
-	BNut          string  `json:"b_nut,omitempty"`
-	RefreshToken  string  `json:"refresh_token"`
-	Account       Account `json:"account"`
+	SESSDATA          string    `json:"sessdata"`
+	BiliJCT           string    `json:"bili_jct"`
+	DedeUserID        string    `json:"dede_user_id"`
+	DedeUserIDMd5     string    `json:"dede_user_id_ckmd5"`
+	SID               string    `json:"sid,omitempty"`
+	BNut              string    `json:"b_nut,omitempty"`
+	RefreshToken      string    `json:"refresh_token"`
+	AccessKey         string    `json:"access_key,omitempty"`
+	AppRefreshToken   string    `json:"app_refresh_token,omitempty"`
+	AppTokenExpiresAt time.Time `json:"app_token_expires_at,omitempty"`
+	Account           Account   `json:"account"`
+}
+
+// HasAppAuth reports whether s holds a non-empty App OAuth access_key that has
+// not expired as of now.
+func (s Session) HasAppAuth(now time.Time) bool {
+	if strings.TrimSpace(s.AccessKey) == "" {
+		return false
+	}
+	if !s.AppTokenExpiresAt.IsZero() && !s.AppTokenExpiresAt.After(now) {
+		return false
+	}
+	return true
+}
+
+// AppAuthManager exposes Bilibili TV/App OAuth QR authorization for obtaining
+// an access_key while keeping the Service interface backwards compatible.
+type AppAuthManager interface {
+	HasAppAuth() bool
+	AppQRGenerate(ctx context.Context) (QRCode, error)
+	AppQRPoll(ctx context.Context, authCode string) (QRPollResult, error)
 }
 
 // QRCode holds a freshly generated Web login QR code.
@@ -273,6 +297,9 @@ type Video struct {
 	// bilibili.com labels it: "充电专属" (UP 主充电), "付费" (UGC 付费) or
 	// "付费合集"; "" for a free video or a list that does not say.
 	PayBadge string
+	// Invalid marks an expired or deleted video (e.g. a favorite folder entry
+	// whose attr != 0 or title is "已失效视频").
+	Invalid bool
 }
 
 // Page is one part (分P) of a multi-part Bilibili video.
@@ -754,6 +781,9 @@ type Service interface {
 	TripleVideo(ctx context.Context, bvid string) (VideoRelation, error)
 	FavFolders(ctx context.Context, aid int64) ([]FavFolder, error)
 	FavoriteVideo(ctx context.Context, aid int64, addIDs, delIDs []int64) error
+	BatchDeleteFavResources(ctx context.Context, folderID int64, aids []int64) error
+	MoveFavResources(ctx context.Context, srcFolderID, dstFolderID int64, aids []int64) error
+	CleanInvalidFavResources(ctx context.Context, folderID int64) error
 	FollowAuthor(ctx context.Context, mid int64, follow bool) error
 	SetAuthorBlocked(ctx context.Context, mid int64, blocked bool) error
 	PostComment(ctx context.Context, aid, rootRPID, parentRPID int64, message string) (Comment, error)
