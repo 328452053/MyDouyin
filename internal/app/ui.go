@@ -1553,6 +1553,10 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 	if ev.Kind == ui.InputPointerDown {
 		s := a.shownVideo()
 		a.picturePress = picturePress{page: p, slot: s, nav: a.lastNav, x: ev.X, y: ev.Y, mouse: ev.Pointer == ui.PointerMouse}
+		if a.effectiveVideoZoom() > 1.005 {
+			st := a.dyZoom()
+			st.dragX, st.dragY, st.dragging = ev.X, ev.Y, true
+		}
 		if tap := a.pictureTap; ev.Clicks >= 2 && s != nil && tap.slot == s && tap.nav == a.lastNav && ev.Time.Sub(tap.at) < time.Second {
 			a.picturePress.second, a.picturePress.toggled = true, tap.toggled
 			a.pictureTap = pictureTap{}
@@ -1568,13 +1572,24 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputPointerMove:
 		press.moved = press.moved || max(dx, dy) >= clickSlop
+		if st := a.dyZoom(); st.dragging && press.moved {
+			st.panX += ev.X - st.dragX
+			st.panY += ev.Y - st.dragY
+			st.dragX, st.dragY = ev.X, ev.Y
+		}
 		return true
 	case ui.InputPointerUp:
 		started := *press
 		*press = picturePress{}
+		zoomedDrag := false
+		if st := a.dyZoom(); st.dragging {
+			st.dragging = false
+			zoomedDrag = started.moved || max(dx, dy) >= clickSlop
+		}
 		if !ev.Canceled && started.page == p && a.cur() == p && started.slot == a.shownVideo() && started.nav == a.lastNav {
 			s := started.slot
 			switch {
+			case zoomedDrag: // panned a zoomed frame instead of swiping the feed (#484)
 			case started.mouse && s != nil && dy >= swipeDistance && dy > dx:
 				a.stepVideo(p, onOff(ev.Y < started.y, 1, -1), time.Now())
 			case started.mouse && (started.moved || max(dx, dy) >= clickSlop): // a drag
@@ -1698,6 +1713,13 @@ func (a *app) stage(c *ui.Context, p *page) {
 		box.Background(ui.Color{})
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool {
+		// Ctrl/Cmd+Wheel or trackpad pinch zooms the video stage instead of
+		// advancing to the previous/next feed item (#484).
+		if p.idx < len(p.list) && !p.list[p.idx].v.IsAlbum() && !a.listen && !a.pipOn {
+			if a.handleVideoZoomInput(ev) {
+				return true
+			}
+		}
 		// A sideways swipe goes through a 图文 post's pictures; up and down, the list.
 		var album *slot
 		if p.idx < len(p.list) && len(p.list[p.idx].photos()) > 1 {
@@ -2232,7 +2254,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
 	ordered := len(a.pages) > 0 && a.cur().ordered()
 	hasChapters := !live && !s.v.IsAlbum() && len(s.v.Chapters) > 0
-	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault())
+	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom())
 	of := slotDuration(s)
 	shown := at
 	if !live && a.dragging {
