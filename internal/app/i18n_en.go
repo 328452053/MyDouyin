@@ -2140,9 +2140,9 @@ var enText = map[string]string{
 	"已推荐给朋友":    "Recommended to friends",
 	"已取消推荐":     "Recommendation removed",
 	// video_rotation.go
-	"旋转画面 · %d°（右键设置保持角度）": "Rotate · %d° (right-click to keep the angle)",
+	"旋转画面 · %d°（长按锁定角度）":   "Rotate · %d° (hold to lock the angle)",
+	"旋转画面 · %d°（已锁定，长按解锁）": "Rotate · %d° (locked, hold to unlock)",
 	"旋转画面": "Rotate",
-	"保持角度": "Keep angle",
 	// watched.go
 	"观看历史: %v": "Watch history: %v",
 	"no author ID (%q), or already in 观看历史: pick another video": "no author ID (%q), or already in Watch history: pick another video",

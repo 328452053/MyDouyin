@@ -1826,7 +1826,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		bounds := box.Bounds()
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, rotationVODBottom))
+		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && rp.hud.overlayHovered
 		pinned := rp.paused || rp.dragging || rp.loading || rp.errMsg != "" ||
 			rp.qualityOpen || rp.speedOpen || rp.volumeOpen || rp.subtitleOpen || rp.dmSettingsOpen || overBar || overOverlay
@@ -1998,6 +1998,7 @@ const (
 	rrPlayerBarSubtitle
 	rrPlayerBarDanmakuSet
 	rrPlayerBarClear
+	rrPlayerBarRotate
 )
 
 const rrPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
@@ -2021,6 +2022,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 		rrPlayerBarSubtitle:   49,
 		rrPlayerBarDanmakuSet: onOff(!rp.playingTrailer, float32(34), 0),
 		rrPlayerBarClear:      73,
+		rrPlayerBarRotate:     onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
 	})
 	col := ui.Column(c.Key("rr-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2098,6 +2100,9 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
+			if show[rrPlayerBarRotate] {
+				a.rotateVideoButton(c)
+			}
 			if iconButton(c.Key("rr-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2105,7 +2110,6 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 				rp.drawerOpen = !rp.drawerOpen
 			}
 		})
-		a.rotateVideoButton(c, rotationVODBottom)
 	})
 }
 
