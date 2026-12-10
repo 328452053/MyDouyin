@@ -285,6 +285,9 @@ var defaultSettings = settings{Danmaku: true, Volume: 1, PlaybackSpeed: 1, AutoU
 // settingsFile is where they are kept; "" without a configuration
 // directory, as in a test.
 func settingsFile() string {
+	if dir := portableConfigRoot(); dir != "" {
+		return filepath.Join(dir, "Douyin", "settings.json")
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return ""
@@ -1802,6 +1805,7 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			a.extPlayerAdvRows(c, s.row)
 		})
 		a.downloadDirRow(c, s.row)
+		a.portableModeRow(c, s.row)
 	})
 
 	s.group("画面与交互", func() {
@@ -1959,7 +1963,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.setPipShape(pipShapes[slices.Index(labels, v)].value)
 			})
 		})
-		s.row("透明度", "窗口置顶和小窗时生效，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
+		s.row("透明度", "调节主窗口与小窗透明度，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
 			tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				if ui.Slider(c.Key("seeThrough"), &tenths, 0, maxSeeThrough*10).Step(1).Width(150).Label(tl("窗口透明度")).Changed() {

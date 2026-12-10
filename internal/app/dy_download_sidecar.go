@@ -338,3 +338,149 @@ func parseVTTTimestamp(s string) (time.Duration, bool) {
 	total := time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(secF*float64(time.Second))
 	return total, true
 }
+
+// localSubtitleSidecar is one parsed local .srt subtitle track sitting next to
+// a downloaded video file (#479).
+type localSubtitleSidecar struct {
+	Lang  string
+	Label string
+	Path  string
+	Cues  []subtitleSRTCue
+}
+
+// parseDanmakuXML parses a Bilibili-compatible XML danmaku sidecar (<d p="...">text</d>)
+// into sorted danmakuXMLEntry items (#479).
+func parseDanmakuXML(raw []byte) []danmakuXMLEntry {
+	type xmlEntry struct {
+		P    string `xml:"p,attr"`
+		Text string `xml:",chardata"`
+	}
+	type xmlDoc struct {
+		Entries []xmlEntry `xml:"d"`
+	}
+	var doc xmlDoc
+	if err := xml.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	out := make([]danmakuXMLEntry, 0, len(doc.Entries))
+	for _, e := range doc.Entries {
+		text := strings.TrimSpace(e.Text)
+		if text == "" {
+			continue
+		}
+		parts := strings.Split(e.P, ",")
+		if len(parts) < 4 {
+			continue
+		}
+		sec, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		if err != nil || sec < 0 {
+			continue
+		}
+		mode, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+		if mode <= 0 {
+			mode = 1
+		}
+		colorU64, _ := strconv.ParseUint(strings.TrimSpace(parts[3]), 10, 32)
+		color := uint32(colorU64)
+		if color == 0 {
+			color = 0xFFFFFF
+		}
+		var ctime int64
+		if len(parts) >= 5 {
+			ctime, _ = strconv.ParseInt(strings.TrimSpace(parts[4]), 10, 64)
+		}
+		var id string
+		if len(parts) >= 8 {
+			id = strings.TrimSpace(parts[7])
+		}
+		out = append(out, danmakuXMLEntry{
+			At:    time.Duration(sec * float64(time.Second)),
+			Mode:  mode,
+			Color: color,
+			CTime: ctime,
+			ID:    id,
+			Text:  text,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].At < out[j].At
+	})
+	return out
+}
+
+// loadLocalDanmakuSidecar reads and parses <basename>.xml beside videoDst, if present.
+func loadLocalDanmakuSidecar(videoDst string) []danmakuXMLEntry {
+	if videoDst == "" {
+		return nil
+	}
+	xmlPath := videoSidecarBase(videoDst) + ".xml"
+	raw, err := os.ReadFile(xmlPath)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	return parseDanmakuXML(raw)
+}
+
+// loadLocalSubtitleSidecars discovers and parses <basename>.*.srt and
+// <basename>.srt sidecar files sitting beside videoDst (#479).
+func loadLocalSubtitleSidecars(videoDst string) []localSubtitleSidecar {
+	if videoDst == "" {
+		return nil
+	}
+	base := videoSidecarBase(videoDst)
+	dir := filepath.Dir(base)
+	prefix := filepath.Base(base)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []localSubtitleSidecar
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		name := ent.Name()
+		lower := strings.ToLower(name)
+		if !strings.HasSuffix(lower, ".srt") {
+			continue
+		}
+		stem := name[:len(name)-4]
+		lang := ""
+		switch {
+		case stem == prefix:
+			lang = "sub"
+		case strings.HasPrefix(stem, prefix+"."):
+			lang = strings.TrimSpace(strings.TrimPrefix(stem, prefix+"."))
+		default:
+			continue
+		}
+		fullPath := filepath.Join(dir, name)
+		raw, err := os.ReadFile(fullPath)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		cues := parseWebVTTToSRT(raw)
+		if len(cues) == 0 {
+			continue
+		}
+		label := lang
+		if label == "" || label == "sub" {
+			label = "本地字幕"
+		}
+		out = append(out, localSubtitleSidecar{
+			Lang:  lang,
+			Label: label,
+			Path:  fullPath,
+			Cues:  cues,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		zi := strings.Contains(strings.ToLower(out[i].Lang), "zh")
+		zj := strings.Contains(strings.ToLower(out[j].Lang), "zh")
+		if zi != zj {
+			return zi
+		}
+		return out[i].Lang < out[j].Lang
+	})
+	return out
+}

@@ -1859,14 +1859,20 @@ func (a *app) showMain() {
 	}
 }
 
+// mainWindowOpacity returns the opacity applied to the main window (1 - seeThrough),
+// regardless of whether always-on-top is enabled (#485).
+func (a *app) mainWindowOpacity() float64 {
+	return 1 - a.seeThrough
+}
+
 // syncAlwaysOnTop applies the main window's always-on-top state without
-// changing workspace visibility (stays on the current macOS Space).
-// A pinned window is as see-through as the user set, an unpinned one opaque.
+// changing workspace visibility (stays on the current macOS Space), and keeps
+// window opacity synced regardless of whether the window is pinned (#485).
 func (a *app) syncAlwaysOnTop() {
 	if a.win != nil {
 		a.win.SetAlwaysOnTop(a.alwaysOnTop)
 		if !a.stealth.hides(a.win) { // 隐身模式 gives it back as it shows
-			a.win.SetOpacity(1 - onOff(a.alwaysOnTop, a.seeThrough, 0))
+			a.win.SetOpacity(a.mainWindowOpacity())
 		}
 	}
 	if a.pip != nil && !a.stealth.hides(a.pip) {
@@ -1886,21 +1892,17 @@ func seeThroughLabel(v float64) string {
 	return fmt.Sprintf("透明度 %d%%", int(math.Round(v*100)))
 }
 
-// setSeeThrough makes the windows on top v see-through, in tenths, for
-// watching over other work (#15), as the keys, the pin button's menu and
-// the settings' slider do.
+// setSeeThrough makes the windows v see-through, in tenths, for watching over
+// other work (#15, #485), as the keys, the pin button's menu and the settings'
+// slider do.
 func (a *app) setSeeThrough(v float64) {
 	a.seeThrough = min(maxSeeThrough, max(0, math.Round(v*10)/10))
 	a.syncAlwaysOnTop()
 }
 
-// pickSeeThrough sets it from the keys or the pin button's menu, and out of
-// 小窗 pins the main window if it is to be see-through, as one under the
-// others has no use for it.
+// pickSeeThrough sets opacity from the keyboard shortcuts without forcing
+// always-on-top (#485).
 func (a *app) pickSeeThrough(v float64) {
-	if a.pip == nil && v > 0.05 {
-		a.alwaysOnTop = true
-	}
 	a.setSeeThrough(v)
 	a.toast = seeThroughLabel(a.seeThrough)
 }
@@ -4863,6 +4865,7 @@ func (a *app) startDouyinServices() {
 
 // Run opens the window and blocks until it closes.
 func Run() error {
+	initPortablePaths()
 	// One runs: two would share the login, and Douyin's scripts in each page
 	// renew the device's signing keys, which Douyin then holds the other's
 	// writes against, answering 用户未登录 and ending the session (2026-11-17,
@@ -4874,11 +4877,23 @@ func Run() error {
 	var cliQueue cliInbox
 	mygo.App.OnSecondInstance(func(args []string, _ string) { cliQueue.push(args) })
 	startLog(logDir()) // after the lock: a second instance would rotate the first's log
-	c, err := dy.New()
+	var (
+		c   *dy.Client
+		err error
+	)
+	if cfgRoot := portableConfigRoot(); cfgRoot != "" {
+		tr := &http.Transport{}
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+			tr = dt.Clone()
+		}
+		c, err = dy.NewAt(filepath.Join(cfgRoot, "Douyin"), tr)
+	} else {
+		c, err = dy.New()
+	}
 	if err != nil {
 		return err
 	}
-	cache, err := os.UserCacheDir()
+	cache, err := appUserCacheDir()
 	if err != nil {
 		return err
 	}

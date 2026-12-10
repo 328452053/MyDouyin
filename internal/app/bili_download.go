@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -128,7 +129,48 @@ func biliParseJobID(raw string) (kind, bvid string, epID, cid int64, ok bool) {
 	}
 }
 
+type biliDLQualityOption struct {
+	qn    int // 0 = follow active playback quality
+	label string
+}
+
+var biliDLQualityOptions = []biliDLQualityOption{
+	{0, "跟随播放"},
+	{120, "4K"},
+	{112, "1080P高码"},
+	{80, "1080P"},
+	{64, "720P"},
+	{32, "480P"},
+	{16, "360P"},
+}
+
+var (
+	biliDLPickerQNMu sync.Mutex
+	biliDLPickerQN   = map[*biliApp]int{}
+)
+
+func biliGetPickerQN(b *biliApp) int {
+	if b == nil {
+		return 0
+	}
+	biliDLPickerQNMu.Lock()
+	defer biliDLPickerQNMu.Unlock()
+	return biliDLPickerQN[b]
+}
+
+func biliSetPickerQN(b *biliApp, qn int) {
+	if b == nil {
+		return
+	}
+	biliDLPickerQNMu.Lock()
+	defer biliDLPickerQNMu.Unlock()
+	biliDLPickerQN[b] = qn
+}
+
 func biliDownloadWantQN(b *biliApp, bp *biliPlayer) string {
+	if qn := biliGetPickerQN(b); qn > 0 {
+		return strconv.Itoa(qn)
+	}
 	qn := 0
 	if bp != nil && bp.wantQN > 0 {
 		qn = bp.wantQN
@@ -497,8 +539,12 @@ func (a *app) biliOpenDownloadPicker(bp *biliPlayer, src biliDownloadSourceKind)
 		_, _, items = biliCollectionDownloadItems(bp, src)
 	}
 	if len(items) == 0 {
-		a.biliDownloadCurrentPart(bp)
-		return
+		if it, ok := biliSingleDownloadItem(bp); ok {
+			items = []biliDownloadItem{it}
+		} else {
+			a.indicate("视频还没加载好", "")
+			return
+		}
 	}
 	b.dlPickerSource = src
 	b.dlPickerSelected = make(map[string]bool, len(items))
@@ -530,8 +576,21 @@ func (a *app) biliControlDownloadButton(c *ui.Context, bp *biliPlayer) {
 	} else if saving {
 		label = "当前视频下载中"
 	}
-	if iconButton(c.Key("bili-download"), iconDownload, 16, onOff(saving, vid.accent, white), label).Clicked() {
-		a.biliTriggerDownload(bp)
+	btn := iconButton(c.Key("bili-download"), iconDownload, 16, onOff(saving, vid.accent, white), label)
+	btn.ContextMenu(func(m *ui.Menu) {
+		if m.Item(tl("选择画质与选项下载…")).Chosen() {
+			a.biliOpenDownloadPicker(bp, biliDefaultDownloadSource(bp))
+		}
+		if m.Item(tl("打开下载列表")).Chosen() {
+			a.dl.open = true
+		}
+	})
+	if btn.Clicked() {
+		if a.theater || (bp != nil && bp.hasCollection()) {
+			a.biliOpenDownloadPicker(bp, biliDefaultDownloadSource(bp))
+		} else {
+			a.biliTriggerDownload(bp)
+		}
 	}
 }
 
@@ -556,7 +615,13 @@ func (a *app) biliWatchDownloadButton(c *ui.Context, bp *biliPlayer, compact boo
 		btn = watchQuiet(c, "bili-act-download", iconDownload, label).Tooltip(tl(label))
 	}
 	if btn.Clicked() {
-		a.biliTriggerDownload(bp)
+		a.biliOpenDownloadPicker(bp, biliDefaultDownloadSource(bp))
+	}
+	if len(a.dl.jobs) > 0 {
+		listBtn := watchQuiet(c, "bili-act-download-list", iconDownload, "下载列表").Tooltip(tl("打开下载列表"))
+		if listBtn.Clicked() {
+			a.dl.open = true
+		}
 	}
 }
 
@@ -614,6 +679,14 @@ func (a *app) biliDownloadPickerDialog(c *ui.Context) {
 		b.dlPickerSource = biliDefaultDownloadSource(bp)
 		_, title, items = biliCollectionDownloadItems(bp, b.dlPickerSource)
 	}
+	isSingle := !bp.hasCollection()
+	if len(items) == 0 {
+		if it, ok := biliSingleDownloadItem(bp); ok {
+			items = []biliDownloadItem{it}
+			title = it.jobTitle
+			isSingle = true
+		}
+	}
 	if b.dlPickerSelected == nil {
 		b.dlPickerSelected = map[string]bool{}
 	}
@@ -626,16 +699,24 @@ func (a *app) biliDownloadPickerDialog(c *ui.Context) {
 		}
 	}
 
+	heading := "选择下载分 P / 剧集"
+	if isSingle {
+		heading = "下载视频"
+	}
 	w, h := c.Size()
+	panelH := min(540, h-32)
+	if isSingle {
+		panelH = min(340, h-32)
+	}
 	ui.DialogBase(c.Key("bili-dl-picker"), &b.dlPickerOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.5))
-		panel.Width(min(580, w-32)).Height(min(540, h-32)).Padding(20, 22).Gap(10).Radius(16).
+		panel.Width(min(580, w-32)).Height(panelH).Padding(20, 22).Gap(10).Radius(16).
 			AlignItems(ui.Stretch).Background(pal.popover).Border(1, pal.popoverBd).
-			Shadow(0, 18, 44, -10, pal.cardShadow).Label(tl("选择下载分 P / 剧集"))
+			Shadow(0, 18, 44, -10, pal.cardShadow).Label(tl(heading))
 
 		ui.Row(c.Key("bili-dl-picker-head")).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, tl("选择下载分 P / 剧集")).FontSize(16).FontWeight(700).TextColor(pal.strong)
+				ui.Text(c, tl(heading)).FontSize(16).FontWeight(700).TextColor(pal.strong)
 				if title != "" {
 					ui.Text(c, tl(title)).FontSize(12).TextColor(pal.muted).SingleLine()
 				}
@@ -646,6 +727,16 @@ func (a *app) biliDownloadPickerDialog(c *ui.Context) {
 			}
 			if iconButton(c.Key("bili-dl-picker-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
 				b.dlPickerOpen = false
+			}
+		})
+
+		curQN := biliGetPickerQN(b)
+		ui.Row(c.Key("bili-dl-picker-quality")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, tl("画质")).FontSize(12).FontWeight(600).TextColor(pal.muted).Shrink(0)
+			for _, opt := range biliDLQualityOptions {
+				if a.biliPill(c, fmt.Sprintf("bili-dl-qn:%d", opt.qn), opt.label, curQN == opt.qn) {
+					biliSetPickerQN(b, opt.qn)
+				}
 			}
 		})
 
@@ -671,14 +762,16 @@ func (a *app) biliDownloadPickerDialog(c *ui.Context) {
 			if a.biliPill(c, "bili-dl-opt-dmsub", "字幕与弹幕", a.dl.saveDanmakuSub) {
 				a.dl.saveDanmakuSub = !a.dl.saveDanmakuSub
 			}
-			if ui.Button(c.Key("bili-dl-sel-all"), tl("全选")).Clicked() {
-				for _, it := range items {
-					b.dlPickerSelected[it.jobID] = true
+			if !isSingle {
+				if ui.Button(c.Key("bili-dl-sel-all"), tl("全选")).Clicked() {
+					for _, it := range items {
+						b.dlPickerSelected[it.jobID] = true
+					}
 				}
-			}
-			if ui.Button(c.Key("bili-dl-sel-inv"), tl("反选")).Clicked() {
-				for _, it := range items {
-					b.dlPickerSelected[it.jobID] = !b.dlPickerSelected[it.jobID]
+				if ui.Button(c.Key("bili-dl-sel-inv"), tl("反选")).Clicked() {
+					for _, it := range items {
+						b.dlPickerSelected[it.jobID] = !b.dlPickerSelected[it.jobID]
+					}
 				}
 			}
 		})
@@ -744,6 +837,14 @@ func (a *app) biliDownloadPickerDialog(c *ui.Context) {
 		ui.Box(c).Height(1).Background(pal.hairline)
 
 		ui.Row(c.Key("bili-dl-picker-foot")).Gap(8).AlignItems(ui.Center).Children(func() {
+			if isSingle {
+				ui.Spacer(c)
+				if ui.Button(c.Key("bili-dl-now"), tl("立即下载")).Clicked() {
+					b.dlPickerOpen = false
+					a.biliDownloadCurrentPart(bp)
+				}
+				return
+			}
 			if ui.Button(c.Key("bili-dl-cur-p"), tl("下载当前 P")).Clicked() {
 				b.dlPickerOpen = false
 				a.biliDownloadCurrentPart(bp)
@@ -1135,4 +1236,149 @@ func biliSaveDirectStream(ctx context.Context, client *http.Client, headers map[
 		return err
 	}
 	return os.Rename(part, dst)
+}
+
+// biliPlayDownloadedJob opens a completed downloaded video inside the built-in
+// Bilibili player and automatically loads adjacent local .xml danmaku and
+// .srt subtitle sidecars so downloaded videos play fully offline (#479).
+func (a *app) biliPlayDownloadedJob(j *dyDownloadJob) {
+	if j == nil {
+		return
+	}
+	a.biliPlayLocalFile(j.Dst, ytFirstNonEmpty(j.Title, filepath.Base(j.Dst)), j.Author, j.BVID)
+}
+
+// biliPlayLocalFile plays a local video file inside the built-in 16:9 player
+// with automatic local .xml danmaku and .srt subtitle sidecar loading (#479).
+func (a *app) biliPlayLocalFile(dst, title, author, bvid string) {
+	if dst == "" || !onDiskFile(dst) {
+		a.toast = "本地文件不存在，可能已被移动或删除"
+		return
+	}
+	a.dl.open = false
+	if a.yt != nil {
+		a.yt.downloadsOpen = false
+	}
+	a.switchMode(modeBili)
+	b := a.ensureBili()
+	a.biliReleasePlayer()
+	a.biliReleaseLive()
+
+	displayTitle := strings.TrimSpace(title)
+	if displayTitle == "" {
+		displayTitle = strings.TrimSuffix(filepath.Base(dst), filepath.Ext(dst))
+	}
+	v := bili.Video{
+		BVID:  cmp.Or(strings.TrimSpace(bvid), "local:"+filepath.Base(dst)),
+		Title: displayTitle,
+		Owner: bili.Author{Name: strings.TrimSpace(author)},
+	}
+	bp := &biliPlayer{
+		video:        v,
+		detail:       bili.VideoDetail{Video: v},
+		detailLoaded: true,
+		infoLoaded:   true,
+		relLoaded:    true,
+		dmLoaded:     true,
+		activeSubIdx: -1,
+		drawerTab:    biliDrawerTabDanmaku,
+	}
+
+	// Load local danmaku sidecar (<basename>.xml) if present.
+	if dmEntries := loadLocalDanmakuSidecar(dst); len(dmEntries) > 0 {
+		items := make([]bili.Danmaku, 0, len(dmEntries))
+		for i, e := range dmEntries {
+			id, _ := strconv.ParseInt(e.ID, 10, 64)
+			if id == 0 {
+				id = int64(i + 1)
+			}
+			items = append(items, bili.Danmaku{
+				ID:    id,
+				At:    e.At,
+				Mode:  e.Mode,
+				Color: e.Color,
+				Text:  e.Text,
+			})
+		}
+		bp.danmaku = items
+	}
+
+	// Load local subtitle sidecars (<basename>.*.srt / <basename>.srt) if present.
+	if subFiles := loadLocalSubtitleSidecars(dst); len(subFiles) > 0 {
+		tracks := make([]bili.SubtitleTrack, 0, len(subFiles))
+		for i, sf := range subFiles {
+			tracks = append(tracks, bili.SubtitleTrack{
+				ID:    int64(i + 1),
+				Lang:  sf.Lang,
+				Label: sf.Label,
+				URL:   "local://" + sf.Path,
+			})
+		}
+		bp.subtitles = tracks
+		bp.activeSubIdx = 0
+		cues := make([]bili.SubtitleCue, 0, len(subFiles[0].Cues))
+		for _, cue := range subFiles[0].Cues {
+			cues = append(cues, bili.SubtitleCue{
+				From: cue.From,
+				To:   cue.To,
+				Text: cue.Text,
+			})
+		}
+		bp.subCues = cues
+	}
+
+	p := &biliPage{
+		kind:  biliPagePlayer,
+		title: displayTitle,
+		video: v,
+	}
+	if top := b.top(); top != nil && top.kind == biliPagePlayer {
+		b.stack[len(b.stack)-1] = p
+	} else {
+		b.stack = append(b.stack, p)
+	}
+	b.player = bp
+
+	ctx, cancel := context.WithCancel(context.Background())
+	bp.cancel = cancel
+	bp.loading = true
+	bp.loadGen++
+	gen := bp.loadGen
+	playURL := a.lv.files.playURL(dst)
+	native := a.win != nil && media.NativeAvailable
+	openFn := a.biliStreamOpener("")
+	pauseOnOpen := a.pauseOnOpen()
+
+	go func() {
+		pl, err := openFn(ctx, playURL, media.StreamOptions{}, native)
+		a.post(func() {
+			if a.bili != b || b.player != bp || bp.loadGen != gen || ctx.Err() != nil {
+				pl.close()
+				cancel()
+				return
+			}
+			bp.loading = false
+			bp.cancel = nil
+			cancel()
+			if err != nil {
+				pl.close()
+				bp.errMsg = err.Error()
+				return
+			}
+			bp.pl = pl
+			bp.errMsg = ""
+			bp.finished = false
+			speed := a.speedOf(modeBili)
+			if speed <= 0 {
+				speed = 1
+			}
+			bp.applySpeed(speed)
+			bp.paused = pauseOnOpen()
+			if bp.paused {
+				bp.pauseMedia()
+			} else {
+				bp.playMedia(a.sound(modeBili))
+			}
+		})
+	}()
 }
