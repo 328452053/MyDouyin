@@ -1541,7 +1541,7 @@ func (a *app) fqSettingsSection(
 			}
 			seg("fqPageMode", "翻页模式选择", cur, labels, func(picked string) {
 				if idx := slices.Index(labels, picked); idx >= 0 {
-					a.fqPageMode = fqPageModes[idx].value
+					a.fqReaderSetPageMode(fqPageModes[idx].value)
 				}
 			})
 		})

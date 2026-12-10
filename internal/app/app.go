@@ -512,15 +512,15 @@ type app struct {
 	awaySideMin, awaySideOff         bool          // detached secondary window minimized or unfocused
 	// closeToTray keeps the app in the tray when the window closes (#33);
 	// quitting is set once a quit is under way, which closes it all the same.
-	closeToTray bool
-	quitting    bool
+	closeToTray  bool
+	quitting     bool
 	uiScale      float32   // 界面大小, one of uiScales; 0 for 100% (#37)
 	uiFont       string    // 界面字体, "" for default, preset value, or custom family list (#498)
 	uiFontDraft  string    // draft text in 设置 → 外观与窗口's 自定义字体 input
 	uiFontCustom bool      // whether the 自定义字体 input row is open in Settings
 	uiFontBox    ui.Handle // focus handle for 自定义字体 input
-	tray    trayHandle
-	newTray func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
+	tray         trayHandle
+	newTray      func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
 
 	heapTrimBusy atomic.Bool
 	heapTrimFn   func() // nil uses debug.FreeOSMemory when a.win != nil
@@ -763,9 +763,10 @@ type app struct {
 	fqPageWidth          int    // default 760 (520..1200)
 	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
 	fqPageMode           string // "", "scroll", "paged"
-	fqCacheLimitMB       int    // default 100 (0..2048); paired with fqCacheLimitSet
-	fqCacheLimitSet      bool   // true once explicitly configured (keeps 0 distinct from default)
-	fqRecordHistoryOff   bool   // inverted so zero-value app records reading history
+	fqSpineStyle         string
+	fqCacheLimitMB       int  // default 100 (0..2048); paired with fqCacheLimitSet
+	fqCacheLimitSet      bool // true once explicitly configured (keeps 0 distinct from default)
+	fqRecordHistoryOff   bool // inverted so zero-value app records reading history
 	fqSidecarURL         string
 	fqSidecarAllowRemote bool
 	fqSidecarChapterPath string
