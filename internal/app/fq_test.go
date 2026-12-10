@@ -806,3 +806,133 @@ func TestFQDesktopBookScoresRenderedAcrossViews(t *testing.T) {
 		t.Fatalf("detail hero missing review fallback score/count; texts=%q", tt.Texts())
 	}
 }
+
+func TestFQTOCVirtualListCollapseClicks(t *testing.T) {
+	makeVols := func(names ...string) []fq.Volume {
+		vols := make([]fq.Volume, len(names))
+		order := 1
+		for vi, name := range names {
+			chs := make([]fq.ChapterMeta, 12)
+			for ci := range chs {
+				chs[ci] = fq.ChapterMeta{
+					ItemID: fmt.Sprintf("ch-%d", order),
+					Title:  fmt.Sprintf("第%d章 卷%d测试", order, vi+1),
+					Order:  order,
+				}
+				order++
+			}
+			vols[vi] = fq.Volume{Name: name, Chapters: chs}
+		}
+		return vols
+	}
+
+	t.Run("detail_single_volume_header_click", func(t *testing.T) {
+		a, tt := newFQTestApp(t, nil)
+		a.switchMode(modeFanqie)
+		f := a.ensureFQ()
+		d := newFQDetailState(fq.BookSummary{
+			BookID:   "7300000000000000001",
+			SourceID: fq.BuiltinSourceID,
+			Title:    "修仙界搞回收，破产仙子请自重",
+			Author:   "欧小皇",
+		})
+		d.detail = &fq.BookDetail{BookSummary: d.summary}
+		d.applyVolumes(makeVols("第一卷：默认"), nil)
+		f.push(&fqPage{kind: fqPageDetail, title: d.summary.Title, detail: d})
+		tt.Frame()
+
+		if !tt.HasText("第一卷：默认") || !tt.HasText("第1章 卷1测试") {
+			t.Fatalf("expected expanded volume before click; texts=%q", tt.Texts())
+		}
+		if err := tt.Click("第一卷：默认"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if !d.collapsed[0] || tt.HasText("第1章 卷1测试") {
+			t.Fatalf("expected chapters hidden after collapsing volume; collapsed=%v texts=%q", d.collapsed[0], tt.Texts())
+		}
+		if err := tt.Click("第一卷：默认"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if d.collapsed[0] || !tt.HasText("第1章 卷1测试") {
+			t.Fatalf("expected chapters restored after re-expanding volume; collapsed=%v texts=%q", d.collapsed[0], tt.Texts())
+		}
+	})
+
+	t.Run("detail_collapse_all_toolbar_click", func(t *testing.T) {
+		a, tt := newFQTestApp(t, nil)
+		a.switchMode(modeFanqie)
+		f := a.ensureFQ()
+		d := newFQDetailState(fq.BookSummary{
+			BookID:   "7300000000000000002",
+			SourceID: fq.BuiltinSourceID,
+			Title:    "多卷目录折叠测试",
+		})
+		d.detail = &fq.BookDetail{BookSummary: d.summary}
+		d.applyVolumes(makeVols("第一卷：初入", "第二卷：远行"), nil)
+		f.push(&fqPage{kind: fqPageDetail, title: d.summary.Title, detail: d})
+		tt.Frame()
+
+		if err := tt.Click("收起全部"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if !d.allCollapsed() || tt.HasText("第1章 卷1测试") {
+			t.Fatalf("expected all volumes collapsed; texts=%q", tt.Texts())
+		}
+		if err := tt.Click("展开全部"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if d.allCollapsed() || !tt.HasText("第1章 卷1测试") {
+			t.Fatalf("expected volumes expanded again; texts=%q", tt.Texts())
+		}
+	})
+
+	t.Run("reader_toc_drawer_volume_header_click", func(t *testing.T) {
+		a, tt := newFQTestApp(t, nil)
+		a.switchMode(modeFanqie)
+		f := a.ensureFQ()
+		toc := newFQDetailState(fq.BookSummary{
+			BookID:   "7300000000000000003",
+			SourceID: fq.BuiltinSourceID,
+			Title:    "阅读器抽屉折叠测试",
+		})
+		toc.applyVolumes(makeVols("第一卷：默认"), nil)
+		rd := &f.reader
+		rd.sourceID = fq.BuiltinSourceID
+		rd.bookID = toc.bookID
+		rd.itemID = "ch-1"
+		rd.order = 1
+		rd.chapter = &fq.ChapterContent{
+			BookID:     toc.bookID,
+			ItemID:     "ch-1",
+			Title:      "第1章 卷1测试",
+			Paragraphs: []string{"第一段正文。"},
+		}
+		rd.trimmedParas = []string{"第一段正文。"}
+		rd.toc = toc
+		rd.tocOpen = true
+		f.push(&fqPage{kind: fqPageReader, title: toc.summary.Title})
+		tt.Frame()
+
+		if !tt.HasText("第一卷：默认") || !tt.HasText("第3章 卷1测试") {
+			t.Fatalf("expected reader TOC expanded before click; texts=%q", tt.Texts())
+		}
+		if err := tt.Click("第一卷：默认"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if !toc.collapsed[0] || tt.HasText("第3章 卷1测试") {
+			t.Fatalf("expected reader TOC chapters hidden after collapse; texts=%q", tt.Texts())
+		}
+		if err := tt.Click("第一卷：默认"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if toc.collapsed[0] || !tt.HasText("第3章 卷1测试") {
+			t.Fatalf("expected reader TOC chapters restored after expand; texts=%q", tt.Texts())
+		}
+	})
+}

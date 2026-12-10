@@ -2808,16 +2808,17 @@ func (a *app) fqReaderTOCDrawer(c *ui.Context, f *fqApp, rd *fqReaderState, rp f
 				ui.Text(c, tl("暂无目录信息")).FontSize(12.5).TextColor(rp.faint)
 			})
 		default:
+			tocRows := toc.tocRows
 			toc.tocList.KeepOffset = true
 			toc.tocList.Key = func(i int) any {
-				r := toc.tocRows[i]
+				r := tocRows[i]
 				if r.isVolume {
 					return fmt.Sprintf("rvol:%d", r.volIdx)
 				}
 				return "rch:" + r.chapter.ItemID
 			}
-			ui.List(c.Key("fq-rd-toc-list:"+fqBookKey(rd.sourceID, rd.bookID)), &toc.tocList, len(toc.tocRows), func(i int) {
-				r := toc.tocRows[i]
+			ui.List(c.Key("fq-rd-toc-list:"+fqBookKey(rd.sourceID, rd.bookID)), &toc.tocList, len(tocRows), func(i int) {
+				r := tocRows[i]
 				if r.isVolume {
 					ui.Box(c).Padding(4, 10, 2, 10).Children(func() {
 						vb := ui.ButtonBase(c.Key(fmt.Sprintf("rv:%d", r.volIdx))).Row().Height(32).PaddingX(10).Gap(6).
