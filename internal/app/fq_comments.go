@@ -28,9 +28,11 @@ const (
 )
 
 var (
-	fqIconComment = strokeIcon(`<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>`)
-	fqIconThumbUp = strokeIcon(`<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>`)
-	fqIconThumbF  = strokeIcon(`<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H7V10l3.55-6.89A2 2 0 0 1 12 2a3.13 3.13 0 0 1 3 3.88Z" fill="currentColor"/><rect x="2" y="10" width="4" height="12" rx="1" fill="currentColor"/>`)
+	fqIconComment     = strokeIcon(`<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>`)
+	fqIconThumbUp     = strokeIcon(`<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>`)
+	fqIconThumbF      = strokeIcon(`<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H7V10l3.55-6.89A2 2 0 0 1 12 2a3.13 3.13 0 0 1 3 3.88Z" fill="currentColor"/><rect x="2" y="10" width="4" height="12" rx="1" fill="currentColor"/>`)
+	fqIconDockRight   = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="14" y1="4" x2="14" y2="20"/>`)
+	fqIconModalCenter = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="7" y="7" width="10" height="10" rx="1.5"/>`)
 )
 
 type fqCommentScope uint8
@@ -274,6 +276,18 @@ func fqReaderDrawerWidth(winW float32) (drawerW float32, docked bool) {
 	return min(float32(360), max(float32(260), winW-44)), false
 }
 
+func fqReaderCommentsModalSize(winW, winH float32) (modalW, modalH float32) {
+	modalW = min(float32(560), max(float32(320), winW-48))
+	modalH = min(float32(640), max(float32(320), winH-72))
+	if winW > 0 && modalW > winW-16 {
+		modalW = max(float32(240), winW-16)
+	}
+	if winH > 0 && modalH > winH-24 {
+		modalH = max(float32(240), winH-24)
+	}
+	return modalW, modalH
+}
+
 // --- Async loaders ---
 
 func (a *app) fqReaderOnChapterLoadedComments(f *fqApp, rd *fqReaderState) {
@@ -283,6 +297,7 @@ func (a *app) fqReaderOnChapterLoadedComments(f *fqApp, rd *fqReaderState) {
 	if fqNormSource(rd.sourceID) != fq.BuiltinSourceID {
 		return
 	}
+	a.fqSyncParaBubbles(f)
 	if !f.paraBubblesOff || rd.comments.open {
 		a.fqLoadChapterCommentSummary(false)
 	}
@@ -331,6 +346,28 @@ func (a *app) fqLoadChapterCommentSummary(force bool) {
 	}()
 }
 
+func (a *app) fqReaderCloseComments() {
+	if a.fq == nil {
+		return
+	}
+	a.fq.reader.comments.open = false
+}
+
+func (a *app) fqReaderToggleParaBubbles(showToast bool) {
+	f := a.fq
+	if f == nil {
+		return
+	}
+	nextOff := !a.fqParaBubblesOffValue()
+	a.fqSetParaBubblesOff(nextOff)
+	if !nextOff && f.reader.chapter != nil {
+		a.fqLoadChapterCommentSummary(false)
+	}
+	if showToast {
+		a.toast = onOff(!nextOff, "已开启段评气泡", "已关闭段评气泡")
+	}
+}
+
 func (a *app) fqReaderToggleComments() {
 	f := a.fq
 	if f == nil {
@@ -346,7 +383,7 @@ func (a *app) fqReaderToggleComments() {
 	rd.bmNoteBox.CancelFocus()
 	rd.typoOpen = false
 	rd.autoRead.panelOpen = false
-	if rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW {
+	if a.fqCommentsLayoutValue() == fqCommentsLayoutModal || (rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW) {
 		rd.tocOpen = false
 	}
 
@@ -391,7 +428,7 @@ func (a *app) fqReaderOpenParagraphComments(paraIdx int) {
 	rd.bmNoteBox.CancelFocus()
 	rd.typoOpen = false
 	rd.autoRead.panelOpen = false
-	if rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW {
+	if a.fqCommentsLayoutValue() == fqCommentsLayoutModal || (rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW) {
 		rd.tocOpen = false
 	}
 	if fqNormSource(rd.sourceID) != fq.BuiltinSourceID {
@@ -789,7 +826,12 @@ func (a *app) fqReaderCommentsBarButton(c *ui.Context, f *fqApp, rd *fqReaderSta
 	}
 
 	b := ui.ButtonBase(c.Key("fq-rd-btn-comments")).Row().Height(30).Radius(8).Center().FocusRing(false).
-		AccessSelected(active).Label(tl("评论")).Tooltip(tl("评论（快捷键 C）"))
+		AccessSelected(active).Label(tl("评论"))
+	if bk := a.bound(actFQComments); len(bk.combos) > 0 {
+		b.Tooltip(tl(fmt.Sprintf("评论（快捷键 %s）", bk.name)))
+	} else {
+		b.Tooltip(tl("评论"))
+	}
 	if compact {
 		b.Width(30)
 	} else {
@@ -885,7 +927,7 @@ func (a *app) fqReaderParaBubbleToggleRow(c *ui.Context, f *fqApp, rp fqReaderPa
 	if f == nil {
 		return
 	}
-	bubblesOn := !f.paraBubblesOff
+	bubblesOn := !a.fqParaBubblesOffValue()
 	ui.Row(c).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl("段评气泡")).FontSize(12.5).TextColor(rp.text)
 		ui.Spacer(c)
@@ -901,15 +943,65 @@ func (a *app) fqReaderParaBubbleToggleRow(c *ui.Context, f *fqApp, rp fqReaderPa
 				TextColor(onOff(bubblesOn, rp.accent, rp.muted)).SingleLine()
 		})
 		if btn.Clicked() {
-			f.paraBubblesOff = !f.paraBubblesOff
-			if !f.paraBubblesOff && f.reader.chapter != nil {
-				a.fqLoadChapterCommentSummary(false)
-			}
+			a.fqReaderToggleParaBubbles(false)
 		}
 	})
 }
 
-// --- Reader Comments Side / Overlay Drawer ---
+func (a *app) fqReaderCommentsLayoutRow(c *ui.Context, rp fqReaderPalette) {
+	curLayout := a.fqCommentsLayoutValue()
+	ui.Row(c.Key("fq-rd-cm-layout-row")).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tl("评论位置")).FontSize(12.5).TextColor(rp.text)
+		ui.Spacer(c)
+		ui.Row(c.Key("fq-rd-cm-layout-seg")).Padding(2).Gap(2).Radius(9).Background(rp.chrome).
+			Border(1, rp.hairline).Children(func() {
+			layouts := []struct{ val, lbl string }{
+				{fqCommentsLayoutModal, "居中弹窗"},
+				{fqCommentsLayoutDocked, "右侧栏"},
+			}
+			for _, l := range layouts {
+				active := curLayout == l.val
+				b := ui.ButtonBase(c.Key("fq-rd-cm-layout:" + l.val)).Height(26).PaddingX(11).Radius(7).Center().
+					FocusRing(false).AccessSelected(active).Label(tl(l.lbl))
+				if active {
+					b.Background(rp.accent)
+				} else if b.Hovered() {
+					b.Background(rp.hover)
+				}
+				b.Children(func() {
+					ui.Text(c, tl(l.lbl)).FontSize(11.5).FontWeight(onOff(active, 600, 500)).
+						TextColor(onOff(active, white, rp.muted)).SingleLine()
+				})
+				if b.Clicked() {
+					a.fqSetCommentsLayout(l.val)
+				}
+			}
+		})
+	})
+}
+
+// --- Reader Comments Centered Modal / Side / Overlay Drawer ---
+
+func (a *app) fqReaderCommentsModal(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqReaderPalette, winW, winH float32) {
+	modalW, modalH := fqReaderCommentsModalSize(winW, winH)
+	scrimColor := ui.RGBA(0, 0, 0, 0.36)
+	if rp.dark {
+		scrimColor = ui.RGBA(0, 0, 0, 0.52)
+	}
+	scrim := ui.Box(c.Key("fq-cm-modal-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		Center().Background(scrimColor).ZIndex(60).Label(tl("收起评论")).
+		OnClick(func() { a.fqReaderCloseComments() })
+	scrim.Children(func() {
+		card := ui.Column(c.Key("fq-rd-cm-modal")).Width(modalW).Height(modalH).Radius(14).Clip().
+			Background(rp.popover).Border(1, rp.hairline).
+			Shadow(0, 14, 36, -8, rp.shadow).
+			Role(ui.RoleDialog).Label(tl("评论窗口")).
+			OnClick(func() {})
+		card.Children(func() {
+			a.fqReaderCommentsDrawerContent(c, f, rd, rp)
+		})
+	})
+}
 
 func (a *app) fqReaderCommentsOverlay(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqReaderPalette, winW float32) {
 	drawerW, docked := fqReaderDrawerWidth(winW)
@@ -919,10 +1011,11 @@ func (a *app) fqReaderCommentsOverlay(c *ui.Context, f *fqApp, rd *fqReaderState
 	scrim := ui.ButtonBase(c.Key("fq-rd-cm-scrim")).Absolute().Top(topBarHeight).Left(0).Right(0).Bottom(0).
 		Background(rp.scrim).ZIndex(45).FocusRing(false).Label(tl("收起评论"))
 	if scrim.Clicked() {
-		rd.comments.open = false
+		a.fqReaderCloseComments()
 	}
 	panel := ui.Column(c.Key("fq-rd-cm-drawer")).Absolute().Top(topBarHeight).Bottom(0).Right(0).Width(drawerW).
-		Background(rp.popover).Border(1, rp.hairline).Shadow(-10, 0, 32, -8, rp.shadow).ZIndex(50)
+		Background(rp.popover).Border(1, rp.hairline).Shadow(-10, 0, 32, -8, rp.shadow).ZIndex(50).
+		OnClick(func() {})
 	panel.Children(func() {
 		a.fqReaderCommentsDrawerContent(c, f, rd, rp)
 	})
@@ -940,19 +1033,20 @@ func (a *app) fqReaderCommentsDockedPane(c *ui.Context, f *fqApp, rd *fqReaderSt
 func (a *app) fqReaderCommentsDrawerContent(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqReaderPalette) {
 	cs := &rd.comments
 	isBuiltin := fqNormSource(rd.sourceID) == fq.BuiltinSourceID
+	isModal := a.fqCommentsLayoutValue() == fqCommentsLayoutModal
 
-	// Drawer header: title + inline bubble toggle + close
-	ui.Row(c.Key("fq-rd-cm-hdr")).Padding(12, 12, 10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+	// Drawer header: title + inline bubble toggle + layout toggle + close
+	ui.Row(c.Key("fq-rd-cm-hdr")).Padding(12, 12, 10, 16).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl("评论")).FontSize(15).FontWeight(700).TextColor(rp.strong).SingleLine()
 		if isBuiltin && cs.summary != nil && cs.summaryItemID == rd.itemID && cs.summary.TotalCount > 0 {
 			ui.Text(c, tl(fmt.Sprintf("本章 %s", fqFormatCompactCount(int64(cs.summary.TotalCount))))).
-				FontSize(11.5).TextColor(rp.faint).SingleLine()
+				FontSize(11.5).TextColor(rp.faint).SingleLine().Shrink(1).MinWidth(0)
 		}
 		ui.Spacer(c)
 		if isBuiltin {
-			bubblesOn := !f.paraBubblesOff
+			bubblesOn := !a.fqParaBubblesOffValue()
 			bub := ui.ButtonBase(c.Key("fq-cm-hdr-bubbles")).Row().Height(24).PaddingX(8).Gap(4).Radius(6).
-				AlignItems(ui.Center).FocusRing(false).AccessSelected(bubblesOn).
+				AlignItems(ui.Center).FocusRing(false).AccessSelected(bubblesOn).Shrink(0).
 				Label(tl("段评气泡")).Tooltip(tl("显示或隐藏正文段尾评论数气泡"))
 			if bubblesOn {
 				bub.Background(rp.accent.Alpha(0.13)).Border(1, rp.accent.Alpha(0.38))
@@ -964,14 +1058,26 @@ func (a *app) fqReaderCommentsDrawerContent(c *ui.Context, f *fqApp, rd *fqReade
 					FontWeight(onOff(bubblesOn, 600, 500)).TextColor(onOff(bubblesOn, rp.accent, rp.muted)).SingleLine()
 			})
 			if bub.Clicked() {
-				f.paraBubblesOff = !f.paraBubblesOff
-				if !f.paraBubblesOff && rd.chapter != nil {
-					a.fqLoadChapterCommentSummary(false)
-				}
+				a.fqReaderToggleParaBubbles(false)
 			}
 		}
+		layoutTip := onOff(isModal, "切换为右侧栏", "切换为居中弹窗")
+		layoutLbl := onOff(isModal, "右侧栏", "居中弹窗")
+		layoutIcon := onOff(isModal, fqIconDockRight, fqIconModalCenter)
+		modeBtn := ui.ButtonBase(c.Key("fq-cm-hdr-layout")).Row().Height(24).PaddingX(8).Gap(4).Radius(6).
+			AlignItems(ui.Center).FocusRing(false).Shrink(0).
+			Label(tl(layoutTip)).Tooltip(tl(layoutTip))
+		modeBtn.Background(onOff(modeBtn.Hovered(), rp.hover, rp.chrome)).Border(1, rp.hairline)
+		modeBtn.Children(func() {
+			ui.Icon(c, layoutIcon).Size(11.5, 11.5).TextColor(onOff(modeBtn.Hovered(), rp.strong, rp.muted))
+			ui.Text(c, tl(layoutLbl)).FontSize(11).FontWeight(500).
+				TextColor(onOff(modeBtn.Hovered(), rp.strong, rp.muted)).SingleLine()
+		})
+		if modeBtn.Clicked() {
+			a.fqSetCommentsLayout(onOff(isModal, fqCommentsLayoutDocked, fqCommentsLayoutModal))
+		}
 		if fqReaderIconBtn(c.Key("fq-rd-cm-close"), rp, iconClose, 13, false, "关闭").Clicked() {
-			cs.open = false
+			a.fqReaderCloseComments()
 		}
 	})
 

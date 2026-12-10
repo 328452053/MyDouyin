@@ -107,6 +107,8 @@ const (
 	actFQBookmark
 	actFQTTSToggle
 	actFQFind
+	actFQComments
+	actFQParaBubbles
 	actStealth
 	actCount
 	actNone keyActionID = -1
@@ -240,6 +242,8 @@ var keyActions = [actCount]keyAction{
 	actFQBookmark:    {"fq_bookmark", scopeFanqie, "添加/移除快速书签", key1(ui.KeyB), nil},
 	actFQTTSToggle:   {"fq_tts_toggle", scopeFanqie, "听书播放/暂停", key1(ui.KeyR), nil},
 	actFQFind:        {"fq_find", scopeFanqie, "书内查找", []keyCombo{{ui.Cmd, ui.KeyF}}, nil},
+	actFQComments:    {"fq_comments", scopeFanqie, "打开/收起评论面板", key1(ui.KeyC), nil},
+	actFQParaBubbles: {"fq_para_bubbles", scopeFanqie, "开启/关闭段评气泡", []keyCombo{{ui.Shift, ui.KeyC}}, nil},
 
 	actCycleMode: {"cycleMode", scopeWindow, "循环切换模式", key1(ui.KeyM), nil},
 	actSplit:     {"split", scopeWindow, "分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏", key1(ui.KeyT), nil},
@@ -318,7 +322,7 @@ var keyGroups = []struct {
 		actBiliDanmaku, actBiliMute, actBiliLater, actBiliFollow,
 		actBiliPrev, actBiliNext, actBiliBack,
 	}},
-	{"番茄小说阅读", nil, []keyActionID{actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage, actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind}},
+	{"番茄小说阅读", nil, []keyActionID{actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage, actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind, actFQComments, actFQParaBubbles}},
 	{"聚合直播", []fixedKey{
 		{"1 / 2 / 3 / 4", "独听对应画面（其他画面静音，再按恢复）"},
 		{"M", "当前选中画面静音 / 恢复声音"},
@@ -503,7 +507,7 @@ func resolveKeys(overrides map[string]string) (b keyBindings) {
 		actBiliCoin, actBiliFav, actBiliDanmaku, actBiliMute,
 		actBiliLater, actBiliFollow, actBiliPrev, actBiliNext, actBiliBack,
 		actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage,
-		actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind,
+		actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind, actFQComments, actFQParaBubbles,
 	} {
 		act := keyActions[id]
 		if _, configured := overrides[act.id]; !configured {
@@ -530,7 +534,7 @@ func (a *app) bound(id keyActionID) *boundKeys {
 
 var fqKeyActionIDs = []keyActionID{
 	actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage,
-	actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind,
+	actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind, actFQComments, actFQParaBubbles,
 }
 
 func (a *app) fqShortcutBound(k keyCombo) bool {

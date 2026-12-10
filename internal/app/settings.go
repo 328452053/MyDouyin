@@ -120,8 +120,10 @@ type settings struct {
 	FQFontSize           int    `json:"fqFontSize,omitempty"`
 	FQLineHeight         int    `json:"fqLineHeight,omitempty"` // line-height percent 130..240 (1.30..2.40); 0 for default 175
 	FQPageWidth          int    `json:"fqPageWidth,omitempty"`
-	FQPaperTheme         string `json:"fqPaperTheme,omitempty"` // "", "follow", "paper", "sepia", "green", "night"
-	FQPageMode           string `json:"fqPageMode,omitempty"`   // "", "scroll", "paged"
+	FQPaperTheme         string `json:"fqPaperTheme,omitempty"`     // "", "follow", "paper", "sepia", "green", "night"
+	FQPageMode           string `json:"fqPageMode,omitempty"`       // "", "scroll", "paged"
+	FQCommentsLayout     string `json:"fqCommentsLayout,omitempty"` // "", "modal", "docked"
+	FQParaBubbles        *bool  `json:"fqParaBubbles,omitempty"`    // nil or true shows inline paragraph comment bubbles
 	FQCacheLimitMB       *int   `json:"fqCacheLimitMB,omitempty"`
 	FQRecordHistory      *bool  `json:"fqRecordHistory,omitempty"` // nil or true records local reading history
 	FQSidecarURL         string `json:"fqSidecarURL,omitempty"`
@@ -269,6 +271,8 @@ func (s settings) equal(other settings) bool {
 		clampFQPageWidth(s.FQPageWidth) == clampFQPageWidth(other.FQPageWidth) &&
 		normalizeFQPaperTheme(s.FQPaperTheme) == normalizeFQPaperTheme(other.FQPaperTheme) &&
 		normalizeFQPageMode(s.FQPageMode) == normalizeFQPageMode(other.FQPageMode) &&
+		normalizeFQCommentsLayout(s.FQCommentsLayout) == normalizeFQCommentsLayout(other.FQCommentsLayout) &&
+		eqBoolPtr(s.FQParaBubbles, other.FQParaBubbles, true) &&
 		eqIntPtr(s.FQCacheLimitMB, other.FQCacheLimitMB, fq.DefaultCacheLimitMB) &&
 		eqBoolPtr(s.FQRecordHistory, other.FQRecordHistory, true) &&
 		strings.TrimSpace(s.FQSidecarURL) == strings.TrimSpace(other.FQSidecarURL) &&
@@ -444,6 +448,12 @@ func (a *app) loadSettings(file string) {
 	a.fqPageWidth = clampFQPageWidth(s.FQPageWidth)
 	a.fqPaperTheme = normalizeFQPaperTheme(s.FQPaperTheme)
 	a.fqPageMode = normalizeFQPageMode(s.FQPageMode)
+	a.settingsSave.fqCommentsLayout = normalizeFQCommentsLayout(s.FQCommentsLayout)
+	a.settingsSave.fqParaBubblesOff = s.FQParaBubbles != nil && !*s.FQParaBubbles
+	if a.fq != nil {
+		a.fq.paraBubblesOff = a.settingsSave.fqParaBubblesOff
+		a.fq.paraBubblesInit = true
+	}
 	if s.FQCacheLimitMB != nil {
 		a.fqCacheLimitMB = clampFQCacheLimitMB(*s.FQCacheLimitMB)
 		a.fqCacheLimitSet = true
@@ -506,6 +516,12 @@ func (a *app) current() settings {
 	fqWidth := a.fqPageWidthValue()
 	fqTheme := a.fqPaperThemeValue()
 	fqMode := a.fqPageModeValue()
+	fqCommentsLayout := a.fqCommentsLayoutValue()
+	var fqParaBubbles *bool
+	if a.fqParaBubblesOffValue() {
+		f := false
+		fqParaBubbles = &f
+	}
 	var aiSubCfg *aisub.Config
 	if norm := a.aiSub.cfg.Normalized(); !norm.IsZero() {
 		aiSubCfg = &norm
@@ -606,6 +622,8 @@ func (a *app) current() settings {
 		FQPageWidth:          onOff(fqWidth == fqDefaultPageWidth, 0, fqWidth),
 		FQPaperTheme:         onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
 		FQPageMode:           onOff(fqMode == fqDefaultPageMode, "", fqMode),
+		FQCommentsLayout:     onOff(fqCommentsLayout == fqDefaultCommentsLayout, "", fqCommentsLayout),
+		FQParaBubbles:        fqParaBubbles,
 		FQCacheLimitMB:       fqCachePtr,
 		FQRecordHistory:      fqRecHist,
 		FQSidecarURL:         strings.TrimSpace(a.fqSidecarURL),
@@ -624,6 +642,10 @@ type settingsWriter struct {
 	path        string
 	writtenPath string
 	timer       *time.Timer
+
+	// Reader comment preferences held per-app before ensureFQ initializes a.fq.
+	fqCommentsLayout string
+	fqParaBubblesOff bool
 }
 
 // saveSettings queues the latest changed settings at the end of a frame.

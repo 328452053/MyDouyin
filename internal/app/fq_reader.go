@@ -1487,7 +1487,7 @@ func (a *app) fqReaderOpenTOC() {
 		rd.typoOpen = false
 		rd.bookmarksOpen = false
 		rd.autoRead.panelOpen = false
-		if rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW {
+		if a.fqCommentsLayoutValue() == fqCommentsLayoutModal || (rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW) {
 			rd.comments.open = false
 		}
 		if toc := fqReaderActiveTOC(f, rd); toc == nil || len(toc.chapters) == 0 {
@@ -1551,7 +1551,7 @@ func (a *app) fqReaderOpenTypo() {
 		rd.tocOpen = false
 		rd.bookmarksOpen = false
 		rd.autoRead.panelOpen = false
-		if rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW {
+		if a.fqCommentsLayoutValue() == fqCommentsLayoutModal || (rd.lastWinW > 0 && rd.lastWinW < fqCommentsDockedMinW) {
 			rd.comments.open = false
 		}
 	}
@@ -1567,6 +1567,9 @@ func (a *app) fqReaderOpenSearch() {
 	rd.searchFocusPending = true
 	rd.typoOpen = false
 	rd.autoRead.panelOpen = false
+	if a.fqCommentsLayoutValue() == fqCommentsLayoutModal {
+		rd.comments.open = false
+	}
 }
 
 func fqNeedsIndent(trimmed string) bool {
@@ -1634,8 +1637,9 @@ func (a *app) fqReaderView(c *ui.Context) {
 	lineH := a.fqLineHeightFloat()
 	pageMode := a.fqPageModeValue()
 	paged := pageMode == "paged"
+	commentsModal := a.fqCommentsLayoutValue() == fqCommentsLayoutModal
 	drawerW, commentsDocked := fqReaderDrawerWidth(winW)
-	if !rd.comments.open {
+	if !rd.comments.open || commentsModal {
 		commentsDocked = false
 	}
 	bodyW := winW
@@ -1775,12 +1779,9 @@ func (a *app) fqReaderView(c *ui.Context) {
 		if !inputActive && !rd.bookmarksOpen {
 			bindFQ(actFQTOC, true, func() { a.fqReaderOpenTOC() })
 		}
-		if !inputActive && !a.fqShortcutBound(keyCombo{0, ui.KeyC}) {
-			c.OnWindowShortcut(0, ui.KeyC, func() {
-				if !c.ShortcutRepeated() {
-					a.fqReaderToggleComments()
-				}
-			})
+		if !inputActive {
+			bindFQ(actFQComments, true, func() { a.fqReaderToggleComments() })
+			bindFQ(actFQParaBubbles, true, func() { a.fqReaderToggleParaBubbles(true) })
 		}
 		drawerBlocking := rd.tocOpen || rd.bookmarksOpen || (rd.comments.open && !commentsDocked)
 		if !inputActive && !drawerBlocking && rd.chapter != nil {
@@ -1932,7 +1933,11 @@ func (a *app) fqReaderView(c *ui.Context) {
 			a.fqReaderBookmarksDrawer(c, f, rd, rp, winW)
 		}
 		if rd.comments.open && !commentsDocked {
-			a.fqReaderCommentsOverlay(c, f, rd, rp, winW)
+			if commentsModal {
+				a.fqReaderCommentsModal(c, f, rd, rp, winW, winH)
+			} else {
+				a.fqReaderCommentsOverlay(c, f, rd, rp, winW)
+			}
 		}
 		if rd.typoOpen {
 			a.fqReaderTypoPopover(c, rd, rp, rightInset)
@@ -2023,6 +2028,7 @@ func fqShouldAutoAdvanceScroll(ev ui.InputEvent, rd *fqReaderState, nextID strin
 func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqReaderPalette, nb fqNeighborInfo, sidePad, fontSize, lineH float32, paged bool) {
 	ch := rd.chapter
 	prevScrollY := rd.prevScrollY
+	a.fqSyncParaBubbles(f)
 	bubblesAllowed := !f.paraBubblesOff && fqNormSource(rd.sourceID) == fq.BuiltinSourceID && !ch.FontUnmapped
 	// Reserve a fixed right gutter for paragraph comment bubbles from frame 0
 	// whenever bubbles are enabled, so async ChapterCommentSummary arrival
@@ -2551,9 +2557,8 @@ func (a *app) fqReaderTypoPopover(c *ui.Context, rd *fqReaderState, rp fqReaderP
 				a.fqLineHeightPct = fqDefaultLineHeightPct
 				a.fqPageWidth = fqDefaultPageWidth
 				rd.noIndent = false
-				if a.fq != nil {
-					a.fq.paraBubblesOff = false
-				}
+				a.fqSetParaBubblesOff(false)
+				a.fqSetCommentsLayout(fqDefaultCommentsLayout)
 			}
 		})
 
@@ -2603,6 +2608,7 @@ func (a *app) fqReaderTypoPopover(c *ui.Context, rd *fqReaderState, rp fqReaderP
 		})
 
 		a.fqReaderParaBubbleToggleRow(c, a.fq, rp)
+		a.fqReaderCommentsLayoutRow(c, rp)
 
 		ui.Box(c).Height(1).Background(rp.hairline)
 
@@ -3342,6 +3348,10 @@ func (a *app) fqReaderEscape() bool {
 		return false
 	}
 	rd := &a.fq.reader
+	if rd.comments.open && a.fqCommentsLayoutValue() == fqCommentsLayoutModal {
+		a.fqReaderCloseComments()
+		return true
+	}
 	switch {
 	case rd.searchOpen:
 		rd.searchOpen = false
@@ -3362,7 +3372,7 @@ func (a *app) fqReaderEscape() bool {
 		rd.tocOpen = false
 		return true
 	case rd.comments.open:
-		rd.comments.open = false
+		a.fqReaderCloseComments()
 		return true
 	default:
 		return false

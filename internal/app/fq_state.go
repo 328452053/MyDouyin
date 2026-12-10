@@ -25,21 +25,24 @@ const (
 	fqRequestTimeout   = 20 * time.Second
 	fqShelfSyncTimeout = 90 * time.Second
 	fqImageMaxBytes    = 8 << 20
-	fqPageSize       = 20
-	fqRecentLimit    = 100
+	fqPageSize         = 20
+	fqRecentLimit      = 100
 
-	fqDefaultFontSize      = 18
-	fqMinFontSize          = 13
-	fqMaxFontSize          = 32
-	fqDefaultLineHeightPct = 175
-	fqMinLineHeightPct     = 130
-	fqMaxLineHeightPct     = 240
-	fqDefaultPageWidth     = 760
-	fqMinPageWidth         = 520
-	fqMaxPageWidth         = 1800
-	fqDefaultPaperTheme    = "follow"
-	fqDefaultPageMode      = "scroll"
-	fqMaxCacheLimitMB      = 2048
+	fqDefaultFontSize       = 18
+	fqMinFontSize           = 13
+	fqMaxFontSize           = 32
+	fqDefaultLineHeightPct  = 175
+	fqMinLineHeightPct      = 130
+	fqMaxLineHeightPct      = 240
+	fqDefaultPageWidth      = 760
+	fqMinPageWidth          = 520
+	fqMaxPageWidth          = 1800
+	fqDefaultPaperTheme     = "follow"
+	fqDefaultPageMode       = "scroll"
+	fqCommentsLayoutModal   = "modal"
+	fqCommentsLayoutDocked  = "docked"
+	fqDefaultCommentsLayout = fqCommentsLayoutModal
+	fqMaxCacheLimitMB       = 2048
 )
 
 var fqPaperThemes = []struct{ value, label string }{
@@ -96,6 +99,17 @@ func normalizeFQPageMode(s string) string {
 	}
 }
 
+func normalizeFQCommentsLayout(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case fqCommentsLayoutDocked:
+		return fqCommentsLayoutDocked
+	case fqCommentsLayoutModal:
+		return fqCommentsLayoutModal
+	default:
+		return fqDefaultCommentsLayout
+	}
+}
+
 func clampFQCacheLimitMB(v int) int {
 	return max(0, min(fqMaxCacheLimitMB, v))
 }
@@ -108,6 +122,44 @@ func (a *app) fqLineHeightFloat() float32 {
 func (a *app) fqPageWidthValue() int     { return clampFQPageWidth(a.fqPageWidth) }
 func (a *app) fqPaperThemeValue() string { return normalizeFQPaperTheme(a.fqPaperTheme) }
 func (a *app) fqPageModeValue() string   { return normalizeFQPageMode(a.fqPageMode) }
+
+func (a *app) fqCommentsLayoutValue() string {
+	return normalizeFQCommentsLayout(a.settingsSave.fqCommentsLayout)
+}
+
+func (a *app) fqSetCommentsLayout(layout string) {
+	norm := normalizeFQCommentsLayout(layout)
+	if a.fqCommentsLayoutValue() == norm {
+		return
+	}
+	a.settingsSave.fqCommentsLayout = norm
+	a.saveSettings()
+}
+
+func (a *app) fqSyncParaBubbles(f *fqApp) {
+	if f == nil || f.paraBubblesInit {
+		return
+	}
+	f.paraBubblesOff = f.paraBubblesOff || a.settingsSave.fqParaBubblesOff
+	f.paraBubblesInit = true
+}
+
+func (a *app) fqParaBubblesOffValue() bool {
+	if a.fq != nil {
+		a.fqSyncParaBubbles(a.fq)
+		return a.fq.paraBubblesOff
+	}
+	return a.settingsSave.fqParaBubblesOff
+}
+
+func (a *app) fqSetParaBubblesOff(off bool) {
+	a.settingsSave.fqParaBubblesOff = off
+	if a.fq != nil {
+		a.fq.paraBubblesOff = off
+		a.fq.paraBubblesInit = true
+	}
+	a.saveSettings()
+}
 
 func (a *app) fqCacheLimitMBValue() int {
 	if !a.fqCacheLimitSet {
@@ -674,14 +726,15 @@ type fqApp struct {
 	rank *fqRankState
 
 	// Wave 3 sub-states (types defined in fq_seams.go and owned by fq_reader.go / fq_auth.go / fq_hg_link.go)
-	reader         fqReaderState
-	authUI         fqAuthUIState
-	hgLink         fqHGLinkState
-	tts            fqTTSState
-	shelfSync      fqShelfSyncState
-	progressSync   fqProgressSyncState
+	reader                fqReaderState
+	authUI                fqAuthUIState
+	hgLink                fqHGLinkState
+	tts                   fqTTSState
+	shelfSync             fqShelfSyncState
+	progressSync          fqProgressSyncState
 	batch                 fqBatchState
 	paraBubblesOff        bool
+	paraBubblesInit       bool
 	shelfScoreEnriching   bool
 	shelfScoreEnrichTried map[string]bool
 }
