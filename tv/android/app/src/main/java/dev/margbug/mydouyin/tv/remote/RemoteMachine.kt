@@ -30,8 +30,15 @@ sealed interface RemoteState {
         val pendingOk: Boolean = false,
     ) : RemoteState
     data class ShortFeed(val returnTo: RemoteState, val phase: ShortPhase = ShortPhase.FEED_PLAYING) : RemoteState
-    /** MyFanqie's reader. [menu] is the 字号 · 目录 panel; [pendingOk] a pressed OK not yet a tap or a hold. */
-    data class Reader(val returnTo: RemoteState, val menu: Boolean = false, val pendingOk: Boolean = false) : RemoteState
+    /** MyFanqie's reader. [overlay] is the settings menu or in-reader TOC; [pendingOk] a pressed OK not yet a tap or a hold. */
+    data class Reader(
+        val returnTo: RemoteState,
+        val overlay: ReaderOverlay = ReaderOverlay.NONE,
+        val pendingOk: Boolean = false,
+    ) : RemoteState {
+        val menu: Boolean get() = overlay == ReaderOverlay.MENU
+        val toc: Boolean get() = overlay == ReaderOverlay.TOC
+    }
 }
 
 sealed interface LongPhase {
@@ -44,6 +51,9 @@ sealed interface LongPhase {
 
 /** [OPTIONS] is the quality and speed picker, opened from the action dock. */
 enum class ShortPhase { FEED_PLAYING, SPEED_2X, SIDE_DRAWER, ACTION_DOCK, OPTIONS }
+
+/** Mutually exclusive overlays on top of the MyFanqie reader. */
+enum class ReaderOverlay { NONE, MENU, TOC }
 
 /** Things the UI tells the machine that are not keys. */
 sealed interface UiIntent {
@@ -68,9 +78,12 @@ sealed interface UiIntent {
     data object CloseModal : UiIntent
     data object ClosePlayer : UiIntent
     data object OpenReader : UiIntent
-    /** A tap in the middle of the page on a touch screen. */
+    /** Opens the reader settings menu. */
     data object OpenReaderMenu : UiIntent
     data object CloseReaderMenu : UiIntent
+    /** Opens the in-reader chapter table of contents drawer without closing the reader. */
+    data object OpenReaderToc : UiIntent
+    data object CloseReaderToc : UiIntent
     data object CloseReader : UiIntent
 }
 
@@ -169,9 +182,11 @@ object RemoteMachine {
             is RemoteState.ShortFeed -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
             else -> Transition(state)
         }
-        UiIntent.OpenReader -> if (state is RemoteState.Reader) Transition(state.copy(menu = false)) else Transition(RemoteState.Reader(returnTarget(state)))
-        UiIntent.OpenReaderMenu -> (state as? RemoteState.Reader)?.let { Transition(it.copy(menu = true)) } ?: Transition(state)
-        UiIntent.CloseReaderMenu -> (state as? RemoteState.Reader)?.let { Transition(it.copy(menu = false)) } ?: Transition(state)
+        UiIntent.OpenReader -> if (state is RemoteState.Reader) Transition(state.copy(overlay = ReaderOverlay.NONE)) else Transition(RemoteState.Reader(returnTarget(state)))
+        UiIntent.OpenReaderMenu -> (state as? RemoteState.Reader)?.let { Transition(it.copy(overlay = ReaderOverlay.MENU)) } ?: Transition(state)
+        UiIntent.CloseReaderMenu -> (state as? RemoteState.Reader)?.let { Transition(it.copy(overlay = ReaderOverlay.NONE)) } ?: Transition(state)
+        UiIntent.OpenReaderToc -> (state as? RemoteState.Reader)?.let { Transition(it.copy(overlay = ReaderOverlay.TOC)) } ?: Transition(state)
+        UiIntent.CloseReaderToc -> (state as? RemoteState.Reader)?.let { Transition(it.copy(overlay = ReaderOverlay.NONE)) } ?: Transition(state)
         UiIntent.CloseReader -> (state as? RemoteState.Reader)?.let { Transition(it.returnTo, listOf(Effect.CloseReader)) } ?: Transition(state)
     }
 
@@ -181,15 +196,15 @@ object RemoteMachine {
      */
     private fun reader(state: RemoteState.Reader, input: KeyInput): Transition {
         val key = input.key
-        if (state.menu) {
+        if (state.overlay != ReaderOverlay.NONE) {
             return onDown(state, input) {
-                if (it == RemoteKey.BACK || it == RemoteKey.MENU) Transition(state.copy(menu = false)) else pass(state)
+                if (it == RemoteKey.BACK || it == RemoteKey.MENU) Transition(state.copy(overlay = ReaderOverlay.NONE)) else pass(state)
             }
         }
         if (key == RemoteKey.OK) {
             return when {
                 input.phase == KeyPhase.UP -> if (state.pendingOk) Transition(state.copy(pendingOk = false), listOf(Effect.PageStep(+1))) else Transition(state)
-                input.repeat > 0 -> if (state.pendingOk) Transition(state.copy(menu = true, pendingOk = false)) else Transition(state)
+                input.repeat > 0 -> if (state.pendingOk) Transition(state.copy(overlay = ReaderOverlay.MENU, pendingOk = false)) else Transition(state)
                 else -> Transition(state.copy(pendingOk = true))
             }
         }
@@ -199,7 +214,7 @@ object RemoteMachine {
                     Transition(state, listOf(Effect.PageStep(+1)))
                 RemoteKey.LEFT, RemoteKey.UP, RemoteKey.CHANNEL_UP, RemoteKey.PREVIOUS, RemoteKey.REWIND ->
                     Transition(state, listOf(Effect.PageStep(-1)))
-                RemoteKey.MENU -> Transition(state.copy(menu = true))
+                RemoteKey.MENU -> Transition(state.copy(overlay = ReaderOverlay.MENU))
                 RemoteKey.BACK -> Transition(state.returnTo, listOf(Effect.CloseReader))
                 RemoteKey.OK, RemoteKey.PLAY, RemoteKey.PAUSE -> Transition(state)
             }

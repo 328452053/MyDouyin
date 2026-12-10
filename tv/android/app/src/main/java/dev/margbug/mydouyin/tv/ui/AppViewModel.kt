@@ -33,6 +33,7 @@ import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.CoreStart
 import dev.margbug.mydouyin.tv.core.Detail
 import dev.margbug.mydouyin.tv.core.DiskEntry
+import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.ErrorAction
 import dev.margbug.mydouyin.tv.core.ErrorDetail
 import dev.margbug.mydouyin.tv.core.FeedPage
@@ -126,6 +127,17 @@ enum class ShortDrawerTab(val label: String) { EPISODES("选集"), RELATED("相�
 
 data class DetailUi(val card: MediaCard, val load: Load<Detail> = Load.Loading, val routeId: String = "", val group: Int = 0)
 
+/** Computes the initial episode/chapter group so DetailScreen opens on the resumed chapter's range. */
+internal fun initialDetailGroup(det: Detail, routeId: String = det.resumeRouteId): Int {
+    val resolvedRouteId = routeId.ifEmpty { det.routes.firstOrNull()?.id.orEmpty() }
+    val episodes = (det.routes.firstOrNull { it.id == resolvedRouteId } ?: det.routes.firstOrNull())?.episodes.orEmpty()
+    if (episodes.isEmpty()) return 0
+    val pos = episodes.indexOfFirst { it.index == det.resumeEpisodeIndex }
+    val targetIndex = if (pos >= 0) pos else det.resumeEpisodeIndex.coerceAtLeast(0)
+    val maxGroup = ((episodes.size - 1) / EPISODES_PER_GROUP).coerceAtLeast(0)
+    return (targetIndex / EPISODES_PER_GROUP).coerceIn(0, maxGroup)
+}
+
 data class CreatorUi(
     val source: Mode,
     val authorId: String,
@@ -138,8 +150,27 @@ data class CreatorUi(
     val channel: String get() = "author:$authorId"
 }
 
-/** The book open in the reader; [top] is the paragraph to scroll to once [chapter] shows ([READER_AT_END]: its last page). */
-data class ReaderUi(val book: MediaCard, val chapter: Load<ReadChapter>, val top: Int = 0, val gen: Int = 0)
+/** Reading position anchor within a chapter: paragraph index + character offset in normalized paragraph text. */
+data class ReaderAnchor(val paragraphIndex: Int = 0, val charOffset: Int = 0)
+
+/** The book open in the reader; [top] is the paragraph to resume at once [chapter] shows ([READER_AT_END]: its last page). */
+data class ReaderUi(
+    val book: MediaCard,
+    val chapter: Load<ReadChapter>,
+    val top: Int = 0,
+    val topCharOffset: Int = 0,
+    val gen: Int = 0,
+)
+
+/** In-reader chapter TOC state, preserving manual scroll offset and sort order within the same book session. */
+data class ReaderTocUi(
+    val bookId: String,
+    val load: Load<List<Episode>> = Load.Loading,
+    val reversed: Boolean = false,
+    val firstVisibleIndex: Int = 0,
+    val firstVisibleOffset: Int = 0,
+    val hasManualScroll: Boolean = false,
+)
 
 const val READER_AT_END = -1
 const val READER_FONT_MIN = 20
@@ -151,6 +182,56 @@ const val READER_TOUCH_FONT_DEFAULT = 18
 
 internal const val READER_PREF_FONT_SP = "fontSp"
 internal const val READER_PREF_WIDTH_PRESET = "widthPreset"
+internal const val READER_PREF_MODE = "readerMode"
+internal const val READER_PREF_LINE_HEIGHT = "lineHeight"
+internal const val READER_PREF_PAGE_TRANSITION = "pageTransition"
+internal const val READER_PREF_ANTI_MISTOUCH = "antiMistouch"
+internal const val READER_PREF_AUTO_SCROLL = "autoScrollSpeed"
+internal const val READER_PREF_ANCHOR_PREFIX = "anchor_"
+
+enum class ReaderMode(val id: String, val label: String) {
+    PAGED("paged", "分页"),
+    SCROLL("scroll", "滚动");
+
+    companion object {
+        val DEFAULT = PAGED
+        fun fromId(id: String?): ReaderMode = entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
+
+enum class ReaderPageTransition(val id: String, val label: String) {
+    NONE("none", "无"),
+    SLIDE("slide", "平移");
+
+    companion object {
+        val DEFAULT = SLIDE
+        fun fromId(id: String?): ReaderPageTransition = entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
+
+enum class ReaderLineHeight(val id: String, val label: String, val multiplier: Float) {
+    COMPACT("1.4", "1.4×", 1.4f),
+    COMFY("1.6", "1.6×", 1.6f),
+    STANDARD("1.8", "1.8×", 1.8f),
+    LOOSE("2.0", "2.0×", 2.0f);
+
+    companion object {
+        val DEFAULT = STANDARD
+        fun fromId(id: String?): ReaderLineHeight = entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
+
+enum class ReaderAutoScrollSpeed(val id: String, val label: String, val dpPerSec: Float) {
+    OFF("off", "关闭", 0f),
+    SLOW("slow", "慢", 32f),
+    MEDIUM("medium", "中", 58f),
+    FAST("fast", "快", 96f);
+
+    companion object {
+        val DEFAULT = OFF
+        fun fromId(id: String?): ReaderAutoScrollSpeed = entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
 
 data class ReaderFontBounds(val minSp: Int, val maxSp: Int, val defaultSp: Int) {
     fun load(savedSp: Int?): Int = (savedSp ?: defaultSp).coerceIn(minSp, maxSp)
@@ -209,6 +290,64 @@ internal fun loadReaderWidth(prefs: SharedPreferences): ReaderWidth =
 internal fun saveReaderWidth(prefs: SharedPreferences, width: ReaderWidth): ReaderWidth {
     prefs.edit().putString(READER_PREF_WIDTH_PRESET, width.id).apply()
     return width
+}
+
+internal fun loadReaderMode(prefs: SharedPreferences): ReaderMode =
+    ReaderMode.fromId(prefs.getString(READER_PREF_MODE, null))
+
+internal fun saveReaderMode(prefs: SharedPreferences, mode: ReaderMode): ReaderMode {
+    prefs.edit().putString(READER_PREF_MODE, mode.id).apply()
+    return mode
+}
+
+internal fun loadReaderLineHeight(prefs: SharedPreferences): ReaderLineHeight =
+    ReaderLineHeight.fromId(prefs.getString(READER_PREF_LINE_HEIGHT, null))
+
+internal fun saveReaderLineHeight(prefs: SharedPreferences, lineHeight: ReaderLineHeight): ReaderLineHeight {
+    prefs.edit().putString(READER_PREF_LINE_HEIGHT, lineHeight.id).apply()
+    return lineHeight
+}
+
+internal fun loadReaderPageTransition(prefs: SharedPreferences): ReaderPageTransition =
+    ReaderPageTransition.fromId(prefs.getString(READER_PREF_PAGE_TRANSITION, null))
+
+internal fun saveReaderPageTransition(prefs: SharedPreferences, transition: ReaderPageTransition): ReaderPageTransition {
+    prefs.edit().putString(READER_PREF_PAGE_TRANSITION, transition.id).apply()
+    return transition
+}
+
+internal fun loadReaderAntiMistouch(prefs: SharedPreferences): Boolean =
+    prefs.getBoolean(READER_PREF_ANTI_MISTOUCH, true)
+
+internal fun saveReaderAntiMistouch(prefs: SharedPreferences, enabled: Boolean): Boolean {
+    prefs.edit().putBoolean(READER_PREF_ANTI_MISTOUCH, enabled).apply()
+    return enabled
+}
+
+internal fun loadReaderAutoScrollSpeed(prefs: SharedPreferences): ReaderAutoScrollSpeed =
+    ReaderAutoScrollSpeed.fromId(prefs.getString(READER_PREF_AUTO_SCROLL, null))
+
+internal fun saveReaderAutoScrollSpeed(prefs: SharedPreferences, speed: ReaderAutoScrollSpeed): ReaderAutoScrollSpeed {
+    prefs.edit().putString(READER_PREF_AUTO_SCROLL, speed.id).apply()
+    return speed
+}
+
+internal fun saveReaderAnchor(prefs: SharedPreferences, bookId: String, itemId: String, anchor: ReaderAnchor) {
+    if (bookId.isEmpty() || itemId.isEmpty()) return
+    prefs.edit()
+        .putString("$READER_PREF_ANCHOR_PREFIX$bookId", "$itemId|${anchor.paragraphIndex.coerceAtLeast(0)}|${anchor.charOffset.coerceAtLeast(0)}")
+        .apply()
+}
+
+internal fun loadReaderCharOffset(prefs: SharedPreferences, bookId: String, itemId: String, paragraphIndex: Int): Int {
+    if (bookId.isEmpty() || itemId.isEmpty()) return 0
+    val raw = prefs.getString("$READER_PREF_ANCHOR_PREFIX$bookId", null) ?: return 0
+    val parts = raw.split('|')
+    if (parts.size != 3) return 0
+    val savedItemId = parts[0]
+    val savedParagraph = parts[1].toIntOrNull() ?: return 0
+    val savedChar = parts[2].toIntOrNull() ?: return 0
+    return if (savedItemId == itemId && savedParagraph == paragraphIndex) savedChar.coerceAtLeast(0) else 0
 }
 
 internal fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
@@ -1305,7 +1444,10 @@ class AppViewModel internal constructor(
             val d = detail ?: return@launch
             if (d.card != card) return@launch
             detail = r.fold(
-                { det -> d.copy(load = Load.Ready(det), routeId = det.resumeRouteId.ifEmpty { det.routes.firstOrNull()?.id.orEmpty() }) },
+                { det ->
+                    val routeId = det.resumeRouteId.ifEmpty { det.routes.firstOrNull()?.id.orEmpty() }
+                    d.copy(load = Load.Ready(det), routeId = routeId, group = initialDetailGroup(det, routeId))
+                },
                 { d.copy(load = Load.Failed(errorOf(it))) },
             )
         }
@@ -2436,21 +2578,35 @@ class AppViewModel internal constructor(
     private val isTv: Boolean = isTvDevice(app)
     var reader by mutableStateOf<ReaderUi?>(null)
         private set
+    var readerToc by mutableStateOf<ReaderTocUi?>(null)
+        private set
     private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
     var readerFontSp by mutableIntStateOf(loadReaderFontSp(readerPrefs, isTv))
         private set
     var readerWidth by mutableStateOf(loadReaderWidth(readerPrefs))
         private set
+    var readerMode by mutableStateOf(loadReaderMode(readerPrefs))
+        private set
+    var readerLineHeight by mutableStateOf(loadReaderLineHeight(readerPrefs))
+        private set
+    var readerPageTransition by mutableStateOf(loadReaderPageTransition(readerPrefs))
+        private set
+    var readerAntiMistouch by mutableStateOf(loadReaderAntiMistouch(readerPrefs))
+        private set
+    var readerAutoScrollSpeed by mutableStateOf(loadReaderAutoScrollSpeed(readerPrefs))
+        private set
     private val _readerPages = MutableSharedFlow<Int>(extraBufferCapacity = 8)
-    /** Page turns for the reader's list to scroll; at a chapter's end it calls [turnChapter]. */
+    /** Page turns for the reader to step; at a chapter's end it calls [turnChapter]. */
     val readerPages: SharedFlow<Int> = _readerPages
-    /** The paragraph at the top of the reader now. */
-    private var readerAt = 0
+    /** Live reading anchor `(paragraphIndex, charOffset)` preserved across typography/mode changes. */
+    var readerAnchor by mutableStateOf(ReaderAnchor())
+        private set
     private var readerSaveJob: Job? = null
     private var readerNext: ReadChapter? = null
 
     /** Opens [book] at [itemId], or where it was left when empty. */
     fun openReader(book: MediaCard, itemId: String = "") {
+        if (readerToc?.bookId != book.id) readerToc = null
         intent(UiIntent.OpenReader)
         loadChapter(book, itemId, atEnd = false)
     }
@@ -2470,8 +2626,16 @@ class AppViewModel internal constructor(
     }
 
     private fun showChapter(book: MediaCard, ch: ReadChapter, atEnd: Boolean, gen: Int) {
-        readerAt = if (atEnd) ch.paragraphs.lastIndex.coerceAtLeast(0) else ch.paragraph
-        reader = ReaderUi(book, Load.Ready(ch), top = if (atEnd) READER_AT_END else ch.paragraph, gen = gen)
+        val startParagraph = if (atEnd) ch.paragraphs.lastIndex.coerceAtLeast(0) else ch.paragraph
+        val startChar = if (atEnd) 0 else loadReaderCharOffset(readerPrefs, book.id, ch.itemId, startParagraph)
+        readerAnchor = ReaderAnchor(startParagraph, startChar)
+        reader = ReaderUi(
+            book = book,
+            chapter = Load.Ready(ch),
+            top = if (atEnd) READER_AT_END else startParagraph,
+            topCharOffset = startChar,
+            gen = gen,
+        )
         saveReading()
         if (ch.nextId.isEmpty()) return
         val c = client ?: return
@@ -2500,17 +2664,77 @@ class AppViewModel internal constructor(
         loadChapter(r.book, id, atEnd)
     }
 
-    /** 目录 in the reader's panel: the book's detail page, whose contents pick a chapter. */
-    fun readerContents() {
+    /** Opens the in-reader vertical TOC drawer without closing the reader (#481). */
+    fun openReaderToc() {
         val book = reader?.book ?: return
-        intent(UiIntent.CloseReader)
-        openDetail(book)
+        intent(UiIntent.OpenReaderToc)
+        val existing = readerToc
+        if (existing != null && existing.bookId == book.id && existing.load is Load.Ready) return
+        val cachedEpisodes = detail?.takeIf { it.card.id == book.id }
+            ?.load?.valueOrNull
+            ?.routes?.firstOrNull()?.episodes
+        if (!cachedEpisodes.isNullOrEmpty()) {
+            readerToc = ReaderTocUi(bookId = book.id, load = Load.Ready(cachedEpisodes))
+            return
+        }
+        fetchReaderToc(book)
     }
 
-    /** The reader's list settled with [paragraph] on top; saved once it rests 1.5 s. */
-    fun onReaderAt(paragraph: Int) {
-        if (paragraph == readerAt) return
-        readerAt = paragraph
+    fun reloadReaderToc() {
+        val book = reader?.book ?: return
+        fetchReaderToc(book)
+    }
+
+    private fun fetchReaderToc(book: MediaCard) {
+        val c = client ?: return
+        val prev = readerToc?.takeIf { it.bookId == book.id }
+        readerToc = (prev ?: ReaderTocUi(bookId = book.id)).copy(load = Load.Loading)
+        viewModelScope.launch {
+            val r = runCatching { c.detail(book.copy(source = Mode.FANQIE)) }
+            if (reader?.book?.id != book.id) return@launch
+            val cur = readerToc?.takeIf { it.bookId == book.id } ?: ReaderTocUi(bookId = book.id)
+            readerToc = r.fold(
+                { det -> cur.copy(load = Load.Ready(det.routes.firstOrNull()?.episodes.orEmpty())) },
+                { cur.copy(load = Load.Failed(errorOf(it))) },
+            )
+        }
+    }
+
+    fun toggleReaderTocOrder() {
+        val cur = readerToc ?: return
+        readerToc = cur.copy(reversed = !cur.reversed, hasManualScroll = false, firstVisibleIndex = 0, firstVisibleOffset = 0)
+    }
+
+    fun onReaderTocScrolled(firstVisibleIndex: Int, firstVisibleOffset: Int) {
+        val cur = readerToc ?: return
+        if (cur.hasManualScroll && cur.firstVisibleIndex == firstVisibleIndex && cur.firstVisibleOffset == firstVisibleOffset) return
+        readerToc = cur.copy(
+            firstVisibleIndex = firstVisibleIndex.coerceAtLeast(0),
+            firstVisibleOffset = firstVisibleOffset.coerceAtLeast(0),
+            hasManualScroll = true,
+        )
+    }
+
+    fun resetReaderTocScroll() {
+        val cur = readerToc ?: return
+        readerToc = cur.copy(hasManualScroll = false)
+    }
+
+    fun openReaderChapter(itemId: String) {
+        val r = reader ?: return
+        intent(UiIntent.CloseReaderToc)
+        if (itemId.isEmpty() || itemId == r.chapter.valueOrNull?.itemId) return
+        loadChapter(r.book, itemId, atEnd = false)
+    }
+
+    /** 目录 in the reader's panel: opens the in-reader vertical TOC drawer. */
+    fun readerContents() = openReaderToc()
+
+    /** The reader settled on [paragraph] + [charOffset]; saved once it rests 1.5 s. */
+    fun onReaderAt(paragraph: Int, charOffset: Int = 0) {
+        val next = ReaderAnchor(paragraph.coerceAtLeast(0), charOffset.coerceAtLeast(0))
+        if (next == readerAnchor) return
+        readerAnchor = next
         readerSaveJob?.cancel()
         readerSaveJob = viewModelScope.launch {
             delay(1_500)
@@ -2521,8 +2745,10 @@ class AppViewModel internal constructor(
     private fun saveReading(): Job? {
         readerSaveJob?.cancel()
         val ch = reader?.chapter?.valueOrNull ?: return null
+        val anchor = readerAnchor
+        saveReaderAnchor(readerPrefs, ch.bookId, ch.itemId, anchor)
         val c = client ?: return null
-        val p = ReadProgress(ch.bookId, ch.itemId, readerAt)
+        val p = ReadProgress(ch.bookId, ch.itemId, anchor.paragraphIndex)
         return viewModelScope.launch { runCatching { c.saveReadProgress(p) } }
     }
 
@@ -2534,11 +2760,32 @@ class AppViewModel internal constructor(
         readerWidth = saveReaderWidth(readerPrefs, width)
     }
 
+    fun selectReaderMode(mode: ReaderMode) {
+        readerMode = saveReaderMode(readerPrefs, mode)
+    }
+
+    fun selectReaderLineHeight(lineHeight: ReaderLineHeight) {
+        readerLineHeight = saveReaderLineHeight(readerPrefs, lineHeight)
+    }
+
+    fun selectReaderPageTransition(transition: ReaderPageTransition) {
+        readerPageTransition = saveReaderPageTransition(readerPrefs, transition)
+    }
+
+    fun selectReaderAntiMistouch(enabled: Boolean) {
+        readerAntiMistouch = saveReaderAntiMistouch(readerPrefs, enabled)
+    }
+
+    fun selectReaderAutoScrollSpeed(speed: ReaderAutoScrollSpeed) {
+        readerAutoScrollSpeed = saveReaderAutoScrollSpeed(readerPrefs, speed)
+    }
+
     /** Leaving the reader: once the place is saved, the detail page and the shelves show it. */
     private fun closeReader() {
         val book = reader?.book
         val saved = saveReading()
         reader = null
+        readerToc = null
         readerNext = null
         viewModelScope.launch {
             saved?.join()
