@@ -875,6 +875,8 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	case a.pluginPlaying() && a.activePlugin() != nil && a.activePlugin().player != nil:
 	case a.biliPlaying() || a.biliLivePlaying():
 		scope = scopeBili
+	case a.igPlaying():
+		// MyInstagram's reel: the player's keys without a scope of its own.
 	case s != nil:
 		scope = scopeDouyin
 	case a.mode == modeLive && a.livePlaying():
@@ -970,6 +972,8 @@ func (a *app) playPause(blocked, shortVideoBlocked bool) func() {
 		return a.rrTogglePlay
 	case a.tvPlaying() || a.tvLivePlaying():
 		return a.tvTogglePlay
+	case a.igPlaying():
+		return a.igTogglePlay
 	case a.pluginPlaying():
 		return a.pluginTogglePlay
 	case a.mode == modeLive && a.livePlaying():

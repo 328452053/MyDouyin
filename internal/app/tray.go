@@ -89,6 +89,10 @@ func (a *app) playToggle() func() {
 		if tp := a.tv.player; tp != nil && !tp.paused && !tp.finished {
 			toggle = a.tvTogglePlay
 		}
+	case a.igPlaying():
+		if ip := a.ig.player; ip != nil && !ip.paused && ip.pl.vp != nil {
+			toggle = a.igTogglePlay
+		}
 	case a.pluginPlaying():
 		if p := a.activePlugin(); p != nil && p.player != nil && !p.player.paused && !p.player.finished {
 			toggle = a.pluginTogglePlay
