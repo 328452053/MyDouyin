@@ -285,6 +285,7 @@ type xmPlayerState struct {
 
 	nowPlayingOwned bool
 	nowPlayingOff   func()
+	bgStop          chan struct{}
 }
 
 func (pl *xmPlayerState) position() time.Duration {
@@ -1444,10 +1445,127 @@ func (a *app) xmActivelyPlaying() bool {
 	return pl.active && !pl.paused && pl.audio != nil && pl.audio.Playing()
 }
 
+// xmBgActive reports whether Ximalaya playback should stay ticked while the
+// user is in another mode (playing, pending end-of-track advance, or loading).
+func (a *app) xmBgActive() bool {
+	if a.xm == nil {
+		return false
+	}
+	pl := &a.xm.player
+	if !pl.active || pl.paused {
+		return false
+	}
+	if pl.loading || pl.advancing {
+		return true
+	}
+	return pl.audio != nil && !pl.ended && (pl.audio.Playing() || pl.audio.Ended())
+}
+
+// otherModeAudioPlaying reports whether another mode (or split side pane) is
+// actively outputting audio so background Ximalaya pauses instead of clashing.
+func (a *app) otherModeAudioPlaying() bool {
+	if sp, ok := a.sidePlayback(); ok && !sp.paused && sp.vp != nil && sp.vp.Playing() {
+		return true
+	}
+	switch {
+	case a.isShortVideo():
+		if !a.paused && len(a.pages) > 0 && a.cur().plays() {
+			return true
+		}
+	case a.hgPlaying():
+		if hp := a.hg.player; hp != nil && !hp.paused && !hp.finished {
+			return true
+		}
+	case a.biliPlaying():
+		if bp := a.bili.player; bp != nil && !bp.paused && !bp.finished {
+			return true
+		}
+	case a.biliLivePlaying():
+		if lp := a.bili.live; lp != nil && !lp.paused {
+			return true
+		}
+	case a.ytPlaying():
+		if yp := a.yt.player; yp != nil && !yp.paused && !yp.finished {
+			return true
+		}
+	case a.rrPlaying():
+		if rp := a.rr.player; rp != nil && !rp.paused && !rp.finished {
+			return true
+		}
+	case a.tvPlaying() || a.tvLivePlaying():
+		if tp := a.tv.player; tp != nil && !tp.paused && !tp.finished {
+			return true
+		}
+	case a.mode == modeLive && a.liveAnyCellPlaying():
+		return true
+	case a.mode == modeFanqie && a.fq != nil && a.fq.tts.state.Playing && !a.fq.tts.state.Paused:
+		return true
+	case a.pluginPlaying():
+		if p := a.activePlugin(); p != nil && p.player != nil && !p.player.paused && !p.player.finished {
+			return true
+		}
+	}
+	return false
+}
+
+// xmSyncBgLoop runs a lightweight background tick while Ximalaya plays outside
+// modeXimalaya so progress checkpoints, listen-time metering, auto-next, and
+// conflict detection against other modes' video players keep working (#463).
+func (a *app) xmSyncBgLoop() {
+	x := a.xm
+	if x == nil {
+		return
+	}
+	want := a.mode != modeXimalaya && a.xmBgActive()
+	pl := &x.player
+	switch {
+	case want && pl.bgStop == nil:
+		stop := make(chan struct{})
+		pl.bgStop = stop
+		go func() {
+			t := time.NewTicker(minimizedTick)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					a.post(a.xmBgTick)
+				}
+			}
+		}()
+	case !want && pl.bgStop != nil:
+		close(pl.bgStop)
+		pl.bgStop = nil
+	}
+}
+
+func (a *app) xmStopBgLoop() {
+	if a.xm == nil || a.xm.player.bgStop == nil {
+		return
+	}
+	close(a.xm.player.bgStop)
+	a.xm.player.bgStop = nil
+}
+
+func (a *app) xmBgTick() {
+	if a.mode == modeXimalaya || !a.xmBgActive() {
+		a.xmSyncBgLoop()
+		return
+	}
+	if a.otherModeAudioPlaying() {
+		a.xmSetPaused(true)
+		return
+	}
+	a.xmTick()
+	a.xmSyncBgLoop()
+}
+
 func (a *app) xmSuspendAudio() {
 	if a.xm == nil {
 		return
 	}
+	a.xmStopBgLoop()
 	pl := &a.xm.player
 	if pl.cancel != nil {
 		pl.cancel()
@@ -1472,6 +1590,8 @@ func (a *app) xmStopAudio() {
 	a.xm.player.active = false
 	a.xm.player.paused = true
 	a.xmClearNowPlaying(a.xm)
+	a.syncAwake()
+	a.syncFollowAway()
 }
 
 func (a *app) xmPlayFromDetail(d *xmDetailState, idx int, resume time.Duration) {
@@ -1791,6 +1911,7 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 				pl.loading = false
 				pl.errMsg = xmFriendlyPlayErr(err)
 				a.xmSyncNowPlaying(x)
+				a.xmSyncBgLoop()
 			})
 			return
 		}
@@ -1812,7 +1933,7 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 			return
 		}
 		a.post(func() {
-			if a.xm != x || pl.loadGen != gen || a.mode != modeXimalaya {
+			if a.xm != x || pl.loadGen != gen || !pl.active {
 				if aud != nil {
 					aud.Close()
 				}
@@ -1843,6 +1964,7 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 			if aerr != nil {
 				pl.errMsg = aerr.Error()
 				a.xmSyncNowPlaying(x)
+				a.xmSyncBgLoop()
 				return
 			}
 			pl.audio = aud
@@ -1864,7 +1986,7 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 					pl.lastPos = 0
 				}
 			}
-			if startPaused || pl.paused || shouldPauseOnOpen() {
+			if startPaused || pl.paused || shouldPauseOnOpen() || (a.mode != modeXimalaya && (modeAutoPlaysOnEnter(a.mode) || a.otherModeAudioPlaying())) {
 				pl.paused = true
 				aud.Pause()
 			} else {
@@ -1874,7 +1996,9 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 			pl.lastReportAt = time.Now()
 			a.xmCheckpoint(false)
 			a.xmSyncNowPlaying(x)
+			a.xmSyncBgLoop()
 			a.syncAwake()
+			a.syncFollowAway()
 		})
 	}()
 }
@@ -1918,6 +2042,9 @@ func (a *app) xmSetPaused(paused bool) {
 			}
 			a.xmOpenTrackStream(pl.album, pl.track, resume, false)
 		}
+		a.xmSyncNowPlaying(x)
+		a.xmSyncBgLoop()
+		a.syncFollowAway()
 		return
 	}
 	if paused {
@@ -1938,7 +2065,9 @@ func (a *app) xmSetPaused(paused bool) {
 		pl.audio.Play()
 	}
 	a.xmSyncNowPlaying(x)
+	a.xmSyncBgLoop()
 	a.syncAwake()
+	a.syncFollowAway()
 }
 
 func (a *app) xmSeek(target time.Duration) {
@@ -2066,6 +2195,7 @@ func (a *app) xmStepTrack(delta int) {
 				if err != nil {
 					a.toast = "加载下一分页失败：" + err.Error()
 				}
+				a.xmSyncBgLoop()
 				return
 			}
 			pl.queue = tp.Items
@@ -2137,6 +2267,7 @@ func (a *app) xmTick() {
 		a.xmCheckpoint(true)
 		a.xmSyncNowPlaying(x)
 		a.xmStepTrack(1)
+		a.xmSyncBgLoop()
 		return
 	}
 
@@ -2237,14 +2368,16 @@ func (a *app) xmSyncNowPlaying(x *xmApp) {
 		return
 	}
 	pl := &x.player
-	if !pl.active || a.mode != modeXimalaya || pl.track.ID == "" {
+	if !pl.active || pl.track.ID == "" ||
+		(a.mode != modeXimalaya && (modeAutoPlaysOnEnter(a.mode) || a.otherModeAudioPlaying() || (pl.audio == nil && !pl.loading && !pl.advancing))) {
 		a.xmClearNowPlaying(x)
 		return
 	}
 	if !pl.nowPlayingOwned {
 		pl.nowPlayingOff = mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, pos time.Duration) {
 			a.post(func() {
-				if a.xm != x || !x.player.active || a.mode != modeXimalaya {
+				if a.xm != x || !x.player.active ||
+					(a.mode != modeXimalaya && (modeAutoPlaysOnEnter(a.mode) || a.otherModeAudioPlaying())) {
 					return
 				}
 				switch cmd {

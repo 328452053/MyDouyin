@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv
 
+import android.Manifest
 import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -17,9 +18,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.KeyRepeatFilter
@@ -43,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
     /** The MiTV 4 remote sends some presses twice: see [KeyRepeatFilter]. */
     private val repeats = KeyRepeatFilter(DUP_WINDOW_MS)
+    private var requestedPostNotifications = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,12 +58,20 @@ class MainActivity : ComponentActivity() {
             configureTouchEdgeToEdge()
         }
         setContent {
-            val keepScreenOn = shouldKeepScreenOn(vm.sleepTimer.state)
+            val ximalayaSession = vm.playback.session?.source == Mode.XIMALAYA
+            // Phones/tablets let the screen dim and turn off while pure-audio Ximalaya plays (#463).
+            val keepScreenOn = shouldKeepScreenOn(vm.sleepTimer.state) && (isTv || !ximalayaSession)
             LaunchedEffect(keepScreenOn) {
                 if (keepScreenOn) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            val ximalayaPlaying = ximalayaSession && vm.playback.isPlaying
+            LaunchedEffect(ximalayaPlaying) {
+                if (ximalayaPlaying && !isTv) {
+                    maybeRequestPostNotifications()
                 }
             }
             CompositionLocalProvider(LocalIsTv provides isTv) {
@@ -148,8 +161,15 @@ class MainActivity : ComponentActivity() {
         vm.onResumed()
     }
 
+    private fun maybeRequestPostNotifications() {
+        if (requestedPostNotifications || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        requestedPostNotifications = true
+        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+    }
+
     override fun onStop() {
-        // Free MediaCodec at once: TV SoCs only have one or two hardware decoders.
+        // Free video MediaCodec decoders on TV SoCs; pure-audio Ximalaya stays alive in PlaybackController (#463).
         vm.onStop()
         super.onStop()
     }
@@ -175,6 +195,7 @@ class MainActivity : ComponentActivity() {
 
         /** How soon after a release a second DOWN is this remote's duplicate of the same press. */
         private const val DUP_WINDOW_MS = 50L
+        private const val REQ_POST_NOTIFICATIONS = 4630
 
         fun remoteKeyOf(code: Int): RemoteKey? = when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> RemoteKey.UP
