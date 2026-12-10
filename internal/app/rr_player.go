@@ -1897,6 +1897,9 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		}
 
 		a.rrControls(c, r, rp, at, dur, bounds.W, alpha, wantControls)
+		if !a.clear && rp.pl.vp != nil {
+			a.miniProgress(c, "rr-mini-progress", rp.at, dur, !rp.paused, alpha, pal.accent)
+		}
 	})
 }
 
@@ -2181,13 +2184,7 @@ func (a *app) rrProgress(c *ui.Context, rp *rrPlayer, at, dur time.Duration) {
 	if hot && dur > 0 && w > 0 {
 		bar.Children(func() {
 			hoverAt := time.Duration(float64(dur) * float64(pointer))
-			tipText := biliClock(hoverAt)
-			const tipW = float32(60)
-			x := max(0, min(w-tipW, w*pointer-tipW/2))
-			ui.Box(c.Key("rr-tip")).Absolute().Bottom(20).Left(x).Width(tipW).Height(24).PaddingX(8).Radius(6).Center().
-				Background(ui.RGBA(0, 0, 0, 0.78)).PassThrough().Children(func() {
-				ui.Text(c, tl(tipText)).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
-			})
+			seekTip(c, nil, nil, w, pointer, hoverAt, biliClock(hoverAt)) // 人人 gives no preview frames
 		})
 	}
 }

@@ -1625,6 +1625,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			}
 			a.ytControlsBar(c, yp, at, dur, alpha)
 		}
+		if !a.clear && yp.pl.vp != nil {
+			a.miniProgress(c, "yt-mini-progress", yp.at, dur, !yp.paused, alpha, pal.accent)
+		}
 		yp.hud.overlayHovered = a.ytStagePopovers(c, yp)
 		a.boostBadge(c)
 		a.stageIndicator(c)
@@ -1689,6 +1692,22 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 					}
 				}
 				ui.Box(c).Absolute().Left(max(0, fillW-6)).Top(1).Size(12, 12).Radius(6).Background(white)
+			}
+			if px, _, over := bar.PointerPosition(); (over || yp.dragging) && dur > 0 && w > 0 {
+				pointer := min(1, max(0, px/w))
+				if yp.dragging {
+					pointer = yp.dragAt
+				}
+				hoverAt := time.Duration(float64(dur) * float64(pointer))
+				text := formatClock(hoverAt)
+				if ch := ytCurrentChapter(yp.detail.Chapters, int(hoverAt.Seconds())); ch != "" {
+					text += " · " + ch
+				}
+				var fr *media.Frames
+				if yp.session != nil && !a.pipOn {
+					fr = yp.session.Frames
+				}
+				seekTip(c, a.yt.img, fr, w, pointer, hoverAt, text)
 			}
 		})
 
