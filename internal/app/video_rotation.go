@@ -124,9 +124,9 @@ func rotatedVideo(c *ui.Context, player videoPlayer, turns int, fit ui.Fit) ui.E
 }
 
 const (
-	rotationVODBottom   float32 = 64
-	rotationButtonSize          = 32
-	rotationHoldDelay           = 500 * time.Millisecond
+	rotationVODBottom  float32 = 64
+	rotationButtonSize         = 32
+	rotationHoldDelay          = 500 * time.Millisecond
 )
 
 var iconRotateVideo = strokeIcon(`<rect x="4" y="8" width="12" height="12" rx="2"/><path d="M10 4h5a5 5 0 0 1 5 5v3m-3-3 3 3 3-3"/>`)

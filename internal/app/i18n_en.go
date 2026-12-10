@@ -2140,7 +2140,7 @@ var enText = map[string]string{
 	"已推荐给朋友":    "Recommended to friends",
 	"已取消推荐":     "Recommendation removed",
 	// video_rotation.go
-	"旋转画面 · %d°（长按锁定角度）": "Rotate · %d° (hold to lock the angle)",
+	"旋转画面 · %d°（长按锁定角度）":   "Rotate · %d° (hold to lock the angle)",
 	"旋转画面 · %d°（已锁定，长按解锁）": "Rotate · %d° (locked, hold to unlock)",
 	"旋转画面": "Rotate",
 	// watched.go

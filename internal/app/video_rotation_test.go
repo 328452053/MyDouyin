@@ -88,6 +88,10 @@ func TestVideoRotationControls(t *testing.T) {
 	if p.idx != 2 {
 		t.Fatal("Down did not advance with rotation locked")
 	}
+	if p.list[p.idx].vp == nil {
+		ready(t, p.list[p.idx])
+	}
+	wantAngle(90)
 	holdRotation(false)
 	a.settingsOpen = true
 	tt.Frame()
