@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -12,13 +13,19 @@ type rotationTarget struct {
 }
 
 type videoRotation struct {
-	target rotationTarget
-	player videoPlayer
-	turns  int
-	keep   bool
+	target     rotationTarget
+	player     videoPlayer
+	turns      int
+	keep       bool
+	pressSince time.Time
+	pressFired bool
 }
 
 func (r *videoRotation) show(target rotationTarget, player videoPlayer) {
+	if target != r.target || player != r.player {
+		r.pressSince = time.Time{}
+		r.pressFired = false
+	}
 	if target != r.target && !r.keep {
 		r.turns = 0
 	}
@@ -117,26 +124,42 @@ func rotatedVideo(c *ui.Context, player videoPlayer, turns int, fit ui.Fit) ui.E
 }
 
 const (
-	rotationVODBottom  float32 = 64
-	rotationButtonSize         = 32
+	rotationVODBottom   float32 = 64
+	rotationButtonSize          = 32
+	rotationHoldDelay           = 500 * time.Millisecond
 )
 
 var iconRotateVideo = strokeIcon(`<rect x="4" y="8" width="12" height="12" rx="2"/><path d="M10 4h5a5 5 0 0 1 5 5v3m-3-3 3 3 3-3"/>`)
+var iconRotationLock = strokeIcon(`<path d="M16 10a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3M10 4h5a5 5 0 0 1 5 5v3m-3-3 3 3 3-3"/><rect x="12" y="17" width="9" height="5" rx="1"/><path d="M14 17v-1a2.5 2.5 0 0 1 5 0v1"/>`)
 
 func (a *app) rotateVideoButton(c *ui.Context) {
 	r := &a.videoRotation
 	if r.player == nil {
 		return
 	}
-	tip := fmt.Sprintf("旋转画面 · %d°（右键设置保持角度）", r.turns*90)
-	b := iconButton(c.Key("rotate-video"), iconRotateVideo, rotationButtonSize-16, onOff(r.turns != 0, vid.accent, white), "旋转画面").
-		Tooltip(tl(tip))
-	if b.Clicked() {
+	tip := onOff(r.keep, "旋转画面 · %d°（已锁定，长按解锁）", "旋转画面 · %d°（长按锁定角度）")
+	b := iconButton(c.Key("rotate-video"), onOff(r.keep, iconRotationLock, iconRotateVideo), rotationButtonSize-16, onOff(r.keep, vid.accent, white), "旋转画面").
+		Tooltip(tl(fmt.Sprintf(tip, r.turns*90)))
+	clicked := b.Clicked()
+	if b.Pressed() {
+		if r.pressSince.IsZero() {
+			r.pressSince = c.Now()
+		}
+		if !r.pressFired {
+			remaining := rotationHoldDelay - c.Now().Sub(r.pressSince)
+			if remaining > 0 {
+				c.After(remaining)
+			} else {
+				r.keep = !r.keep
+				r.pressFired = true
+				c.After(0)
+			}
+		}
+		return
+	}
+	if clicked && !r.pressFired {
 		r.rotate(false)
 	}
-	b.ContextMenu(func(m *ui.Menu) {
-		if m.Item(tl("保持角度")).Checked(r.keep).Chosen() {
-			r.keep = !r.keep
-		}
-	})
+	r.pressSince = time.Time{}
+	r.pressFired = false
 }

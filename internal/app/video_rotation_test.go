@@ -59,18 +59,36 @@ func TestVideoRotationControls(t *testing.T) {
 	if !a.theater {
 		t.Fatal("theater shortcut did not open theater")
 	}
-	if err := tt.RightClick("旋转画面"); err != nil {
-		t.Fatal(err)
+	holdRotation := func(wantLocked bool) {
+		t.Helper()
+		button, ok := tt.Find("旋转画面")
+		if !ok {
+			t.Fatal("rotation button not found")
+		}
+		x, y := button.X+button.W/2, button.Y+button.H/2
+		tt.Press(x, y)
+		tt.Frame()
+		tt.Advance(rotationHoldDelay)
+		wantAngle(90)
+		if a.videoRotation.keep != wantLocked {
+			t.Fatalf("rotation locked during hold = %v, want %v", a.videoRotation.keep, wantLocked)
+		}
+		tt.Advance(rotationHoldDelay)
+		wantAngle(90)
+		tt.Release(x, y)
+		wantAngle(90)
+		if a.videoRotation.keep != wantLocked {
+			t.Fatalf("rotation locked = %v, want %v", a.videoRotation.keep, wantLocked)
+		}
 	}
-	if err := tt.ChooseMenuItem("保持角度"); err != nil {
-		t.Fatal(err)
-	}
+	holdRotation(true)
 	a.lastNav = time.Time{}
 	tt.Key(0, ui.KeyDown)
 	wantAngle(90)
 	if p.idx != 2 {
-		t.Fatal("Down did not advance with 保持角度 enabled")
+		t.Fatal("Down did not advance with rotation locked")
 	}
+	holdRotation(false)
 	a.settingsOpen = true
 	tt.Frame()
 	tt.Key(0, ui.KeyR)
