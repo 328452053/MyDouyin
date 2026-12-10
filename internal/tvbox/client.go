@@ -60,6 +60,7 @@ type Client struct {
 	doubanBase    string
 	tmdbBase      string
 	tmdbImageBase string
+	panProxyBase  string // test override for port-9978 local proxy base URL
 
 	mu            sync.RWMutex
 	parses        []ParseRule          // from the most recent LoadConfig, used by Play
@@ -1867,15 +1868,21 @@ func parseJSONResult(site Site, data []byte) (*result, error) {
 		}
 	}
 	for _, v := range rr.List {
+		id := strings.TrimSpace(string(v.ID))
+		tag := strings.TrimSpace(string(v.Tag))
+		action := strings.TrimSpace(string(v.Action))
+		if action == "" && (strings.EqualFold(tag, "action") || strings.HasPrefix(strings.ToLower(id), "action://")) {
+			action = id
+		}
 		r.items = append(r.items, Vod{
 			SiteKey: site.Key, SiteName: site.Name,
-			ID: strings.TrimSpace(string(v.ID)), Title: strings.TrimSpace(string(v.Name)),
+			ID: id, Title: strings.TrimSpace(string(v.Name)),
 			CoverURL: strings.TrimSpace(string(v.Pic)), Remarks: strings.TrimSpace(string(v.Remarks)),
 			TypeName: string(v.TypeName), Year: string(v.Year), Area: string(v.Area), Lang: string(v.Lang),
 			Score: firstNonEmpty(string(v.Score), string(v.Douban)), Actor: string(v.Actor),
 			Director: string(v.Director), Content: stripHTML(string(v.Content)),
-			Action: strings.TrimSpace(string(v.Action)),
-			Folder: strings.EqualFold(strings.TrimSpace(string(v.Tag)), "folder"),
+			Action: action,
+			Folder: strings.EqualFold(tag, "folder"),
 		})
 		r.routes = append(r.routes, parseRoutes(string(v.PlayFrom), string(v.PlayURL)))
 	}
