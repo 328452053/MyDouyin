@@ -109,7 +109,7 @@ collect_file() {
     return 0
   done
   case "$base" in
-    update-*.json|SHA256SUMS|install.sh|install.ps1)
+    update-*.json|companion-latest.json|SHA256SUMS|install.sh|install.ps1|install-companion.sh)
       mutable_files+=("$f")
       all_files+=("$f")
       ;;
