@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.margbug.mydouyin.tv.ui.theme.TvIcons
@@ -137,7 +137,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
             Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(Color(0x22FFFFFF)))
             val channels = vm.channels.valueOrNull.orEmpty()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(channels, key = { it.id }) { tab ->
+                itemsIndexed(channels, key = { i, tab -> "${tab.id}:$i" }) { _, tab ->
                     RailItem(
                         icon = TvIcons.Movie,
                         label = tab.title,

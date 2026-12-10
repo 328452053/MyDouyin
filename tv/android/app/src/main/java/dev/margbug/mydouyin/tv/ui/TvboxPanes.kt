@@ -300,7 +300,7 @@ private fun SourceRow(title: String, kind: String, list: List<SourceEntry>, acti
             return@Column
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(6.dp), modifier = Modifier.focusRestorer()) {
-            items(list, key = { it.id }) { src ->
+            itemsIndexed(list, key = { i, src -> "${src.id}:$i" }) { _, src ->
                 val active = src.active || src.id == activeId
                 TvSurface(
                     onClick = { onOpen(src) },
@@ -354,7 +354,7 @@ fun DiskPane(vm: AppViewModel) {
                 vm.sources is Load.Loading -> StatusMessage("加载中…")
                 disks.isEmpty() -> StatusMessage("还没有网盘。用手机扫码助手添加 OpenList / WebDAV。", actionLabel = "打开手机扫码助手", onAction = vm::openPhoneRemote)
                 else -> LazyColumn(Modifier.focusRestorer(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(top = 16.dp)) {
-                    items(disks, key = { it.id }) { disk ->
+                    itemsIndexed(disks, key = { i, disk -> "${disk.id}:$i" }) { _, disk ->
                         ListRow("🗄", disk.name.ifEmpty { disk.id }, disk.url) { vm.openDisk(disk.id, disk.name) }
                     }
                 }
@@ -374,7 +374,7 @@ fun DiskPane(vm: AppViewModel) {
             } else {
                 CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
                     LazyColumn(Modifier.fillMaxSize().focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp, end = 120.dp)) {
-                        items(e.value, key = { it.path }) { entry ->
+                        itemsIndexed(e.value, key = { i, entry -> "${entry.path}:$i" }) { _, entry ->
                             ListRow(
                                 if (entry.isDir) "📁" else if (entry.isVideo) "🎬" else "📄",
                                 entry.name,
