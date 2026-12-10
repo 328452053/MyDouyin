@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -61,6 +62,11 @@ class PlaybackController(
     private val settings: () -> TvSettings,
     /** Playback reached the end (or the outro to skip): the owner picks what plays next. */
     private val onEnded: () -> Unit,
+    /** Live stream hit a playback error: return true if the owner took over recovery (downgrade/reconnect). */
+    private val onLiveError: (PlaybackException) -> Boolean = { false },
+    /** Live stream suffered chronic buffering stalls after rendering frames: return true if the owner downgraded. */
+    private val onLiveStall: () -> Boolean = { false },
+    private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -113,6 +119,9 @@ class PlaybackController(
     private var lastAudioNotifPlaying = false
     /** Core session ID that has not yet been torn down with `DELETE /api/v1/play/{id}` (#468). */
     private var activeCoreSessionId: String? = null
+    private val liveStallTracker = LiveStallTracker()
+    private var behindLiveWindowRecoveries = 0
+    private var lastBehindLiveWindowAtMs = Long.MIN_VALUE
 
     private val serviceBridge = object : AudioPlaybackService.ControlBridge {
         override fun togglePlayPause() = this@PlaybackController.togglePlayPause()
@@ -132,14 +141,14 @@ class PlaybackController(
             if (switching) return
             buffering = state == Player.STATE_BUFFERING
             if (state == Player.STATE_ENDED) fireEnded()
+            checkLiveStall(state, player?.playWhenReady == true)
             syncAudioService()
         }
         override fun onRenderedFirstFrame() {
             onFirstFrameRendered()
         }
         override fun onPlayerError(e: PlaybackException) {
-            if (!switching) error = "播放失败：${e.errorCodeName}"
-            syncAudioService()
+            handlePlayerError(e)
         }
         override fun onVideoSizeChanged(size: VideoSize) {
             if (!switching && size.width > 0 && size.height > 0) {
@@ -170,6 +179,7 @@ class PlaybackController(
         buffering = true
         error = null
         endedFired = false
+        resetLiveRecovery()
         targetCard?.let { videoAspect = expectedAspectFor(it) }
         player?.let { p ->
             p.playWhenReady = false
@@ -209,12 +219,14 @@ class PlaybackController(
         if (previousCoreId != null && previousCoreId != nextCoreId) {
             closeCoreSession(previousCoreId)
         }
+        val sameItem = previous != null &&
+            previous.source == session.source &&
+            previous.id == session.id
         val keepRendered = !switching &&
             renderedFirstFrame &&
-            previous != null &&
-            previous.source == session.source &&
-            previous.id == session.id &&
-            previous.currentEpisodeIndex == session.currentEpisodeIndex
+            sameItem &&
+            previous.currentEpisodeIndex == session.currentEpisodeIndex &&
+            (!session.isLive || previous.streamUrl == session.streamUrl)
         this.session = session
         this.request = request
         if (origin != null && origin.source == session.source && origin.id == session.id) this.origin = origin
@@ -224,6 +236,9 @@ class PlaybackController(
         renderedFirstFrame = keepRendered
         error = null
         endedFired = false
+        behindLiveWindowRecoveries = 0
+        lastBehindLiveWindowAtMs = Long.MIN_VALUE
+        liveStallTracker.reset(clearCooldown = !sameItem)
         videoAspect = session.aspectRatio.takeIf { it > 0f } ?: (16f / 9f)
         var start = if (session.isLive) 0 else (startAtSec ?: session.resumePositionSec)
         if (!session.isLive && settings().skipIntroOutro && session.skipIntroSec > 0 && start < session.skipIntroSec) start = session.skipIntroSec
@@ -258,6 +273,60 @@ class PlaybackController(
         danmaku.clear()
         speed = 1f
         boosted = false
+        resetLiveRecovery()
+    }
+
+    internal fun resetLiveRecovery() {
+        behindLiveWindowRecoveries = 0
+        lastBehindLiveWindowAtMs = Long.MIN_VALUE
+        liveStallTracker.reset(clearCooldown = true)
+    }
+
+    internal fun handlePlayerError(e: PlaybackException) {
+        if (switching) return
+        val s = session
+        if (s?.isLive == true) {
+            if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                val now = clockMs()
+                if (lastBehindLiveWindowAtMs != Long.MIN_VALUE && now - lastBehindLiveWindowAtMs > BEHIND_LIVE_WINDOW_RESET_MS) {
+                    behindLiveWindowRecoveries = 0
+                }
+                if (behindLiveWindowRecoveries < MAX_BEHIND_LIVE_WINDOW_RECOVERIES) {
+                    behindLiveWindowRecoveries++
+                    lastBehindLiveWindowAtMs = now
+                    error = null
+                    buffering = true
+                    player?.let { p ->
+                        p.seekToDefaultPosition()
+                        p.prepare()
+                        p.play()
+                    }
+                    syncAudioService()
+                    return
+                }
+            }
+            if (onLiveError(e)) {
+                error = null
+                buffering = true
+                syncAudioService()
+                return
+            }
+        }
+        error = "播放失败：${e.errorCodeName}"
+        syncAudioService()
+    }
+
+    internal fun checkLiveStall(playbackState: Int, playWhenReady: Boolean, nowMs: Long = clockMs()): Boolean {
+        val triggered = liveStallTracker.observe(
+            state = playbackState,
+            isLive = session?.isLive == true,
+            playWhenReady = playWhenReady,
+            switching = switching,
+            hasRenderedFirstFrame = renderedFirstFrame,
+            nowMs = nowMs,
+        )
+        if (!triggered) return false
+        return onLiveStall()
     }
 
     /** Pure-audio Ximalaya uses no hardware video decoder, so it stays alive across onStop (#463). */
@@ -493,11 +562,12 @@ class PlaybackController(
 
     private fun build(): ExoPlayer {
         val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val load = DefaultLoadControl.Builder()
-            // Small buffers: 1.5–2 GB boxes share memory with the Go core and the poster wall.
-            // Cap allocator bytes at 16 MiB so 30 s of high-bitrate 4K does not buffer 100+ MiB.
+            // Cap allocator bytes at 32 MiB on normal devices (16 MiB on low-RAM boxes) so 60fps
+            // HEVC live bursts do not starve the buffer while preventing runaway 100+ MiB buffering.
             .setBufferDurationsMs(12_000, 30_000, 1_500, 2_500)
-            .setTargetBufferBytes(16 * 1024 * 1024)
+            .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         return ExoPlayer.Builder(context, renderers)
@@ -633,6 +703,7 @@ class PlaybackController(
                 val p = player ?: continue
                 val s = session ?: continue
                 if (s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) loadSegmentFor(p.currentPosition)
+                if (s.isLive) checkLiveStall(p.playbackState, p.playWhenReady)
                 // Skip the outro: treat reaching it like the end.
                 val dur = durationMs()
                 if (!s.isLive && settings().skipIntroOutro && s.skipOutroSec > 0 && dur > 0 &&
@@ -692,6 +763,13 @@ class PlaybackController(
         const val BOOST_SPEED = 2f
         const val FIRST_FRAME_POLL_MS = 100L
         const val FIRST_FRAME_FALLBACK_ADVANCE_MS = 150L
+        const val LOW_RAM_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
+        const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
+        const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
+        const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
+
+        internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
+            if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES
 
         /** The rates the speed pickers offer. */
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -704,5 +782,70 @@ class PlaybackController(
         fun parseLiveFrame(text: String): List<DanmakuItem> =
             runCatching { listOf(CoreJson.decodeFromString(DanmakuItem.serializer(), text)) }.getOrNull()
                 ?: runCatching { CoreJson.decodeFromString(DanmakuPage.serializer(), text).items }.getOrDefault(emptyList())
+    }
+}
+
+/**
+ * Tracks live buffering stalls after initial frames have rendered and triggers a one-step
+ * quality downgrade when buffering lasts >= 12 s continuously or >= 3 separate stalls occur
+ * within a 25 s rolling window, with a cooldown to prevent cascading downgrades.
+ */
+internal class LiveStallTracker(
+    private val continuousBufferingMs: Long = CONTINUOUS_BUFFERING_MS,
+    private val stallWindowMs: Long = STALL_WINDOW_MS,
+    private val stallCountThreshold: Int = STALL_COUNT_THRESHOLD,
+    private val cooldownMs: Long = COOLDOWN_MS,
+) {
+    private var bufferingStartedAtMs: Long? = null
+    private val stallTimestampsMs = ArrayDeque<Long>()
+    private var lastTriggerAtMs: Long = Long.MIN_VALUE
+
+    fun reset(clearCooldown: Boolean = true) {
+        bufferingStartedAtMs = null
+        stallTimestampsMs.clear()
+        if (clearCooldown) lastTriggerAtMs = Long.MIN_VALUE
+    }
+
+    fun observe(
+        state: Int,
+        isLive: Boolean,
+        playWhenReady: Boolean,
+        switching: Boolean,
+        hasRenderedFirstFrame: Boolean,
+        nowMs: Long,
+    ): Boolean {
+        if (!isLive || !playWhenReady || switching || !hasRenderedFirstFrame) {
+            bufferingStartedAtMs = null
+            return false
+        }
+        if (state != Player.STATE_BUFFERING) {
+            bufferingStartedAtMs = null
+            return false
+        }
+        if (bufferingStartedAtMs == null) {
+            bufferingStartedAtMs = nowMs
+            while (stallTimestampsMs.isNotEmpty() && nowMs - stallTimestampsMs.first() > stallWindowMs) {
+                stallTimestampsMs.removeFirst()
+            }
+            stallTimestampsMs.addLast(nowMs)
+        }
+        if (lastTriggerAtMs != Long.MIN_VALUE && nowMs - lastTriggerAtMs < cooldownMs) {
+            return false
+        }
+        val continuousElapsed = nowMs - (bufferingStartedAtMs ?: nowMs)
+        if (continuousElapsed >= continuousBufferingMs || stallTimestampsMs.size >= stallCountThreshold) {
+            lastTriggerAtMs = nowMs
+            bufferingStartedAtMs = null
+            stallTimestampsMs.clear()
+            return true
+        }
+        return false
+    }
+
+    companion object {
+        const val CONTINUOUS_BUFFERING_MS = 12_000L
+        const val STALL_WINDOW_MS = 25_000L
+        const val STALL_COUNT_THRESHOLD = 3
+        const val COOLDOWN_MS = 20_000L
     }
 }

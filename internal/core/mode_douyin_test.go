@@ -916,3 +916,205 @@ func TestDouyinFollowLivePlayAndHistoryMerge(t *testing.T) {
 		t.Fatalf("follow feed should survive FollowLive verify error: %+v, %v", fp2.Items, err)
 	}
 }
+
+// #482: On HEVC-capable devices (Android TV), Douyin game live rooms whose high
+// tiers are HEVC and only 流畅 is H.264 must default to 原画 (not 流畅), match
+// remembered live quality to the nearest tier at or below when absent, and mark
+// the opened tier active whether HLS or FLV answered.
+func TestPlayLiveGameRoomDefaultsToOriginOnHEVCAndNearestQualityFallback(t *testing.T) {
+	oldPrefer := livePreferH264
+	livePreferH264 = func() bool { return false }
+	t.Cleanup(func() { livePreferH264 = oldPrefer })
+
+	flvBytes, err := os.ReadFile(filepath.Join("..", "..", "testdata", "flv", "avc_aac.flv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hitPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitPaths = append(hitPaths, r.URL.Path)
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".flv"):
+			w.Header().Set("Content-Type", "video/x-flv")
+			_, _ = w.Write(flvBytes)
+		case strings.HasSuffix(r.URL.Path, ".m3u8"):
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.ts\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	m := newTestDYMode(t, &fakeDYAPI{}, true)
+	gameRoom := dy.Video{
+		ID: "live:game1", Desc: "LOL 排位", Author: "游戏主播",
+		Live: &dy.Live{
+			RoomID:    "game1",
+			WebRID:    "game1",
+			HLS:       srv.URL + "/hd.m3u8",
+			H264HLS:   srv.URL + "/md_h264.m3u8",
+			FetchedAt: time.Now(),
+			Streams: []dy.LiveStream{
+				{Name: "原画", SDKKey: "origin", URL: srv.URL + "/origin.m3u8", FLV: srv.URL + "/origin.flv", H264: false, Level: 6},
+				{Name: "超清", SDKKey: "hd", URL: srv.URL + "/hd.m3u8", BackupURL: srv.URL + "/hd_bak.m3u8", H264: false, Level: 4},
+				{Name: "流畅", SDKKey: "md", URL: srv.URL + "/md_h264.m3u8", H264: true, Level: 1},
+			},
+		},
+	}
+	m.videos.put(cardID(gameRoom), gameRoom)
+
+	activeOf := func(qs []Quality) string {
+		for _, q := range qs {
+			if q.Active {
+				return q.ID
+			}
+		}
+		return ""
+	}
+
+	// 1. Default quality ("") on HEVC picks 原画 (via FLV -> proxy HLS), NOT 流畅.
+	scope1 := newScope(m.e)
+	t.Cleanup(scope1.release)
+	s1, err := m.Play(t.Context(), scope1, PlayRequest{Source: ModeDouyin, ID: "live:game1"})
+	if err != nil {
+		t.Fatalf("play default live: %v", err)
+	}
+	if active := activeOf(s1.Qualities); active != "原画" {
+		t.Fatalf("default HEVC live active = %q, want 原画 (qualities=%+v)", active, s1.Qualities)
+	}
+	if len(hitPaths) == 0 || hitPaths[0] != "/origin.flv" {
+		t.Fatalf("first live hit = %v, want /origin.flv", hitPaths)
+	}
+
+	// 2. Requesting remembered "蓝光" (missing in room) falls back to nearest tier at or below ("超清").
+	hitPaths = nil
+	scope2 := newScope(m.e)
+	t.Cleanup(scope2.release)
+	s2, err := m.Play(t.Context(), scope2, PlayRequest{Source: ModeDouyin, ID: "live:game1", Quality: "蓝光"})
+	if err != nil {
+		t.Fatalf("play remembered 蓝光: %v", err)
+	}
+	if active := activeOf(s2.Qualities); active != "超清" {
+		t.Fatalf("remembered 蓝光 active = %q, want 超清 (qualities=%+v)", active, s2.Qualities)
+	}
+
+	// 3. On H.264-only platforms, default picks 流畅 (H264HLS).
+	livePreferH264 = func() bool { return true }
+	scope3 := newScope(m.e)
+	t.Cleanup(scope3.release)
+	s3, err := m.Play(t.Context(), scope3, PlayRequest{Source: ModeDouyin, ID: "live:game1"})
+	if err != nil {
+		t.Fatalf("play h264-only live: %v", err)
+	}
+	if active := activeOf(s3.Qualities); active != "流畅" {
+		t.Fatalf("h264-only live active = %q, want 流畅 (qualities=%+v)", active, s3.Qualities)
+	}
+}
+
+// #482: Cached live rooms older than 2 minutes proactively refresh LiveRoom, and
+// a fresh-looking cached room whose signed URLs expired refreshes once on error.
+func TestDouyinLiveRefreshesStaleAndExpiredCachedRooms(t *testing.T) {
+	oldPrefer := livePreferH264
+	livePreferH264 = func() bool { return false }
+	t.Cleanup(func() { livePreferH264 = oldPrefer })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/fresh") {
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.ts\n")
+			return
+		}
+		http.Error(w, "expired", http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+
+	baseNow := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	freshRoom := dy.Video{
+		ID: "live:r10", Desc: "开播中", Author: "主播",
+		Live: &dy.Live{
+			RoomID: "r10", WebRID: "w10",
+			HLS:       srv.URL + "/fresh.m3u8",
+			FetchedAt: baseNow,
+			Streams:   []dy.LiveStream{{Name: "原画", URL: srv.URL + "/fresh.m3u8"}},
+		},
+	}
+
+	// Case 1: Cached stream older than 2 minutes proactively refreshes LiveRoom.
+	api1 := &fakeDYAPI{liveRooms: map[string]dy.Video{"w10": freshRoom}}
+	m1 := newTestDYMode(t, api1, true)
+	m1.nowFunc = func() time.Time { return baseNow }
+	stale := dy.Video{
+		ID: "live:r10", Desc: "开播中", Author: "主播",
+		Live: &dy.Live{
+			RoomID: "r10", WebRID: "w10",
+			HLS:       srv.URL + "/stale.m3u8",
+			FetchedAt: baseNow.Add(-3 * time.Minute),
+			Streams:   []dy.LiveStream{{Name: "原画", URL: srv.URL + "/stale.m3u8"}},
+		},
+	}
+	m1.videos.put("live:w10", stale)
+	scope1 := newScope(m1.e)
+	t.Cleanup(scope1.release)
+	if _, err := m1.Play(t.Context(), scope1, PlayRequest{Source: ModeDouyin, ID: "live:w10"}); err != nil {
+		t.Fatalf("stale live refresh failed: %v", err)
+	}
+	if api1.liveRoomCalls != 1 {
+		t.Fatalf("stale liveRoomCalls = %d, want 1", api1.liveRoomCalls)
+	}
+
+	// Case 2: Cached stream <2m old fails (403 expired) -> retries LiveRoom once and succeeds.
+	api2 := &fakeDYAPI{liveRooms: map[string]dy.Video{"w10": freshRoom}}
+	m2 := newTestDYMode(t, api2, true)
+	m2.nowFunc = func() time.Time { return baseNow }
+	expired := dy.Video{
+		ID: "live:r10", Desc: "开播中", Author: "主播",
+		Live: &dy.Live{
+			RoomID: "r10", WebRID: "w10",
+			HLS:       srv.URL + "/expired.m3u8",
+			FetchedAt: baseNow.Add(-30 * time.Second),
+			Streams:   []dy.LiveStream{{Name: "原画", URL: srv.URL + "/expired.m3u8"}},
+		},
+	}
+	m2.videos.put("live:w10", expired)
+	scope2 := newScope(m2.e)
+	t.Cleanup(scope2.release)
+	if _, err := m2.Play(t.Context(), scope2, PlayRequest{Source: ModeDouyin, ID: "live:w10"}); err != nil {
+		t.Fatalf("expired live retry failed: %v", err)
+	}
+	if api2.liveRoomCalls != 1 {
+		t.Fatalf("expired liveRoomCalls = %d, want 1", api2.liveRoomCalls)
+	}
+}
+
+func TestPlayVODFallsBackToBackupCDNURLs(t *testing.T) {
+	cdn := fakeCDN(t)
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "edge error", http.StatusBadGateway)
+	}))
+	t.Cleanup(bad.Close)
+
+	m := newTestDYMode(t, &fakeDYAPI{}, true)
+	m.videos.put("v-fb", dy.Video{
+		ID:             "v-fb",
+		PlayURL:        bad.URL + "/aweme/v1/play/?video_id=dead",
+		PlayBackupURLs: []string{cdn.URL + "/ok/smart-backup.mp4"},
+		Qualities: []dy.Quality{
+			{
+				Name:       "1080P",
+				URL:        bad.URL + "/aweme/v1/play/?video_id=1080-dead",
+				BackupURLs: []string{cdn.URL + "/ok/1080-backup.mp4"},
+			},
+		},
+	})
+
+	scope := newScope(m.e)
+	t.Cleanup(scope.release)
+	s, err := m.Play(t.Context(), scope, PlayRequest{Source: ModeDouyin, ID: "v-fb", Quality: "1080P"})
+	if err != nil {
+		t.Fatalf("playVOD with backup CDN failed: %v", err)
+	}
+	if got := httpGet(t, s.StreamURL); got != "FAKE-VIDEO:/ok/1080-backup.mp4" {
+		t.Fatalf("backup CDN body = %q, want FAKE-VIDEO:/ok/1080-backup.mp4", got)
+	}
+}
