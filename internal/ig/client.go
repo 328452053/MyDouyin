@@ -404,13 +404,14 @@ func (c *Client) Comments(ctx context.Context, mediaID, cursor string) (CommentP
 	return parseComments([]byte(ans.Text))
 }
 
-// SetLiked likes or unlikes a post through the page's own GraphQL mutation.
+// SetLiked likes or unlikes a post through Instagram's Relay mutation, falling
+// back to the web REST endpoint when the mutation module is not loaded.
 // token is the post's tracking token, which the mutation expects when known.
 func (c *Client) SetLiked(ctx context.Context, mediaID, token string, on bool) error {
 	if c.web == nil {
 		return ErrNeedLogin
 	}
-	if err := c.captureMutations(ctx); err != nil {
+	if err := c.captureMutations(ctx); err != nil && errors.Is(err, ErrNeedLogin) {
 		return err
 	}
 	c.mu.Lock()
@@ -419,18 +420,25 @@ func (c *Client) SetLiked(ctx context.Context, mediaID, token string, on bool) e
 		tpl = c.unlikeTpl
 	}
 	c.mu.Unlock()
-	if tpl == nil {
-		return ErrUnavailable
+	if tpl != nil {
+		err := c.runMutation(ctx, tpl, mediaID, token)
+		if err == nil || errors.Is(err, ErrNeedLogin) {
+			return err
+		}
 	}
-	return c.runMutation(ctx, tpl, mediaID, token)
+	id := url.PathEscape(mediaID)
+	return c.webAction(ctx,
+		"/api/v1/web/likes/"+id+"/"+onOff(on, "like", "unlike")+"/",
+		"/api/v1/media/"+id+"/"+onOff(on, "like", "unlike")+"/")
 }
 
-// SetSaved saves or unsaves a post through the page's own GraphQL mutation.
+// SetSaved saves or unsaves a post through Instagram's Relay mutation, falling
+// back to the web REST endpoint when the mutation module is not loaded.
 func (c *Client) SetSaved(ctx context.Context, mediaID, token string, on bool) error {
 	if c.web == nil {
 		return ErrNeedLogin
 	}
-	if err := c.captureMutations(ctx); err != nil {
+	if err := c.captureMutations(ctx); err != nil && errors.Is(err, ErrNeedLogin) {
 		return err
 	}
 	c.mu.Lock()
@@ -439,14 +447,16 @@ func (c *Client) SetSaved(ctx context.Context, mediaID, token string, on bool) e
 		tpl = c.unsaveTpl
 	}
 	c.mu.Unlock()
-	if tpl == nil {
-		// Saved posts are not in the page's tray: keep the old endpoint as a
-		// last resort.
-		return c.webAction(ctx,
-			"/api/v1/web/save/"+url.PathEscape(mediaID)+"/"+onOff(on, "save", "unsave")+"/",
-			"/api/v1/media/"+url.PathEscape(mediaID)+"/"+onOff(on, "save", "unsave")+"/")
+	if tpl != nil {
+		err := c.runMutation(ctx, tpl, mediaID, token)
+		if err == nil || errors.Is(err, ErrNeedLogin) {
+			return err
+		}
 	}
-	return c.runMutation(ctx, tpl, mediaID, token)
+	id := url.PathEscape(mediaID)
+	return c.webAction(ctx,
+		"/api/v1/web/save/"+id+"/"+onOff(on, "save", "unsave")+"/",
+		"/api/v1/media/"+id+"/"+onOff(on, "save", "unsave")+"/")
 }
 
 // userID is the signed-in account's id.
@@ -535,12 +545,12 @@ func mutationResult(text string) error {
 	return nil
 }
 
-// captureMutations copies the page's own like/save mutations from its requests.
-// It toggles one like and one save on the post the page shows, and puts both
-// back, so the account ends exactly as it began.
+// captureMutations resolves Instagram's like/save Relay mutation templates
+// passively from sniffed requests or Meta's loaded Relay operation modules,
+// without triggering synthetic clicks on the page.
 func (c *Client) captureMutations(ctx context.Context) error {
 	c.mu.Lock()
-	ok := c.likeTpl != nil && c.unlikeTpl != nil
+	ok := c.likeTpl != nil && c.unlikeTpl != nil && c.saveTpl != nil && c.unsaveTpl != nil
 	c.mu.Unlock()
 	if ok {
 		return nil
@@ -548,13 +558,19 @@ func (c *Client) captureMutations(ctx context.Context) error {
 	c.captureMu.Lock()
 	defer c.captureMu.Unlock()
 	c.mu.Lock()
-	ok = c.likeTpl != nil && c.unlikeTpl != nil
+	ok = c.likeTpl != nil && c.unlikeTpl != nil && c.saveTpl != nil && c.unsaveTpl != nil
+	hasTmpl := c.tmpl != nil
 	c.mu.Unlock()
 	if ok {
 		return nil
 	}
 	if c.web == nil {
 		return ErrNeedLogin
+	}
+	if !hasTmpl {
+		if _, err := c.template(ctx); err != nil && errors.Is(err, ErrNeedLogin) {
+			return err
+		}
 	}
 	raw, err := c.web.Eval(ctx, captureMutationsJS)
 	if err != nil {
@@ -572,7 +588,16 @@ func (c *Client) captureMutations(ctx context.Context) error {
 		"unsave": &c.unsaveTpl,
 	} {
 		if m, ok := got[key]; ok && m.Body != "" {
+			u := m.URL
+			if u == "" {
+				u = "/graphql/query"
+			}
+			safeURL, err := validateIGRequestURL(u)
+			if err != nil {
+				continue
+			}
 			cp := m
+			cp.URL = safeURL
 			*field = &cp
 		}
 	}
@@ -584,28 +609,73 @@ func (c *Client) captureMutations(ctx context.Context) error {
 	return nil
 }
 
-// captureMutationsJS presses one like and one save on the page, waits for the
-// mutations it sends, and copies them. Each press is undone afterwards.
-const captureMutationsJS = `const wait = (ms) => new Promise(r => setTimeout(r, ms));
-const svgOf = (label) => document.querySelector('svg[aria-label="' + label + '"]');
-const press = (svg) => { if (!svg) return false; const b = svg.closest('button') || svg.closest('[role="button"]') || svg.parentElement; if (!b) return false;
-  const base = {bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, pointerId: 1, isPrimary: true, pointerType: "mouse"};
-  b.dispatchEvent(new PointerEvent("pointerover", base)); b.dispatchEvent(new MouseEvent("mouseover", base));
-  b.dispatchEvent(new PointerEvent("pointerdown", base)); b.dispatchEvent(new MouseEvent("mousedown", base));
-  b.dispatchEvent(new PointerEvent("pointerup", Object.assign({}, base, {buttons: 0})));
-  b.dispatchEvent(new MouseEvent("mouseup", Object.assign({}, base, {buttons: 0})));
-  b.dispatchEvent(new MouseEvent("click", Object.assign({}, base, {buttons: 0}))); return true; };
-if (svgOf("Like")) { press(svgOf("Like")); await wait(2300); press(svgOf("Unlike")); }
-else if (svgOf("Unlike")) { press(svgOf("Unlike")); await wait(2300); press(svgOf("Like")); }
-await wait(1600);
-if (svgOf("Save")) { press(svgOf("Save")); await wait(2300); press(svgOf("Remove")); }
-else if (svgOf("Remove")) { press(svgOf("Remove")); await wait(2300); press(svgOf("Save")); }
-await wait(1800);
-const names = {"usePolarisLikeMediaXIGLikeMutation": "like", "usePolarisLikeMediaXIGUnlikeMutation": "unlike",
-  "usePolarisSaveMediaXIGSaveMutation": "save", "usePolarisSaveMediaXIGUnsaveMutation": "unsave"};
+// captureMutationsJS passively collects like/save Relay mutation templates from
+// sniffed requests or Meta's module registry (`<Op>_instagramRelayOperation`)
+// combined with the page's active GraphQL request envelope.
+const captureMutationsJS = `const names = {
+  "usePolarisLikeMediaXIGLikeMutation": "like",
+  "usePolarisLikeMediaXIGUnlikeMutation": "unlike",
+  "usePolarisSaveMediaXIGSaveMutation": "save",
+  "usePolarisSaveMediaXIGUnsaveMutation": "unsave"
+};
+const sniff = window.__igSniff || [];
 const out = {};
-for (const e of (window.__igSniff || [])) { const body = String(e.body || "");
-  for (const n in names) { if (body.indexOf("fb_api_req_friendly_name=" + n) >= 0 && !out[names[n]]) out[names[n]] = {url: e.url, headers: e.headers, body: body}; } }
+let base = null;
+for (const e of sniff) {
+  const body = String((e && e.body) || "");
+  if (!body) continue;
+  if (body.indexOf("doc_id=") >= 0 && (!base || body.indexOf("PolarisFeedTimelineRootV2Query") >= 0)) {
+    base = e;
+  }
+  for (const op in names) {
+    if (body.indexOf("fb_api_req_friendly_name=" + op) >= 0 && !out[names[op]]) {
+      out[names[op]] = {url: e.url || "/graphql/query", headers: e.headers || {}, body: body};
+    }
+  }
+}
+const loadDocID = async (op) => {
+  const req = typeof window.require === "function" ? window.require : null;
+  if (!req) return "";
+  const modName = op + "_instagramRelayOperation";
+  try {
+    const id = req(modName);
+    if (typeof id === "string" && /^\d+$/.test(id)) return id;
+  } catch (e) {}
+  try {
+    const gql = req(op + ".graphql");
+    const id = gql && gql.params && gql.params.id;
+    if (typeof id === "string" && /^\d+$/.test(id)) return id;
+  } catch (e) {}
+  try {
+    const rd = req("requireDeferred");
+    if (typeof rd === "function") {
+      const def = rd(modName);
+      const loader = def && (typeof def.__setRef === "function" ? def.__setRef("ig") : def);
+      if (loader && typeof loader.load === "function") {
+        const id = await Promise.race([loader.load(), new Promise(r => setTimeout(() => r(""), 2500))]);
+        if (typeof id === "string" && /^\d+$/.test(id)) return id;
+      }
+    }
+  } catch (e) {}
+  return "";
+};
+if (base && base.body) {
+  for (const op in names) {
+    const key = names[op];
+    if (out[key]) continue;
+    const docID = await loadDocID(op);
+    if (!docID) continue;
+    const params = new URLSearchParams(String(base.body));
+    params.set("fb_api_req_friendly_name", op);
+    params.set("doc_id", docID);
+    const headers = Object.assign({}, base.headers || {});
+    for (const hk of Object.keys(headers)) {
+      if (hk.toLowerCase() === "x-fb-friendly-name") delete headers[hk];
+    }
+    headers["X-FB-Friendly-Name"] = op;
+    out[key] = {url: base.url || "/graphql/query", headers: headers, body: params.toString()};
+  }
+}
 return out;`
 
 // SetFollowed follows or unfollows an account.

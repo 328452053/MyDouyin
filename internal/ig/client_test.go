@@ -12,11 +12,15 @@ type stubWeb struct {
 	evalCalls int
 	evalResp  []byte
 	evalErr   error
+	evalFn    func(js string) ([]byte, error)
 }
 
 func (s *stubWeb) Ready(context.Context) error { return nil }
-func (s *stubWeb) Eval(_ context.Context, _ string) ([]byte, error) {
+func (s *stubWeb) Eval(_ context.Context, js string) ([]byte, error) {
 	s.evalCalls++
+	if s.evalFn != nil {
+		return s.evalFn(js)
+	}
 	return s.evalResp, s.evalErr
 }
 func (s *stubWeb) Navigate(_ context.Context, u string) error {
@@ -125,5 +129,62 @@ func TestClientCallRejectsCrossOriginURL(t *testing.T) {
 	}
 	if w.evalCalls != 0 {
 		t.Fatalf("cross-origin call executed Eval %d times, want 0", w.evalCalls)
+	}
+}
+
+func TestPassiveMutationNoSyntheticClicksAndRESTFallback(t *testing.T) {
+	for _, banned := range []string{"MouseEvent", "PointerEvent", "dispatchEvent", "aria-label"} {
+		if strings.Contains(captureMutationsJS, banned) {
+			t.Fatalf("captureMutationsJS still contains synthetic click pattern %q", banned)
+		}
+	}
+
+	var fetched []string
+	w := &stubWeb{
+		evalFn: func(js string) ([]byte, error) {
+			switch {
+			case strings.Contains(js, "PolarisFeedTimelineRootV2Query") && !strings.Contains(js, "loadDocID"):
+				return []byte(`{"url":"/graphql/query","headers":{"X-FB-LSD":"lsd1"},"body":"doc_id=111&variables=%7B%7D&lsd=lsd1"}`), nil
+			case strings.Contains(js, "loadDocID"):
+				return []byte(`{"like":{"url":"/graphql/query","headers":{"X-FB-Friendly-Name":"usePolarisLikeMediaXIGLikeMutation"},"body":"doc_id=222&fb_api_req_friendly_name=usePolarisLikeMediaXIGLikeMutation&lsd=lsd1"}}`), nil
+			case strings.Contains(js, `ck("csrftoken")`):
+				return []byte(`{"csrf":"tok1","ds":"99","claim":"cl","ajax":"aj","lsd":"lsd1"}`), nil
+			case strings.Contains(js, "await fetch(a.url"):
+				fetched = append(fetched, js)
+				return []byte(`{"status":200,"url":"https://www.instagram.com/graphql/query","ct":"application/json","text":"{\"data\":{\"xdt_mark_media_like\":{\"id\":\"1\"}}}"}`), nil
+			default:
+				return []byte(`{}`), nil
+			}
+		},
+	}
+	c := New(Config{})
+	c.SetWeb(w)
+	if err := c.SetLiked(context.Background(), "35001", "trk", true); err != nil {
+		t.Fatalf("SetLiked passive Relay mutation failed: %v", err)
+	}
+	if len(fetched) != 1 || !strings.Contains(fetched[0], "doc_id=222") {
+		t.Fatalf("expected passive doc_id=222 GraphQL POST, got %v", fetched)
+	}
+
+	// Unlike was not in captureMutationsJS map above -> must fall back to /api/v1/web/likes/<id>/unlike/.
+	fetched = nil
+	w.evalFn = func(js string) ([]byte, error) {
+		switch {
+		case strings.Contains(js, "loadDocID"):
+			return []byte(`{}`), nil
+		case strings.Contains(js, `ck("csrftoken")`):
+			return []byte(`{"csrf":"tok1","ds":"99"}`), nil
+		case strings.Contains(js, "await fetch(a.url"):
+			fetched = append(fetched, js)
+			return []byte(`{"status":200,"url":"https://www.instagram.com/api/v1/web/likes/35001/unlike/","ct":"application/json","text":"{\"status\":\"ok\"}"}`), nil
+		default:
+			return []byte(`{}`), nil
+		}
+	}
+	if err := c.SetLiked(context.Background(), "35001", "", false); err != nil {
+		t.Fatalf("SetLiked REST fallback failed: %v", err)
+	}
+	if len(fetched) != 1 || !strings.Contains(fetched[0], "/api/v1/web/likes/35001/unlike/") {
+		t.Fatalf("expected /api/v1/web/likes/35001/unlike/ fallback, got %v", fetched)
 	}
 }
