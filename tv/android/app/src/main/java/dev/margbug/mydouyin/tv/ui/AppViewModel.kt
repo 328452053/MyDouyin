@@ -1159,7 +1159,7 @@ class AppViewModel internal constructor(
     private fun ensureFeed(m: Mode, channel: String) {
         val key = feedKey(m, channel)
         val st = feeds[key]
-        if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track")) {
+        if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
             loadFeed(m, channel, st?.filter ?: emptyMap())
         }
     }
@@ -1213,6 +1213,12 @@ class AppViewModel internal constructor(
 
     private fun invalidateMode(m: Mode) {
         feeds.keys.filter { it.startsWith("${m.id}/") }.forEach(feeds::remove)
+        if (m == Mode.FANQIE) {
+            feeds.remove(feedKey(Mode.HONGGUO, "track"))
+            if (mode == Mode.HONGGUO && page == Page.FEED && channelId == "track") {
+                ensureFeed(Mode.HONGGUO, "track")
+            }
+        }
         if (m == mode && page == Page.FEED) channelId?.let { ensureFeed(m, it) }
     }
 

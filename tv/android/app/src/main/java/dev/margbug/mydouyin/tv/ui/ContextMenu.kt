@@ -178,7 +178,8 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
         val detailUi = vm.detail
         val det = detailUi?.load?.valueOrNull
         val card = det?.card ?: detailUi?.card
-        val title = card?.title?.ifBlank { modeInfo.label } ?: "${modeInfo.label} · 详情菜单"
+        val detailModeInfo = card?.let { vm.modeInfo(it.source) } ?: modeInfo
+        val title = card?.title?.ifBlank { detailModeInfo.label } ?: "${detailModeInfo.label} · 详情菜单"
         val actions = buildList {
             if (card != null && det != null) {
                 val route = det.routes.firstOrNull { it.id == detailUi.routeId } ?: det.routes.firstOrNull()
@@ -244,7 +245,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                 },
             )
         }
-        return ContextMenuUi(title = title, subtitle = modeInfo.label, actions = actions)
+        return ContextMenuUi(title = title, subtitle = detailModeInfo.label, actions = actions)
     }
 
     val focusedCard = (vm.focusedTarget as? FocusedTarget.Card)?.takeIf {
