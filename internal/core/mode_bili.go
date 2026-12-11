@@ -740,7 +740,15 @@ func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage
 		if err != nil {
 			return CommentPage{}, err
 		}
-		if len(s.Episodes) > 0 {
+		if t.ep > 0 {
+			for _, ep := range s.Episodes {
+				if ep.EPID == t.ep && ep.AID > 0 {
+					aid = ep.AID
+					break
+				}
+			}
+		}
+		if aid <= 0 && len(s.Episodes) > 0 {
 			aid = s.Episodes[0].AID
 		}
 	}

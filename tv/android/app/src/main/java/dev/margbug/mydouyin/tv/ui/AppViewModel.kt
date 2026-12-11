@@ -20,7 +20,7 @@ import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
-import dev.margbug.mydouyin.tv.core.Comment
+import dev.margbug.mydouyin.tv.core.CommentPage
 import dev.margbug.mydouyin.tv.core.CompanionPeer
 import dev.margbug.mydouyin.tv.core.CompanionStatus
 import dev.margbug.mydouyin.tv.core.CoreClient
@@ -123,6 +123,36 @@ data class FeedState(
     val filter: Map<String, String> = emptyMap(),
     val loadingMore: Boolean = false,
 )
+
+data class CommentsState(
+    val sessionKey: String = "",
+    val load: Load<CommentPage> = Load.Loading,
+    val loadingMore: Boolean = false,
+    val loadMoreError: String? = null,
+)
+
+/** Picks the comment target ID for [session]: current Bili episode `ep...`/`BV...` when present, else [PlaySession.id]. */
+internal fun commentTargetId(session: PlaySession): String {
+    if (session.source == Mode.BILI) {
+        val epId = session.episodes.firstOrNull { it.index == session.currentEpisodeIndex }?.id.orEmpty()
+        if (epId.startsWith("ep") || epId.startsWith("BV", ignoreCase = true)) {
+            return epId
+        }
+    }
+    return session.id
+}
+
+internal fun commentSessionKey(session: PlaySession): String =
+    "${session.sessionId}|${session.source.id}|${commentTargetId(session)}"
+
+internal fun mergeCommentPage(base: CommentPage, next: CommentPage): CommentPage {
+    val seen = base.items.mapTo(HashSet(base.items.size + next.items.size)) { it.id }
+    val fresh = next.items.filter { it.id.isEmpty() || seen.add(it.id) }
+    val items = if (fresh.isEmpty()) base.items else base.items + fresh
+    val nextCursor = next.nextCursor
+    val hasMore = next.hasMore && nextCursor.isNotEmpty() && nextCursor != base.nextCursor
+    return CommentPage(items = items, nextCursor = nextCursor, hasMore = hasMore)
+}
 
 enum class ShortDrawerTab(val label: String) { EPISODES("选集"), RELATED("相关作品"), COMMENTS("评论") }
 
@@ -703,8 +733,9 @@ class AppViewModel internal constructor(
     private var resolveJob: Job? = null
     private val prefetched = LinkedHashMap<String, PlaySession>()
     private val prefetchInFlight = HashSet<String>()
-    var comments by mutableStateOf<Load<List<Comment>>?>(null)
+    var comments by mutableStateOf<CommentsState?>(null)
         private set
+    private var commentsJob: Job? = null
     var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
         private set
     var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
@@ -941,7 +972,7 @@ class AppViewModel internal constructor(
                 liveList = null
                 livePreferredQualityBySource.clear()
                 resetLiveRecoveryState()
-                comments = null
+                resetComments()
                 relatedWorks = null
                 relatedWorksForId = null
                 shortDrawerTab = ShortDrawerTab.EPISODES
@@ -1641,8 +1672,8 @@ class AppViewModel internal constructor(
     private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?) {
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
             playback.open(s, request, startAtSec, playOrigin)
+            resetComments()
             if (remote is RemoteState.ShortFeed) {
-                comments = null
                 if (relatedWorksForId != s.id) {
                     relatedWorksJob?.cancel()
                     relatedWorks = null
@@ -1786,7 +1817,7 @@ class AppViewModel internal constructor(
                 relatedWorksJob?.cancel()
                 relatedWorks = null
                 relatedWorksForId = null
-                comments = null
+                resetComments()
             }
             playback.prepareSwitch(next)
             resolve(queuedRequestFor(next), startAtSec = 0)
@@ -1919,12 +1950,55 @@ class AppViewModel internal constructor(
         unused.forEach(::closeCorePlayAsync)
     }
 
-    fun loadComments() {
+    private fun resetComments() {
+        commentsJob?.cancel()
+        commentsJob = null
+        comments = null
+    }
+
+    fun loadComments(force: Boolean = false) {
         val s = playback.session ?: return
         val c = client ?: return
-        comments = Load.Loading
-        viewModelScope.launch {
-            comments = runCatching { c.comments(s.source, s.id) }.fold({ Load.Ready(it.items) }, { Load.Failed(errorOf(it)) })
+        val targetId = commentTargetId(s)
+        val key = commentSessionKey(s)
+        val cur = comments
+        if (!force && cur != null && cur.sessionKey == key && (cur.load is Load.Ready || cur.load == Load.Loading)) {
+            return
+        }
+        commentsJob?.cancel()
+        val pending = CommentsState(sessionKey = key, load = Load.Loading)
+        comments = pending
+        commentsJob = viewModelScope.launch {
+            val result = runCatching { c.comments(s.source, targetId, "") }
+            ensureActive()
+            if (comments !== pending) return@launch
+            comments = pending.copy(load = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }))
+        }
+    }
+
+    fun loadMoreComments() {
+        val s = playback.session ?: return
+        val c = client ?: return
+        val cur = comments ?: return
+        val targetId = commentTargetId(s)
+        val key = commentSessionKey(s)
+        if (cur.sessionKey != key) return
+        val pageNow = cur.load.valueOrNull ?: return
+        if (!pageNow.hasMore || pageNow.nextCursor.isEmpty() || cur.loadingMore) return
+        val pending = cur.copy(loadingMore = true, loadMoreError = null)
+        comments = pending
+        commentsJob = viewModelScope.launch {
+            val result = runCatching { c.comments(s.source, targetId, pageNow.nextCursor) }
+            ensureActive()
+            if (comments !== pending) return@launch
+            comments = result.fold(
+                onSuccess = { next ->
+                    pending.copy(load = Load.Ready(mergeCommentPage(pageNow, next)), loadingMore = false, loadMoreError = null)
+                },
+                onFailure = { err ->
+                    pending.copy(loadingMore = false, loadMoreError = errorOf(err).message)
+                },
+            )
         }
     }
 
@@ -1932,7 +2006,7 @@ class AppViewModel internal constructor(
         shortDrawerTab = tab
         when (tab) {
             ShortDrawerTab.RELATED -> loadRelatedWorks()
-            ShortDrawerTab.COMMENTS -> if (comments == null || comments is Load.Failed) loadComments()
+            ShortDrawerTab.COMMENTS -> if (comments == null || comments?.load is Load.Failed) loadComments()
             ShortDrawerTab.EPISODES -> Unit
         }
     }
@@ -1984,7 +2058,7 @@ class AppViewModel internal constructor(
         relatedWorksJob?.cancel()
         relatedWorks = null
         relatedWorksForId = null
-        comments = null
+        resetComments()
         intent(UiIntent.PickedFromList)
         playback.prepareSwitch(card)
         resolve(queuedRequestFor(card))
