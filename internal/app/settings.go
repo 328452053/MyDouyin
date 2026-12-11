@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"math"
 	"os"
@@ -370,17 +372,163 @@ func cloneRawJSONMap(src map[string]json.RawMessage) map[string]json.RawMessage 
 	return dst
 }
 
+// settingsIODelay is the retry backoff for transient file read/rename locks
+// (e.g. antivirus or installer scanners right after upgrade, #504). Tests may
+// lower it to keep retry tests instantaneous.
+var settingsIODelay = 25 * time.Millisecond
+
+func settingsBackupPath(path string) string {
+	if path == "" {
+		return ""
+	}
+	return path + ".bak"
+}
+
+func isValidSettingsJSONObject(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed)
+}
+
+func parseSettingsJSON(raw []byte, dst *settings) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	parsed := defaultSettings
+	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+		return false
+	}
+	*dst = parsed
+	return true
+}
+
+func readFileWithRetry(path string) ([]byte, error) {
+	const maxAttempts = 5
+	var (
+		b   []byte
+		err error
+	)
+	for attempt := range maxAttempts {
+		b, err = os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return b, err
+		}
+		if attempt < maxAttempts-1 && settingsIODelay > 0 {
+			time.Sleep(settingsIODelay * time.Duration(attempt+1))
+		}
+	}
+	return b, err
+}
+
+func renameFileWithRetry(src, dst string) error {
+	const maxAttempts = 6
+	var err error
+	for attempt := range maxAttempts {
+		err = os.Rename(src, dst)
+		if err == nil {
+			return nil
+		}
+		if attempt < maxAttempts-1 && settingsIODelay > 0 {
+			time.Sleep(settingsIODelay * time.Duration(attempt+1))
+		}
+	}
+	return err
+}
+
+func writeFileAtomicSynced(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmp, perm)
+	if err := renameFileWithRetry(tmp, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func quarantineCorruptSettings(file string, raw []byte) {
+	if file == "" || len(raw) == 0 {
+		return
+	}
+	dst := fmt.Sprintf("%s.corrupt-%s", file, time.Now().Format("20060102-150405"))
+	if err := writeFileAtomicSynced(dst, raw, 0o644); err != nil {
+		log.Printf("settings: quarantine corrupt %s failed: %v", file, err)
+	}
+}
+
 // loadSettings reads the settings, the defaults for what is not there, and
-// puts them in place.
+// puts them in place. When settings.json is transiently locked, truncated, or
+// missing after an upgrade, it retries and recovers from settings.json.bak and
+// refuses to clobber an unreadable existing file with defaults (#504).
 func (a *app) loadSettings(file string) {
 	s := defaultSettings
 	var unknown map[string]json.RawMessage
-	if b, err := os.ReadFile(file); err == nil {
-		if json.Unmarshal(b, &s) == nil { // a damaged file leaves the defaults
-			unknown = extractUnknownSettingsFields(b)
+	loadBlocked := false
+	if file != "" {
+		bakPath := settingsBackupPath(file)
+		tryLoadBackup := func() ([]byte, bool) {
+			bakBytes, bErr := readFileWithRetry(bakPath)
+			if bErr != nil || !parseSettingsJSON(bakBytes, &s) {
+				return nil, false
+			}
+			unknown = extractUnknownSettingsFields(bakBytes)
+			return bakBytes, true
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		a.toast = "设置没读出来：" + err.Error()
+		b, err := readFileWithRetry(file)
+		switch {
+		case err == nil:
+			if parseSettingsJSON(b, &s) {
+				unknown = extractUnknownSettingsFields(b)
+				if bakBytes, bErr := os.ReadFile(bakPath); bErr != nil || !isValidSettingsJSONObject(bakBytes) {
+					_ = writeFileAtomicSynced(bakPath, b, 0o644)
+				}
+			} else {
+				quarantineCorruptSettings(file, b)
+				if bakBytes, ok := tryLoadBackup(); ok {
+					log.Printf("settings: %s is corrupt; recovered from backup %s", file, bakPath)
+					_ = writeFileAtomicSynced(file, bakBytes, 0o644)
+				} else {
+					log.Printf("settings: %s is corrupt and no valid backup exists; using defaults", file)
+				}
+			}
+		case errors.Is(err, os.ErrNotExist):
+			if bakBytes, ok := tryLoadBackup(); ok {
+				log.Printf("settings: %s missing; recovered from backup %s", file, bakPath)
+				_ = writeFileAtomicSynced(file, bakBytes, 0o644)
+			}
+		default:
+			if _, ok := tryLoadBackup(); ok {
+				log.Printf("settings: read %s failed (%v); recovered from backup %s", file, err, bakPath)
+			} else {
+				a.toast = "设置没读出来：" + err.Error()
+				log.Printf("settings: read %s failed (%v); preserving existing file on disk", file, err)
+				loadBlocked = true
+			}
+		}
 	}
 	setUILang(s.Lang)
 	hgDirect := true
@@ -564,6 +712,7 @@ func (a *app) loadSettings(file string) {
 	a.backup.dav = loadWebDAV(webdavFile(file))
 	a.backup.saved = a.backup.dav
 	a.settingsSave.setUnknown(unknown)
+	a.settingsSave.setLoadBlocked(loadBlocked, file)
 	a.settingsFile, a.saved = file, a.current()
 	a.syncTray()
 }
@@ -744,6 +893,8 @@ type settingsWriter struct {
 	path        string
 	writtenPath string
 	timer       *time.Timer
+	loadBlocked bool
+	blockedPath string
 
 	// Reader comment preferences held per-app before ensureFQ initializes a.fq.
 	fqCommentsLayout string
@@ -765,12 +916,34 @@ func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
 	w.mu.Unlock()
 }
 
+func (w *settingsWriter) setLoadBlocked(blocked bool, path string) {
+	w.mu.Lock()
+	w.loadBlocked = blocked && path != ""
+	if w.loadBlocked {
+		w.blockedPath = path
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
+		w.pending = nil
+	} else {
+		w.blockedPath = ""
+	}
+	w.mu.Unlock()
+}
+
 // saveSettings queues the latest changed settings at the end of a frame.
 func (a *app) saveSettings() {
 	if a.settingsFile == "" {
 		return
 	}
 	w := &a.settingsSave
+	w.mu.Lock()
+	blocked := w.loadBlocked && w.blockedPath == a.settingsFile
+	w.mu.Unlock()
+	if blocked {
+		return
+	}
 	s := a.current()
 	if s.equal(a.saved) {
 		w.mu.Lock()
@@ -811,6 +984,15 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 	w.mu.Lock()
 	if path == "" {
 		path = w.path
+	}
+	if w.loadBlocked && w.blockedPath == path {
+		w.pending = nil
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
+		w.mu.Unlock()
+		return nil
 	}
 	if timer != nil && w.timer != timer || w.pending == nil || path == "" {
 		w.mu.Unlock()
@@ -857,8 +1039,12 @@ func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.Ra
 		}
 	}
 	addUnknown(extra)
-	if existing, err := os.ReadFile(path); err == nil {
+	var prevValid []byte
+	if existing, err := readFileWithRetry(path); err == nil {
 		addUnknown(extractUnknownSettingsFields(existing))
+		if isValidSettingsJSONObject(existing) {
+			prevValid = existing
+		}
 	}
 
 	var (
@@ -884,14 +1070,25 @@ func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.Ra
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	bakPath := settingsBackupPath(path)
+	if len(prevValid) > 0 {
+		if curBak, bErr := os.ReadFile(bakPath); bErr != nil || !bytes.Equal(curBak, prevValid) {
+			if err := writeFileAtomicSynced(bakPath, prevValid, 0o644); err != nil {
+				log.Printf("settings: backup %s failed: %v", bakPath, err)
+			}
+		}
+	}
+	if err := writeFileAtomicSynced(path, b, 0o644); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
+	if len(prevValid) == 0 {
+		if curBak, bErr := os.ReadFile(bakPath); bErr != nil || !isValidSettingsJSONObject(curBak) {
+			if err := writeFileAtomicSynced(bakPath, b, 0o644); err != nil {
+				log.Printf("settings: initial backup %s failed: %v", bakPath, err)
+			}
+		}
 	}
-	return os.Rename(tmp, path)
+	return nil
 }
 
 // qualityChoices are the settings dialog's definitions, Douyin's pick first.

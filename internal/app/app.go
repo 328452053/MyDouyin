@@ -5206,6 +5206,7 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
+	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {
 		log.Print("douyin: software UI rendering enabled (MYGO_GPU=0)")
 	}
@@ -5259,6 +5260,9 @@ func Run() error {
 		stopReleases := a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 			a.quitting = true
+			if err := a.flushSettings(); err != nil {
+				log.Printf("settings: flush before quit: %v", err)
+			}
 			a.unregisterGlobalKeys()
 			a.destroyTray()
 		})
@@ -5299,6 +5303,11 @@ func Run() error {
 		a.followWhileMinimized(a.win)
 		a.win.OnMinimize(func() { a.post(a.minimizedToTray) }) // out of the minimize's own messages
 		a.win.OnClosed(func() {
+			// Flush settings immediately before closing players and WebViews
+			// so a slow teardown hitting stopGrace cannot drop pending changes (#504).
+			if err := a.flushSettings(); err != nil {
+				log.Printf("settings: flush on close: %v", err)
+			}
 			stopReleases()
 			a.hgClose()
 			a.biliClose()
