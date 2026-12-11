@@ -2709,6 +2709,11 @@ func (a *app) pipView(c *ui.Context) {
 		})
 	}
 	a.playerKeys(c, false, true)
+	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
+		if !c.ShortcutRepeated() {
+			a.togglePipAlwaysOnTop()
+		}
+	})
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1); a.redraw() })
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1); a.redraw() })
 	t := *ui.DarkTheme()
@@ -2907,6 +2912,11 @@ func (a *app) pipView(c *ui.Context) {
 				}
 				ui.Text(c, tl(title)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 				a.pipShapeButton(c)
+				pipPinLabel := onOff(a.pipPinned(), "取消置顶", "窗口置顶")
+				if iconButton(c.Key("pip-pin"), onOff(a.pipPinned(), iconPinFilled, iconPin), 16, onOff(a.pipPinned(), vid.accent, white), pipPinLabel).
+					Tooltip(tl(pipPinLabel)).Clicked() {
+					a.togglePipAlwaysOnTop()
+				}
 				if iconButton(c.Key("pip-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 					a.toggleStealth()
 					a.redraw()

@@ -4184,6 +4184,11 @@ var enText = map[string]string{
 	"开关隐身模式，在别的程序里也能按；隐身时鼠标移回窗口原来的位置也会出现":    "Turns stealth mode on or off, from other apps too. A hidden window also comes back as the pointer returns to where it was",
 	"隐身模式在别的程序里也生效，要带 %s、%s 或 %s，或者用 F1～F12": "Stealth mode's key works in other apps too, so it needs %s, %s or %s, or use F1–F12",
 
+	// 全局播放 / 暂停 (#531)
+	"全局播放 / 暂停": "Global play / pause",
+	"暂停或继续当前播放，不隐藏窗口；在别的程序里也能按":                   "Pauses or resumes current playback without hiding the window, from other apps too",
+	"全局播放 / 暂停在别的程序里也生效，要带 %s、%s 或 %s，或者用 F1～F12": "Global play / pause works in other apps too, so it needs %s, %s or %s, or use F1–F12",
+
 	"喜马拉雅": "Ximalaya",
 	"喜马拉雅 · 有声书 · 播客 · 榜单":           "Ximalaya · Audiobooks · Podcasts · Charts",
 	"切换喜马拉雅":                         "Switch to MyXimalaya",
