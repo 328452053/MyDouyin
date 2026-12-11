@@ -736,9 +736,7 @@ func TestBiliImmersiveMergesDanmakuIntoFloatingBar(t *testing.T) {
 		}
 		return false
 	}
-	if !hasLoadedText() {
-		t.Fatalf("classic layout missing 已装填 danmaku counter in footer: %q", tt.Texts())
-	}
+	waitUntil(t, a, tt, "classic layout 已装填 danmaku counter in footer", hasLoadedText)
 	classicPlay, okP := tt.Access("播放")
 	classicProg, okPr := tt.Access("进度")
 	classicDm, okDm := tt.Access("弹幕输入框")
