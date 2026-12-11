@@ -518,11 +518,12 @@ type app struct {
 	// quitting is set once a quit is under way, which closes it all the same.
 	closeToTray  bool
 	quitting     bool
-	uiScale      float32   // 界面大小, one of uiScales; 0 for 100% (#37)
-	uiFont       string    // 界面字体, "" for default, preset value, or custom family list (#498)
-	uiFontDraft  string    // draft text in 设置 → 外观与窗口's 自定义字体 input
-	uiFontCustom bool      // whether the 自定义字体 input row is open in Settings
-	uiFontBox    ui.Handle // focus handle for 自定义字体 input
+	uiScale      float32         // 界面大小, one of uiScales; 0 for 100% (#37)
+	uiFont       string          // 界面字体, "" for default, preset value, or custom family list (#498)
+	uiFontDraft  string          // draft text in 设置 → 外观与窗口's 自定义字体 input
+	uiFontCustom bool            // whether the 自定义字体 input row is open in Settings
+	uiFontBox    ui.Handle       // focus handle for 自定义字体 input
+	uiFontListFn func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
 	tray         trayHandle
 	newTray      func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
 
