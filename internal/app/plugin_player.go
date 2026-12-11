@@ -258,6 +258,7 @@ func (a *app) openPluginResolvedStream(
 			attemptCtx, attemptCancel := context.WithTimeout(ctx, pluginLiveOpenAttemptTimeout)
 			attemptOpts := opts
 			attemptOpts.Client = cl
+			attemptOpts.FilterAds = false
 			var (
 				pl  players
 				err error
@@ -1431,8 +1432,9 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 			} else {
 				mc := inst.MediaClient()
 				opts := media.StreamOptions{
-					Headers: stream.Headers,
-					Client:  mc,
+					Headers:   stream.Headers,
+					Client:    mc,
+					FilterAds: !stream.IsLiveStream() && !isAudioCard,
 				}
 				mediaPlayers, err = a.openPluginResolvedStream(ctx, stream.StreamURL, stream.URLKind, stream.IsLiveStream(), isAudioCard, opts, native)
 				if err != nil && ctx.Err() == nil && len(stream.Lines) > 0 {
@@ -1486,7 +1488,9 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 						}
 						candKind := pluginFirstNonEmpty(cand.URLKind, stream.URLKind)
 						candLive := stream.IsLiveStream() || cand.IsLiveStream()
-						candPl, cerr := a.openPluginResolvedStream(ctx, cand.URL, candKind, candLive, isAudioCard, opts, native)
+						candOpts := opts
+						candOpts.FilterAds = !candLive && !isAudioCard
+						candPl, cerr := a.openPluginResolvedStream(ctx, cand.URL, candKind, candLive, isAudioCard, candOpts, native)
 						if cerr == nil {
 							mediaPlayers = candPl
 							err = nil
@@ -1755,7 +1759,7 @@ func (a *app) pluginSelectLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 			if rawURL == "" {
 				err = errors.New("未解析到有效视频流地址")
 			} else {
-				mediaPlayers, err = a.openPluginResolvedStream(ctx, rawURL, targetKind, targetLive, isAudioCard, media.StreamOptions{Headers: headers, Client: mc}, native)
+				mediaPlayers, err = a.openPluginResolvedStream(ctx, rawURL, targetKind, targetLive, isAudioCard, media.StreamOptions{Headers: headers, Client: mc, FilterAds: !targetLive && !isAudioCard}, native)
 			}
 		}
 
@@ -2097,7 +2101,7 @@ func (a *app) pluginHandoffFor(p *pluginApp) {
 	}
 	a.extHandoff(extStream{
 		url:   streamURL,
-		opts:  media.StreamOptions{Headers: pl.stream.Headers, Client: mc},
+		opts:  media.StreamOptions{Headers: pl.stream.Headers, Client: mc, FilterAds: !pl.isLive()},
 		title: title,
 		at:    pl.at(),
 	}, func() {
