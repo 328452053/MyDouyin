@@ -583,6 +583,11 @@ func TestBiliWindowsImmersiveDrawerClearsCaptionButtons(t *testing.T) {
 					}
 				}
 
+				classicSet, ok := tt.Find("设置")
+				if !ok {
+					t.Fatalf("classic 设置 not found at %vx%v", sz.w, sz.h)
+				}
+
 				a.biliWatchLayout = "immersive"
 				bp.drawerOpen = true
 				bp.drawerTab = biliDrawerTabComments
@@ -599,8 +604,8 @@ func TestBiliWindowsImmersiveDrawerClearsCaptionButtons(t *testing.T) {
 					if !ok {
 						t.Fatalf("immersive control %q not found at %vx%v: %q", label, sz.w, sz.h, tt.Texts())
 					}
-					if r.X < 0 || r.Y < 0 || r.X+r.W > sz.w+0.5 || r.Y+r.H > sz.h+0.5 {
-						t.Fatalf("immersive control %q %+v overflows viewport %vx%v", label, r, sz.w, sz.h)
+					if r.X < 0 || r.Y < topBarHeight || r.X+r.W > sz.w+0.5 || r.Y+r.H > sz.h+0.5 {
+						t.Fatalf("immersive control %q %+v outside content below topBarHeight=%v in %vx%v", label, r, topBarHeight, sz.w, sz.h)
 					}
 					if r.Y > lineY || r.Y+r.H < lineY {
 						t.Fatalf("immersive control %q %+v wrapped off tab line y=%v", label, r, lineY)
@@ -618,15 +623,16 @@ func TestBiliWindowsImmersiveDrawerClearsCaptionButtons(t *testing.T) {
 					t.Fatalf("drawerTab = %d after clicking 弹幕, want %d", bp.drawerTab, biliDrawerTabDanmaku)
 				}
 
-				// While the drawer covers the right side, top-right controls inside bili-imm-topbar
-				// sit flush (~18px) to the drawer boundary instead of double-reserving the 138px Windows caption width.
-				drawerReserve := a.biliDrawerSideW(sz.w) + 28
+				// Immersive top-right controls stay aligned with classic mode across the full window top bar.
 				setOpen, ok := tt.Find("设置")
 				if !ok {
 					t.Fatalf("immersive 设置 not found with drawer open at %vx%v", sz.w, sz.h)
 				}
-				if gap := (sz.w - drawerReserve) - (setOpen.X + setOpen.W); gap < 12 || gap > 26 {
-					t.Fatalf("immersive 设置 right gap to drawer = %v (rect=%+v, drawerEdge=%v), want ~18px without double caption inset", gap, setOpen, sz.w-drawerReserve)
+				if setOpen != classicSet {
+					t.Fatalf("immersive 设置 %+v != classic 设置 %+v at %vx%v", setOpen, classicSet, sz.w, sz.h)
+				}
+				if rectsOverlap(setOpen.X, setOpen.Y, setOpen.W, setOpen.H, sz.w-b.bar.Right, 0, b.bar.Right, capH) {
+					t.Fatalf("immersive 设置 %+v overlaps Windows caption zone with drawer open", setOpen)
 				}
 
 				if err := tt.Click("收起侧栏"); err != nil {
@@ -639,6 +645,9 @@ func TestBiliWindowsImmersiveDrawerClearsCaptionButtons(t *testing.T) {
 				setClosed, ok := tt.Find("设置")
 				if !ok {
 					t.Fatalf("immersive 设置 not found with drawer closed at %vx%v", sz.w, sz.h)
+				}
+				if setClosed != classicSet {
+					t.Fatalf("immersive 设置 %+v != classic 设置 %+v when drawer closed at %vx%v", setClosed, classicSet, sz.w, sz.h)
 				}
 				if rectsOverlap(setClosed.X, setClosed.Y, setClosed.W, setClosed.H, sz.w-b.bar.Right, 0, b.bar.Right, capH) {
 					t.Fatalf("immersive 设置 %+v overlaps Windows caption zone when drawer closed", setClosed)

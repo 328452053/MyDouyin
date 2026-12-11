@@ -901,8 +901,9 @@ func (a *app) windowTopControls(c *ui.Context, compact bool) {
 	if !compact {
 		a.updatePill(c)
 	}
-	themeIcon := onOff(pal.dark, iconSun, iconMoon)
-	themeLabel := onOff(pal.dark, "切换浅色主题", "切换深色主题")
+	dark := a.orbitIsDark()
+	themeIcon := onOff(dark, iconSun, iconMoon)
+	themeLabel := onOff(dark, "切换浅色主题", "切换深色主题")
 	if iconButton(c.Key("theme"), themeIcon, 16, pal.muted, themeLabel).Clicked() {
 		a.toggleOrbitTheme()
 	}
@@ -921,24 +922,19 @@ func (a *app) windowTopControls(c *ui.Context, compact bool) {
 }
 
 func (a *app) topRight(c *ui.Context) {
-	a.topRightWithCovered(c, 0)
-}
-
-func (a *app) topRightWithCovered(c *ui.Context, rightCovered float32) {
 	horizSplit := a.splitHorizontal()
 	right := float32(18)
 	if !horizSplit {
-		right += max(0, windowTitleBarRight(c)-rightCovered)
+		right += windowTitleBarRight(c)
 	} else {
 		right = 14
 	}
 	row := ui.Row(c.Key("top-right")).Absolute().Top(11).Right(right).Gap(6).AlignItems(ui.Center).ZIndex(30)
 	w, _ := a.roomSize(c)
-	containerW := max(0, w-rightCovered)
 	if b := row.Bounds(); b.W > 0 {
 		measured(c, &a.topRightX, b.X)
 	} else if a.topRightX <= 0 {
-		measured(c, &a.topRightX, containerW-right)
+		measured(c, &a.topRightX, w-right)
 	}
 	sv := c.Services()
 	row.Draw(func(_ *ui.Painter, r ui.Rect) {
@@ -946,7 +942,7 @@ func (a *app) topRightWithCovered(c *ui.Context, rightCovered float32) {
 			measuredServices(sv, &a.topRightX, r.X)
 		}
 	})
-	availW := containerW - right
+	availW := w - right
 	var nameW float32
 	switch {
 	case availW >= 1080:
@@ -968,8 +964,9 @@ func (a *app) topRightWithCovered(c *ui.Context, rightCovered float32) {
 						HitTest(func(float32, float32, ui.Rect) bool { return false })
 				}
 			})
-			themeIcon := onOff(pal.dark, iconSun, iconMoon)
-			themeLabel := onOff(pal.dark, "切换浅色主题", "切换深色主题")
+			dark := a.orbitIsDark()
+			themeIcon := onOff(dark, iconSun, iconMoon)
+			themeLabel := onOff(dark, "切换浅色主题", "切换深色主题")
 			if iconButton(c.Key("theme"), themeIcon, 16, pal.muted, themeLabel).Clicked() {
 				a.toggleOrbitTheme()
 			}
