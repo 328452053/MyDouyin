@@ -707,6 +707,7 @@ func (a *app) view(c *ui.Context) {
 	if a.splitWin != nil {
 		a.splitWin.Invalidate()
 	}
+	a.biliInvalidateWindows()
 }
 
 // The search field's room in the top bar, between what is at its left (back
@@ -3002,6 +3003,7 @@ func (a *app) redraw() {
 	if a.splitWin != nil {
 		a.splitWin.Invalidate()
 	}
+	a.biliInvalidateWindows()
 }
 
 // The window's least size: what the dock, bars and rails need, or while a

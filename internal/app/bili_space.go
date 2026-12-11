@@ -547,10 +547,12 @@ func (a *app) biliLoadFavFolderVideos(folderID int64, reset bool) {
 			l.appendUnique(items)
 			l.page = reqPage + 1
 			l.hasMore = hasMore
-			if b.player != nil && b.player.playlist != nil &&
-				b.player.playlist.source == biliPlaylistFavFolder &&
-				b.player.playlist.folderID == folderID {
-				b.player.playlist.appendItems(items, hasMore)
+			for _, bp := range b.allPlayers() {
+				if bp.playlist != nil &&
+					bp.playlist.source == biliPlaylistFavFolder &&
+					bp.playlist.folderID == folderID {
+					bp.playlist.appendItems(items, hasMore)
+				}
 			}
 		})
 	}()
@@ -593,6 +595,10 @@ func (a *app) biliLoadWatchLater() {
 }
 
 func (a *app) biliAddWatchLater(bvid string) {
+	a.biliAddWatchLaterFor(nil, bvid)
+}
+
+func (a *app) biliAddWatchLaterFor(bp *biliPlayer, bvid string) {
 	if !a.biliRequireLogin("登录后可使用稍后再看") || bvid == "" {
 		return
 	}
@@ -607,13 +613,13 @@ func (a *app) biliAddWatchLater(bvid string) {
 				return
 			}
 			if err != nil {
-				a.toast = err.Error()
+				a.biliNotify(bp, err.Error())
 				return
 			}
 			if b.mine != nil {
 				b.mine.watchLaterLoaded = false
 			}
-			a.toast = "已加入稍后再看"
+			a.biliNotify(bp, "已加入稍后再看")
 		})
 	}()
 }
@@ -959,6 +965,7 @@ func (a *app) biliOpenSpace(mid int64, name, avatar string) {
 		return
 	}
 	b := a.ensureBili()
+	a.biliFocusMainForBrowse()
 	a.biliHidePlayer()
 	a.biliStopLive()
 
