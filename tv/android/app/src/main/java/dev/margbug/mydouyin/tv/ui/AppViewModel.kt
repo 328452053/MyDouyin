@@ -59,6 +59,9 @@ import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.episodeIndex
+import dev.margbug.mydouyin.tv.core.hongguoReservationOnline
+import dev.margbug.mydouyin.tv.core.hongguoSubscribeItemId
+import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.PlaybackController
@@ -1251,6 +1254,13 @@ class AppViewModel internal constructor(
         focusedTarget = FocusedTarget.ContentOther
     }
 
+    /** Focuses [card] and opens its context menu (used by touch long-press on reservation/history cards). */
+    fun openCardMenu(card: MediaCard, focusKey: String, list: List<MediaCard>, feedKey: String?) {
+        intent(UiIntent.FocusedContent)
+        onCardFocused(card, focusKey, list, feedKey)
+        onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN))
+    }
+
     private var lastFocusKey: String? = null
 
     // ---------------------------------------------------------------- opening things
@@ -2239,9 +2249,7 @@ class AppViewModel internal constructor(
         hongguoCloudSyncJob = viewModelScope.launch {
             val status = runCatching { c.authStatus() }.getOrNull() ?: return@launch
             if (status.modes[Mode.HONGGUO.id]?.signedIn != true) return@launch
-            val synced = runCatching {
-                c.feed(Mode.HONGGUO, "track", filter = mapOf("track" to "recent"))
-            }.isSuccess
+            val synced = runCatching { c.syncHongguo() }.isSuccess
             if (!synced) return@launch
             refreshHistory()
             if (page == Page.FEED && mode == Mode.HONGGUO && channelId == "track") {
@@ -2251,12 +2259,52 @@ class AppViewModel internal constructor(
         }
     }
 
+    fun deleteHongguoReservation(card: MediaCard) {
+        if (!card.isHongguoReservation) return
+        val c = client ?: return
+        val online = card.hongguoReservationOnline
+        val itemId = card.hongguoSubscribeItemId
+        viewModelScope.launch {
+            runCatching { c.deleteHongguoReservation(itemId = itemId, seriesId = card.id, online = online) }
+                .onSuccess {
+                    val key = feedKey(Mode.HONGGUO, "track")
+                    feeds[key]?.let { st ->
+                        val ready = st.load.valueOrNull
+                        if (ready != null && st.filter["track"] == "reservations") {
+                            feeds[key] = st.copy(
+                                load = Load.Ready(
+                                    ready.copy(
+                                        items = ready.items.filterNot {
+                                            it.id == card.id || it.hongguoSubscribeItemId == itemId
+                                        },
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    showToast(if (online) "已从「已上线」移除「${card.title}」" else "已取消预约「${card.title}」")
+                }
+                .onFailure(::showError)
+        }
+    }
+
     fun deleteHistory(card: MediaCard) {
         val c = client ?: return
         viewModelScope.launch {
             runCatching { c.deleteHistory(card.source, card.id) }
                 .onSuccess {
                     history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == card.source && it.id == card.id }) } ?: history
+                    if (card.source == Mode.HONGGUO) {
+                        val key = feedKey(Mode.HONGGUO, "track")
+                        feeds[key]?.let { st ->
+                            val ready = st.load.valueOrNull
+                            if (ready != null && st.filter["track"] == "recent") {
+                                feeds[key] = st.copy(
+                                    load = Load.Ready(ready.copy(items = ready.items.filterNot { it.id == card.id })),
+                                )
+                            }
+                        }
+                    }
                     showToast("已删除「${card.title}」的观看记录")
                 }
                 .onFailure(::showError)

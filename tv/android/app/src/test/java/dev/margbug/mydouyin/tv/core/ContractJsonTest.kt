@@ -328,10 +328,19 @@ class ContractJsonTest {
     /** The core decodes `card.watchedAt` as Go `*time.Time`: an empty string would fail the whole report. */
     @Test
     fun progressReportNeverSendsAnEmptyTime() {
-        val report = ProgressReport(sessionId = "s", source = Mode.BILI, id = "BV1", positionSec = 10, durationSec = 60, card = MediaCard(source = Mode.BILI, id = "BV1", title = "t"))
+        val report = ProgressReport(sessionId = "s", source = Mode.BILI, id = "BV1", positionSec = 10, durationSec = 60, flush = true, card = MediaCard(source = Mode.BILI, id = "BV1", title = "t"))
         val json = CoreJson.parseToJsonElement(CoreJson.encodeToString(ProgressReport.serializer(), report)) as JsonObject
         assertFalse((json["card"] as JsonObject).containsKey("watchedAt"))
         assertEquals("t", (json["card"] as JsonObject)["title"]!!.jsonPrimitive.content)
+        assertEquals("true", json["flush"]!!.jsonPrimitive.content)
+
+        val resCard = CoreJson.decodeFromString(
+            MediaCard.serializer(),
+            """{"source":"hongguo","id":"7300010","extra":{"isReservation":true,"reservationOnline":true,"subscribeItemId":"990010"}}""",
+        )
+        assertTrue(resCard.isHongguoReservation)
+        assertTrue(resCard.hongguoReservationOnline)
+        assertEquals("990010", resCard.hongguoSubscribeItemId)
     }
 
     @Test

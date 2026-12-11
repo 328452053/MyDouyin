@@ -47,6 +47,7 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.core.WebLoginSite
+import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -252,6 +253,14 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
                 }
             }
         }
+        if (mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "reservations" && items.isNotEmpty()) {
+            Text(
+                text = if (isTv) "按菜单键或长按确定键可移除「已上线」或取消预约" else "长按卡片可移除「已上线」或取消预约",
+                style = MaterialTheme.typography.labelMedium,
+                color = TvColors.textDim,
+                modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
+            )
+        }
         // A page left with less than a row once live rooms and 图文 are dropped fetches the next
         // at once: a TV loads more only as focus nears the end, which one card never asks for (#377).
         if (page.hasMore && items.size < 6) LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id) }
@@ -295,11 +304,19 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
                 ) {
                     itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
                         val focusKey = "$key/grid/${card.id}/$i"
+                        val cardLongClick: (() -> Unit)? = when {
+                            card.isHongguoReservation -> ({ vm.openCardMenu(card, focusKey, items, key) })
+                            mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "recent" -> ({
+                                vm.openCardMenu(card, focusKey, items, key)
+                            })
+                            else -> null
+                        }
                         MediaCardView(
                             card = card,
                             aspect = aspect,
                             width = null,
                             onClick = { vm.openCard(card, items, key) },
+                            onLongClick = cardLongClick,
                             onFocused = {
                                 vm.onCardFocused(card, focusKey, items, key)
                                 if (isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(mode, tab.id)

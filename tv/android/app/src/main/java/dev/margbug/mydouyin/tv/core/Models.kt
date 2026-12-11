@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -390,6 +391,7 @@ data class ProgressReport(
     val positionSec: Int,
     val durationSec: Int,
     val finished: Boolean = false,
+    val flush: Boolean = false,
     val card: MediaCard,
 )
 
@@ -475,6 +477,19 @@ val MediaCard.creatorAuthorId: String
 /** Proxied avatar URL carried by a user card or a video card's extra metadata. */
 val MediaCard.authorAvatarUrl: String
     get() = if (isUserCard) cover else extra["authorAvatar"]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+/** True when this card came from Hongguo's 我的预约 tab (已上线 or 待上线). */
+val MediaCard.isHongguoReservation: Boolean
+    get() = source == Mode.HONGGUO && extra["isReservation"]?.jsonPrimitive?.booleanOrNull == true
+
+/** True when a Hongguo reservation card belongs to the 已上线 list. */
+val MediaCard.hongguoReservationOnline: Boolean
+    get() = extra["reservationOnline"]?.jsonPrimitive?.booleanOrNull == true
+
+/** Hongguo UserSubscribeItem.item_id used for deleting a reservation, falling back to card id. */
+val MediaCard.hongguoSubscribeItemId: String
+    get() = extra["subscribeItemId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
+        ?: id.removePrefix("reservation:")
 
 @Serializable
 data class DanmakuPage(val items: List<DanmakuItem> = emptyList())
