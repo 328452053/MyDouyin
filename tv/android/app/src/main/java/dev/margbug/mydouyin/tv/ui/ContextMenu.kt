@@ -36,6 +36,7 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.hongguoReservationOnline
+import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.remote.OpenAction
@@ -79,7 +80,7 @@ internal data class ContextMenuUi(
 )
 
 internal fun cardSupportsDetailMenu(card: MediaCard): Boolean =
-    !card.isUserCard && !card.isLive && card.source != Mode.LIVE && (
+    !card.isDynamicPostCard && !card.isUserCard && !card.isLive && card.source != Mode.LIVE && (
         openActionFor(card) == OpenAction.DETAIL ||
             card.totalEpisodes > 1 ||
             card.source == Mode.HONGGUO ||
@@ -92,7 +93,7 @@ internal fun cardSupportsDetailMenu(card: MediaCard): Boolean =
         )
 
 internal fun cardSupportsCreatorMenu(card: MediaCard): Boolean =
-    card.creatorAuthorId.isNotEmpty() && (
+    !card.isDynamicPostCard && card.creatorAuthorId.isNotEmpty() && (
         card.isUserCard ||
             card.source == Mode.DOUYIN ||
             card.source == Mode.BILI ||
@@ -260,7 +261,18 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
             .distinct()
             .joinToString(" · ")
         val actions = buildList {
-            if (!card.isUserCard && !card.reservationOnly()) {
+            if (card.isDynamicPostCard) {
+                add(
+                    ContextMenuAction(
+                        id = "dynamic_post",
+                        label = "查看动态",
+                        primary = true,
+                    ) {
+                        vm.dismissContextMenuForAction()
+                        vm.openDynamicPost(card)
+                    },
+                )
+            } else if (!card.isUserCard && !card.reservationOnly()) {
                 add(
                     ContextMenuAction(
                         id = "play",

@@ -358,6 +358,11 @@ internal fun gridEmptyState(
             else -> GridEmptyState(message = "这里还没有内容")
         }
     }
+    if (mode == Mode.BILI && tabId == "dynamic") {
+        return GridEmptyState(
+            message = if (filter["type"] == "video") "暂无关注 UP 主的新视频" else "暂无关注 UP 主的新动态",
+        )
+    }
     return GridEmptyState(message = "这里还没有内容")
 }
 

@@ -82,6 +82,7 @@ import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
+import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -379,7 +380,11 @@ fun MediaCardView(
                 if (it) onFocused?.invoke()
             },
         ) {
-            Cover(coverUrl, Modifier.fillMaxSize())
+            if (card.isDynamicPostCard && coverUrl.isBlank()) {
+                DynamicTextCardSurface(card, Modifier.fillMaxSize())
+            } else {
+                Cover(coverUrl, Modifier.fillMaxSize())
+            }
             if (card.badge.isNotEmpty() || card.isLive) {
                 Text(
                     if (card.isLive) "● 直播" else card.badge,
