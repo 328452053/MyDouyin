@@ -1102,6 +1102,7 @@ var enText = map[string]string{
 	"登录查看%s":         "Sign in to view %s",
 	"搜索建议":           "Search suggestions",
 	"抖音热搜":           "Douyin trending",
+	"回到顶部":           "Back to top",
 	// platform.go
 	"TikTok 初始化失败：%s":              "TikTok failed to start: %s",
 	"TikTok 图片没加载出来：%s":            "TikTok image didn't load: %s",

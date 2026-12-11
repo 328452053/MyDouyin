@@ -611,6 +611,8 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	content := func() {
+		a.beginDockBackToTop()
+		defer a.finishDockBackToTop(c)
 		if a.mode == modeHongguo {
 			a.hgView(c)
 			return
@@ -807,6 +809,7 @@ func (a *app) view(c *ui.Context) {
 				})
 			})
 		})
+		a.renderDockBackToTop(c)
 	}
 	root.Children(func() {
 		if a.guestSigner.wv != nil {
@@ -1555,6 +1558,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 		}
 		return row
 	}
+	a.registerBackToTopList(&p.gridList)
 	var viewport ui.Element
 	viewport = ui.List(c.Key("grid:"+p.title), &p.gridList, totalRows, func(row int) {
 		if row >= nCardRows-2 && !p.done && p.msg == "" {
@@ -6118,6 +6122,7 @@ var (
 	iconGrid           = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
 	iconSpark          = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
 	iconBack           = strokeIcon(`<path d="m15 18-6-6 6-6"/>`)
+	iconBackToTop      = strokeIcon(`<path d="M5 5h14"/><path d="M12 19V9"/><path d="m7 14 5-5 5 5"/>`)
 	iconComment        = fillIcon(`<path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.6 1.4 4.9 3.6 6.5L5 21.5l4-2c.9.2 1.9.3 3 .3 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/>`)
 	iconDownload       = strokeIcon(`<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>`)
 	iconCheck          = strokeIcon(`<path d="M20 6 9 17l-5-5"/>`)

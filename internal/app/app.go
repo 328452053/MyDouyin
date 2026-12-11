@@ -567,6 +567,10 @@ type app struct {
 	// 播放时隐藏侧栏: while a video plays the dock waits past the window's
 	// left edge, and the page takes its room (dockAway, #331).
 	dockAwayWhilePlaying bool
+	dockFrameRect        dockFrameMetrics
+	backToTop            backToTopTarget
+	dockBackToTopKey     string
+	dockBackToTopVisible bool
 	// softwareRender opts Windows into MYGO_GPU=0 (CPU + GDI) on launch when
 	// D3D11 flip-model swapchains clash with HDR/OSD hooks (#457).
 	softwareRender bool
