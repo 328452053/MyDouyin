@@ -750,16 +750,20 @@ func (a *app) topLeftMax(c *ui.Context) float32 {
 	if r <= 0 {
 		r = w - 330
 	}
-	minSearch := min(float32(searchMinW), max(120, r-brandBarLeft()-210))
+	minSearch := min(float32(searchMinW), max(180, r-brandBarLeft()-210))
 	return max(80, r-2*topGap-minSearch-brandBarLeft())
 }
 
 // measured keeps v, a size laid out last frame that the next one lays out
 // by, and has that frame come once it changed.
 func measured(c *ui.Context, at *float32, v float32) {
-	if *at != v {
+	measuredServices(c.Services(), at, v)
+}
+
+func measuredServices(sv ui.Services, at *float32, v float32) {
+	if math.Abs(float64(*at-v)) > 0.05 {
 		*at = v
-		c.Invalidate()
+		sv.Invalidate()
 	}
 }
 
@@ -770,6 +774,12 @@ func (a *app) topLeft(c *ui.Context, key string, children func()) {
 	if b := g.Bounds(); b.W > 0 {
 		measured(c, &a.topLeftEnd, b.X+b.W)
 	}
+	sv := c.Services()
+	g.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if r.W > 0 {
+			measuredServices(sv, &a.topLeftEnd, r.X+r.W)
+		}
+	})
 	g.Children(children)
 }
 
