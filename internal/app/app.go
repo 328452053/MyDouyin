@@ -782,9 +782,10 @@ type app struct {
 	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
 	fqPageMode           string // "", "scroll", "paged"
 	fqSpineStyle         string
-	fqCacheLimitMB       int  // default 100 (0..2048); paired with fqCacheLimitSet
-	fqCacheLimitSet      bool // true once explicitly configured (keeps 0 distinct from default)
-	fqRecordHistoryOff   bool // inverted so zero-value app records reading history
+	fqTapTurn            string // "", "off", "lr", "lcr"
+	fqCacheLimitMB       int    // default 100 (0..2048); paired with fqCacheLimitSet
+	fqCacheLimitSet      bool   // true once explicitly configured (keeps 0 distinct from default)
+	fqRecordHistoryOff   bool   // inverted so zero-value app records reading history
 	fqSidecarURL         string
 	fqSidecarAllowRemote bool
 	fqSidecarChapterPath string
