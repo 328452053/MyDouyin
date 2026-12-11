@@ -2362,6 +2362,7 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 		t = sheetTabComments
 	}
 	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
+	sh.draft.closeMention()
 	if t == sheetTabComments {
 		if len(sh.items) == 0 && sh.next != nil {
 			a.moreComments(sh)
@@ -2872,8 +2873,9 @@ func (a *app) escape() {
 		a.relations.open = false
 		return
 	}
-	if a.sheet != nil && a.sheet.draft.emojiOpen {
+	if a.sheet != nil && (a.sheet.draft.emojiOpen || a.sheet.draft.mention.open) {
 		a.sheet.draft.emojiOpen = false
+		a.sheet.draft.dismissMention()
 		return
 	}
 	if a.theater { // out of 网页全屏 or full screen first
