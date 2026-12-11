@@ -215,18 +215,27 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
     }
 }
 
+internal fun gridFeedAspect(
+    mode: Mode,
+    isVerticalMode: Boolean,
+    tab: ChannelTab,
+    items: List<MediaCard>,
+): Aspect = when {
+    mode == Mode.DOUYIN && tab.id == "picks" -> Aspect.LANDSCAPE
+    items.isNotEmpty() && items.all { it.aspect == Aspect.LANDSCAPE } -> Aspect.LANDSCAPE
+    isVerticalMode -> Aspect.VERTICAL
+    items.isNotEmpty() -> items.first().aspect
+    else -> Aspect.LANDSCAPE
+}
+
 /** Filterable, paging grid: 4 landscape or 6 portrait cards per row. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedPage, state: FeedState) {
     val items = page.items.ifEmpty { page.shelves.flatMap { it.items } }
-    val aspect = when {
-        vm.modeInfo().isVertical -> Aspect.VERTICAL
-        items.isNotEmpty() -> items.first().aspect
-        else -> Aspect.LANDSCAPE
-    }
     val isTv = LocalIsTv.current
     val mode = vm.mode
+    val aspect = gridFeedAspect(mode, vm.modeInfo().isVertical, tab, items)
     Column(Modifier.fillMaxSize()) {
         if (page.filters.isNotEmpty()) {
             Column(Modifier.padding(bottom = 8.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

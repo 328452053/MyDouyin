@@ -624,6 +624,7 @@ data class TvSettings(
     val proxyUrl: String = "",
     val tvboxUseProxy: Boolean = false,
     val skipLive: Boolean = false,
+    val hideDouyinPicks: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,
     @SerialName("danmaku") val danmakuEnabled: Boolean = true,
     val danmakuDensity: Float = 0.6f,
