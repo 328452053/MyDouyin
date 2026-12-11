@@ -2432,7 +2432,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
 	ordered := len(a.pages) > 0 && a.cur().ordered()
 	hasChapters := !live && !s.v.IsAlbum() && len(s.v.Chapters) > 0
-	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom(), a.canShowRotateButton())
+	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom(), a.canShowRotateButton(), !s.v.IsAlbum())
 	of := slotDuration(s)
 	shown := at
 	if !live && a.dragging {
@@ -2548,6 +2548,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if show[barStealth] && iconButton(c.Key("stealth"), iconEyeOff, 17, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 				a.toggleStealth()
 			}
+			if !s.v.IsAlbum() && show[barExt] {
+				a.extPlayerButton(c, "dy-ext", a.dyHandoff)
+			}
 			a.volumeButton(c)
 			a.fitButton(c, "fit", fit)
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
@@ -2585,19 +2588,20 @@ const (
 	barInput
 	barDanmakuSet
 	barStealth // 隐身模式 (#370)
+	barExt     // 外部播放 (#546)
 	barItems
 )
 
 // barWidth is how much of the bar each takes with the gap before it, as laid
 // out (measured 2026-11-24, the definition's widest, 1080P).
-var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, rotationButtonSize + 6, 270, 36, 39}
+var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, rotationButtonSize + 6, 270, 36, 39, 39}
 
 // barFit is which items a bar w wide shows: as many as fit, in barItem's
 // order, so that a narrower video, as with the comments open beside it,
 // drops the least needed first rather than pushing 全屏 out of sight. A
 // live stream's bar has its own few, and none of the rest; before the bar
 // is laid out (w 0) all show. 倒序 shows in an ordered page alone.
-func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, canRotate bool) (show [barItems]bool) {
+func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, canRotate, canExt bool) (show [barItems]bool) {
 	room := w - barBase(live)
 	for it := range barItems {
 		if it == barReverse && (live || !ordered) {
@@ -2609,8 +2613,11 @@ func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, c
 		if it == barRotate && !canRotate {
 			continue
 		}
+		if it == barExt && !canExt {
+			continue
+		}
 		if live {
-			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barRotate && it != barStealth && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
+			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barRotate && it != barStealth && it != barExt && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
 				continue
 			}
 		} else if it == barSkipLive {
