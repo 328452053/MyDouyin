@@ -102,7 +102,15 @@ func isDirectHost(host string) bool {
 // so a global-mode proxy cannot geo-block domestic sites.
 func overseasOnlyHost(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	for _, d := range []string{"themoviedb.org", "tmdb.org"} {
+	for _, d := range []string{
+		"themoviedb.org",
+		"tmdb.org",
+		"every.film",
+		"wecollege.net",
+		"movy.sx",
+		"wyzie.io",
+		"subf2m.co",
+	} {
 		if host == d || strings.HasSuffix(host, "."+d) {
 			return true
 		}

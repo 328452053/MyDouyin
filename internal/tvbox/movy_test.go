@@ -694,3 +694,127 @@ func TestMovyProvidersList(t *testing.T) {
 		t.Fatalf("MovyProviders = %v, want %v", got, want)
 	}
 }
+
+func resetTMDBMetaCache(t *testing.T) {
+	t.Helper()
+	clear := func() {
+		tmdbMetaCache.Lock()
+		tmdbMetaCache.m = map[string]everyfilmEntry{}
+		tmdbMetaCache.Unlock()
+	}
+	clear()
+	t.Cleanup(clear)
+}
+
+func TestParseVodTitle(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		raw        string
+		wantTitle  string
+		wantSeason int
+		wantYear   string
+	}{
+		{"沙丘2[4K]", "沙丘2", 0, ""},
+		{"沙丘2 [4K中字]", "沙丘2", 0, ""},
+		{"奥本海默 HD中字", "奥本海默", 0, ""},
+		{"奥本海默HD中字", "奥本海默", 0, ""},
+		{"死侍与金刚狼（4K国英双语）", "死侍与金刚狼", 0, ""},
+		{"怪奇物语 第四季", "怪奇物语", 4, ""},
+		{"绝命毒师 Season 2", "绝命毒师", 2, ""},
+		{"黑暗荣耀 第二季 (2023)", "黑暗荣耀", 2, "2023"},
+		{"黑袍纠察队 S03 [1080P]", "黑袍纠察队", 3, ""},
+		{"怪奇物语S04", "怪奇物语", 4, ""},
+		{"Wonder Woman 1984", "Wonder Woman 1984", 0, ""},
+		{"1917", "1917", 0, ""},
+		{"英语老师 HD中字", "英语老师", 0, ""},
+	}
+	for _, tc := range cases {
+		title, season, year := ParseVodTitle(tc.raw)
+		if title != tc.wantTitle || season != tc.wantSeason || year != tc.wantYear {
+			t.Errorf("ParseVodTitle(%q) = (%q, %d, %q), want (%q, %d, %q)",
+				tc.raw, title, season, year, tc.wantTitle, tc.wantSeason, tc.wantYear)
+		}
+	}
+}
+
+func TestLookupTMDBResolvesNoisyAndMultiSeasonTitles(t *testing.T) {
+	resetEveryfilmCache(t)
+	resetTMDBMetaCache(t)
+
+	// Point every.film at a closed server so any dependency on it would fail.
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	setBase(t, &everyfilmBase, dead.URL)
+
+	const v4 = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJ0bWRiIn0.sig"
+	var queries []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+v4 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		q := r.URL.Query().Get("query")
+		mu.Lock()
+		queries = append(queries, r.URL.Path+"?"+q)
+		mu.Unlock()
+		switch {
+		case r.URL.Path == "/search/movie" && q == "沙丘2":
+			w.Write([]byte(`{"results":[{"id":693134,"title":"沙丘2","original_title":"Dune: Part Two","release_date":"2024-02-27","vote_average":8.16}]}`))
+		case r.URL.Path == "/search/tv" && q == "怪奇物语":
+			w.Write([]byte(`{"results":[{"id":66732,"name":"怪奇物语","original_name":"Stranger Things","first_air_date":"2016-07-15","vote_average":8.6}]}`))
+		case r.URL.Path == "/search/movie" && q == "切尔诺贝利":
+			w.Write([]byte(`{"results":[]}`))
+		case r.URL.Path == "/search/multi" && q == "切尔诺贝利":
+			w.Write([]byte(`{"results":[{"id":87108,"media_type":"tv","name":"切尔诺贝利","original_name":"Chernobyl","first_air_date":"2019-05-06","vote_average":8.7}]}`))
+		default:
+			w.Write([]byte(`{"results":[]}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := New(Config{})
+	c.tmdbBase = srv.URL
+	ctx := context.Background()
+
+	if _, err := c.LookupEveryfilm(ctx, "沙丘2 [4K中字]", "2024", false); err == nil {
+		t.Fatal("expected LookupEveryfilm to fail against closed every.film server")
+	}
+
+	m1, err := c.LookupTMDB(ctx, v4, "沙丘2 [4K中字]", "2024", false)
+	if err != nil {
+		t.Fatalf("LookupTMDB(沙丘2 [4K中字]): %v", err)
+	}
+	if m1.TMDBID != "693134" || m1.OriginalTitle != "Dune: Part Two" || m1.Year != "2024" {
+		t.Fatalf("movie meta = %+v", m1)
+	}
+
+	// Season 4 carries 2022 as its domestic CMS release year while TMDB stores
+	// season 1's 2016 first_air_date.
+	m2, err := c.LookupTMDB(ctx, v4, "怪奇物语 第四季", "2022", true)
+	if err != nil {
+		t.Fatalf("LookupTMDB(怪奇物语 第四季): %v", err)
+	}
+	if m2.TMDBID != "66732" || m2.Type != "tv" || m2.OriginalTitle != "Stranger Things" {
+		t.Fatalf("tv meta = %+v", m2)
+	}
+
+	// Miniseries misclassified as movie falls back to /search/multi.
+	m3, err := c.LookupTMDB(ctx, v4, "切尔诺贝利 [HD中字]", "2019", false)
+	if err != nil || m3.TMDBID != "87108" {
+		t.Fatalf("multi fallback = (%+v, %v), want TMDBID 87108", m3, err)
+	}
+
+	if _, err := c.LookupTMDB(ctx, v4, "不存在的测试影片", "2024", false); !errors.Is(err, ErrTMDBNotFound) {
+		t.Fatalf("missing title err = %v, want ErrTMDBNotFound", err)
+	}
+
+	mu.Lock()
+	gotQueries := strings.Join(queries, ",")
+	mu.Unlock()
+	for _, want := range []string{"/search/movie?沙丘2", "/search/tv?怪奇物语", "/search/multi?切尔诺贝利"} {
+		if !strings.Contains(gotQueries, want) {
+			t.Errorf("TMDB queries %q missing %q", gotQueries, want)
+		}
+	}
+}
