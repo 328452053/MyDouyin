@@ -1848,7 +1848,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 	if a.mode == modeDouyin {
 		box.Transition(ui.ElementTransition{Width: true, Duration: videoSheetMotion.Duration, Ease: smoothstep})
 	}
-	if p.idx < len(p.list) && !a.listen && !a.pipOn && (nativePlayer(p.list[p.idx].vp) || nativePlayer(a.clipPlayer(p.list[p.idx]))) {
+	if p.idx < len(p.list) && !a.listen && !a.pipOn && (nativeVideoReady(p.list[p.idx].vp) || nativeVideoReady(a.clipPlayer(p.list[p.idx]))) {
 		box.Background(ui.Color{})
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool {
@@ -1966,7 +1966,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 					a.playbackCover(c, a.img.get(s.v.Poster), a.dyScale.fit())
 				}
 			}
-			a.slideIn(c, s, s.v.Poster, a.img, bounds.H)
+			a.slideInFit(c, s, s.v.Poster, a.img, bounds.H, a.dyScale.fit())
 			a.drawLikeHeart(c, s, bounds)
 			if a.paused && s.opened() {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
@@ -2151,6 +2151,10 @@ const slideTime = 320 * time.Millisecond
 // over the picture (whose native layer cannot move) and h tall, until it is
 // over; then the picture shows as it is.
 func (a *app) slideIn(c *ui.Context, to any, cover string, img *images, h float32) {
+	a.slideInFit(c, to, cover, img, h, ui.Contain)
+}
+
+func (a *app) slideInFit(c *ui.Context, to any, cover string, img *images, h float32, fit ui.Fit) {
 	sl := a.slide
 	if sl == nil || h <= 0 {
 		return
@@ -2177,7 +2181,7 @@ func (a *app) slideIn(c *ui.Context, to any, cover string, img *images, h float3
 		}{{sl.from, -off * t}, {cover, off * (1 - t)}} {
 			page := ui.Box(c).Absolute().Left(0).Right(0).Top(it.y).Height(h)
 			if bmp := img.get(it.url); bmp != nil {
-				page.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Contain) })
+				page.Children(func() { ui.Image(c, bmp).Fill().Fit(fit) })
 			}
 		}
 	})
