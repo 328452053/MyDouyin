@@ -207,7 +207,7 @@ func (a *app) biliView(c *ui.Context) {
 			}
 			topWrap.Children(func() {
 				a.biliTopBar(c, b)
-				a.topRight(c)
+				a.topRightWithCovered(c, drawerReserve)
 			})
 		} else {
 			a.topRight(c)

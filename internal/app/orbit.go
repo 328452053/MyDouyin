@@ -921,19 +921,24 @@ func (a *app) windowTopControls(c *ui.Context, compact bool) {
 }
 
 func (a *app) topRight(c *ui.Context) {
+	a.topRightWithCovered(c, 0)
+}
+
+func (a *app) topRightWithCovered(c *ui.Context, rightCovered float32) {
 	horizSplit := a.splitHorizontal()
 	right := float32(18)
 	if !horizSplit {
-		right += windowTitleBarRight(c)
+		right += max(0, windowTitleBarRight(c)-rightCovered)
 	} else {
 		right = 14
 	}
 	row := ui.Row(c.Key("top-right")).Absolute().Top(11).Right(right).Gap(6).AlignItems(ui.Center).ZIndex(30)
 	w, _ := a.roomSize(c)
+	containerW := max(0, w-rightCovered)
 	if b := row.Bounds(); b.W > 0 {
 		measured(c, &a.topRightX, b.X)
 	} else if a.topRightX <= 0 {
-		measured(c, &a.topRightX, w-right)
+		measured(c, &a.topRightX, containerW-right)
 	}
 	sv := c.Services()
 	row.Draw(func(_ *ui.Painter, r ui.Rect) {
@@ -941,7 +946,7 @@ func (a *app) topRight(c *ui.Context) {
 			measuredServices(sv, &a.topRightX, r.X)
 		}
 	})
-	availW := w - right
+	availW := containerW - right
 	var nameW float32
 	switch {
 	case availW >= 1080:

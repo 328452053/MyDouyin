@@ -618,12 +618,30 @@ func TestBiliWindowsImmersiveDrawerClearsCaptionButtons(t *testing.T) {
 					t.Fatalf("drawerTab = %d after clicking 弹幕, want %d", bp.drawerTab, biliDrawerTabDanmaku)
 				}
 
+				// While the drawer covers the right side, top-right controls inside bili-imm-topbar
+				// sit flush (~18px) to the drawer boundary instead of double-reserving the 138px Windows caption width.
+				drawerReserve := a.biliDrawerSideW(sz.w) + 28
+				setOpen, ok := tt.Find("设置")
+				if !ok {
+					t.Fatalf("immersive 设置 not found with drawer open at %vx%v", sz.w, sz.h)
+				}
+				if gap := (sz.w - drawerReserve) - (setOpen.X + setOpen.W); gap < 12 || gap > 26 {
+					t.Fatalf("immersive 设置 right gap to drawer = %v (rect=%+v, drawerEdge=%v), want ~18px without double caption inset", gap, setOpen, sz.w-drawerReserve)
+				}
+
 				if err := tt.Click("收起侧栏"); err != nil {
 					t.Fatalf("click 收起侧栏: %v", err)
 				}
 				tt.Frame()
 				if bp.drawerOpen {
 					t.Fatal("drawer remained open after clicking 收起侧栏")
+				}
+				setClosed, ok := tt.Find("设置")
+				if !ok {
+					t.Fatalf("immersive 设置 not found with drawer closed at %vx%v", sz.w, sz.h)
+				}
+				if rectsOverlap(setClosed.X, setClosed.Y, setClosed.W, setClosed.H, sz.w-b.bar.Right, 0, b.bar.Right, capH) {
+					t.Fatalf("immersive 设置 %+v overlaps Windows caption zone when drawer closed", setClosed)
 				}
 			})
 		}
