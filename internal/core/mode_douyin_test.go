@@ -854,6 +854,50 @@ func TestDouyinQRFallsBackToWebAndBoundsTimeout(t *testing.T) {
 	}
 }
 
+// #574: When an earlier QR stage (creator.douyin.com) hits its eval timeout,
+// fallback stages (sso.douyin.com / www.douyin.com) must still receive a fresh
+// non-expired stage context instead of failing immediately with DeadlineExceeded.
+func TestDouyinQRStageTimeoutStillRunsFallbackStages(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	var ssoCtxErr error
+	var calls []string
+	m := &dyMode{
+		e:       &env{profileDir: dir, settings: openSettings(filepath.Join(dir, "settings.json"))},
+		pages:   newCursorPages[dy.Video](),
+		notes:   newCursorPages[dy.Comment](),
+		videos:  newVideoCache(),
+		users:   newUserCache(),
+		nowFunc: func() time.Time { return now },
+		qrEval: func(ctx context.Context, pageURL, _ string) (WebResult, error) {
+			calls = append(calls, pageURL)
+			if strings.HasPrefix(pageURL, "https://creator.douyin.com/") {
+				return WebResult{}, context.DeadlineExceeded
+			}
+			if strings.HasPrefix(pageURL, "https://sso.douyin.com/") {
+				ssoCtxErr = ctx.Err()
+				return WebResult{Value: []byte(`{"ok":true,"token":"tok-fresh","qrcode":"QUJD"}`)}, nil
+			}
+			return WebResult{}, fmt.Errorf("unexpected page %s", pageURL)
+		},
+	}
+
+	start, err := m.QRStart(t.Context())
+	if err != nil {
+		t.Fatalf("QRStart: %v", err)
+	}
+	p, err := m.QRPoll(t.Context(), start.SessionID)
+	if err != nil || p.Status != QRWaiting || p.QRURL != "data:image/png;base64,QUJD" {
+		t.Fatalf("poll after stage 0 timeout = %+v, %v; calls=%v", p, err, calls)
+	}
+	if ssoCtxErr != nil {
+		t.Fatalf("SSO fallback stage received cancelled/expired context: %v", ssoCtxErr)
+	}
+	if len(calls) != 2 || !strings.HasPrefix(calls[0], "https://creator.douyin.com/") || !strings.HasPrefix(calls[1], "https://sso.douyin.com/") {
+		t.Fatalf("unexpected stage call sequence: %v", calls)
+	}
+}
+
 // #459 / #467: 关注 channel prepends live followed creators (and survives FollowLive
 // errors), 关注直播 channel lists live followed creators, Play refreshes preview live
 // rooms and records them to hub history, and 历史 merges watched live rooms with badge.

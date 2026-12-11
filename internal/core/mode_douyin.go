@@ -70,6 +70,7 @@ const (
 	dyQRCreatorFallbackWait  = 5 * time.Second
 	dyQRSSOFallbackPolls     = 2
 	dyQRSSOFallbackWait      = 6 * time.Second
+	dyQRStageEvalTimeout     = 12 * time.Second
 	dyQREmptyTimeout         = 20 * time.Second
 	dyFollowLiveTimeout      = 4 * time.Second
 	dyLiveFreshTTL           = 2 * time.Minute
@@ -1027,7 +1028,7 @@ func (m *dyMode) QRStart(context.Context) (QRStart, error) {
 	return QRStart{SessionID: m.qr.id, ExpiresInSec: lifetime, Hint: "打开抖音 App，点左上角的扫一扫"}, nil
 }
 
-const dyQRFallbackFailMessage = "电视 WebView 无法获取抖音二维码，请改用左侧「手机遥控 / 扫码导入」或「桌面伴侣」同步登录"
+const dyQRFallbackFailMessage = "电视 WebView 无法获取抖音二维码，请改用下方「网页登录」、左侧「手机遥控 / 扫码导入」或「桌面伴侣」同步登录"
 
 func (m *dyMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 	expired := QRPoll{Status: QRExpired, Message: "二维码已过期，请刷新"}
@@ -1039,13 +1040,16 @@ func (m *dyMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 	if !active {
 		return expired, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, webEvalTimeout)
-	defer cancel()
 
 	// Try up to 3 stages in one poll when falling through from a broken/empty stage
-	// (e.g. creator.douyin.com React bundle failing on Android 9's older WebView ->
-	// sso.douyin.com direct QR API -> www.douyin.com/user/self).
+	// (e.g. creator.douyin.com React bundle failing on Android 9/10 WebViews ->
+	// sso.douyin.com direct QR API -> www.douyin.com/user/self). Each stage gets
+	// its own bounded eval deadline so a slow/hung earlier stage does not exhaust
+	// the context before fallback stages run (#574).
 	for range 3 {
+		if ctx.Err() != nil {
+			return QRPoll{Status: QRFailed, Message: "抖音登录页打不开：" + ctx.Err().Error()}, nil
+		}
 		m.mu.Lock()
 		sess = m.qr
 		active = id != "" && id == sess.id && m.now().Before(sess.expiresAt)
@@ -1054,6 +1058,7 @@ func (m *dyMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 			return expired, nil
 		}
 
+		stageCtx, stageCancel := context.WithTimeout(ctx, dyQRStageEvalTimeout)
 		var (
 			res   QRPoll
 			empty bool
@@ -1061,12 +1066,13 @@ func (m *dyMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 		)
 		switch sess.stage {
 		case dyQRStageCreator:
-			res, empty, err = m.pollWebQRStage(ctx, id, "https://creator.douyin.com/?tv_login="+id)
+			res, empty, err = m.pollWebQRStage(stageCtx, id, "https://creator.douyin.com/?tv_login="+id)
 		case dyQRStageSSO:
-			res, empty, err = m.pollSSOQRStage(ctx, id, sess)
+			res, empty, err = m.pollSSOQRStage(stageCtx, id, sess)
 		default:
-			res, empty, err = m.pollWebQRStage(ctx, id, dy.LoginURL)
+			res, empty, err = m.pollWebQRStage(stageCtx, id, dy.LoginURL)
 		}
+		stageCancel()
 		if err != nil {
 			// A broken/unreachable page on an earlier stage falls through to the next stage
 			// instead of immediately aborting QR login.
