@@ -431,6 +431,7 @@ type app struct {
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
 	speeds         [modeCount]float64 // each mode's own speed (#217); 0 plays at 1x
+	defaultSpeeds  [modeCount]float64 // per-mode global default speed (#576); 0 remembers last speed
 	pluginSpeeds   map[string]float64 // per-plugin speeds keyed by plugin ID
 	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
 	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
@@ -2050,6 +2051,38 @@ func (a *app) setSpeed(m appMode, s float64) {
 	a.applyRate()
 }
 
+// defaultSpeedOf returns m's configured global default speed, or 0 when m
+// remembers the last playback speed across videos (#576).
+func (a *app) defaultSpeedOf(m appMode) float64 {
+	if int(m) < 0 || int(m) >= modeCount || a.defaultSpeeds[m] <= 0 {
+		return 0
+	}
+	return a.defaultSpeeds[m]
+}
+
+// setDefaultSpeed configures m's global default speed (<=0 restores "记住上次").
+// When a positive default speed is chosen, it also applies immediately to m.
+func (a *app) setDefaultSpeed(m appMode, s float64) {
+	if int(m) < 0 || int(m) >= modeCount {
+		return
+	}
+	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
+		a.defaultSpeeds[m] = 0
+		return
+	}
+	cs := clampSpeed(s)
+	a.defaultSpeeds[m] = cs
+	a.setSpeed(m, cs)
+}
+
+// resetModeSpeedToDefault restores m's active speed to its global default when
+// starting a new video (#576). It is a no-op while m is in "记住上次" mode.
+func (a *app) resetModeSpeedToDefault(m appMode) {
+	if def := a.defaultSpeedOf(m); def > 0 {
+		a.setSpeed(m, def)
+	}
+}
+
 func clampSpeed(s float64) float64 {
 	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
 		return 1
@@ -3587,6 +3620,9 @@ func (a *app) open(p *page) {
 	a.chaptersOpen = false
 	a.scaleOpen = false
 	a.paused = false
+	if p.plays() && a.mode == modeDouyin {
+		a.resetModeSpeedToDefault(modeDouyin)
+	}
 	a.exitTheaterIfNotPlaying()
 	a.fill()
 }
@@ -3717,8 +3753,9 @@ func (a *app) root(r *page) {
 			a.release(s)
 		}
 	}
+	switched := a.pages[0] != r
 	pages := []*page{r}
-	if a.pages[0] != r {
+	if switched {
 		if a.stacks == nil {
 			a.stacks = map[*page][]*page{}
 		}
@@ -3729,6 +3766,9 @@ func (a *app) root(r *page) {
 	}
 	delete(a.stacks, r)
 	a.pages, a.sheet, a.paused = pages, nil, pages[len(pages)-1].paused
+	if switched && a.mode == modeDouyin && pages[len(pages)-1].plays() {
+		a.resetModeSpeedToDefault(modeDouyin)
+	}
 	a.emojiCache = nil
 	a.dmShapes = danmakuShapeCache{}
 	a.clearDanmakuCanvases()
@@ -3748,6 +3788,9 @@ func (a *app) exitTheaterIfNotPlaying() {
 func (a *app) refresh(p *page) {
 	a.empty(p)
 	a.sheet, a.paused = nil, false
+	if p.plays() && a.mode == modeDouyin {
+		a.resetModeSpeedToDefault(modeDouyin)
+	}
 	a.fill()
 }
 
@@ -3772,6 +3815,9 @@ func (a *app) empty(p *page) {
 // play plays p's video i, from its covers.
 func (a *app) play(p *page, i int) {
 	p.idx, p.playing, a.paused, a.sheet = i, true, false, nil
+	if a.mode == modeDouyin {
+		a.resetModeSpeedToDefault(modeDouyin)
+	}
 	a.fill()
 }
 
@@ -4730,6 +4776,9 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
 	}
 	p.idx, p.emptyBatches, a.paused = i, 0, false
+	if a.mode == modeDouyin {
+		a.resetModeSpeedToDefault(modeDouyin)
+	}
 	if p.from != nil {
 		p.from.emptyBatches = 0
 	}
