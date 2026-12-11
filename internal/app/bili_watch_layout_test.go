@@ -653,6 +653,39 @@ func TestBiliWindowsImmersiveDrawerClearsCaptionButtons(t *testing.T) {
 				if rectsOverlap(setClosed.X, setClosed.Y, setClosed.W, setClosed.H, sz.w-b.bar.Right, 0, b.bar.Right, capH) {
 					t.Fatalf("immersive 设置 %+v overlaps Windows caption zone when drawer closed", setClosed)
 				}
+
+				// Even after the floating top bar auto-hides during active playback (#564),
+				// drawer controls stay below topBarHeight and clear of Windows caption buttons,
+				// and hovering the top edge restores 设置 aligned with classicSet (no double inset).
+				waitUntil(t, a, tt, "stream ready for topbar auto-hide", func() bool { return bp.pl.vp != nil && !bp.loading })
+				bp.drawerOpen = true
+				bp.paused = false
+				tt.Frame()
+				tt.Move(sz.w/2, sz.h/2)
+				tt.Advance(biliImmTopBarHideDelay + 300*time.Millisecond)
+				tt.Frame()
+				if _, ok := tt.Access("设置"); ok {
+					t.Fatalf("expected floating top bar hidden during playback at %vx%v", sz.w, sz.h)
+				}
+				for _, label := range []string{"详情", "选集", "评论", "推荐", "弹幕", "收起侧栏"} {
+					r, ok := tt.Find(label)
+					if !ok {
+						t.Fatalf("immersive control %q missing while floating top bar hidden at %vx%v", label, sz.w, sz.h)
+					}
+					if r.Y < topBarHeight || rectsOverlap(r.X, r.Y, r.W, r.H, capX, 0, capW, capH) {
+						t.Fatalf("immersive control %q %+v rose into Windows caption zone while top bar hidden at %vx%v", label, r, sz.w, sz.h)
+					}
+				}
+				tt.Move(sz.w/2, 20)
+				tt.Advance(300 * time.Millisecond)
+				tt.Frame()
+				setHovered, ok := tt.Find("设置")
+				if !ok {
+					t.Fatalf("immersive 设置 missing after hovering top edge at %vx%v", sz.w, sz.h)
+				}
+				if setHovered != classicSet {
+					t.Fatalf("hovered immersive 设置 %+v != classic 设置 %+v at %vx%v", setHovered, classicSet, sz.w, sz.h)
+				}
 			})
 		}
 	}
@@ -863,7 +896,10 @@ func TestBiliImmersiveMergesDanmakuIntoFloatingBar(t *testing.T) {
 		t.Fatalf("focused 弹幕输入框 failed to pin floating control bar open after idle")
 	}
 
-	// Blur 弹幕输入框 by focusing the top search box while pointer is outside the stage.
+	// Reveal the auto-hidden floating top bar via top hover, then blur 弹幕输入框 by focusing 搜索.
+	tt.Move(720, 20)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatalf("blur danmaku input via 搜索: %v", err)
 	}
