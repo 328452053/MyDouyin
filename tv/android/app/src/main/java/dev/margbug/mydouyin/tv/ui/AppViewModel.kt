@@ -1606,6 +1606,9 @@ class AppViewModel internal constructor(
                             feeds[key] = st.copy(load = Load.Ready(page.copy(hero = hero.copy(extra = nextExtra))))
                         }
                     }
+                    if (ui.source == Mode.DOUYIN) {
+                        feeds.remove(feedKey(Mode.DOUYIN, "mine"))
+                    }
                     showToast(actionToast(ui.source, InteractAction.FOLLOW, a))
                 }
                 .onFailure { e ->
@@ -2112,6 +2115,9 @@ class AppViewModel internal constructor(
                     }
                     if (s.source == Mode.XIMALAYA && action == InteractAction.COLLECT) {
                         invalidateMode(Mode.XIMALAYA)
+                    }
+                    if (s.source == Mode.DOUYIN && (action == InteractAction.FOLLOW || action == InteractAction.LIKE || action == InteractAction.COLLECT)) {
+                        feeds.remove(feedKey(Mode.DOUYIN, "mine"))
                     }
                     showToast(actionToast(s.source, action, a))
                 }

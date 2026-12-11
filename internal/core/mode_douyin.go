@@ -30,12 +30,18 @@ var (
 	dyLiveHeaders  = map[string]string{"Referer": "https://live.douyin.com/", "User-Agent": "Mozilla/5.0"}
 )
 
-// dyAPI is the subset of *dy.Client used by feeds, search, live rooms, and follow writes.
+// dyAPI is the subset of *dy.Client used by feeds, personal center, search, live rooms, and follow writes.
 type dyAPI interface {
 	Picks(tab int) dy.Pager[dy.Video]
 	FollowFeed() dy.Pager[dy.Video]
 	FollowLive() ([]dy.Video, error)
 	History() dy.Pager[dy.Video]
+	Self() (dy.User, error)
+	Following(secUID string) dy.Pager[dy.User]
+	Liked(secUID string) dy.Pager[dy.Video]
+	Collected() dy.Pager[dy.Video]
+	WatchLater() dy.Pager[dy.Video]
+	MyPosts(secUID string) dy.Pager[dy.Video]
 	LiveRoom(ctx context.Context, webRID string) (dy.Video, error)
 	SearchGeneralElseVideos(keyword string) dy.Pager[dy.Video]
 	SearchLive(keyword string) dy.Pager[dy.Video]
@@ -80,17 +86,19 @@ const (
 // (companion, else the TV's WebView, else ErrNeedCompanion).
 type dyMode struct {
 	base
-	e       *env
-	c       *dy.Client
-	testAPI dyAPI
-	qrEval  func(ctx context.Context, pageURL, js string) (WebResult, error)
-	pages   *cursorPages[dy.Video]
-	notes   *cursorPages[dy.Comment]
-	videos  *videoCache
-	users   *userCache
+	e         *env
+	c         *dy.Client
+	testAPI   dyAPI
+	qrEval    func(ctx context.Context, pageURL, js string) (WebResult, error)
+	pages     *cursorPages[dy.Video]
+	userPages *cursorPages[dy.User]
+	notes     *cursorPages[dy.Comment]
+	videos    *videoCache
+	users     *userCache
 
 	mu             sync.Mutex
 	account        string
+	selfSecUID     string
 	cookieFileInfo os.FileInfo
 	cookieSignedIn bool
 	qr             dyQRSession
@@ -98,6 +106,7 @@ type dyMode struct {
 	usersVerifyUntil atomic.Int64
 	liveVerifyUntil  atomic.Int64
 	nowFunc          func() time.Time
+	generalBlockedFn func() bool
 }
 
 func newDYMode(e *env) (adapter, error) {
@@ -106,7 +115,31 @@ func newDYMode(e *env) (adapter, error) {
 		return nil, ErrUpstream(fmt.Errorf("抖音初始化失败：%w", err))
 	}
 	c.SetWeb(e.Web("douyin"))
-	return &dyMode{e: e, c: c, pages: newCursorPages[dy.Video](), notes: newCursorPages[dy.Comment](), videos: newVideoCache(), users: newUserCache()}, nil
+	return &dyMode{
+		e:         e,
+		c:         c,
+		pages:     newCursorPages[dy.Video](),
+		userPages: newCursorPages[dy.User](),
+		notes:     newCursorPages[dy.Comment](),
+		videos:    newVideoCache(),
+		users:     newUserCache(),
+	}, nil
+}
+
+func (m *dyMode) ensureUserPages() *cursorPages[dy.User] {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.userPages == nil {
+		m.userPages = newCursorPages[dy.User]()
+	}
+	return m.userPages
+}
+
+func (m *dyMode) generalVerifyBlocked() bool {
+	if m.generalBlockedFn != nil {
+		return m.generalBlockedFn()
+	}
+	return m.c != nil && m.c.GeneralBlocked()
 }
 
 func (m *dyMode) api() dyAPI {
@@ -172,6 +205,7 @@ var dyChannels = []ChannelTab{
 	{ID: "follow_live", Title: "关注直播", Kind: "live"},
 	{ID: "live", Title: "直播", Kind: "live"},
 	{ID: "history", Title: "历史", Kind: "grid"},
+	{ID: "mine", Title: "我的", Kind: "mine"},
 }
 
 func (m *dyMode) Channels(context.Context) ([]ChannelTab, error) {
@@ -219,6 +253,9 @@ func dyPicksTab(raw string) int {
 func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if secUID, ok := strings.CutPrefix(q.Channel, "author:"); ok {
 		return m.authorFeed(ctx, strings.TrimSpace(secUID), q.Cursor)
+	}
+	if q.Channel == "mine" {
+		return m.mineFeed(ctx, q)
 	}
 	if q.Channel == "follow_live" {
 		if !m.signedIn() {
@@ -294,6 +331,124 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 	}
 	return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
+}
+
+func dyMineFilter() FilterGroup {
+	return FilterGroup{
+		Key:   "tab",
+		Label: "个人中心",
+		Options: []FilterOption{
+			{Value: "", Label: "关注的人"},
+			{Value: "likes", Label: "喜欢"},
+			{Value: "collect", Label: "收藏"},
+			{Value: "watch_later", Label: "稍后再看"},
+			{Value: "posts", Label: "我的作品"},
+		},
+	}
+}
+
+func (m *dyMode) selfSecUIDForFeed(ctx context.Context) (string, error) {
+	m.mu.Lock()
+	sec := m.selfSecUID
+	m.mu.Unlock()
+	if sec != "" {
+		return sec, nil
+	}
+	type answer struct {
+		user dy.User
+		err  error
+	}
+	got := make(chan answer, 1)
+	m.pages.pending.Go(func() {
+		u, err := m.api().Self()
+		got <- answer{u, err}
+	})
+	select {
+	case a := <-got:
+		if a.err != nil {
+			return "", a.err
+		}
+		if a.user.ID == "" {
+			return "", dy.ErrNeedLogin
+		}
+		m.mu.Lock()
+		m.selfSecUID = a.user.ID
+		if m.account == "" && a.user.Name != "" {
+			m.account = a.user.Name
+		}
+		m.mu.Unlock()
+		return a.user.ID, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (m *dyMode) clearSelfSecUID() {
+	m.mu.Lock()
+	m.selfSecUID = ""
+	m.mu.Unlock()
+}
+
+// mineFeed serves the TV 抖音个人中心 ("我的") channel: following creators list,
+// likes, favorites, watch later, and own posts (#575).
+func (m *dyMode) mineFeed(ctx context.Context, q FeedQuery) (FeedPage, error) {
+	if !m.signedIn() {
+		return FeedPage{}, ErrNeedLogin("登录抖音后查看个人中心")
+	}
+	filters := []FilterGroup{dyMineFilter()}
+	tab := strings.TrimSpace(q.Filter.Get("tab"))
+	switch tab {
+	case "", "following":
+		secUID, err := m.selfSecUIDForFeed(ctx)
+		if err != nil {
+			return FeedPage{}, dyErr(err)
+		}
+		us, next, err := m.ensureUserPages().page(ctx, "mine:following", q.Cursor, func() dy.Pager[dy.User] {
+			return m.api().Following(secUID)
+		})
+		if err != nil {
+			if errors.Is(err, dy.ErrNeedLogin) {
+				m.clearSelfSecUID()
+			}
+			return FeedPage{}, dyErr(err)
+		}
+		for i := range us {
+			us[i].FollowStatus = max(us[i].FollowStatus, 1)
+		}
+		items := dyUserCards(m.e, m.videos, m.users, us, true)
+		return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
+	case "likes", "collect", "watch_later", "posts":
+		var start func() dy.Pager[dy.Video]
+		switch tab {
+		case "likes":
+			secUID, err := m.selfSecUIDForFeed(ctx)
+			if err != nil {
+				return FeedPage{}, dyErr(err)
+			}
+			start = func() dy.Pager[dy.Video] { return m.api().Liked(secUID) }
+		case "collect":
+			start = m.api().Collected
+		case "watch_later":
+			start = m.api().WatchLater
+		case "posts":
+			secUID, err := m.selfSecUIDForFeed(ctx)
+			if err != nil {
+				return FeedPage{}, dyErr(err)
+			}
+			start = func() dy.Pager[dy.Video] { return m.api().MyPosts(secUID) }
+		}
+		vs, next, err := m.pages.page(ctx, "mine:"+tab, q.Cursor, start)
+		if err != nil {
+			if errors.Is(err, dy.ErrNeedLogin) {
+				m.clearSelfSecUID()
+			}
+			return FeedPage{}, dyErr(err)
+		}
+		items := shortCards(m.e, ModeDouyin, m.videos, vs, false)
+		return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
+	default:
+		return FeedPage{}, errNotFound("个人中心没有这个分组：" + tab)
+	}
 }
 
 func (m *dyMode) fetchFollowLive(ctx context.Context) ([]dy.Video, error) {
@@ -469,11 +624,13 @@ func (m *dyMode) SearchMulti(ctx context.Context, q, cursor string) ([]SearchSec
 
 	// Run primary video search first instead of fanning out 3 signed Douyin
 	// search endpoints simultaneously, which trips Douyin's per-cookie anti-bot
-	// verification on consecutive searches (#459).
+	// verification on consecutive searches (#459, #575).
+	wasGeneralBlocked := m.generalVerifyBlocked()
 	videoCards, videoNext, videoErr := m.searchVideos(ctx, q, "", dySearchInitialMinVideos, 2)
 	if videoErr != nil && len(videoCards) == 0 && (errors.Is(videoErr, dy.ErrVerify) || errors.Is(videoErr, dy.ErrNeedLogin)) {
 		return nil, dyErr(videoErr)
 	}
+	trippedGeneralVerify := !wasGeneralBlocked && m.generalVerifyBlocked()
 
 	auxCtx, auxCancel := context.WithTimeout(ctx, dySearchAuxTimeout)
 	defer auxCancel()
@@ -495,8 +652,12 @@ func (m *dyMode) SearchMulti(ctx context.Context, q, cursor string) ([]SearchSec
 		}
 	}
 
-	skipLiveThisSearch := false
-	if !m.auxBlocked(&m.usersVerifyUntil) && auxCtx.Err() == nil {
+	// If SearchGeneral just tripped ErrVerify on this search and fell back to
+	// Search, skip auxiliary endpoints for this search so we don't trigger a
+	// second verification immediately; also skip SearchLive when signed out on
+	// the real client since SearchLive requires login (#575).
+	skipLiveThisSearch := trippedGeneralVerify || (m.testAPI == nil && !m.signedIn())
+	if !trippedGeneralVerify && !m.auxBlocked(&m.usersVerifyUntil) && auxCtx.Err() == nil {
 		us, err := m.fetchUsers(auxCtx, q)
 		if err != nil {
 			usersErr = err
@@ -1296,7 +1457,7 @@ func (m *dyMode) confirmWebCookies(ctx context.Context, id string) (QRPoll, bool
 			return QRPoll{Status: QRFailed, Message: "无法保存抖音登录态：" + err.Error()}, true
 		}
 	}
-	m.qr, m.account = dyQRSession{}, ""
+	m.qr, m.account, m.selfSecUID = dyQRSession{}, "", ""
 	m.resetAuxVerify()
 	return QRPoll{Status: QRConfirmed, Message: "抖音登录成功"}, true
 }
@@ -1330,12 +1491,14 @@ func (m *dyMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 	if err := m.c.SaveCookies(cs); err != nil {
 		return AuthState{}, err
 	}
-	acc := ""
+	acc, secUID := "", ""
 	if u, err := m.c.Self(); err == nil {
 		acc = u.Name
+		secUID = u.ID
 	}
 	m.mu.Lock()
 	m.account = acc
+	m.selfSecUID = secUID
 	m.mu.Unlock()
 	m.resetAuxVerify()
 	return AuthState{SignedIn: true, Account: acc, CanImport: true}, nil
@@ -1344,7 +1507,7 @@ func (m *dyMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 func (m *dyMode) Logout(context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.account, m.qr = "", dyQRSession{}
+	m.account, m.selfSecUID, m.qr = "", "", dyQRSession{}
 	m.resetAuxVerify()
 	return m.c.Logout()
 }
@@ -1362,6 +1525,9 @@ func (m *dyMode) Recent(context.Context) ([]hub.Item, error) {
 
 func (m *dyMode) Trim() {
 	m.pages.clear()
+	if m.userPages != nil {
+		m.userPages.clear()
+	}
 	m.notes.clear()
 	m.videos.clear()
 	m.users.clear()
@@ -1369,6 +1535,9 @@ func (m *dyMode) Trim() {
 
 func (m *dyMode) Close() {
 	m.pages.pending.Wait()
+	if m.userPages != nil {
+		m.userPages.pending.Wait()
+	}
 	m.notes.pending.Wait()
 }
 
