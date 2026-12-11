@@ -177,6 +177,7 @@ var enText = map[string]string{
 	"验证通过，已%s%s":          "Verified. %s%s done",
 	"验证通过，已%s赞评论":         "Verified. %sComment like done",
 	"身份验证没有完成：%s":         "Identity verification wasn't completed: %s",
+	"验证未通过或已取消":           "Verification failed or was cancelled",
 	"抖音的身份验证没有出现，可在抖音 App 里完成验证后再试": "Douyin's identity verification didn't appear. Complete it in the Douyin app, then try again",
 	// applog.go
 	"开发版":   "Dev build",
