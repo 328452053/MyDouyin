@@ -394,7 +394,10 @@ type movyNodeError struct {
 	node   string
 	status int  // HTTP status when the upstream answered, 0 on network failure
 	seed   bool // the failure was the seed lookup, not the sources lookup
-	text   string
+	// blocked is the upstream's firewall refusing the address: every node
+	// would fail alike.
+	blocked bool
+	text    string
 }
 
 func (e *movyNodeError) Error() string {
@@ -623,12 +626,15 @@ func movyClassify(node string, err error, seed bool) error {
 	var se *statusError
 	if errors.As(err, &se) {
 		ne.status = se.Code
-		switch se.Code {
-		case http.StatusNotFound:
+		ne.blocked = se.Blocked
+		switch {
+		case se.Blocked:
+			ne.text = "被防火墙拦截"
+		case se.Code == http.StatusNotFound:
 			ne.text = "没有这部影片"
-		case http.StatusUnauthorized:
+		case se.Code == http.StatusUnauthorized:
 			ne.text = "鉴权失败"
-		case http.StatusTooManyRequests:
+		case se.Code == http.StatusTooManyRequests:
 			ne.text = "上游限流"
 		default:
 			ne.text = fmt.Sprintf("HTTP %d", se.Code)
@@ -856,6 +862,14 @@ func (c *Client) movyWave(ctx context.Context, nodes []string, in movyInput) mov
 scan:
 	for {
 		out = movyWaveOutcome{}
+		for i := range slots {
+			if e := slots[i].err; e != nil && e.blocked {
+				// The firewall refuses the address, not the node: no
+				// other node can answer.
+				out.errs = []*movyNodeError{e}
+				break scan
+			}
+		}
 		blocked := false
 		decided := false
 		for i := range slots {
@@ -946,7 +960,7 @@ func (c *Client) FetchMovy4K(ctx context.Context, tmdbID int, imdbID, title, yea
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if out.hit || out.seedGone {
+			if out.hit || out.seedGone || movyBlocked(out.errs) != nil {
 				break
 			}
 		}
@@ -990,11 +1004,25 @@ func (c *Client) FetchMovy4K(ctx context.Context, tmdbID int, imdbID, title, yea
 	return res, nil
 }
 
+// movyBlocked returns the failure of errs the upstream's firewall gave, nil
+// when none did.
+func movyBlocked(errs []*movyNodeError) *movyNodeError {
+	for _, e := range errs {
+		if e.blocked {
+			return e
+		}
+	}
+	return nil
+}
+
 // movyWaveError picks the most useful failure sentence: an upstream-wide
 // limit or outage first, then the first node's reason.
 func movyWaveError(errs []*movyNodeError) error {
 	if len(errs) == 0 {
 		return errors.New("tvbox: 4K 海外源连接失败")
+	}
+	if e := movyBlocked(errs); e != nil {
+		return fmt.Errorf("tvbox: 4K 海外源（%s）：%w", movyProviderName(e.node), ErrFirewallBlocked)
 	}
 	all404, any429, anyTimeout := true, false, false
 	for _, e := range errs {

@@ -3277,6 +3277,16 @@ func TestTVExplainErrWindowsWinsock(t *testing.T) {
 	}
 }
 
+// TestTVErrorTextFirewallBlocked: a source whose firewall refuses the
+// address says to change the proxy node, not that a link expired.
+func TestTVErrorTextFirewallBlocked(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("tvbox: 4K 海外源（Vegas）：%w", tvbox.ErrFirewallBlocked)
+	if got := tvErrorText(err); !strings.Contains(got, "防火墙") || !strings.Contains(got, "代理节点") {
+		t.Fatalf("tvErrorText = %q", got)
+	}
+}
+
 func TestTVManualExternalPlayerFailureKeepsPlaying(t *testing.T) {
 	svc := newFakeTVService()
 	a, tt, opened := newTVTestApp(t, svc)

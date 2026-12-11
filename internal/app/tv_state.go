@@ -3022,6 +3022,8 @@ func tvErrorText(err error) string {
 		return "用户名、密码或 Token 不对"
 	case errors.Is(err, tvbox.ErrTMDBNotFound):
 		return "未匹配到这部影片的 TMDB 条目"
+	case errors.Is(err, tvbox.ErrFirewallBlocked):
+		return "对方网站的防火墙拦截了当前网络出口（IP），请换一个代理节点或家宽线路"
 	}
 	var timeout interface{ Timeout() bool }
 	var dns *net.DNSError

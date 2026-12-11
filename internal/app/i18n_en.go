@@ -1799,6 +1799,7 @@ var enText = map[string]string{
 	"站点没有返回可播放的地址":                              "The site didn't return a playable URL",
 	"该线路需要网页嗅探或解析，建议用外部播放器打开或换一条线路":             "This source needs web sniffing or parsing. Try an external player or a different source",
 	"请求超时，请稍后重试":                                "Request timed out, try again later",
+	"对方网站的防火墙拦截了当前网络出口（IP），请换一个代理节点或家宽线路":       "The site's firewall blocked the network address you connect from. Switch to another proxy node or a home broadband connection",
 	"这个地址打开的不是 TVBox 订阅（可能是普通网页），请确认复制的是订阅链接":   "This URL isn't a TVBox subscription (maybe an ordinary web page). Make sure you copied the subscription link",
 	"用户名、密码或 Token 不对":                          "Wrong username, password or token",
 	"找不到这个网址的服务器，检查一下地址有没有写错":                   "Can't find a server at this address. Check it for typos",
