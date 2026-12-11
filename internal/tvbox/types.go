@@ -30,6 +30,10 @@ var (
 	// ErrNeedInteraction is a type-3 spider waiting in vain for the user to
 	// scan a netdisk QR code or verify a page in the engine's dialog.
 	ErrNeedInteraction = errors.New("tvbox: spider needs the user to scan or verify first")
+	// ErrFirewallBlocked is a site's firewall (Cloudflare) refusing the
+	// address the requests leave from: every request from there fails
+	// alike, whatever it asks.
+	ErrFirewallBlocked = errors.New("tvbox: 对方网站的防火墙拦截了当前网络出口")
 )
 
 // SiteType identifies the TVBox site protocol type.

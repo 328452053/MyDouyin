@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -254,6 +255,9 @@ type movyFakeUpstream struct {
 	seeds     []string
 	seedTTLMs int64
 	seed404   bool
+	// blockSeed answers /seed with Cloudflare's block page, as
+	// api.wecollege.net does to a datacenter address.
+	blockSeed bool
 	// node behavior: "ok", "404", "401-once", "500", "badseed"
 	behavior  map[string]string
 	payload   string       // decrypted JSON served by ok nodes
@@ -284,6 +288,10 @@ func newMovyFakeUpstream(t *testing.T, payload string) (*movyFakeUpstream, *http
 		}
 		if r.URL.Path == "/seed" {
 			up.seedHits.Add(1)
+			if up.blockSeed {
+				writeCloudflareBlock(w)
+				return
+			}
 			if up.seed404 {
 				w.WriteHeader(http.StatusNotFound)
 				return
@@ -325,6 +333,9 @@ func newMovyFakeUpstream(t *testing.T, payload string) (*movyFakeUpstream, *http
 			up.mu.Unlock()
 		}
 		switch behavior {
+		case "cfblock":
+			writeCloudflareBlock(w)
+			return
 		case "404":
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -526,6 +537,58 @@ func TestFetchMovy4KFallsBackAcrossNodesAndWaves(t *testing.T) {
 	}
 	if up.nodeHits["phoenix"] != nil && up.hits("phoenix") != 0 {
 		t.Error("nodes beyond the two waves were probed")
+	}
+}
+
+// writeCloudflareBlock answers as Cloudflare does when its firewall refuses
+// the client's address: 403, its server header, and the block page, whose
+// markup is trimmed from the one api.wecollege.net served on 2026-12-11.
+func writeCloudflareBlock(w http.ResponseWriter) {
+	w.Header().Set("Server", "cloudflare")
+	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+	w.WriteHeader(http.StatusForbidden)
+	io.WriteString(w, `<!DOCTYPE html><title>Attention Required! | Cloudflare</title>
+<div id="cf-wrapper"><div id="cf-error-details" class="cf-error-details-wrapper">
+<h1 data-translate="block_headline">Sorry, you have been blocked</h1>
+<h2>You are unable to access wecollege.net</h2></div></div>`)
+}
+
+// TestFetchMovy4KStopsWhenTheFirewallBlocksTheSeed: a block page on /seed
+// refuses the address for every node, so no node is tried and no second wave
+// runs, and the error says so.
+func TestFetchMovy4KStopsWhenTheFirewallBlocksTheSeed(t *testing.T) {
+	resetMovyCaches(t)
+	up, srv := newMovyFakeUpstream(t, movyHappyPayload)
+	up.blockSeed = true
+	setBase(t, &movyUpstreamBase, srv.URL)
+
+	_, err := New(Config{}).FetchMovy4K(context.Background(), 550, "", "Fight Club", "1999", false, "", 1, 1)
+	if !errors.Is(err, ErrFirewallBlocked) {
+		t.Fatalf("err = %v, want ErrFirewallBlocked", err)
+	}
+	if n := up.seedHits.Load(); n > movyWaveWorkers {
+		t.Errorf("%d seed requests after the first block page, want at most one per worker (%d)", n, movyWaveWorkers)
+	}
+}
+
+// TestFetchMovy4KStopsWhenTheFirewallBlocksANode: a node's block page ends
+// the lookup; the nodes of the next wave are never asked.
+func TestFetchMovy4KStopsWhenTheFirewallBlocksANode(t *testing.T) {
+	resetMovyCaches(t)
+	up, srv := newMovyFakeUpstream(t, movyHappyPayload)
+	for _, node := range movyNodes {
+		up.setBehavior(node, "cfblock")
+	}
+	setBase(t, &movyUpstreamBase, srv.URL)
+
+	_, err := New(Config{}).FetchMovy4K(context.Background(), 550, "", "Fight Club", "1999", false, "", 1, 1)
+	if !errors.Is(err, ErrFirewallBlocked) {
+		t.Fatalf("err = %v, want ErrFirewallBlocked", err)
+	}
+	for _, node := range movyNodes[movyWaveSize:] {
+		if n := up.hits(node); n != 0 {
+			t.Errorf("second-wave node %s asked %d times after a block page", node, n)
+		}
 	}
 }
 
