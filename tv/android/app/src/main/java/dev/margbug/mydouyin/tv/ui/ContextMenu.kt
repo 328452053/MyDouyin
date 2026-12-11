@@ -1,6 +1,7 @@
 package dev.margbug.mydouyin.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -473,11 +474,12 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
     val isTv = LocalIsTv.current
     val menu = buildContextMenu(vm, returnTo)
     val firstFocus = remember { FocusRequester() }
-    OverlayFrame(Color(0xEB000000), vm::closeModal) {
+    OverlayFrame(TvColors.scrim, vm::closeModal) {
         Column(
             Modifier
                 .widthIn(min = 320.dp, max = 460.dp)
                 .background(TvColors.surface, RoundedCornerShape(20.dp))
+                .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                 .pointerInput(Unit) { detectTapGestures {} }
                 .onPreviewKeyEvent { e ->
                     if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) {

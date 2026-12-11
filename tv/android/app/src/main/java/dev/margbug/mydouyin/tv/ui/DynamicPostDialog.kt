@@ -242,7 +242,7 @@ internal fun DynamicPostModal(vm: AppViewModel) {
         vm.imageUrl(post.authorAvatar, ui.card.source)
     }
 
-    OverlayFrame(Color(0xE8000000), onClose = vm::closeDynamicPost) {
+    OverlayFrame(TvColors.scrim, onClose = vm::closeDynamicPost) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
@@ -261,7 +261,7 @@ internal fun DynamicPostModal(vm: AppViewModel) {
             Column(
                 modifier = dialogModifier
                     .background(TvColors.surface, RoundedCornerShape(20.dp))
-                    .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp))
+                    .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                     .pointerInput(Unit) { detectTapGestures {} }
                     .padding(if (isTv) 24.dp else 16.dp)
                     .focusRestorer(),
@@ -277,7 +277,7 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                     onClose = vm::closeDynamicPost,
                 )
 
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x22FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.border))
 
                 when {
                     images.isNotEmpty() && wide -> {
@@ -463,7 +463,7 @@ private fun DynamicPostTextSection(post: DynamicPostContent) {
             modifier = Modifier
                 .fillMaxWidth()
                 .background(TvColors.surfaceHigh, RoundedCornerShape(12.dp))
-                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
+                .border(1.dp, TvColors.border, RoundedCornerShape(12.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

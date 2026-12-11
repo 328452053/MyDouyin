@@ -13,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +29,7 @@ import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.KeyRepeatFilter
 import dev.margbug.mydouyin.tv.remote.RemoteKey
+import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.ui.AppRoot
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
@@ -71,6 +73,18 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(ximalayaPlaying) {
                 if (ximalayaPlaying && !isTv) {
                     maybeRequestPostNotifications()
+                }
+            }
+            val appDark = vm.themeMode.isDark(isSystemInDarkTheme())
+            val inDarkPlayer = baseRemoteOf(vm.remote).let { it is RemoteState.LongPlayer || it is RemoteState.ShortFeed }
+            val systemBarsDark = appDark || inDarkPlayer
+            LaunchedEffect(isTv, appDark, systemBarsDark) {
+                window.decorView.setBackgroundColor(if (appDark) Color.BLACK else 0xFFF4F5F7.toInt())
+                if (!isTv) {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !systemBarsDark
+                        isAppearanceLightNavigationBars = !systemBarsDark
+                    }
                 }
             }
             CompositionLocalProvider(LocalIsTv provides isTv) {
@@ -220,6 +234,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private tailrec fun baseRemoteOf(state: RemoteState): RemoteState =
+    if (state is RemoteState.Modal) baseRemoteOf(state.returnTo) else state
 
 /** Hardware remote / D-pad keys that promote an undetected AOSP TV box into TV focus mode. */
 internal fun isTvPromotionKey(code: Int): Boolean = when (code) {

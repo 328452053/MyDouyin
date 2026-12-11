@@ -79,6 +79,7 @@ import dev.margbug.mydouyin.tv.remote.ShortPhase
 import dev.margbug.mydouyin.tv.remote.Transition
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
+import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -216,6 +217,16 @@ const val READER_FONT_DEFAULT = 28
 const val READER_TOUCH_FONT_MIN = 14
 const val READER_TOUCH_FONT_MAX = 36
 const val READER_TOUCH_FONT_DEFAULT = 18
+
+internal const val PREF_THEME_MODE = "themeMode"
+
+internal fun loadThemeMode(prefs: SharedPreferences): AppThemeMode =
+    AppThemeMode.fromId(prefs.getString(PREF_THEME_MODE, null))
+
+internal fun saveThemeMode(prefs: SharedPreferences, mode: AppThemeMode): AppThemeMode {
+    prefs.edit().putString(PREF_THEME_MODE, mode.id).apply()
+    return mode
+}
 
 internal const val READER_PREF_FONT_SP = "fontSp"
 internal const val READER_PREF_WIDTH_PRESET = "widthPreset"
@@ -679,6 +690,17 @@ class AppViewModel internal constructor(
     // --- browsing ---
     private val modePreferences = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
     private var channelsJob: Job? = null
+
+    var themeMode by mutableStateOf(loadThemeMode(modePreferences))
+        private set
+
+    fun chooseThemeMode(mode: AppThemeMode) {
+        themeMode = saveThemeMode(modePreferences, mode)
+    }
+
+    fun cycleThemeMode() {
+        chooseThemeMode(AppThemeMode.next(themeMode))
+    }
 
     var modes by mutableStateOf(Mode.entries.map { ModeInfo(it) })
         private set
