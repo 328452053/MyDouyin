@@ -506,6 +506,8 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.mainVideo.background(c, pal.bg)
 		if a.theater && p.plays() { // 网页全屏: the video filling the window, its comments beside it once opened
+			_, h := a.roomSize(c)
+			a.dock(c, h)
 			// sh, not a.sheet, goes under the video: the rail laid out
 			// before it may close a.sheet this frame (#299).
 			if sh := a.sheet; sh != nil && a.commentsBelow {
@@ -631,9 +633,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.brandMenu(c, a.brandMenuLeft())
 	px, py, over := root.PointerPosition()
-	// The left edge brings back the page's dock while it is away (#331),
-	// which 网页全屏 does not draw: the mode dock waits.
-	a.edgeDock(c, px, py, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen && (a.theater || !a.dockAway()))
+	a.edgeDock(c, px, py, over, a.leftEdge(modalOpen) == leftEdgeModeDock)
 	a.modeDropZone(c)
 	if a.dragTrack.settle() {
 		c.Invalidate()
@@ -3234,6 +3234,98 @@ func (a *app) showsPlayer() bool {
 		}
 	}
 	return len(a.pages) > 0 && a.cur().plays()
+}
+
+// leftEdgeOwner identifies which control owns pointer hover along the left edge.
+type leftEdgeOwner uint8
+
+const (
+	leftEdgeNone leftEdgeOwner = iota
+	leftEdgePageDock
+	leftEdgeModeDock
+)
+
+// showsBrandSwitcher tells whether the current view renders the top-left
+// brandSwitcher pill rather than a back header or fullscreen video.
+func (a *app) showsBrandSwitcher() bool {
+	if a.split.on && !a.split.detached && a.split.zoomed {
+		return false
+	}
+	if a.theater && a.showsPlayer() {
+		return false
+	}
+	switch a.mode {
+	case modeHongguo:
+		return a.hg == nil || a.hg.top() == nil
+	case modeBili:
+		return a.bili == nil || a.bili.top() == nil
+	case modeYouTube:
+		return a.yt == nil || a.yt.top() == nil
+	case modeRenren:
+		return a.rr == nil || a.rr.top() == nil
+	case modeTVBox:
+		return a.tv == nil || a.tv.top() == nil
+	case modeFanqie:
+		return a.fq == nil || a.fq.top() == nil
+	case modeLive:
+		return !(a.fullScreen() && a.livePlaying())
+	case modeXimalaya:
+		return a.xm == nil || a.xm.top() == nil
+	default:
+		if a.mode.isPlugin() {
+			p := a.activePlugin()
+			return p == nil || p.top() == nil
+		}
+	}
+	if len(a.pages) == 0 {
+		return false
+	}
+	p := a.cur()
+	if a.isHome(p) {
+		return true
+	}
+	return a.pages[0] == p && !(p.grid && p.playing) && !(a.isMine(p) && a.mineFrom != nil)
+}
+
+// pageDockAtEdge reports whether the active mode parks its left dock off-edge
+// for hover slide-out: 播放时隐藏侧栏 (#331) or short-video theater playback (#548).
+func (a *app) pageDockAtEdge() bool {
+	if a.split.on && !a.split.detached && a.split.zoomed {
+		return false
+	}
+	if !a.showsPlayer() {
+		return false
+	}
+	if a.theater {
+		return a.isShortVideo()
+	}
+	if a.mode == modeLive {
+		return false
+	}
+	if a.mode == modeBili && a.biliPlaying() && a.biliImmersiveWatch() && !a.commentsBelow {
+		return false
+	}
+	return a.dockAwayWhilePlaying
+}
+
+// leftEdge resolves the single owner of the window's left edge (#538, #548).
+func (a *app) leftEdge(modalOpen bool) leftEdgeOwner {
+	if modalOpen || a.brandMenuOpen {
+		return leftEdgeNone
+	}
+	if a.pageDockAtEdge() {
+		return leftEdgePageDock
+	}
+	if a.mode == modeFanqie && a.fq != nil && a.fq.top() != nil && a.fq.top().kind == fqPageReader && a.fq.reader.tocOpen {
+		return leftEdgeNone
+	}
+	if a.dockOff {
+		return leftEdgeNone
+	}
+	if a.showsPlayer() || !a.showsBrandSwitcher() {
+		return leftEdgeModeDock
+	}
+	return leftEdgeNone
 }
 
 // canFit tells whether 贴合视频 shows: in 网页全屏, where the window is the

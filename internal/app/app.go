@@ -980,6 +980,7 @@ func (a *app) backMine() {
 	a.sheet = nil
 	a.pages = pages
 	a.paused = pages[len(pages)-1].paused
+	a.exitTheaterIfNotPlaying()
 	a.fill()
 }
 
@@ -3314,6 +3315,7 @@ func (a *app) open(p *page) {
 	a.chaptersOpen = false
 	a.scaleOpen = false
 	a.paused = false
+	a.exitTheaterIfNotPlaying()
 	a.fill()
 }
 
@@ -3458,7 +3460,14 @@ func (a *app) root(r *page) {
 	a.emojiCache = nil
 	a.dmShapes = danmakuShapeCache{}
 	a.clearDanmakuCanvases()
+	a.exitTheaterIfNotPlaying()
 	a.fill()
+}
+
+func (a *app) exitTheaterIfNotPlaying() {
+	if a.theater && (len(a.pages) == 0 || !a.cur().plays()) {
+		a.setFullScreen(false)
+	}
 }
 
 // refresh empties p and loads it anew, from the top where it has a restart:
@@ -3607,6 +3616,7 @@ func (a *app) back() {
 			a.hold(p.list[p.idx])
 		}
 		p.playing, a.sheet = false, nil
+		a.exitTheaterIfNotPlaying()
 		a.fill()
 		return
 	}
@@ -3620,6 +3630,7 @@ func (a *app) back() {
 	a.pages = a.pages[:len(a.pages)-1]
 	a.sheet = nil
 	a.paused = a.cur().paused
+	a.exitTheaterIfNotPlaying()
 	a.fill()
 }
 
