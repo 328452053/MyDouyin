@@ -696,6 +696,114 @@ func TestBrandMenuQuits(t *testing.T) {
 	}
 }
 
+func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
+	a, tt := allModesApp(t)
+	for _, mode := range a.modes.shown() {
+		if mode != modeDouyin {
+			a.modes.hide(mode, true)
+		}
+	}
+	a.upd.found = &release{Version: "9.9.9"}
+	tt = newTesterSized(a, 960, 760)
+	tt.Frame()
+	tt.Frame()
+	quits := 0
+	a.quit = func() { quits++ }
+	a.brandMenuOpen = true
+	tt.Frame()
+	if _, found := tt.Find("切换模式"); found || a.brandMenuOpen {
+		t.Fatalf("single mode still shows the switcher: open=%v texts=%q", a.brandMenuOpen, tt.Texts())
+	}
+	split, hasSplit := tt.Find("分屏")
+	window, hasWindow := tt.Find("副屏独立窗口")
+	quit, hasQuit := tt.Find("退出 MyDouyin")
+	if !hasSplit || !hasWindow || !hasQuit || split.Y != window.Y || window.Y != quit.Y || split.X >= window.X || window.X >= quit.X {
+		t.Fatalf("expected three inline actions in order, got split=%+v window=%+v quit=%+v", split, window, quit)
+	}
+	assertSingleModeSearchFits(t, tt, quit)
+	if err := tt.Click("退出 MyDouyin"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if quits != 0 || !tt.HasText("确定退出 MyDouyin？") {
+		t.Fatalf("expected confirmation before quitting, got %d quits and texts %q", quits, tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if quits != 0 || a.quitConfirmOpen {
+		t.Fatalf("cancel: quit %d times, confirmation open %v", quits, a.quitConfirmOpen)
+	}
+	if err := tt.Click("退出 MyDouyin"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("退出"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if quits != 1 || a.quitConfirmOpen {
+		t.Fatalf("confirm: quit %d times, confirmation open %v", quits, a.quitConfirmOpen)
+	}
+
+	a.modes.hide(modeTikTok, false)
+	tt.Frame()
+	if _, found := tt.Find("切换模式"); !found {
+		t.Fatalf("switcher missing with two visible modes in the same group: %q", tt.Texts())
+	}
+	if _, found := tt.Find("退出 MyDouyin"); found {
+		t.Fatalf("quit action shown outside the multi-mode menu: %q", tt.Texts())
+	}
+}
+
+func assertSingleModeSearchFits(t *testing.T, tt *ui.Tester, lastAction ui.Rect) {
+	t.Helper()
+	search, hasSearch := tt.Access("搜索")
+	searchButton, hasSearchButton := tt.Find("搜索按钮")
+	pill, hasPill := tt.Find("有新版本 v9.9.9")
+	if !hasSearch || !hasSearchButton || !hasPill || search.Bounds.W < 120 ||
+		lastAction.X+lastAction.W > search.Bounds.X || searchButton.X+searchButton.W > pill.X {
+		t.Fatalf("single-mode top bar: action=%+v search=%+v search button=%+v update=%+v texts=%q", lastAction, search.Bounds, searchButton, pill, tt.Texts())
+	}
+}
+
+func TestSingleVisibleModeKeepsSplitExitInFirstActionSlot(t *testing.T) {
+	a, tt := allModesApp(t)
+	for _, mode := range a.modes.shown() {
+		if mode != modeDouyin {
+			a.modes.hide(mode, true)
+		}
+	}
+	tt = newTesterSized(a, 960, 760)
+	tt.Frame()
+	tt.Frame()
+	split, ok := tt.Find("分屏")
+	if !ok {
+		t.Fatalf("split action missing: %q", tt.Texts())
+	}
+
+	a.split.on = true
+	tt.Frame()
+	exit, hasExit := tt.Find("退出分屏")
+	window, hasWindow := tt.Find("弹出独立窗口")
+	if !hasExit || !hasWindow || exit.X != split.X || exit.X >= window.X {
+		t.Fatalf("split exit should take the original split slot, got exit=%+v window=%+v texts=%q", exit, window, tt.Texts())
+	}
+
+	a.split.detached = true
+	a.upd.found = &release{Version: "9.9.9"}
+	tt.Frame()
+	tt.Frame()
+	closeWindow, hasClose := tt.Find("关闭副窗")
+	dock, hasDock := tt.Find("收回分屏")
+	badge, hasBadge := tt.Find("副屏窗口")
+	if !hasClose || !hasDock || !hasBadge || closeWindow.X != split.X || closeWindow.X >= dock.X || dock.X >= badge.X {
+		t.Fatalf("detached actions: close=%+v dock=%+v badge=%+v texts=%q", closeWindow, dock, badge, tt.Texts())
+	}
+	assertSingleModeSearchFits(t, tt, badge)
+}
+
 func TestModeGroupsBrandMenuTabsAndMemory(t *testing.T) {
 	a, tt := allModesApp(t)
 
