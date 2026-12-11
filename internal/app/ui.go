@@ -1925,7 +1925,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen ||
 			a.collectFolders != nil && a.collectFolders.open || a.lv.catOpen ||
 			c.Focused(a.dmBox) || overBar || overOverlay
-		wantControls, hideIn := a.stageHUD.want(s, now, px, py, over, pinned, a.clear)
+		wantControls, hideIn := a.stageHUD.want(now, px, py, over, pinned, a.clear)
 		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)
