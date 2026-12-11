@@ -121,6 +121,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Comment
+import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
@@ -1052,13 +1053,22 @@ private fun LiveErrorOverlay(
     }
 }
 
+/** Resolves the list position in [episodes] matching [currentEpisodeIndex], defaulting to 0. */
+internal fun currentEpisodeListIndex(episodes: List<Episode>, currentEpisodeIndex: Int): Int {
+    if (episodes.isEmpty()) return 0
+    return episodes.indexOfFirst { it.index == currentEpisodeIndex }.coerceAtLeast(0)
+}
+
 @Composable
 private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, initialTab: DrawerTab? = null) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
     val tabs = drawerTabs(s)
     var tab by rememberSaveable { mutableStateOf(initialTab ?: tabs.firstOrNull() ?: DrawerTab.SPEED) }
+    val activeTab = tab.takeIf { it in tabs } ?: tabs.firstOrNull() ?: DrawerTab.SPEED
     val first = remember { FocusRequester() }
+    val currentEpisodeFocus = remember { FocusRequester() }
+    var episodeFocusTick by remember { mutableIntStateOf(0) }
     fun picked() = vm.intent(UiIntent.PickedFromList)
     BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
     val padding = if (isTv) {
@@ -1081,7 +1091,16 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer(first) else Modifier) {
             items(tabs) { t ->
                 val text = if (t == DrawerTab.SLEEP) sleepTimerButtonLabel(vm.sleepTimer.state) else t.labelFor(s.source)
-                PillButton(text, { tab = t }, if (isTv && t == tabs.first()) Modifier.focusRequester(first) else Modifier, selected = t == tab, onFocus = { if (it) tab = t })
+                PillButton(
+                    text,
+                    {
+                        tab = t
+                        if (t == DrawerTab.EPISODES) episodeFocusTick++
+                    },
+                    if (isTv && t == tabs.first()) Modifier.focusRequester(first) else Modifier,
+                    selected = t == activeTab,
+                    onFocus = { if (it) tab = t },
+                )
             }
             if (s.isLive) {
                 item(key = "reconnect-live") {
@@ -1092,84 +1111,116 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                 PillButton("切换平台", vm::openModePickerFromContextMenu)
             }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
-            when (tab) {
-                DrawerTab.EPISODES -> itemsIndexed(s.episodes, key = { i, ep -> "${ep.index}:$i" }) { _, ep ->
-                    PillButton(ep.title.ifEmpty { "第${ep.index + 1}集" }, { vm.playEpisode(ep.index); picked() }, selected = ep.index == s.currentEpisodeIndex)
-                }
-                DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
-                DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
-                DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
-                    PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
-                }
-                DrawerTab.SUBTITLES -> {
-                    item { PillButton("关闭", { vm.updateSettings { it.copy(subtitlesEnabled = false) }; pb.selectSubtitle(null) }, selected = pb.subtitleId == null) }
-                    itemsIndexed(s.subtitles, key = { i, t -> "${t.id}:$i" }) { _, t ->
-                        PillButton(t.label, { vm.updateSettings { it.copy(subtitlesEnabled = true) }; pb.selectSubtitle(t) }, selected = pb.subtitleId == t.id)
-                    }
-                    item { PillButton(if (vm.settings.subtitlesBilingual) "双语：开" else "双语：关", { vm.updateSettings { it.copy(subtitlesBilingual = !it.subtitlesBilingual) } }) }
-                }
-                DrawerTab.DANMAKU -> {
-                    item { PillButton(if (vm.settings.danmakuEnabled) "弹幕：开" else "弹幕：关", { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }, selected = vm.settings.danmakuEnabled) }
-                    items(listOf(0.3f to "稀疏", 0.6f to "适中", 1f to "密集")) { (d, label) ->
-                        PillButton(label, { vm.updateSettings { it.copy(danmakuDensity = d) }; pb.danmaku.density = d }, selected = vm.settings.danmakuDensity == d)
-                    }
-                    items(listOf(0.25f, 0.35f, 0.5f, 1f)) { a ->
-                        PillButton("区域 ${(a * 100).toInt()}%", { vm.updateSettings { it.copy(danmakuArea = a) } }, selected = vm.settings.danmakuArea == a)
+        if (activeTab == DrawerTab.EPISODES) {
+            val currentEpPos = currentEpisodeListIndex(s.episodes, s.currentEpisodeIndex)
+            val episodeListState = rememberLazyListState(initialFirstVisibleItemIndex = currentEpPos)
+            LaunchedEffect(s.sessionId, currentEpPos, episodeFocusTick) {
+                if (s.episodes.isEmpty()) return@LaunchedEffect
+                episodeListState.scrollToItem(currentEpPos)
+                if (isTv) {
+                    repeat(3) {
+                        withFrameNanos { }
+                        if (runCatching { currentEpisodeFocus.requestFocus() }.getOrDefault(false)) {
+                            return@LaunchedEffect
+                        }
                     }
                 }
-                DrawerTab.SKIP -> item {
+            }
+            LazyRow(
+                state = episodeListState,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(4.dp),
+                modifier = if (isTv) Modifier.focusRestorer(currentEpisodeFocus) else Modifier,
+            ) {
+                itemsIndexed(s.episodes, key = { i, ep -> "${ep.index}:$i" }) { pos, ep ->
                     PillButton(
-                        "跳过片头 ${s.skipIntroSec}s / 片尾 ${s.skipOutroSec}s：" + if (vm.settings.skipIntroOutro) "开" else "关",
-                        { vm.updateSettings { it.copy(skipIntroOutro = !it.skipIntroOutro) } },
-                        selected = vm.settings.skipIntroOutro,
+                        ep.title.ifEmpty { "第${ep.index + 1}集" },
+                        { vm.playEpisode(ep.index); picked() },
+                        modifier = if (isTv && pos == currentEpPos) Modifier.focusRequester(currentEpisodeFocus) else Modifier,
+                        selected = ep.index == s.currentEpisodeIndex,
                     )
                 }
-                DrawerTab.INTERACT -> {
-                    if (s.actions.canLike) {
-                        val likeText = when {
-                            s.actions.liked -> "取消点赞"
-                            s.actions.likeCount > 0 -> "点赞 ${s.actions.likeCount}"
-                            else -> "点赞"
+            }
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
+                when (activeTab) {
+                    DrawerTab.EPISODES -> Unit
+                    DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
+                    DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
+                    DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
+                        PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
+                    }
+                    DrawerTab.SUBTITLES -> {
+                        item { PillButton("关闭", { vm.updateSettings { it.copy(subtitlesEnabled = false) }; pb.selectSubtitle(null) }, selected = pb.subtitleId == null) }
+                        itemsIndexed(s.subtitles, key = { i, t -> "${t.id}:$i" }) { _, t ->
+                            PillButton(t.label, { vm.updateSettings { it.copy(subtitlesEnabled = true) }; pb.selectSubtitle(t) }, selected = pb.subtitleId == t.id)
                         }
-                        item { PillButton(likeText, { vm.interact(InteractAction.LIKE) }, selected = s.actions.liked, leading = "♥") }
+                        item { PillButton(if (vm.settings.subtitlesBilingual) "双语：开" else "双语：关", { vm.updateSettings { it.copy(subtitlesBilingual = !it.subtitlesBilingual) } }) }
                     }
-                    if (s.source == Mode.BILI) {
-                        item { PillButton("投币", { vm.interact(InteractAction.COIN) }) }
-                        item { PillButton("一键三连", { vm.interact(InteractAction.TRIPLE) }) }
-                    }
-                    if (s.actions.canCollect) {
-                        val collectLabel = if (s.source == Mode.XIMALAYA) {
-                            if (s.actions.collected) "已订阅" else "订阅"
-                        } else {
-                            if (s.actions.collected) "已收藏" else "收藏"
+                    DrawerTab.DANMAKU -> {
+                        item { PillButton(if (vm.settings.danmakuEnabled) "弹幕：开" else "弹幕：关", { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }, selected = vm.settings.danmakuEnabled) }
+                        items(listOf(0.3f to "稀疏", 0.6f to "适中", 1f to "密集")) { (d, label) ->
+                            PillButton(label, { vm.updateSettings { it.copy(danmakuDensity = d) }; pb.danmaku.density = d }, selected = vm.settings.danmakuDensity == d)
                         }
-                        item { PillButton(collectLabel, { vm.interact(InteractAction.COLLECT) }, selected = s.actions.collected, leading = "★") }
+                        items(listOf(0.25f, 0.35f, 0.5f, 1f)) { a ->
+                            PillButton("区域 ${(a * 100).toInt()}%", { vm.updateSettings { it.copy(danmakuArea = a) } }, selected = vm.settings.danmakuArea == a)
+                        }
                     }
-                    if (s.actions.canFollow) {
-                        val followLabel = listOf(if (s.actions.followed) "已关注" else "关注", s.author).filter { it.isNotEmpty() }.joinToString(" ")
-                        item { PillButton(followLabel, { vm.interact(InteractAction.FOLLOW) }, selected = s.actions.followed) }
+                    DrawerTab.SKIP -> item {
+                        PillButton(
+                            "跳过片头 ${s.skipIntroSec}s / 片尾 ${s.skipOutroSec}s：" + if (vm.settings.skipIntroOutro) "开" else "关",
+                            { vm.updateSettings { it.copy(skipIntroOutro = !it.skipIntroOutro) } },
+                            selected = vm.settings.skipIntroOutro,
+                        )
                     }
-                    if (s.source == Mode.DOUYIN && vm.authorIdOf(s).isNotEmpty()) {
-                        item { PillButton("进入作者主页", { vm.openCurrentPlayerCreator() }, leading = "👤") }
+                    DrawerTab.INTERACT -> {
+                        if (s.actions.canLike) {
+                            val likeText = when {
+                                s.actions.liked -> "取消点赞"
+                                s.actions.likeCount > 0 -> "点赞 ${s.actions.likeCount}"
+                                else -> "点赞"
+                            }
+                            item { PillButton(likeText, { vm.interact(InteractAction.LIKE) }, selected = s.actions.liked, leading = "♥") }
+                        }
+                        if (s.source == Mode.BILI) {
+                            item { PillButton("投币", { vm.interact(InteractAction.COIN) }) }
+                            item { PillButton("一键三连", { vm.interact(InteractAction.TRIPLE) }) }
+                        }
+                        if (s.actions.canCollect) {
+                            val collectLabel = if (s.source == Mode.XIMALAYA) {
+                                if (s.actions.collected) "已订阅" else "订阅"
+                            } else {
+                                if (s.actions.collected) "已收藏" else "收藏"
+                            }
+                            item { PillButton(collectLabel, { vm.interact(InteractAction.COLLECT) }, selected = s.actions.collected, leading = "★") }
+                        }
+                        if (s.actions.canFollow) {
+                            val followLabel = listOf(if (s.actions.followed) "已关注" else "关注", s.author).filter { it.isNotEmpty() }.joinToString(" ")
+                            item { PillButton(followLabel, { vm.interact(InteractAction.FOLLOW) }, selected = s.actions.followed) }
+                        }
+                        if (s.source == Mode.DOUYIN && vm.authorIdOf(s).isNotEmpty()) {
+                            item { PillButton("进入作者主页", { vm.openCurrentPlayerCreator() }, leading = "👤") }
+                        }
+                        if (canOpenPlayerDetail(s, vm.playbackQueue?.current ?: vm.playOrigin)) {
+                            item { PillButton("查看剧集详情", { vm.openCurrentPlayerDetail() }) }
+                        }
                     }
-                    if (canOpenPlayerDetail(s, vm.playbackQueue?.current ?: vm.playOrigin)) {
-                        item { PillButton("查看剧集详情", { vm.openCurrentPlayerDetail() }) }
+                    DrawerTab.SLEEP -> items(SleepTimerPreset.entries) { preset ->
+                        PillButton(
+                            preset.label,
+                            { vm.selectSleepTimer(preset); picked() },
+                            selected = vm.sleepTimer.state.activePreset == preset,
+                        )
                     }
-                }
-                DrawerTab.SLEEP -> items(SleepTimerPreset.entries) { preset ->
-                    PillButton(
-                        preset.label,
-                        { vm.selectSleepTimer(preset); picked() },
-                        selected = vm.sleepTimer.state.activePreset == preset,
-                    )
                 }
             }
         }
     }
     if (isTv) LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
+        if (activeTab != DrawerTab.EPISODES || s.episodes.isEmpty()) {
+            withFrameNanos { }
+            runCatching { first.requestFocus() }
+        }
     }
 }
 
