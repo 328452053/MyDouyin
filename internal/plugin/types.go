@@ -95,6 +95,7 @@ type Manifest struct {
 	Group            string         `json:"group,omitempty"`
 	AccentColor      string         `json:"accentColor,omitempty"`
 	IsVertical       bool           `json:"isVertical,omitempty"`
+	HomePreload      bool           `json:"homePreload,omitempty"`
 	Entry            string         `json:"entry,omitempty"`
 	Icon             string         `json:"icon,omitempty"`
 	IconPNG          string         `json:"iconPng,omitempty"`
