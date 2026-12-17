@@ -1543,6 +1543,9 @@ func (a *app) hgFetchDetailEpisodes(p *hgPage, gen int, id string) {
 			p.epLoaded = true
 			p.epErr = hg.ErrorInfo{}
 			p.episodes = eps
+			if len(eps) == 0 && hgWatched(h, id) {
+				p.epErr = hgEpisodesMissing
+			}
 			if len(eps) > 0 {
 				if p.series.EpisodeCount == 0 {
 					p.series.EpisodeCount = len(eps)
@@ -1550,7 +1553,7 @@ func (a *app) hgFetchDetailEpisodes(p *hgPage, gen int, id string) {
 				if p.series.IsUpcoming() || p.series.ReleaseStatus == hg.ReleaseUnknown {
 					p.series.ReleaseStatus = hg.ReleaseReleased
 				}
-			} else if p.series.ReleaseStatus == hg.ReleaseUnknown {
+			} else if p.series.ReleaseStatus == hg.ReleaseUnknown && !hgWatched(h, id) {
 				p.series.ReleaseStatus = hg.ReleaseUpcoming
 			}
 			if h.hist != nil {
@@ -1580,6 +1583,7 @@ func (a *app) hgLoadDetail(p *hgPage) {
 	p.err = hg.ErrorInfo{}
 	p.epErr = hg.ErrorInfo{}
 	gen, id, svc := p.gen, p.seriesID, h.svc
+	hgSettleRelease(h, &p.series)
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
@@ -1597,6 +1601,7 @@ func (a *app) hgLoadDetail(p *hgPage) {
 			}
 			p.err = hg.ErrorInfo{}
 			p.series = mergeHGSeries(p.series, detail)
+			hgSettleRelease(h, &p.series)
 			if h.top() == p {
 				h.seenTrackUpdate(id, detail.EpisodeCount)
 			}
