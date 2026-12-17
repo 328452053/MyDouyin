@@ -476,6 +476,9 @@ func cloneRawJSONMap(src map[string]json.RawMessage) map[string]json.RawMessage 
 // lower it to keep retry tests instantaneous.
 var settingsIODelay = 25 * time.Millisecond
 
+// settingsSaveDelay is the debounce window for coalescing settings saves.
+var settingsSaveDelay = 1500 * time.Millisecond
+
 func settingsBackupPath(path string) string {
 	if path == "" {
 		return ""
@@ -877,6 +880,7 @@ func (a *app) loadSettings(file string) {
 	a.backup.saved = a.backup.dav
 	a.settingsSave.setUnknown(unknown)
 	a.settingsSave.setLoadBlocked(loadBlocked, file)
+	a.settingsSave.setPath(file)
 	a.settingsFile, a.saved = file, a.current()
 	if a.win != nil {
 		a.syncDMWatch()
@@ -1108,8 +1112,10 @@ type settingsWriter struct {
 	pending     *settings
 	unknown     map[string]json.RawMessage
 	path        string
+	baseDir     string
 	writtenPath string
 	timer       *time.Timer
+	timerGen    uint64
 	loadBlocked bool
 	blockedPath string
 
@@ -1133,6 +1139,49 @@ type settingsWriter struct {
 	liveWindowSize        [2]int
 	liveRoomDelays        map[string]int
 	biliWindowSize        [2]int
+}
+
+func existingAncestorDir(dir string) string {
+	for cur := filepath.Clean(dir); cur != ""; {
+		if info, err := os.Stat(cur); err == nil && info.IsDir() {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return ""
+}
+
+func (w *settingsWriter) setPathLocked(path string) {
+	if w.path == path && w.baseDir != "" {
+		return
+	}
+	w.path = path
+	if path == "" {
+		w.baseDir = ""
+		return
+	}
+	w.baseDir = existingAncestorDir(filepath.Dir(path))
+}
+
+func (w *settingsWriter) setPath(path string) {
+	w.mu.Lock()
+	w.setPathLocked(path)
+	w.mu.Unlock()
+}
+
+func (w *settingsWriter) cancel() {
+	w.mu.Lock()
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+	w.timerGen++
+	w.pending = nil
+	w.mu.Unlock()
 }
 
 func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
@@ -1172,7 +1221,7 @@ func (a *app) saveSettings() {
 	s := a.current()
 	if s.equal(a.saved) {
 		w.mu.Lock()
-		w.path = a.settingsFile
+		w.setPathLocked(a.settingsFile)
 		needsPathSync := w.writtenPath != "" && w.writtenPath != a.settingsFile && w.pending == nil
 		w.mu.Unlock()
 		if !needsPathSync {
@@ -1185,26 +1234,26 @@ func (a *app) saveSettings() {
 	a.saved = s
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.path = a.settingsFile
+	w.setPathLocked(a.settingsFile)
 	w.pending = &s
 	if w.timer == nil {
 		win := a.win
-		var timer *time.Timer
-		timer = time.AfterFunc(1500*time.Millisecond, func() {
-			if err := w.write("", timer); err != nil && win != nil {
+		w.timerGen++
+		gen := w.timerGen
+		w.timer = time.AfterFunc(settingsSaveDelay, func() {
+			if err := w.write("", gen); err != nil && win != nil {
 				win.Update(func() { a.toast = "设置没存上：" + err.Error() })
 			}
 		})
-		w.timer = timer
 	}
 }
 
 func (a *app) flushSettings() error {
 	a.saveSettings()
-	return a.settingsSave.write(a.settingsFile, nil)
+	return a.settingsSave.write(a.settingsFile, 0)
 }
 
-func (w *settingsWriter) write(path string, timer *time.Timer) error {
+func (w *settingsWriter) write(path string, timerGen uint64) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
 	w.mu.Lock()
@@ -1217,10 +1266,11 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 			w.timer.Stop()
 			w.timer = nil
 		}
+		w.timerGen++
 		w.mu.Unlock()
 		return nil
 	}
-	if timer != nil && w.timer != timer || w.pending == nil || path == "" {
+	if timerGen != 0 && (w.timer == nil || w.timerGen != timerGen) || w.pending == nil || path == "" {
 		w.mu.Unlock()
 		return nil
 	}
@@ -1228,10 +1278,18 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 		w.timer.Stop()
 		w.timer = nil
 	}
+	w.timerGen++
 	s := w.pending
 	unknown := cloneRawJSONMap(w.unknown)
+	baseDir := w.baseDir
 	w.pending = nil
 	w.mu.Unlock()
+
+	if timerGen != 0 && baseDir != "" {
+		if _, err := os.Stat(baseDir); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
 
 	err := writeSettingsWithUnknown(path, s, unknown)
 	w.mu.Lock()
