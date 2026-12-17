@@ -559,6 +559,7 @@ type app struct {
 	scaleOpen      bool
 	dyScale        dyScaleMode
 	zoomState      dyZoomState
+	zoomSlot       *slot        // the short video zoomState last showed over (#933)
 	volumeRect     ui.Rect      // the volume slider's box as laid out last, so the speaker and it hover as one
 	volumeHeld     bool         // the volume slider pressed: it stays open while the drag strays
 	pip            *mygo.Window // 小窗, which shows the current video over other windows
