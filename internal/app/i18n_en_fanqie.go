@@ -362,6 +362,8 @@ var enTextFanqie = map[string]string{
 	"多角色 · 经典版（很多人听）":                 "Multi-voice · Classic (Popular)",
 	"多角色 · 升级版":                       "Multi-voice · Upgraded",
 	"多角色 · 经典版":                       "Multi-voice · Classic",
+	"多角色 · 配乐版（声临其境）":                 "Multi-voice · With music (Immersive)",
+	"多角色 · 配乐版":                       "Multi-voice · With music",
 	"成熟大叔音升级版":                        "Mature Male (Upgraded)",
 	"成熟大叔音":                           "Mature Male",
 	"甜美少女音":                           "Sweet Young Female",
