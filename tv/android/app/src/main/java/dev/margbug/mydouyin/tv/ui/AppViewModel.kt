@@ -4607,6 +4607,7 @@ class AppViewModel internal constructor(
             refreshAuth()
             loadModes()
             invalidateMode(m)
+            if (current.searchQuery != null) retrySearch()
         }
     }
 

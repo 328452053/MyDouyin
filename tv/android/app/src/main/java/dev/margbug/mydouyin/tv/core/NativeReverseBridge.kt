@@ -102,6 +102,13 @@ internal enum class WebLoginSite(
         return cookies.takeIf { it.any { cookie -> cookie.name in sessionCookies } }
     }
 
+    /**
+     * The signed-in session [header] carries, or null without one: only the session cookies, since the
+     * page rotates the others (msToken, ttwid, s_v_web_id…) on every load and they say nothing about a login.
+     */
+    fun sessionKey(header: String?): String? =
+        cookiesForImport(header)?.filter { it.name in sessionCookies }?.sortedBy { it.name }?.joinToString("; ") { "${it.name}=${it.value}" }
+
     companion object {
         fun forMode(mode: Mode): WebLoginSite? = entries.firstOrNull { it.mode == mode }
     }

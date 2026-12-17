@@ -968,7 +968,7 @@ private fun PhoneSectionErrorCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = if (verify) "请在抖音网页完成验证，点「完成登录」后重试。" else section.error,
+                text = if (verify) "请在抖音网页完成验证，点「已完成验证」后重试。" else section.error,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                 color = tokens.textSecondary,
             )
