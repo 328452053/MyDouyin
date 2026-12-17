@@ -321,11 +321,96 @@ func TestWaterfallNoteStepsThroughItsList(t *testing.T) {
 	if top := p.top(); len(p.stack) != 1 || top.gallery.card.ID != p.wf.seq.items[0].ID {
 		t.Fatalf("after 上一篇: stack %d", len(p.stack))
 	}
+	// A mouse's back button goes back too.
+	env.tt.Key(0, ui.KeyBack)
+	env.tt.Frame()
+	if len(p.stack) != 0 {
+		t.Fatalf("mouse back left the note open: stack %d", len(p.stack))
+	}
+	if err := env.tt.Click("home笔记0"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "reopened", func() bool { return len(p.stack) == 1 && env.tt.HasText("关闭") })
 	if err := env.tt.Click("关闭"); err != nil {
 		t.Fatal(err)
 	}
 	env.tt.Frame()
 	if len(p.stack) != 0 || !env.tt.HasText("home笔记0") {
 		t.Fatalf("✕ did not go back to the notes: stack %d", len(p.stack))
+	}
+}
+
+// fakeVideoNotesPlugin serves the same notes as videos.
+type fakeVideoNotesPlugin struct{ fakeNotePlugin }
+
+func (f *fakeVideoNotesPlugin) BrowseCatalog(ctx context.Context, q plugin.BrowseQuery) (plugin.BrowsePage, error) {
+	pg, err := f.fakeNotePlugin.BrowseCatalog(ctx, q)
+	for i := range pg.Cards {
+		pg.Cards[i].ContentKind = ""
+	}
+	return pg, err
+}
+
+func (f *fakeVideoNotesPlugin) Detail(_ context.Context, id string) (plugin.WorkDetail, error) {
+	return plugin.WorkDetail{Card: plugin.CatalogCard{ID: id, Title: "视频笔记"}, Social: &plugin.NoteSocial{AuthorName: "作者小红"}}, nil
+}
+
+func (f *fakeVideoNotesPlugin) AllEpisodes(_ context.Context, id string) ([]plugin.EpisodeItem, error) {
+	return []plugin.EpisodeItem{{ID: id, Number: 1, Title: "视频", Token: id}}, nil
+}
+
+func (f *fakeVideoNotesPlugin) ResolvePlayable(_ context.Context, token, _ string) (plugin.ResolvedStream, error) {
+	return plugin.ResolvedStream{StreamURL: "https://cdn.example.com/" + token + ".mp4", URLKind: "mp4", EpisodeID: token, EpisodeToken: token}, nil
+}
+
+// Over a video note the wheel steps notes, as over an image note, and
+// Alt+wheel turns the sound; the mouse's back button goes back to the notes.
+func TestWaterfallVideoNoteWheelAndMouseBack(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	b, _ := plugin.BuiltinBundle("xhs")
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeVideoNotesPlugin{}
+	env.a.ensurePluginRegistry().RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.tt.SetSize(1600, 1000)
+	env.a.switchMode(pluginMode("xhs"))
+	p := env.a.activePlugin()
+	env.wait(t, "notes", func() bool { return env.tt.HasText("home笔记0") })
+	if err := env.tt.Click("home笔记0"); err != nil {
+		t.Fatal(err)
+	}
+	playing := func(i int) func() bool {
+		return func() bool {
+			return p.player != nil && len(p.stack) == 1 && p.player.card.ID == p.wf.seq.items[i].ID && env.tt.HasText("作者小红")
+		}
+	}
+	env.wait(t, "video note", playing(0))
+
+	vol := env.a.volume
+	env.tt.Scroll(500, 500, 0, 120)
+	env.wait(t, "wheel to the next note", playing(1))
+	if env.a.volume != vol {
+		t.Fatalf("the wheel changed the volume %v → %v", vol, env.a.volume)
+	}
+
+	env.tt.HoldModifiers(ui.Alt)
+	env.tt.Scroll(500, 500, 0, -120)
+	env.tt.HoldModifiers(0)
+	env.tt.Frame()
+	if !playing(1)() || env.a.volume == vol {
+		t.Fatalf("Alt+wheel: note %s, volume %v → %v", p.player.card.ID, vol, env.a.volume)
+	}
+
+	env.tt.Key(0, ui.KeyBack)
+	env.tt.Frame()
+	if len(p.stack) != 0 || !env.tt.HasText("home笔记0") {
+		t.Fatalf("mouse back left the video note open: stack %d", len(p.stack))
 	}
 }

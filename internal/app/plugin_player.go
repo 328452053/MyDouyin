@@ -2647,8 +2647,21 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 	}
 
 	box.Children(func() {
+		input := a.videoInput(func() { a.pluginTogglePlayFor(p) })
+		if pluginIsWaterfall(p) && !a.theater {
+			// A video note steps notes by the wheel as an image note does;
+			// Alt+wheel turns the sound, as in MyHongguo.
+			step := a.pluginNoteWheel(p, pl.card.ID)
+			video := input
+			input = func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputScroll && ev.Mods&ui.Alt == 0 {
+					return step(ev)
+				}
+				return video(ev)
+			}
+		}
 		picture := ui.Box(c.Key(prefix + "-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-			HandleInput(a.videoInput(func() { a.pluginTogglePlayFor(p) }))
+			HandleInput(input)
 
 		bounds := box.Bounds()
 		now := c.Now()

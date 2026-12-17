@@ -1,5 +1,11 @@
 # PROGRESS
 
+## MyXHS 视频笔记的滚轮也切笔记，Alt+滚轮调音量；鼠标侧键返回（2026-12-17）
+
+- 之前视频笔记上滚轮调音量，图文笔记上滚轮切换笔记，两边不一致。现在 waterfall 插件的视频笔记（非全屏时）也用 `pluginNoteWheel` 切上一篇/下一篇，按住 Alt 再滚才调音量（和红果 `hgWheelVolume` 的 Alt 习惯一致）。入口在 `pluginStage` 的画面输入。全屏时保持原样，滚轮仍调音量。
+- 鼠标侧键（后退）本来就走 `a.escape` → `pluginEscape` → `pluginPopFor`（#33）。这次在测试里给图文笔记和视频笔记都按了一下，确认能回到列表。
+- 测试：`TestWaterfallVideoNoteWheelAndMouseBack`（滚轮切到下一篇且音量不变、Alt+滚轮改音量、侧键返回；去掉修复时卡在「滚轮切下一篇」，音量被调到 0%）、`TestWaterfallNoteStepsThroughItsList` 加了侧键。开发版窗口在台前调度条里，点击发不进去，没在真窗口上滚过，也没按过实体侧键。
+
 ## MyXHS 表情显示成图片、评论图片点开看大图（2026-12-17）
 
 - 表情：插件新钩子 `emojis()`（契约 `plugin.Emojier`），读网页同款 `GET /api/im/redmoji/detail`，取 `data.emoji.tabs[].collection[].emoji[]` 的 `image_name → image`。访客也能拿到，实测 166 个，名字形如 `[微笑R]`；结果在 kv 里缓存一天。桌面端打开笔记时请求一次，存在 `p.wf.emojis`（失败的话下一篇再请求）。笔记正文、评论和回复都用 `pluginNoteText` 排版：表情名换成 1.25 倍字高的内嵌图（复用 B 站评论的 `emojiPics` / `DrawObjects`），话题照旧是蓝色。不在表里的方括号保持原样。开发版实测评论里的表情能显示成图片。
