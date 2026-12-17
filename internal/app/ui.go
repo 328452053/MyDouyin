@@ -610,7 +610,8 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { a.stepZoom(1) }) // ⌘+ where + takes Shift
 	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { a.stepZoom(-1) })
 	c.OnWindowShortcut(ui.Cmd, ui.Key0, func() { a.stepZoom(0) })
-	root := ui.Box(c).Fill().Font(t.Font)
+	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.zoomWheel)
+	a.mainVideo.wheel = a.zoomWheel
 	a.dragTrack.watch(root)
 	root.ObserveInput(func(ev ui.InputEvent) { a.autoScrollInput(c, ev) })
 	shortVideoBlocked := modalOpen || textFocused
@@ -851,6 +852,7 @@ func (a *app) view(c *ui.Context) {
 		a.pluginSearchList(c)
 	}
 	a.brandMenu(c, a.brandMenuLeft())
+	a.zoomBadge(c)
 	px, py, over := root.PointerPosition()
 	a.edgeDock(c, px, py, over, a.leftEdge(modalOpen) == leftEdgeModeDock)
 	a.modeDropZone(c)
@@ -2183,6 +2185,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 		box.Background(ui.Color{})
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool {
+		if a.zoomWheel(ev) {
+			return true
+		}
 		// Ctrl/Cmd+Wheel or trackpad pinch zooms the video stage instead of
 		// advancing to the previous/next feed item (#484).
 		if p.idx < len(p.list) && !p.list[p.idx].v.IsAlbum() && !a.listen && !a.pipOn {
@@ -3823,19 +3828,25 @@ var uiScales = []float32{0.9, 1, 1.1, 1.25, 1.5}
 func (a *app) zoomScale() float32 { return onOff(a.uiScale > 0, a.uiScale, 1) }
 
 // stepZoom moves 界面大小 d steps; 0 puts it back to 100%.
+// From a wheel's step between them (#965) it goes to the nearest step that
+// way. The window's corner shows the zoom it lands on.
 func (a *app) stepZoom(d int) {
-	z := float32(1)
-	if d != 0 {
-		i := 1
-		for j, s := range uiScales {
-			if s == a.zoomScale() {
-				i = j
+	z, cur := float32(1), a.zoomScale()
+	switch {
+	case d > 0:
+		z = max(cur, uiScales[len(uiScales)-1])
+		if i := slices.IndexFunc(uiScales, func(s float32) bool { return s > cur }); i >= 0 {
+			z = uiScales[i]
+		}
+	case d < 0:
+		z = min(cur, uiScales[0])
+		for _, s := range uiScales {
+			if s < cur {
+				z = s
 			}
 		}
-		z = uiScales[min(len(uiScales)-1, max(0, i+d))]
 	}
-	a.uiScale = z
-	a.toast = fmt.Sprintf("界面大小 %d%%", int(math.Round(float64(z)*100)))
+	a.setUIScale(z)
 }
 
 // installZoomMenu makes the zoom items of macOS's 显示 menu step 界面大小.
@@ -4137,8 +4148,11 @@ func (a *app) toggleFullScreen() {
 	a.theater = on || a.theaterPrev
 }
 
-func volumeWheel(nudge func(float64)) func(ui.InputEvent) bool {
+func (a *app) volumeWheel(nudge func(float64)) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
+		if a.zoomWheel(ev) {
+			return true
+		}
 		delta, ok := wheelVolume(ev)
 		if ok {
 			nudge(delta)
@@ -4186,7 +4200,7 @@ func (a *app) rightClickFullScreenInput(ev ui.InputEvent, toggle func()) bool {
 // than going to another episode.
 func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
-		if a.rightClickFullScreenInput(ev, a.toggleFullScreen) {
+		if a.rightClickFullScreenInput(ev, a.toggleFullScreen) || a.zoomWheel(ev) {
 			return true
 		}
 		switch {
@@ -4473,7 +4487,7 @@ func (a *app) speakerButton(c *ui.Context) ui.Element {
 	// offers sound, and a click brings it back.
 	silent := a.muted || a.volume == 0
 	b := iconButton(c.Key("volume"), onOff(silent, iconMuted, iconVolume), 17, white, onOff(silent, "取消静音", "静音")).
-		HandleInput(volumeWheel(a.nudgeVolume))
+		HandleInput(a.volumeWheel(a.nudgeVolume))
 	if b.Clicked() {
 		if silent {
 			if a.volume == 0 {

@@ -2340,6 +2340,9 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			picture.HandleInput(func(ev ui.InputEvent) bool {
 				// Only the picture owns wheel navigation. The drawer and the
 				// danmaku field have their own input targets outside it.
+				if a.zoomWheel(ev) {
+					return true
+				}
 				if ev.Kind != ui.InputScroll || a.hgWheelVolume != (ev.Mods&ui.Alt != 0) {
 					return input(ev)
 				}
@@ -3140,7 +3143,7 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	wheel := volumeWheel(a.nudgeVolume)
+	wheel := a.volumeWheel(a.nudgeVolume)
 	b := iconButton(c.Key("hg-volume"), icon, 17, white, "音量").HandleInput(wheel)
 	if b.Clicked() {
 		hp.volumeOpen = !hp.volumeOpen

@@ -142,7 +142,11 @@ type settings struct {
 	RightClickFullScreen  bool          `json:"rightClickFullScreen,omitempty"`  // 播放时鼠标右键切换全屏 / 退出全屏 (#963)
 	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	CompanionMode         string        `json:"companionMode,omitempty"`         // "off", "server", or "client" (#416)
-	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales; 0 for 100%
+	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales or a wheel's 5% step; 0 for 100%
+	WheelZoom             bool          `json:"wheelZoom,omitempty"`             // 允许 Ctrl + 鼠标滚轮缩放界面 (#965)
+	WheelZoomStep         int           `json:"wheelZoomStep,omitempty"`         // its step in percent, 0 for 10
+	WheelZoomMin          int           `json:"wheelZoomMin,omitempty"`          // the least it zooms to in percent, 0 for 80
+	WheelZoomMax          int           `json:"wheelZoomMax,omitempty"`          // the most, 0 for 150
 	UIFont                string        `json:"uiFont,omitempty"`                // 界面字体, "" for default, preset value, or custom family list (#498)
 	YTQuality             int           `json:"ytQuality,omitempty"`             // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
 	YTTheater             bool          `json:"ytTheater,omitempty"`             // MyYouTube opens videos in 剧场 (#130)
@@ -366,6 +370,10 @@ func (s settings) equal(other settings) bool {
 		s.Companion == other.Companion &&
 		normalizeCompanionMode(s.CompanionMode, s.Companion) == normalizeCompanionMode(other.CompanionMode, other.Companion) &&
 		s.UIScale == other.UIScale &&
+		s.WheelZoom == other.WheelZoom &&
+		pickPct(s.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) == pickPct(other.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) &&
+		pickPct(s.WheelZoomMin, wheelZoomMins, wheelZoomMinDefault) == pickPct(other.WheelZoomMin, wheelZoomMins, wheelZoomMinDefault) &&
+		pickPct(s.WheelZoomMax, wheelZoomMaxes, wheelZoomMaxDefault) == pickPct(other.WheelZoomMax, wheelZoomMaxes, wheelZoomMaxDefault) &&
 		strings.TrimSpace(s.UIFont) == strings.TrimSpace(other.UIFont) &&
 		s.YTQuality == other.YTQuality &&
 		s.YTTheater == other.YTTheater &&
@@ -825,9 +833,11 @@ func (a *app) loadSettings(file string) {
 	a.rightClickFullScreen = s.RightClickFullScreen
 	a.comp.mode = normalizeCompanionMode(s.CompanionMode, s.Companion)
 	a.comp.on = a.comp.mode == companionModeServer // started once the hub's log is open (Run)
-	if slices.Contains(uiScales, s.UIScale) {
+	if validUIScale(s.UIScale) {
 		a.uiScale = s.UIScale
 	}
+	a.wheelZoom = s.WheelZoom
+	a.wheelZoomStep, a.wheelZoomMin, a.wheelZoomMax = s.WheelZoomStep, s.WheelZoomMin, s.WheelZoomMax
 	a.setUIFont(s.UIFont)
 	if slices.Contains(ytQualities, s.YTQuality) {
 		a.ytQuality = s.YTQuality
@@ -1071,6 +1081,10 @@ func (a *app) current() settings {
 		Companion:             compMode == companionModeServer,
 		CompanionMode:         onOff(compMode == companionModeOff, "", compMode),
 		UIScale:               onOff(a.uiScale == 1, 0, a.uiScale),
+		WheelZoom:             a.wheelZoom,
+		WheelZoomStep:         a.wheelZoomStep,
+		WheelZoomMin:          a.wheelZoomMin,
+		WheelZoomMax:          a.wheelZoomMax,
 		UIFont:                strings.TrimSpace(a.uiFont),
 		YTQuality:             a.ytQuality,
 		YTTheater:             a.ytTheater,
@@ -2809,7 +2823,11 @@ func (a *app) settingsLookBody(s *settingsUI) {
 			s.seg("uiScale", "界面大小选择", cur, labels, func(v string) {
 				a.uiScale = uiScales[slices.Index(labels, v)]
 			})
+			if cur == "" { // a wheel's step between them (#965)
+				ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(float64(a.zoomScale())*100)))).FontSize(13).TextColor(pal.muted).Margin(0, 0, 0, 8)
+			}
 		})
+		a.wheelZoomRows(s)
 		fontDesc := "优化文字显示清晰度，支持选择常用字体或输入系统已安装的自定义字体"
 		if res := a.resolveCurrentUIFont(); res.missing {
 			fontDesc = "未安装所选字体，暂用系统字体。安装后重启应用即可使用"

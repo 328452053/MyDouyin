@@ -320,6 +320,9 @@ func (a *app) sideVolumeButton(c *ui.Context) {
 	label := onOff(silent, "副栏取消静音", "副栏静音")
 	b := iconButton(c.Key("split-side-volume"), onOff(silent, iconMuted, iconVolume), sideBarIcon+1, pal.text, label).
 		HandleInput(func(ev ui.InputEvent) bool {
+			if a.zoomWheel(ev) {
+				return true
+			}
 			d, ok := wheelVolume(ev)
 			if ok {
 				a.setSideVolume(a.sideVolume()+d, false)

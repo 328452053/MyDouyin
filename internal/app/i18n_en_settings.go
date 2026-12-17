@@ -701,4 +701,16 @@ var enTextSettings = map[string]string{
 	"播放时鼠标右键切换全屏 / 退出全屏": "Right-click the video to enter / exit full screen",
 	"在播放画面上单击右键进入或退出全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准": "A right click on a playing video enters or exits full screen instead of opening the picture's menu. Bilibili's own right-click actions on the picture take precedence when set",
 	"鼠标右键切换全屏开关": "Right-click full screen toggle",
+
+	// Ctrl + 鼠标滚轮缩放界面 (#965)
+	"允许 Ctrl + 鼠标滚轮缩放界面": "Ctrl + mouse wheel zooms the interface",
+	"按住 Ctrl（macOS 上 Ctrl 或 ⌘）滚动滚轮放大或缩小界面，右上角短暂显示百分比，Ctrl + 0（macOS ⌘0）恢复 100%；开启后这个组合键不再翻页、切视频、调音量或缩放视频画面": "Hold Ctrl (Ctrl or ⌘ on macOS) and turn the wheel to zoom the interface in or out; the top right corner shows the percentage briefly, and Ctrl + 0 (⌘0 on macOS) goes back to 100%. Turned on, this combination no longer scrolls, switches videos, changes the volume or zooms the video picture",
+	"Ctrl + 鼠标滚轮缩放界面开关": "Ctrl + mouse wheel zoom toggle",
+	"滚轮缩放步进":            "Wheel zoom step",
+	"滚轮每转一格放大或缩小的幅度":    "How much one notch of the wheel zooms in or out",
+	"滚轮缩放步进选择":          "Wheel zoom step",
+	"滚轮缩放范围":            "Wheel zoom range",
+	"滚轮最多缩小和放大到的比例":     "The smallest and largest zoom the wheel goes to",
+	"滚轮最小缩放":            "Smallest wheel zoom",
+	"滚轮最大缩放":            "Largest wheel zoom",
 }

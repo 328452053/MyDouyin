@@ -3152,7 +3152,7 @@ func (a *app) biliVolumeButton(c *ui.Context, bp *biliPlayer) {
 	if bp.owner != nil {
 		nudge = bp.owner.nudgeVolume
 	}
-	btn := iconButton(c.Key("bili-volume"), icon, 17, white, "音量").HandleInput(volumeWheel(nudge))
+	btn := iconButton(c.Key("bili-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(nudge))
 	if btn.Clicked() {
 		bp.volumeOpen = !bp.volumeOpen
 		if bp.volumeOpen {

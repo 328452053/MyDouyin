@@ -593,7 +593,19 @@ type app struct {
 	quitting     bool
 	shutdownDone bool
 	stopReleases func()
-	uiScale      float32         // 界面大小, one of uiScales; 0 for 100% (#37)
+	uiScale      float32 // 界面大小, one of uiScales or a wheel's 5% step (#965); 0 for 100% (#37)
+
+	// wheelZoom has Ctrl (or ⌘) and the wheel zoom the window, by
+	// wheelZoomStep percent between wheelZoomMin and wheelZoomMax, each 0
+	// for its default (#965); wheelZoomAcc gathers a trackpad's small moves
+	// into steps. zoomBadgeNew is a zoom changed since the last frame, which
+	// the corner shows from zoomBadgeAt on.
+	wheelZoom                                 bool
+	wheelZoomStep, wheelZoomMin, wheelZoomMax int
+	wheelZoomAcc                              float32
+	zoomBadgeNew                              bool
+	zoomBadgeAt                               time.Time
+
 	uiFont       string          // 界面字体, "" for default, preset value, or custom family list (#498)
 	uiFontDraft  string          // draft text in 设置 → 外观与窗口's 自定义字体 input
 	uiFontCustom bool            // whether the 自定义字体 input row is open in Settings
