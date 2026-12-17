@@ -1,5 +1,11 @@
 # PROGRESS
 
+## MyXHS 侧栏换回悬浮栏、回复直接显示、海外图片 404（2026-12-17）
+
+- 侧栏：按主人的意见换回和其他模式一样的悬浮栏（`pluginDock` 列出插件频道），删掉了常驻宽侧栏 `pluginWaterfallSidebar`。页面左边距回到 `a.pageLeft()`。
+- 评论：和网页一样，一级评论下面直接列出接口带回来的前几条回复（`sub_comments`），还有更多时才在下面靠左显示「展开 N 条回复」。契约新增 `CommentItem.Replies / ReplyCursor / ReplyHasMore`；桌面端在 `pluginNoteReplies` 里用它们作为回复列表的起点，继续展开时从 `ReplyCursor` 接着翻。评论里的回复图标改成描边，不再是黑色实心。
+- 图片打不开：根子在 `imageTraceToken`。存在海外节点的图，路径里多一段区域（`oss-sg/notes_pre_post/…`），重建 `ci.xiaohongshu.com` 链接时把这一段丢了，结果 404。现在保留区域段；实测补上区域段返回 200 image/jpeg（`TestXHSNoteSocialAndInteract` 断言了重建结果）。
+
 ## MyWXRead 生僻字图片排在句子里，不再当插图（2026-12-17）
 
 - 用户报《平凡的世界》第一章出现半页大的「塄」。原文是 `山乡圪<img class="s-pic" … data-w="175px" data-ratio="1.143"/>，谁没在…`：书里没有字形的生僻字用图代替，网页按字号排在行内。上次的插图解析把文字段里的图也拎成了单独的插图段（宽 175px 过了 60px 的小图门槛），句子里反而少了这个字。
@@ -9,6 +15,7 @@
 - 市场版 0.2.0 不跟进这次改动：v0.3.21 不认识 U+FFFC，会把它显示成方框。
 - **发现的问题（未修）**：扫码登录约 1.5 小时后会被登出。`/web/login/renewal` 回 `-2013 鉴权失败` 并下发清空 `wr_vid/wr_skey/wr_rt/wr_pf` 的 Set-Cookie。网页版扫码确认后还会调 `/web/login/weblogin {vid, skey, code, fp, uid}` 换正式 Cookie（`wr_rt` 与指纹绑定），插件跳过了这一步，直接把 `accessToken` 写成 `wr_skey`。修复需要真实扫码验证。
 
+
 ## MyXHS 照网页版：5 列、宽侧栏、大搜索框、笔记详情页，点赞/收藏/关注（2026-12-17）
 
 - 瀑布流：最小列宽 250，最多 5 列（`plugin_waterfall.go`），窗口铺满时和网页一样是 5 列。
@@ -17,7 +24,7 @@
 - 笔记详情（`plugin_note.go`）：图文（`pluginGalleryView`）和视频（`pluginPlayerView`，非全屏时）都走 `pluginNoteLayout`。左边是图片或视频；右边依次是作者头像、昵称和「关注」，标题，正文（`#xx[话题]#` 显示成蓝色 #xx），日期和地点，「共 N 条评论」，评论按网页样式排（头像 36、♡ 数、💬 回复数、回复缩进、「展开 N 条回复」）；底部是「说点什么…」（点开是输入框加发送和取消）和 ♡ ☆ 💬 计数。
 - 契约：`WorkDetail.Social`（`NoteSocial`：作者、时间、地点、话题、各项计数、自己是否点赞/收藏/关注），`clone.go` 已覆盖。新能力 `interact`、钩子 `interact(workID, action, on)` 对应 `plugin.Interactor`。xhs 用的接口是 `note/like|dislike {note_oid}`、`note/collect {note_id}`、`note/uncollect {note_ids}`、`user/follow|unfollow {target_user_id}`，写法照开源 xhs 客户端，**还没在真账号上按过**。界面先变，失败就退回并显示错误；未登录点击会打开扫码登录。
 - 测试：`TestXHSNoteSocialAndInteract`（详情的 social 字段、未登录不能点赞、六个接口的路径和参数）、`TestWaterfallNotePageAndInteract`（详情页内容、话题不显示原始标记、未登录点赞打开登录、登录后关注 / 赞 / 收藏，计数 +1）。
-- 开发版实测（已登录）：5 列、宽侧栏、图文详情布局都正常。**有一次刚打开图文时左边一直显示「图片载入中…」，原因还没查明**（这块的图片加载没改过）。
+- 开发版实测（已登录）：5 列、图文详情布局正常。（宽侧栏后来换回悬浮栏；图片打不开的原因见上一条。）
 - 还没做：侧栏的 通知 / 消息 / 直播，需要先在网页上登录后抓接口。
 
 ## MyWXRead 阅读进度与网页/App 双向同步（2026-12-17）

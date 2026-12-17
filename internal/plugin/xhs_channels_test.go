@@ -256,7 +256,11 @@ func TestXHSNoteSocialAndInteract(t *testing.T) {
 				"user":{"user_id":"a1","nickname":"作者","avatar":"https://sns-avatar-qc.xhscdn.com/a.jpg"},
 				"tag_list":[{"name":"旅行"}],
 				"interact_info":{"liked":true,"liked_count":"4801","collected_count":"332","comment_count":"328","relation":"follows"},
-				"image_list":[{"url_default":"https://sns-webpic-qc.xhscdn.com/1.jpg","width":1080,"height":1440}]}}]}}`))
+				"image_list":[{"url_default":"http://sns-webpic-qc.xhscdn.com/202612171556/b7fe/oss-sg/notes_pre_post/1040g3mo328m!nd_dft_wlteh_webp_3","width":1080,"height":1440}]}}]}}`))
+		case "/api/sns/web/v2/comment/page":
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"comments":[{"id":"c1","content":"好看","user_info":{"nickname":"路人"},"sub_comment_count":"5",
+				"sub_comments":[{"id":"r1","content":"同意","user_info":{"nickname":"甲"},"target_comment":{"user_info":{"nickname":"路人"}}}],
+				"sub_comment_cursor":"r1","sub_comment_has_more":true}]}}`))
 		default:
 			b, _ := io.ReadAll(r.Body)
 			if !strings.Contains(r.URL.Path, "/note/") && !strings.Contains(r.URL.Path, "/user/") {
@@ -280,6 +284,18 @@ func TestXHSNoteSocialAndInteract(t *testing.T) {
 		s.Likes != 4801 || s.Collects != 332 || s.Comments != 328 || !s.Liked || s.Collected || !s.Following ||
 		len(s.Tags) != 1 || s.Tags[0] != "旅行" {
 		t.Fatalf("social = %+v", s)
+	}
+	// A picture stored abroad keeps its region in the rebuilt link, or ci answers 404.
+	if len(d.Images) != 1 || d.Images[0].URL != "https://ci.xiaohongshu.com/oss-sg/notes_pre_post/1040g3mo328m?imageView2/format/jpeg" {
+		t.Fatalf("images = %+v", d.Images)
+	}
+	// A comment comes with the replies the site lists under it.
+	cp, err := inst.Comments(ctx, id, "", "", "")
+	if err != nil || len(cp.Comments) != 1 {
+		t.Fatalf("comments = %+v, %v", cp, err)
+	}
+	if c := cp.Comments[0]; len(c.Replies) != 1 || c.Replies[0].Text != "同意" || c.Replies[0].ReplyTo != "路人" || c.ReplyCursor != "r1" || !c.ReplyHasMore || c.ReplyCount != 5 {
+		t.Fatalf("comment = %+v", c)
 	}
 	if err := inst.Interact(ctx, id, InteractLike, true); err == nil {
 		t.Fatal("a guest's like went through")

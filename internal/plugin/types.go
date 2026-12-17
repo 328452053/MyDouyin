@@ -608,6 +608,12 @@ type CommentItem struct {
 	Pinned     bool     `json:"pinned,omitempty"`
 	IsAuthor   bool     `json:"is_author,omitempty"`
 	Images     []string `json:"images,omitempty"`
+	// Replies are the first replies the site lists under the comment, as
+	// xiaohongshu.com shows them without a press; ReplyCursor and
+	// ReplyHasMore go on from there (Commenter with this comment's id).
+	Replies      []CommentReplyItem `json:"replies,omitempty"`
+	ReplyCursor  string             `json:"reply_cursor,omitempty"`
+	ReplyHasMore bool               `json:"reply_has_more,omitempty"`
 }
 
 // CommentReplyItem is one expanded sub-comment of a root comment.

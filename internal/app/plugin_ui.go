@@ -206,15 +206,11 @@ func (a *app) pluginView(c *ui.Context) {
 			a.pluginReaderView(c, p, top) // full-canvas, as in MyFanqie
 			return
 		}
-		if pluginIsWaterfall(p) {
-			a.pluginWaterfallSidebar(c, p, winH)
-		} else {
-			a.pluginDock(c, p, winH)
-		}
+		a.pluginDock(c, p, winH)
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
 			a.pluginTopBar(c, p)
-			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pluginContentLeft(p)).Children(func() {
+			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft()).Children(func() {
 				if top := p.top(); top != nil {
 					switch top.kind {
 					case pluginPageSearch:

@@ -174,7 +174,9 @@ func (f *fakeNotePlugin) Detail(context.Context, string) (plugin.WorkDetail, err
 }
 
 func (f *fakeNotePlugin) Comments(context.Context, string, string, string, string) (plugin.CommentsPage, error) {
-	return plugin.CommentsPage{Comments: []plugin.CommentItem{{ID: "c1", Author: "路人", Text: "好看", TimeText: "11-20", Location: "安徽", LikeCount: 12, ReplyCount: 3}}}, nil
+	return plugin.CommentsPage{Comments: []plugin.CommentItem{{ID: "c1", Author: "路人", Text: "好看", TimeText: "11-20", Location: "安徽", LikeCount: 12, ReplyCount: 3,
+		Replies:     []plugin.CommentReplyItem{{CommentItem: plugin.CommentItem{ID: "r1", Author: "甲", Text: "同意"}, ReplyTo: "路人"}},
+		ReplyCursor: "r1", ReplyHasMore: true}}}, nil
 }
 
 func (f *fakeNotePlugin) PostComment(_ context.Context, in plugin.CommentPostInput) (plugin.CommentItem, error) {
@@ -210,13 +212,11 @@ func TestWaterfallNotePageAndInteract(t *testing.T) {
 	env.a.switchMode(pluginMode("xhs"))
 	p := env.a.activePlugin()
 	env.wait(t, "notes", func() bool { return env.tt.HasText("home笔记0") })
-	if !env.tt.HasText("登录") {
-		t.Fatalf("a guest's sidebar has no 登录: %q", env.tt.Texts())
-	}
 
 	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "n1", Title: "不敢细想", ContentKind: plugin.ContentKindGallery})
-	env.wait(t, "note page", func() bool { return env.tt.HasText("好看") })
-	for _, s := range []string{"作者小红", "关注", "#旅行 ", "11-19 黑龙江", "共 328 条评论", "11-20 安徽", "展开 3 条回复", "说点什么…", "4801", "332"} {
+	env.wait(t, "note page", func() bool { return env.tt.HasText("好看") && env.tt.HasText("作者小红") })
+	// The first reply shows under its comment unasked, the rest behind 展开.
+	for _, s := range []string{"作者小红", "关注", "#旅行 ", "11-19 黑龙江", "共 328 条评论", "11-20 安徽", "回复 路人：同意", "展开 2 条回复", "说点什么…", "4801", "332"} {
 		if !env.tt.HasText(s) {
 			t.Fatalf("note page misses %q: %q", s, env.tt.Texts())
 		}

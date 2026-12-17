@@ -301,9 +301,11 @@ function imageTraceToken(rawURL: string): string {
   if (!url) return "";
   const cut = (s: string): string => s.split("!")[0].split("?")[0];
   if (url.includes("notes_pre_post/")) {
+    // 海外存储的图路径前面多一段区域（如 oss-sg/notes_pre_post/…），去掉它 ci 会回 404（2026-12-17 实测）
+    const region = /\/(oss-[a-z0-9]+)\/notes_pre_post\//.exec(url);
     const rest = url.split("notes_pre_post/")[1] || "";
     const id = cut(rest);
-    return id ? "notes_pre_post/" + id : "";
+    return id ? (region ? region[1] + "/" : "") + "notes_pre_post/" + id : "";
   }
   if (url.includes("/spectrum/")) {
     const segs = url.split("?")[0].split("!")[0].split("/");
@@ -1003,6 +1005,9 @@ export interface CommentItem {
   pinned?: boolean;
   is_author?: boolean;
   images?: string[];
+  replies?: CommentReplyItem[];   // 一级评论下网页直接显示的前几条回复
+  reply_cursor?: string;
+  reply_has_more?: boolean;
 }
 
 export interface CommentReplyItem extends CommentItem {
@@ -1153,7 +1158,20 @@ export async function comments(
   const items: CommentItem[] = [];
   for (const c of list) {
     const m = mapComment(c);
-    if (m) items.push(m);
+    if (!m) continue;
+    // 网页在一级评论下直接列出 sub_comments，多的才「展开 N 条回复」
+    const subs: any[] = Array.isArray(c.sub_comments) ? c.sub_comments : [];
+    const replies: CommentReplyItem[] = [];
+    for (const sc of subs) {
+      const r = mapComment(sc);
+      if (r) replies.push({ ...r, reply_to: trimStr(sc.target_comment?.user_info?.nickname) || undefined });
+    }
+    if (replies.length) {
+      m.replies = replies;
+      m.reply_cursor = trimStr(c.sub_comment_cursor) || undefined;
+      m.reply_has_more = c.sub_comment_has_more === true || undefined;
+    }
+    items.push(m);
   }
   return {
     comments: items,

@@ -99,7 +99,7 @@ func (a *app) pluginInteract(p *pluginApp, st *pluginNoteState, workID, action s
 // pictures or the video into the left side.
 func (a *app) pluginNoteLayout(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, detail *plugin.WorkDetail, cm *pluginComments, dark bool, media func()) {
 	winW, _ := a.roomSize(c)
-	width := winW - a.pluginContentLeft(p) - 48
+	width := winW - a.pageLeft() - 48
 	panelW := min(float32(pluginNotePanelW), max(320, width*0.36))
 	ui.Row(c.Key(key)).Grow(1).MinHeight(0).Padding(4, 24, 20, 24).AlignItems(ui.Stretch).Children(func() {
 		ui.Row(c.Key(key+"-card")).Grow(1).MinWidth(0).Radius(20).Clip().AlignItems(ui.Stretch).
@@ -298,7 +298,7 @@ func (a *app) pluginNoteCommentBody(c *ui.Context, p *pluginApp, cm *pluginComme
 			rep := ui.ButtonBase(c.Key(key + "-rep")).Row().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl("回复"))
 			rep.Children(func() {
 				col := onOff(rep.Hovered(), pal.text, pal.muted)
-				ui.Icon(c, iconComment).Size(15, 15).TextColor(col)
+				ui.Icon(c, iconCommentLine).Size(15, 15).TextColor(col)
 				rawText(c, onOff(it.ReplyCount > 0 && replyTo == "", fqFormatCompactCount(it.ReplyCount), tl("回复"))).FontSize(12.5).TextColor(col)
 			})
 			if rep.Clicked() {
@@ -314,10 +314,14 @@ func (a *app) pluginNoteCommentBody(c *ui.Context, p *pluginApp, cm *pluginComme
 func (a *app) pluginNoteReplies(c *ui.Context, p *pluginApp, cm *pluginComments, root plugin.CommentItem) {
 	prefix := "pl-" + p.id + "-ncm"
 	rs := cm.expanded[root.ID]
-	ui.Column(c.Key(prefix+"-reps:"+root.ID)).Gap(14).Margin(10, 0, 0, 0).Children(func() {
+	if rs == nil && len(root.Replies) > 0 { // the replies the site shows unasked
+		rs = &pluginReplyState{items: root.Replies, cursor: root.ReplyCursor, hasMore: root.ReplyHasMore}
+		cm.expanded[root.ID] = rs
+	}
+	ui.Column(c.Key(prefix+"-reps:"+root.ID)).Gap(14).Margin(10, 0, 0, 0).AlignItems(ui.Start).Children(func() {
 		if rs != nil {
 			for _, r := range rs.items {
-				ui.Row(c.Key(prefix + "-rr:" + r.ID)).Gap(10).AlignItems(ui.Start).Children(func() {
+				ui.Row(c.Key(prefix + "-rr:" + r.ID)).Gap(10).AlignItems(ui.Start).AlignSelf(ui.Stretch).Children(func() {
 					a.pluginAvatar(c, p, r.Avatar, r.Author, 26)
 					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						a.pluginNoteCommentBody(c, p, cm, prefix+"-rr:"+r.ID, r.CommentItem, r.ReplyTo, 14)
