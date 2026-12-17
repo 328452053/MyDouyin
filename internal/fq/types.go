@@ -84,6 +84,7 @@ var (
 	ErrUnavailable          = errors.New("fq: upstream unavailable")
 	ErrReportCooling        = errors.New("fq: cloud progress report cooling down")
 	ErrToneNotFound         = errors.New("fq: audio tone not available for this book")
+	ErrNoChapterAudio       = errors.New("fq: chapter has no prebuilt audio for this tone")
 	ErrNoAudioTimePoint     = errors.New("fq: no audio timepoint data")
 	ErrNoAudioProduct       = errors.New("fq: book has no official audio product")
 	ErrStreamTTSAccountGate = errors.New("fq: stream tts requires signed-in account")

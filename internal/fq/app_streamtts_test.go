@@ -129,24 +129,28 @@ func decodeRegisterKeyIDs(t *testing.T, contentB64 string) (deviceID, userID int
 	return deviceID, userID
 }
 
-func TestStreamTTSRequiresActiveAuthAndPreservesTTReq(t *testing.T) {
-	var upstreamCalls atomic.Int32
+func TestStreamTTSSignedOutGoesAnonymousAndPreservesTTReq(t *testing.T) {
+	var upstreamCalls, sessionCalls atomic.Int32
 	svc, _ := newStreamTTSTestEnv(t, streamTTSTestHandlers{
 		streamTTS: func(w http.ResponseWriter, r *http.Request) {
 			upstreamCalls.Add(1)
-			w.WriteHeader(http.StatusInternalServerError)
+			if _, ok := parseCookieHeaderMap(r.Header.Get("Cookie"))["sessionid"]; ok {
+				sessionCalls.Add(1)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"code": 102049, "message": "STREAM_TTS_ACCOUNT_GATE"}`)
 		},
 	}, nil)
 
 	ctx := context.Background()
 	req := StreamTTSRequest{BookID: testAudioBookID, ItemID: testAudioItemID, ToneID: 80}
 
-	// Logged out -> ErrAuthRequired without hitting upstream.
+	// Signed out -> asks anonymously; the account gate reads as ErrAuthRequired.
 	if _, err := svc.StreamTTSItem(ctx, req); !errors.Is(err, ErrAuthRequired) {
 		t.Fatalf("logged-out StreamTTSItem err = %v, want ErrAuthRequired", err)
 	}
-	if upstreamCalls.Load() != 0 {
-		t.Fatalf("logged-out request hit upstream %d times, want 0", upstreamCalls.Load())
+	if upstreamCalls.Load() != 1 || sessionCalls.Load() != 0 {
+		t.Fatalf("logged-out upstream calls = %d (with session %d), want 1 anonymous", upstreamCalls.Load(), sessionCalls.Load())
 	}
 
 	// ttreq alone is preserved in allowlist but does NOT constitute an active login session.
@@ -160,8 +164,8 @@ func TestStreamTTSRequiresActiveAuthAndPreservesTTReq(t *testing.T) {
 	if _, err := svc.StreamTTSItem(ctx, req); !errors.Is(err, ErrAuthRequired) {
 		t.Fatalf("ttreq-only StreamTTSItem err = %v, want ErrAuthRequired", err)
 	}
-	if upstreamCalls.Load() != 0 {
-		t.Fatalf("ttreq-only request hit upstream %d times, want 0", upstreamCalls.Load())
+	if upstreamCalls.Load() != 2 || sessionCalls.Load() != 0 {
+		t.Fatalf("ttreq-only upstream calls = %d (with session %d), want 2 anonymous", upstreamCalls.Load(), sessionCalls.Load())
 	}
 
 	// sessionid + ttreq marks session authenticated and keeps both cookies.

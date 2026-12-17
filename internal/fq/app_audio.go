@@ -534,7 +534,10 @@ func parseAppAudioPlayInfo(bookID string, requestedItemIDs []string, toneID int6
 			mainURL, backupURL = backupURL, ""
 		}
 		if mainURL == "" {
-			return nil, fmt.Errorf("fq: audio/playinfo item %d missing playable url", i)
+			// An empty url with can_stream_tts is how Fanqie says this tone was
+			// never rendered for the chapter; its app streams it sentence by
+			// sentence instead.
+			return nil, fmt.Errorf("%w: audio/playinfo item %d has no url", ErrNoChapterAudio, i)
 		}
 
 		var v1SpadeA string
