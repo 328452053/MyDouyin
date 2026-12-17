@@ -27,6 +27,7 @@ import (
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/atomicfile"
 	"douyin/internal/bili"
 	"douyin/internal/dy"
 	"douyin/internal/fq"
@@ -558,6 +559,7 @@ type app struct {
 	scaleOpen      bool
 	dyScale        dyScaleMode
 	zoomState      dyZoomState
+	zoomSlot       *slot        // the short video zoomState last showed over (#933)
 	volumeRect     ui.Rect      // the volume slider's box as laid out last, so the speaker and it hover as one
 	volumeHeld     bool         // the volume slider pressed: it stays open while the drag strays
 	pip            *mygo.Window // 小窗, which shows the current video over other windows
@@ -899,6 +901,8 @@ type app struct {
 
 	feedSeen   map[string][]string        // per account session, the IDs 推荐 showed (feed_seen.go); nil until read
 	noticeSeen map[string]noticeSeenEntry // per account sec_uid, last viewed notice watermark (notice_seen.go); nil until read
+
+	diskWriters map[string]*atomicfile.Writer // by file, the writers of saveInBackground (disk_writers.go)
 }
 
 // notes is the notifications, loaded a page at a time.
@@ -6227,6 +6231,7 @@ func (a *app) shutdownBeforeDestroy() {
 	if err := a.flushSettings(); err != nil {
 		log.Printf("settings: flush on close: %v", err)
 	}
+	a.flushDiskWriters()
 	a.unregisterGlobalKeys()
 	a.destroyTray()
 	a.syncNowPlaying() // quitting: the media keys go back to other apps
@@ -6412,8 +6417,8 @@ func Run() error {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     tl(a.windowTitle()),
 			Hidden:    os.Getenv("DY_LIVE_WRITE") != "",
-			Width:     1280,
-			Height:    820,
+			Width:     launchWinW,
+			Height:    launchWinH,
 			MinWidth:  minWinW,
 			MinHeight: minWinH,
 			StateKey:  "main",
@@ -6429,6 +6434,7 @@ func Run() error {
 			}),
 		})
 		a.restoreLaunchWindow(runtime.GOOS)
+		a.healWindowBounds(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image
 		// cache initializes with releasePixels enabled.
 		a.restoreLocalAccounts()
@@ -6481,7 +6487,9 @@ func Run() error {
 		a.win.OnClosed(a.shutdownBeforeDestroy)
 		a.win.OnLeaveFullScreen(func() {
 			a.syncAlwaysOnTop()
+			a.healWindowBoundsLater()
 		})
+		a.win.OnUnmaximize(a.healWindowBoundsLater)
 		switch a.mode {
 		case modeHongguo:
 			a.ensureHG()
