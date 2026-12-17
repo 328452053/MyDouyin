@@ -536,8 +536,7 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	if a.isShortVideo() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyDown, true, func() { a.step(1) })
-		onArrow(c, ui.KeyUp, true, func() { a.step(-1) })
+		a.stepKeys(c, a.step)
 		if s := a.shownVideo(); s != nil && s.v.Live == nil && !s.v.IsAlbum() && len(s.v.Chapters) > 0 {
 			c.OnShortcut(0, ui.KeyO, func() {
 				if !c.ShortcutRepeated() {
@@ -547,12 +546,10 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	if a.hgPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyDown, true, func() { a.hgSwipe(1) })
-		onArrow(c, ui.KeyUp, true, func() { a.hgSwipe(-1) })
+		a.stepKeys(c, a.hgSwipe)
 	}
 	if a.biliPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
-		onArrow(c, ui.KeyUp, true, func() { a.biliStepPart(-1) })
+		a.stepKeys(c, a.biliStepPart)
 		if bp := a.bili.player; bp != nil && len(bp.chapters) > 0 {
 			c.OnShortcut(0, ui.KeyO, func() {
 				if !c.ShortcutRepeated() {
@@ -562,16 +559,13 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	if a.rrPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyDown, true, func() { a.rrStepEpisode(1) })
-		onArrow(c, ui.KeyUp, true, func() { a.rrStepEpisode(-1) })
+		a.stepKeys(c, a.rrStepEpisode)
 	}
 	if a.tvPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyDown, true, func() { a.tvStepEpisode(1) })
-		onArrow(c, ui.KeyUp, true, func() { a.tvStepEpisode(-1) })
+		a.stepKeys(c, a.tvStepEpisode)
 	}
 	if a.pluginPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyDown, true, func() { a.pluginStepEpisode(1) })
-		onArrow(c, ui.KeyUp, true, func() { a.pluginStepEpisode(-1) })
+		a.stepKeys(c, a.pluginStepEpisode)
 	}
 	if a.autoScroll.on() {
 		// Before the page's Esc, which would go back too.
@@ -3217,14 +3211,12 @@ func (a *app) pipView(c *ui.Context) {
 	for _, k := range a.bound(actPlayPause).combos {
 		c.OnShortcut(k.mods, k.key, func() { toggle(); a.redraw() })
 	}
-	var nav func(d int) // 上一个 and 下一个's step, which the wheel and ↑/↓ take too (#371)
-	for key, d := range map[ui.Key]int{ui.KeyDown: 1, ui.KeyUp: -1} {
-		onArrow(c, key, true, func() {
-			if nav != nil {
-				a.pipStep(nav, d)
-			}
-		})
-	}
+	var nav func(d int) // 上一个 and 下一个's step, which the wheel and their keys take too (#371)
+	a.stepKeys(c, func(d int) {
+		if nav != nil {
+			a.pipStep(nav, d)
+		}
+	})
 	a.playerKeys(c, false, true)
 	if lcell != nil {
 		a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(ls, d) })

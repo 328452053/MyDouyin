@@ -120,6 +120,8 @@ const (
 	actStealth
 	actGlobalPlay
 	actFocusSearch
+	actPrev
+	actNext
 	actCount
 	actNone keyActionID = -1
 )
@@ -149,6 +151,9 @@ var keyActions = [actCount]keyAction{
 	actSeekBack:    {"seekBack", scopePlayer, "后退 5 秒，按住连续后退", []keyCombo{{0, ui.KeyLeft}, {0, ui.KeyA}}, nil},
 	actSeekForward: {"seekForward", scopePlayer, "前进 5 秒，按住 2 倍速播放", []keyCombo{{0, ui.KeyRight}, {0, ui.KeyD}}, nil},
 	actSeekStart:   {"seekStart", scopePlayer, "回到开头", key1(ui.Key0), nil},
+	// stepKeys takes them: each mode steps its own way (#973).
+	actPrev: {"prev", scopePlayer, "上一个视频 / 上一集", []keyCombo{{0, ui.KeyUp}, {0, ui.KeyW}}, nil},
+	actNext: {"next", scopePlayer, "下一个视频 / 下一集", []keyCombo{{0, ui.KeyDown}, {0, ui.KeyS}}, nil},
 	actClear: {"clear", scopePlayer, "清屏", key1(ui.KeyJ), func(a *app, _ *slot) {
 		a.setClear(!a.clear)
 		if a.clear {
@@ -317,8 +322,6 @@ func reservedKey(k keyCombo) (string, bool) {
 		return "窗口快捷键", true
 	case slices.Contains(systemKeys, k):
 		return "系统快捷键", true
-	case k.mods == 0 && (k.key == ui.KeyUp || k.key == ui.KeyDown || k.key == ui.KeyW || k.key == ui.KeyS):
-		return "上一个/下一个", true
 	case k.mods == ui.Shift && k.key == ui.KeySlash:
 		return "快捷键列表", true
 	}
@@ -340,10 +343,9 @@ var keyGroups = []struct {
 	acts  []keyActionID
 }{
 	{"播放", []fixedKey{
-		{"↑ / ↓  或  W / S", "上一个/下一个（红果：上一集/下一集，刷剧里换一部或换一集）"},
 		{"?", "快捷键列表"},
 		{onOff(runtime.GOOS == "darwin", "⌘ + 滚轮", "Ctrl + 滚轮"), "缩放画面（抖音与直播），放大后左键拖动画面"},
-	}, []keyActionID{actPlayPause, actSeekBack, actSeekForward, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV}},
+	}, []keyActionID{actPrev, actNext, actPlayPause, actSeekBack, actSeekForward, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV}},
 	{"窗口", []fixedKey{
 		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6"), "切换短视频 / 红果短剧 / 视频社区 / 影视剧集 / 聚合直播 / 阅读听书（同组再按切换子频道）"},
 		{pinKeyName, "窗口置顶"},
@@ -797,16 +799,18 @@ func anyKeyDown(c *ui.Context, combos []keyCombo) bool {
 	return false
 }
 
-// wasd are the letters Douyin's web player takes as ↑ and ↓, though its list
-// under ? leaves them out.
-var wasd = map[ui.Key]ui.Key{ui.KeyUp: ui.KeyW, ui.KeyDown: ui.KeyS}
-
-// onArrow runs f on arrow, and on its letter in wasd too when typing cannot
-// take the letter.
-func onArrow(c *ui.Context, arrow ui.Key, letters bool, f func()) {
-	c.OnShortcut(0, arrow, f)
-	if letters {
-		c.OnShortcut(0, wasd[arrow], f)
+// stepKeys runs step(-1) on 上一个's keys and step(1) on 下一个's: ↑ or W
+// and ↓ or S by default, as Douyin's web player has them, though its list
+// under ? leaves the letters out. Callers register it only while no text
+// field, menu or dialog takes the keys (#973).
+func (a *app) stepKeys(c *ui.Context, step func(d int)) {
+	for _, s := range [...]struct {
+		id keyActionID
+		d  int
+	}{{actPrev, -1}, {actNext, 1}} {
+		for _, k := range a.bound(s.id).combos {
+			c.OnShortcut(k.mods, k.key, func() { step(s.d) })
+		}
 	}
 }
 
