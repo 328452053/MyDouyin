@@ -19,8 +19,14 @@
 - 桌面（`prepareChapter`）把 U+FFFC 换成同为 3 字节的全角空格并记下位置 `rd.inlineAt`；`fqReaderInlinePictures` 用 `ShapeText` + `CaretAt(…, TextDownstream)` 求出那个空格的位置，把图按一个字宽、按比例的高度（最多 1.3 个字高）叠上去。单页用段落外包盒子上一帧的宽度排版，双页用 `layout.textW` 并只画落在本页切片里的。核心层给 TV/手机的正文去掉占位符（它们不画图）。
 - 验证：`TestWeReadWireDecryptsEncryptedFragments`（s-pic 留在句子里且标 inline）、`TestWeReadCryptoGoldens`（脚注角标仍去掉）、`TestReaderPluginInlineGlyph`（单页/双页：句子显示一个字宽空位、不产生插图段、段高是一行）。真实账号离屏渲染该章：大图消失，「圪塄」在句中；用真实「塄」字图片渲染确认大小与正文一致。开发数据里 11 本书的微信读书章节缓存移到临时目录（旧格式）。
 - 市场版 0.2.0 不跟进这次改动：v0.3.21 不认识 U+FFFC，会把它显示成方框。
-- **发现的问题（未修）**：扫码登录约 1.5 小时后会被登出。`/web/login/renewal` 回 `-2013 鉴权失败` 并下发清空 `wr_vid/wr_skey/wr_rt/wr_pf` 的 Set-Cookie。网页版扫码确认后还会调 `/web/login/weblogin {vid, skey, code, fp, uid}` 换正式 Cookie（`wr_rt` 与指纹绑定），插件跳过了这一步，直接把 `accessToken` 写成 `wr_skey`。修复需要真实扫码验证。
+- **会话续期修好（见下一节）**。
 
+## MyWXRead 登录 1.5 小时后掉线：续期参数照网页版（2026-12-17）
+
+- 现象：`wr_skey` 过期后插件续期失败，`/web/login/renewal` 回 `-2013 鉴权失败` 并下发清空 `wr_vid/wr_skey/wr_rt/wr_pf` 的 Set-Cookie，宿主照存，等于登出。
+- 根因（读网页阅读器 `app.js` 的续期代码 + 真实账号实测）：`ql` 应是 `wr_ql` Cookie 是否为 `"1"`，插件写死 `true`（该账号 `wr_ql=0`）；网页版把 `-12013「继续购买需跳转到微信重新登录」`在非购买页当作续上了，这个回包同时带新的 `wr_vid/wr_skey/wr_pf/wr_rt`，插件把它当失败。另外网页对 `-2010` 也续期。扫码流程本身没问题：新版网页（nuxt）扫码后同样只写 `wr_vid/wr_skey`，不调 `weblogin`（之前的猜测不对）。
+- 修复：`renewSession`（`weread/api.ts`）按 `wr_ql` 发 `ql`，`succ === 1` 或 `-12013` 都算续上；接口与正文碎片遇 `-2012/-2010` 都续期重试一次。
+- 验证：`TestWeReadResumeAndProgressUpload` 的续期桩照真实服务端行为（`ql` 不对回 -2013 并清 Cookie，对了回 -12013 带新 Cookie）；把 `ql` 改回写死 `true` 时该测试失败。真实账号：开发数据里已过期会话的副本经插件读《平凡的世界》第一章，自动续期（`wr_skey` 换新、`wr_rt` 不变）并读到正文。
 
 ## MyXHS 照网页版：5 列、宽侧栏、大搜索框、笔记详情页，点赞/收藏/关注（2026-12-17）
 

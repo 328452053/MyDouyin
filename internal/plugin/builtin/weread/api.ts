@@ -114,17 +114,22 @@ function errFor(out: any): ApiError {
   return new ApiError(out.errCode, out.errMsg || ("errCode " + out.errCode));
 }
 
-// wr_skey 只活约 1.5 小时，过期后接口回 -2012。网页版此时用 wr_rt Cookie
-// POST /web/login/renewal {rq, ql} 换新的 wr_skey（Set-Cookie，宿主会存下）。
+// wr_skey 只活约 1.5 小时，过期后接口回 -2012（有时 -2010）。网页版此时用 wr_rt Cookie
+// POST /web/login/renewal {rq, ql} 换新的 wr_vid/wr_skey/wr_rt（Set-Cookie，宿主会存下）。
+// ql 是 wr_ql Cookie 是否为 "1"，发错了服务端回 -2013 并清掉登录 Cookie。
+// 回 -12013「继续购买需跳转到微信重新登录」也带着新 Cookie：网页在非购买页当作续上了。
 // 同一个过期面只续一次，续不上就当未登录。
-const SESSION_EXPIRED = -2012;
+const SESSION_EXPIRED = [-2012, -2010];
+const RENEWED_BUT_NOT_FOR_PAYMENT = -12013;
 
 async function renewSession(path: string): Promise<boolean> {
   if (!signedIn()) return false;
+  const ql = cookieValue(cookieHeader(apiBase() + "/web/user"), "wr_ql") === "1";
   try {
-    const r = await rawRequest("POST", apiBase() + "/web/login/renewal", { rq: encodeURIComponent(path), ql: true });
+    const r = await rawRequest("POST", apiBase() + "/web/login/renewal", { rq: encodeURIComponent(path), ql });
     const out = JSON.parse(r.text || "{}");
-    return !(typeof out.errCode === "number" && out.errCode !== 0);
+    return out.succ === 1 || out.errCode === RENEWED_BUT_NOT_FOR_PAYMENT ||
+      !(typeof out.errCode === "number" && out.errCode !== 0);
   } catch (e) {
     return false;
   }
@@ -142,7 +147,7 @@ async function webCall(method: string, path: string, url: string, body: unknown,
   for (let attempt = 0; ; attempt++) {
     const out = parseJSON((await rawRequest(method, url, body, undefined, timeoutMs)).text);
     if (typeof out.errCode !== "number" || out.errCode === 0) return out;
-    if (out.errCode === SESSION_EXPIRED && attempt === 0 && await renewSession(path)) continue;
+    if (SESSION_EXPIRED.indexOf(out.errCode) >= 0 && attempt === 0 && await renewSession(path)) continue;
     throw errFor(out);
   }
 }
@@ -474,7 +479,7 @@ export async function readChapterText(bookId: string, chapterUid: number, format
   const fetchAll = () => Promise.all(eps.map((ep) => fetchOneFragment(ep, bookId, chapterUid, ep === "e_2" ? 1 : 0)));
   let bodies = await fetchAll();
   // 会话过期时碎片回 {"errCode":-2012}，续期后重取一次（否则会被当成未购买的锁定章）。
-  if (bodies.some((b) => /"errCode"\s*:\s*-2012\b/.test(b)) && await renewSession("/web/reader/" + encodeE(bookId))) {
+  if (bodies.some((b) => /"errCode"\s*:\s*-201[02]\b/.test(b)) && await renewSession("/web/reader/" + encodeE(bookId))) {
     bodies = await fetchAll();
   }
   const keys = isTxt ? ["t0", "t1"] : ["e0", "e1", "e2", "e3"];

@@ -590,9 +590,22 @@ func TestWeReadResumeAndProgressUpload(t *testing.T) {
 		case "/web/getConfig":
 			json.NewEncoder(w).Encode(map[string]any{"token": "tok", "timestamp": 1})
 		case "/web/login/renewal":
+			// As weread.qq.com answers: ql must be wr_ql == "1", or the session is
+			// cleared; renewed, it says -12013 (buying needs WeChat again) with new Cookies.
+			var body struct {
+				QL bool `json:"ql"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			if c, _ := r.Cookie("wr_ql"); body.QL != (c != nil && c.Value == "1") {
+				for _, name := range []string{"wr_vid", "wr_skey", "wr_rt"} {
+					http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1})
+				}
+				json.NewEncoder(w).Encode(map[string]any{"errCode": -2013, "errMsg": "鉴权失败"})
+				return
+			}
 			renewed = true
 			http.SetCookie(w, &http.Cookie{Name: "wr_skey", Value: "fresh", Path: "/"})
-			json.NewEncoder(w).Encode(map[string]any{"succ": 1})
+			json.NewEncoder(w).Encode(map[string]any{"errCode": -12013, "errMsg": "微信登录授权已过期，继续购买需跳转到微信重新登录"})
 		case "/web/book/read":
 			if !strings.Contains(r.Header.Get("Cookie"), "wr_skey=fresh") {
 				json.NewEncoder(w).Encode(map[string]any{"errCode": -2012, "errMsg": "登录超时"})
@@ -608,7 +621,7 @@ func TestWeReadResumeAndProgressUpload(t *testing.T) {
 			w.Write([]byte("{}"))
 		}
 	}))
-	if err := inst.ImportCookie("wr_vid=1; wr_skey=stale; wr_rt=rt"); err != nil {
+	if err := inst.ImportCookie("wr_vid=1; wr_skey=stale; wr_rt=rt; wr_ql=0"); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
