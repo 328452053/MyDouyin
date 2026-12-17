@@ -860,14 +860,16 @@ final class AppStore {
 
     /// Collects (追剧, 书架, 收藏) or un-collects the card in its platform account (POST /api/v1/play/interact).
     /// The local mark flips at once and flips back when the core refuses; demo data only flips it.
-    func setCollectedRemotely(_ collected: Bool, card: MediaCard) async throws {
+    /// Returns the collect count the core reports (0 when it has none).
+    @discardableResult
+    func setCollectedRemotely(_ collected: Bool, card: MediaCard) async throws -> Int64 {
         setCollected(collected, card: card)
-        guard !usesMockData else { return }
+        guard !usesMockData else { return 0 }
         do {
-            _ = try await client().interact(CoreInteraction(
+            return try await client().interact(CoreInteraction(
                 source: card.source,
                 id: card.id, authorId: card.authorId, action: .collect, on: collected
-            ))
+            )).favoriteCount
         } catch {
             setCollected(!collected, card: card)
             throw error

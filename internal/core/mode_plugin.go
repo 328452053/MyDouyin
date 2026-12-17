@@ -898,7 +898,22 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 				tags = append(tags, tag)
 			}
 		}
+		// The note page's bar opens on the site's counts and the viewer's own like.
+		card.Extra["likeCount"], card.Extra["collectCount"], card.Extra["commentCount"] = s.Likes, s.Collects, s.Comments
+		if s.TimeText != "" {
+			card.Extra["pubTime"] = s.TimeText
+		}
+		if s.Location != "" {
+			card.Extra["location"] = s.Location
+		}
+		if s.AuthorAvatar != "" && card.Extra["authorAvatar"] == nil {
+			card.Extra["authorAvatar"] = p.e.ImageURL(p.mode, s.AuthorAvatar)
+		}
+		if s.AuthorToken != "" && card.Extra["authorToken"] == nil {
+			card.Extra["authorToken"] = s.AuthorToken
+		}
 		if p.manifest().HasCapability(plugin.CapInteract) {
+			card.Extra["liked"] = s.Liked
 			out.CanCollect, out.Collected = true, s.Collected
 			out.CanFollow, out.Followed = s.AuthorID != "", s.Following
 		}

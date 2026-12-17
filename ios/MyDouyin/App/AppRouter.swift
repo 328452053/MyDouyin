@@ -110,8 +110,11 @@ final class AppRouter: AppRouting {
         }
     }
 
+    /// A photo note opens its own note page; everything else the media detail page.
     func openDetail(for card: MediaCard, from presenter: UIViewController) {
-        let vc = MediaDetailViewController(card: card, store: store, router: self)
+        let vc: UIViewController = card.isGalleryNote
+            ? PhotoNoteViewController(card: card, store: store, router: self)
+            : MediaDetailViewController(card: card, store: store, router: self)
         vc.hidesBottomBarWhenPushed = true
         if let nav = presenter.navigationController {
             nav.pushViewController(vc, animated: true)

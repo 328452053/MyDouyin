@@ -225,15 +225,13 @@ final class MediaDetailViewController: UIViewController {
     private let contentStack = UIStackView()
     /// A post's pictures and text (`MediaDetailData.postBody`), above the synopsis.
     private let postSection = UIStackView()
-    /// A post (a photo note, a Bilibili dynamic) has nothing to play or download.
+    /// A post (a Bilibili dynamic, an article) has nothing to play or download.
     private var isPost: Bool { card.destination == .post }
-    /// A plugin note is liked from its page when the plugin declares `interact`.
+    /// A plugin post is liked from its page when the plugin declares `interact`.
     private var offersLike: Bool { isPost && card.source.capabilities.contains(.interact) }
     private let likeButton = FrostedCircleActionButton()
     private var isLiked = false
     private var likeCountText: String = ""
-    /// The note's author row (avatar, name, follow) at the top of a photo note.
-    private var postAuthorRow: PostAuthorRow?
 
     // Minimal Season Selector Strip
     private let seasonSection = UIStackView()
@@ -320,6 +318,7 @@ final class MediaDetailViewController: UIViewController {
     }
 
     private func apply(_ loaded: MediaDetailData) {
+        if handOverToPhotoNote(loaded) { return }
         detail = loaded
         loadedSeasonDetails[loaded.card.id] = loaded
         isDetailLoaded = true
@@ -341,6 +340,26 @@ final class MediaDetailViewController: UIViewController {
         updateTagsContent()
         refreshStudioFollowState()
         refreshCollectState()
+    }
+
+    /// A card whose detail turns out to be a photo note gets the note page in this page's place,
+    /// never the series sections.
+    private func handOverToPhotoNote(_ loaded: MediaDetailData) -> Bool {
+        guard loaded.postBody?.isPhotoNote == true, let nav = navigationController else { return false }
+        let note = PhotoNoteViewController(card: card, detail: loaded, store: store, router: router)
+        let swap = { [weak self, weak nav] in
+            guard let self, let nav, let index = nav.viewControllers.firstIndex(of: self) else { return }
+            var stack = nav.viewControllers
+            stack[index] = note
+            nav.setViewControllers(stack, animated: false)
+        }
+        // A detail that lands while this page is still sliding in waits for the slide to end.
+        if let coordinator = nav.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in swap() }
+        } else {
+            swap()
+        }
+        return true
     }
 
     private func loadSeasonDetailIfNeeded(for season: SeasonItem, at index: Int) {
@@ -1717,42 +1736,20 @@ final class MediaDetailViewController: UIViewController {
     }
 
     /// The post's blocks in reading order: pictures open full screen, text reads in full. A photo
-    /// note (its pictures, then its text) shows the pictures as a swipeable strip under its author.
+    /// note never gets here: it has its own page (`PhotoNoteViewController`).
     private func rebuildPost() {
         postSection.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        postAuthorRow = nil
         guard let body = detail.postBody, !body.blocks.isEmpty else {
             postSection.isHidden = true
             return
         }
         postSection.isHidden = false
-        let isNote = body.isPhotoNote
-        if isNote {
-            let carousel = PostCarouselView(urls: body.images, ratio: body.leadRatio)
-            carousel.onOpen = { [weak self] index in
-                self?.present(ImageGalleryViewController(urls: body.images, startIndex: index), animated: true)
-            }
-            postSection.addArrangedSubview(carousel)
-        }
-        if isNote, !card.author.isEmpty {
-            let row = PostAuthorRow(name: card.author, avatarURL: card.authorAvatarURL, mood: card.artworkMood)
-            row.onOpen = { [weak self] in
-                guard let self else { return }
-                self.router.openCreator(of: self.card, from: self)
-            }
-            row.onFollow = { [weak self] in self?.didTapStudioFollow() }
-            row.setFollowed(isStudioFollowed, visible: detail.followed || !card.authorId.isEmpty)
-            postAuthorRow = row
-            postSection.addArrangedSubview(row)
-        }
         let title = body.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty, title != detail.seriesTitle {
             postSection.addArrangedSubview(makePostLabel(title, font: .systemFont(ofSize: 19, weight: .semibold), alpha: 0.96))
         }
         for block in body.blocks {
             switch block {
-            case .image where isNote:
-                continue
             case .image(let index, let ratio):
                 let picture = PostPictureView(url: body.images[index], ratio: ratio)
                 picture.accessibilityLabel = "正文图片 \(index + 1)/\(body.images.count)"
@@ -1891,7 +1888,6 @@ final class MediaDetailViewController: UIViewController {
     }
 
     private func refreshStudioFollowState() {
-        postAuthorRow?.setFollowed(isStudioFollowed, visible: true)
         var config = studioFollowButton.configuration
         if isStudioFollowed {
             config?.baseForegroundColor = UIColor(white: 1.0, alpha: 0.46)
@@ -2974,8 +2970,7 @@ private final class PostPictureView: UIControl {
     private let loader = RemoteImageLoader()
     private let url: URL
 
-    /// `keepsShape` false lets the container size the picture (a carousel page).
-    init(url: URL, ratio: Double, keepsShape: Bool = true) {
+    init(url: URL, ratio: Double) {
         self.url = url
         super.init(frame: .zero)
         isAccessibilityElement = true
@@ -2993,9 +2988,7 @@ private final class PostPictureView: UIControl {
             imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
             imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        if keepsShape {
-            heightAnchor.constraint(equalTo: widthAnchor, multiplier: 1 / CGFloat(ratio > 0 ? ratio : 1)).isActive = true
-        }
+        heightAnchor.constraint(equalTo: widthAnchor, multiplier: 1 / CGFloat(ratio > 0 ? ratio : 1)).isActive = true
     }
 
     required init?(coder: NSCoder) {
@@ -3007,139 +3000,6 @@ private final class PostPictureView: UIControl {
         guard window != nil else { return }
         loader.load(url) { [weak self] image, _ in self?.imageView.image = image }
     }
-}
-
-/// A photo note's pictures side by side at the first one's shape: swipe between them, the
-/// counter says which, a tap opens the zoomable gallery there.
-private final class PostCarouselView: UIView, UIScrollViewDelegate {
-    var onOpen: ((Int) -> Void)?
-    private let scrollView = UIScrollView()
-    private let stack = UIStackView()
-    private let counter = UILabel()
-    private let count: Int
-
-    init(urls: [URL], ratio: Double) {
-        count = urls.count
-        super.init(frame: .zero)
-        layer.cornerRadius = 12
-        clipsToBounds = true
-        backgroundColor = UIColor(white: 1.0, alpha: 0.06)
-        scrollView.isPagingEnabled = true
-        scrollView.showsHorizontalScrollIndicator = false
-        scrollView.delegate = self
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scrollView)
-        stack.axis = .horizontal
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(stack)
-        for (index, url) in urls.enumerated() {
-            let picture = PostPictureView(url: url, ratio: 0, keepsShape: false)
-            picture.layer.cornerRadius = 0
-            picture.accessibilityLabel = "图片 \(index + 1)/\(urls.count)"
-            picture.addAction(UIAction { [weak self] _ in self?.onOpen?(index) }, for: .touchUpInside)
-            picture.translatesAutoresizingMaskIntoConstraints = false
-            stack.addArrangedSubview(picture)
-            picture.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor).isActive = true
-            picture.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor).isActive = true
-        }
-        counter.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        counter.textColor = .white
-        counter.backgroundColor = UIColor(white: 0, alpha: 0.45)
-        counter.textAlignment = .center
-        counter.layer.cornerRadius = 10
-        counter.clipsToBounds = true
-        counter.isHidden = urls.count < 2
-        counter.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(counter)
-        // Portrait notes stay within 4:3 tall; wide ones keep their own shape.
-        let shape = ratio > 0 ? min(max(ratio, 0.75), 2) : 0.75
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(equalTo: widthAnchor, multiplier: 1 / CGFloat(shape)),
-            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            counter.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            counter.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            counter.heightAnchor.constraint(equalToConstant: 20),
-            counter.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
-        ])
-        updateCounter(page: 0)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    private func updateCounter(page: Int) {
-        counter.text = "\(page + 1)/\(count)"
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        let width = max(scrollView.bounds.width, 1)
-        updateCounter(page: min(max(Int((scrollView.contentOffset.x / width).rounded()), 0), max(count - 1, 0)))
-    }
-}
-
-/// A photo note's author: avatar and name open their page; the button follows them.
-private final class PostAuthorRow: UIStackView {
-    var onOpen: (() -> Void)?
-    var onFollow: (() -> Void)?
-    private let avatar = AvatarBadgeView()
-    private let nameButton = UIButton(type: .system)
-    private let followButton = UIButton(type: .system)
-
-    init(name: String, avatarURL: URL?, mood: ArtworkMood) {
-        super.init(frame: .zero)
-        axis = .horizontal
-        alignment = .center
-        spacing = 10
-        avatar.configure(name: name, mood: mood, fontSize: 13, avatarURL: avatarURL)
-        avatar.translatesAutoresizingMaskIntoConstraints = false
-        avatar.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        avatar.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        avatar.isUserInteractionEnabled = true
-        avatar.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(open)))
-        var nameConfig = UIButton.Configuration.plain()
-        nameConfig.contentInsets = .zero
-        nameConfig.attributedTitle = AttributedString(name, attributes: AttributeContainer([
-            .font: UIFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: UIColor.white,
-        ]))
-        nameButton.configuration = nameConfig
-        nameButton.accessibilityLabel = "\(name) 的主页"
-        nameButton.addTarget(self, action: #selector(open), for: .touchUpInside)
-        nameButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        var followConfig = UIButton.Configuration.filled()
-        followConfig.cornerStyle = .capsule
-        followConfig.buttonSize = .small
-        followButton.configuration = followConfig
-        followButton.addTarget(self, action: #selector(follow), for: .touchUpInside)
-        followButton.setContentHuggingPriority(.required, for: .horizontal)
-        addArrangedSubview(avatar)
-        addArrangedSubview(nameButton)
-        addArrangedSubview(UIView())
-        addArrangedSubview(followButton)
-    }
-
-    required init(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func setFollowed(_ followed: Bool, visible: Bool) {
-        followButton.isHidden = !visible
-        var config = followButton.configuration ?? .filled()
-        config.title = followed ? "已关注" : "关注"
-        config.baseBackgroundColor = followed ? UIColor(white: 1.0, alpha: 0.14) : UIColor(hex: 0xFF2442)
-        config.baseForegroundColor = followed ? UIColor(white: 1.0, alpha: 0.7) : .white
-        followButton.configuration = config
-    }
-
-    @objc private func open() { onOpen?() }
-    @objc private func follow() { onFollow?() }
 }
 
 /// The detail's loading spinner, or its failure with 重试; collapses once the detail is in.
