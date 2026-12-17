@@ -330,18 +330,23 @@ export interface ShelfBook {
   format: string;
   finished: number;
   readProgress: number;
+  readAt: number; // 毫秒：任一端最后一次上报进度的时间，没读过为 0
 }
 
 export async function fetchShelf(): Promise<ShelfBook[]> {
   const out = await webGet("/web/shelf/sync", { synckey: 0, teenmode: 0, lm: 0, lecture: 0 });
   const prog: Record<string, number> = {};
-  for (const p of out.bookProgress || []) prog[p.bookId] = p.progress || 0;
+  const readAt: Record<string, number> = {};
+  for (const p of out.bookProgress || []) {
+    prog[p.bookId] = p.progress || 0;
+    readAt[p.bookId] = (p.updateTime || 0) * 1000;
+  }
   const books: ShelfBook[] = [];
   for (const b of out.books || []) {
     books.push({
       bookId: b.bookId, title: b.title || "", author: b.author || "",
       cover: coverURL(b.cover), format: b.format || "epub",
-      finished: b.finished || 0, readProgress: prog[b.bookId] || 0,
+      finished: b.finished || 0, readProgress: prog[b.bookId] || 0, readAt: readAt[b.bookId] || 0,
     });
   }
   return books;
@@ -552,6 +557,7 @@ export interface ServerProgress {
   chapterUid: number;
   offset: number;
   progress: number;
+  updatedAt: number; // 毫秒：任一端最后一次上报的时间
 }
 
 // ---------- 书评 ----------
@@ -594,7 +600,10 @@ export async function fetchProgress(bookId: string): Promise<ServerProgress | nu
   const out = await webGet("/web/book/getProgress", { bookId });
   const b = out && out.book;
   if (!b || !b.chapterUid) return null;
-  return { chapterUid: Number(b.chapterUid), offset: Number(b.chapterOffset) || 0, progress: Number(b.progress) || 0 };
+  return {
+    chapterUid: Number(b.chapterUid), offset: Number(b.chapterOffset) || 0, progress: Number(b.progress) || 0,
+    updatedAt: (Number(b.updateTime) || 0) * 1000,
+  };
 }
 
 // ---------- 登录导入 ----------

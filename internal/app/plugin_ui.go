@@ -813,12 +813,12 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			a.pluginHomeHead(c, p)
 		}
 
-		if entries := p.hist.List(); len(entries) > 0 {
-			if reader {
-				a.pluginTiles(c, p, prefix+"-home-reading", pluginReadingSection(entries), innerW)
-			} else {
-				a.pluginContinueWatchingRail(c, p, entries[:min(cols, len(entries))], cardW)
+		if reader {
+			if sec := pluginReadingSection(p.hist.List(), p.homeSections); len(sec.Cards) > 0 {
+				a.pluginTiles(c, p, prefix+"-home-reading", sec, innerW)
 			}
+		} else if entries := p.hist.List(); len(entries) > 0 {
+			a.pluginContinueWatchingRail(c, p, entries[:min(cols, len(entries))], cardW)
 		}
 
 		a.pluginErrorBanner(c, prefix+":home", p.homeErr, func() { a.pluginLoadHomeFor(p, false) })

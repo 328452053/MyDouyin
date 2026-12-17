@@ -216,19 +216,33 @@ func (a *app) pluginOpenReaderWork(p *pluginApp, card plugin.CatalogCard) {
 			if !a.pluginAlive(p) || p.top() != pg {
 				return
 			}
-			fresh := err == nil && (ch.Index > 0 || ch.Paragraph > 0) // the plugin has a record
 			switch {
-			case hasSaved && (!fresh || saved.LastItemID == ch.ItemID):
+			case hasSaved && (err != nil || !pluginRecordNewer(ch, saved)):
 				pg.readerOpening = false
 				a.fqOpenChapter(src, bookID, saved.LastItemID, saved.LastOrder)
 			case err != nil:
 				pg.readerErr = err.Error()
 			default:
 				pg.readerOpening = false
-				a.fqOpenChapterAt(src, bookID, ch.ItemID, ch.Index+1, onOff(ch.Paragraph > 0, ch.Paragraph, -1), false, false)
+				// Its paragraph even at 0: -1 would restore this app's older place in the chapter.
+				a.fqOpenChapterAt(src, bookID, ch.ItemID, ch.Index+1, max(0, ch.Paragraph), false, false)
 			}
 		})
 	}()
+}
+
+// pluginProgressSlack: this app's own upload reaches the plugin a few
+// seconds after the local save, and must not count as newer reading.
+const pluginProgressSlack = time.Minute
+
+// pluginRecordNewer: the plugin's record of a book (its reading on any
+// device) is newer than the one kept here, so the book opens there. A
+// record without a time wins only where it names another chapter.
+func pluginRecordNewer(ch plugin.ChapterContent, saved fq.ShelfItem) bool {
+	if ch.ProgressAt > 0 {
+		return time.UnixMilli(ch.ProgressAt).After(fq.LocalReadTime(saved).Add(pluginProgressSlack))
+	}
+	return (ch.Index > 0 || ch.Paragraph > 0) && saved.LastItemID != ch.ItemID
 }
 
 // pluginHostsReader: MyFanqie's reader shows this plugin's book.

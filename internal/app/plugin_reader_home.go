@@ -1,7 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -212,11 +215,16 @@ func (a *app) pluginTile(c *ui.Context, p *pluginApp, key string, card plugin.Ca
 	}
 }
 
-// pluginReadingSection is a reader plugin's 继续阅读: the books read here,
-// latest first, each with the chapter it was left at. Opening one resumes
-// from the reader's own record, not the entry's chapter.
-func pluginReadingSection(entries []plugin.HistoryEntry) plugin.FeedSection {
-	sec := plugin.FeedSection{ID: "reading", Type: "tiles", Title: "继续阅读"}
+// pluginReadingSection is a reader plugin's 继续阅读, latest first: the books
+// read here, each with the chapter it was left at, and the home's cards the
+// plugin says were read (ReadAt: on another device too). Per book the later
+// reading wins. Opening one resumes from the reader's record, not the card's.
+func pluginReadingSection(entries []plugin.HistoryEntry, home []plugin.FeedSection) plugin.FeedSection {
+	type read struct {
+		card plugin.CatalogCard
+		at   int64
+	}
+	byID := map[string]read{}
 	for _, e := range entries {
 		card := plugin.CatalogCard{ID: e.VariantID, Title: e.Title, PosterURL: e.PosterURL}
 		if e.Remarks != "" {
@@ -225,7 +233,21 @@ func pluginReadingSection(entries []plugin.HistoryEntry) plugin.FeedSection {
 		if e.EpisodeTitle != "" {
 			card.Remarks = tl(fmt.Sprintf("读到 %s", e.EpisodeTitle))
 		}
-		sec.Cards = append(sec.Cards, card)
+		byID[e.VariantID] = read{card, e.UpdatedAt.UnixMilli()}
+	}
+	for _, sec := range home {
+		for _, card := range sec.Cards {
+			if card.ReadAt > byID[card.ID].at {
+				byID[card.ID] = read{card, card.ReadAt}
+			}
+		}
+	}
+	reads := slices.SortedFunc(maps.Values(byID), func(x, y read) int {
+		return cmp.Or(cmp.Compare(y.at, x.at), strings.Compare(x.card.ID, y.card.ID))
+	})
+	sec := plugin.FeedSection{ID: "reading", Type: "tiles", Title: "继续阅读"}
+	for _, r := range reads {
+		sec.Cards = append(sec.Cards, r.card)
 	}
 	return sec
 }

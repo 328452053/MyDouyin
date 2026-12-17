@@ -1,5 +1,14 @@
 # PROGRESS
 
+## MyWXRead 阅读进度与网页/App 双向同步（2026-12-17）
+
+- **打开书谁新用谁**：插件 `readChapter("")` 带回云端记录的时间（`/web/book/getProgress` 的 `updateTime` → 契约 `ChapterContent.ProgressAt`）。`pluginRecordNewer`（`internal/app/plugin_reader.go`）比较它和本机记录（`fq.LocalReadTime`）：云端晚 1 分钟以上就从云端位置打开，同一章也一样（原来同一章一律用本机位置，手机上往后读的部分接不上）；1 分钟的余量是本 App 自己的上报，它比本机保存晚几秒到。云端胜出时显式传段落号（原来传 -1 会回到本机那章的旧位置）。
+- **边读边传**：复用番茄阅读器的停留上报（`fqProgressUploadCurrent`，翻页后停 25 秒上报一次），外部书源走 `pluginUploadReadProgress`；`fqReaderCheckpoint` 也走同一个函数（换章、退出照旧上报）。
+- **继续阅读并入云端**：契约卡片加 `ReadAt`（登录用户在任一端最后读它的时间）。插件书架卡片里在读的书带上 `/web/shelf/sync` 的 `updateTime`；`pluginReadingSection` 把本机记录和首页里带 `ReadAt` 的卡片合并，同一本书取更晚的那条，按时间倒序。
+- 触发入口：打开书 → `pluginOpenReaderWork`；阅读中翻页停留 → `fqReaderView` 的 idle 检查 → `fqProgressUploadCurrent`；首页 → `pluginHomeView` → `pluginReadingSection`。
+- 验证：`TestReaderPluginOpensAtTheLaterReading`（手机上更晚读过 → 云端位置；本 App 自己 20 秒前的上报 → 本机位置；本机更晚 → 本机位置）、`TestReaderPluginUploadsWhileReading`、`TestReaderPluginReadingSection`、`TestWeReadResumeAndProgressUpload`（ProgressAt）、`TestWeReadShelfSection`（ReadAt）。真实账号确认 `getProgress` 返回 `updateTime`。
+- 已知局限：不在书架、只在网页/App 读过的书，微信读书没有接口能查到，进不了「继续阅读」（打开时仍会续读到云端位置）；同步只在打开书时拉一次，阅读中不轮询别的设备。
+
 ## MyXHS 桌面端对标 xiaohongshu.com：侧栏频道、顶部频道 tab、瀑布流笔记卡；访客不再当已登录（2026-12-17）
 
 - **侧栏**：manifest 新增 `"layout": "waterfall"`（`plugin.LayoutWaterfall`）。这类插件的侧栏直接列插件自己的频道（`Channels()`），不再写死「推荐 / 影视库」：历史、发现、视频，登录后多一个「我」。入口 `pluginDock`（`internal/app/plugin_ui.go`）→ `pluginWaterfallSelect`；登录状态变了会重新读频道（`pluginWaterfallEnsure`）。

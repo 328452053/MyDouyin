@@ -297,6 +297,9 @@ type CatalogCard struct {
 	// that keeps each cover's shape; AvatarURL is the author's picture.
 	PosterAspect float64 `json:"poster_aspect,omitempty"`
 	AvatarURL    string  `json:"avatar_url,omitempty"`
+	// ReadAt is when the signed-in user last read it, on any device (Unix
+	// milliseconds; 0 when unread or unknown): a reader plugin's 继续阅读.
+	ReadAt int64 `json:"read_at,omitempty"`
 }
 
 type FeedSection struct {
@@ -649,6 +652,9 @@ type ChapterContent struct {
 	// Paragraph is the plugin's resume position for this chapter (0 for none),
 	// mirroring core.ReadChapter.Paragraph so the desktop reader can restore it.
 	Paragraph int `json:"paragraph,omitempty"`
+	// ProgressAt is when that record was last written, from any device
+	// (Unix milliseconds; 0 when the plugin keeps no record or does not say).
+	ProgressAt int64 `json:"progress_at,omitempty"`
 	// Images are the chapter's pictures, each standing in an empty paragraph.
 	Images []ChapterImage `json:"images,omitempty"`
 }

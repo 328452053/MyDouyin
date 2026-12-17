@@ -413,11 +413,12 @@ func TestWeReadShelfSection(t *testing.T) {
 		}
 		if s.Title == "我的书架" && s.More == "shelf" {
 			for _, c := range s.Cards {
-				shelf = append(shelf, c.Title+"|"+c.Remarks)
+				shelf = append(shelf, fmt.Sprintf("%s|%s|%d", c.Title, c.Remarks, c.ReadAt))
 			}
 		}
 	}
-	if want := []string{"在读的书|已读 30%", "没读的书|"}; !slices.Equal(shelf, want) {
+	// The book in progress says when it was last read (any device), for the desktop's 继续阅读.
+	if want := []string{"在读的书|已读 30%|1000000", "没读的书||0"}; !slices.Equal(shelf, want) {
 		t.Fatalf("我的书架 = %q, want %q", shelf, want)
 	}
 }
@@ -581,7 +582,7 @@ func TestWeReadResumeAndProgressUpload(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"bookId": "b1",
 				"updated": []map[string]any{{"chapterUid": 7, "chapterIdx": 1, "title": "第七章"}}}}})
 		case "/web/book/getProgress":
-			json.NewEncoder(w).Encode(map[string]any{"book": map[string]any{"chapterUid": 7, "chapterOffset": paraAt + 2}})
+			json.NewEncoder(w).Encode(map[string]any{"book": map[string]any{"chapterUid": 7, "chapterOffset": paraAt + 2, "updateTime": 1797492077}})
 		case "/web/getConfig":
 			json.NewEncoder(w).Encode(map[string]any{"token": "tok", "timestamp": 1})
 		case "/web/login/renewal":
@@ -608,8 +609,8 @@ func TestWeReadResumeAndProgressUpload(t *testing.T) {
 	}
 	ctx := context.Background()
 	ch, err := inst.ReadChapter(ctx, "b1", "")
-	if err != nil || ch.ItemID != "7" || ch.Paragraph != 1 {
-		t.Fatalf("resume = item %q paragraph %d, %v; want item 7 at paragraph 1", ch.ItemID, ch.Paragraph, err)
+	if err != nil || ch.ItemID != "7" || ch.Paragraph != 1 || ch.ProgressAt != 1797492077000 {
+		t.Fatalf("resume = item %q paragraph %d at %d, %v; want item 7 at paragraph 1, written 1797492077000", ch.ItemID, ch.Paragraph, ch.ProgressAt, err)
 	}
 	if err := inst.SaveChapterProgress(ctx, ChapterProgress{BookID: "b1", ItemID: "7", Paragraph: 1}); err != nil {
 		t.Fatalf("SaveChapterProgress: %v", err)

@@ -11,7 +11,7 @@ import {
   fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL, fetchProgress,
   fetchCategoryBooks, fetchReviews,
 } from "./api";
-import type { ListBook, Category, Review } from "./api";
+import type { ListBook, Category, Review, ShelfBook } from "./api";
 
 declare const host: {
   config(): { baseUrl: string; proxyUrl: string; direct: boolean };
@@ -38,6 +38,7 @@ interface CatalogCard {
   actors?: string[];
   score?: string;
   playable?: boolean;
+  read_at?: number; // 毫秒：登录的人在任一端最后读它的时间（桌面的「继续阅读」用）
 }
 
 interface FeedSection {
@@ -142,9 +143,12 @@ function shelfOrder<T extends { readProgress: number }>(books: T[]): T[] {
   return books.filter(reading).concat(books.filter((b) => !reading(b)));
 }
 
-function shelfCard(b: { bookId: string; title: string; author: string; cover: string; finished: number; readProgress: number }): CatalogCard {
+// 在读的书带上云端的最后阅读时间，桌面拿它和本机记录一起排「继续阅读」。
+function shelfCard(b: ShelfBook): CatalogCard {
   const reading = b.readProgress > 0 && b.readProgress < 100;
-  return cardOf(b, reading ? "已读 " + b.readProgress + "%" : b.finished ? "已完结" : "");
+  const card = cardOf(b, reading ? "已读 " + b.readProgress + "%" : b.finished ? "已完结" : "");
+  if (reading && b.readAt > 0) card.read_at = b.readAt;
+  return card;
 }
 
 // 「查看全部」与分类的完整书单：shelf → 整个书架；rank:<id> → 榜单；cat:<id> → 分类。
@@ -339,11 +343,13 @@ export async function readChapter(bookId: string, itemId: string): Promise<any> 
   }
   if (!host.kvGet(readStartKey(bookId))) host.kvSet(readStartKey(bookId), String(host.nowMillis()));
   let resumeOffset = -1;
+  let progressAt = 0;
   if (!itemId) {
     const sp = await fetchProgress(bookId).catch(() => null);
     if (sp) {
       itemId = String(sp.chapterUid);
       resumeOffset = sp.offset;
+      progressAt = sp.updatedAt;
     }
   }
   let idx = 0;
@@ -365,6 +371,7 @@ export async function readChapter(bookId: string, itemId: string): Promise<any> 
     index: idx,
     total: chapters.length,
   };
+  if (progressAt > 0) out.progress_at = progressAt;
   if (idx > 0) out.prev_id = String(chapters[idx - 1].chapterUid);
   if (idx + 1 < chapters.length) out.next_id = String(chapters[idx + 1].chapterUid);
   const ct = await readChapterText(bookId, meta.chapterUid, await bookFormat(bookId));

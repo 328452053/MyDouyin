@@ -3836,18 +3836,9 @@ func (a *app) fqReaderSaveLocalProgress() {
 // mode suspend, or app close.
 func (a *app) fqReaderCheckpoint() {
 	a.fqReaderSaveLocalProgress()
-	f := a.fq
-	if f == nil {
-		return
+	if f := a.fq; f != nil {
+		a.fqProgressUploadCurrent(f, &f.reader)
 	}
-	if rd := &f.reader; fq.IsExternalSource(rd.sourceID) {
-		// Not before layout restored the saved position, which it would clobber.
-		if rd.chapter != nil && !rd.chapter.Locked && a.fqRecordHistoryEnabled() && rd.pendingPara < 0 && rd.pendingRestoreRatio < 0 {
-			a.pluginUploadReadProgress(rd.sourceID, rd.bookID, rd.itemID, rd.currentParagraphIndex())
-		}
-		return
-	}
-	a.fqProgressUploadCurrent(f, &f.reader)
 }
 
 // fqReaderHasOverlay reports whether any reader drawer, popover, or search bar is open.

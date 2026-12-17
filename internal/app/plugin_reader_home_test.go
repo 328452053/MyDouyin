@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"douyin/internal/fq"
 	"douyin/internal/hub"
@@ -185,8 +187,9 @@ func TestPluginCookieFromInput(t *testing.T) {
 type fakeBookPlugin struct {
 	fakeShelfPlugin
 	saved   []plugin.ChapterProgress
-	locked  bool // every chapter a short preview behind a paywall
-	picture bool // chapter 2 opens with a tall picture, then one line of text
+	locked  bool      // every chapter a short preview behind a paywall
+	picture bool      // chapter 2 opens with a tall picture, then one line of text
+	readAt  time.Time // when the record (chapter 2, paragraph 40) was written; zero for no time
 }
 
 func (f *fakeBookPlugin) AllEpisodes(context.Context, string) ([]plugin.EpisodeItem, error) {
@@ -210,6 +213,9 @@ func (f *fakeBookPlugin) ReadChapter(_ context.Context, bookID, itemID string) (
 		ch.PrevID = "c1"
 		if !f.locked {
 			ch.Paragraph = 40
+		}
+		if !f.readAt.IsZero() && itemID == "c2" {
+			ch.ProgressAt = f.readAt.UnixMilli()
 		}
 		if f.picture {
 			ch.Paragraphs, ch.Paragraph = []string{"", "图后的文字"}, 0
@@ -374,6 +380,82 @@ func TestReaderPluginChapterPicture(t *testing.T) {
 				t.Fatalf("text after the picture is %.0f below it", gap)
 			}
 		})
+	}
+}
+
+// A book opens at the later of the plugin's record (reading on the web or
+// the phone) and the one kept here, also within one chapter; this app's own
+// upload, which reaches the plugin just after the local save, is not later.
+func TestReaderPluginOpensAtTheLaterReading(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		readAt time.Duration // the plugin's record, from now
+		near   int
+	}{
+		{"read on the phone since", 10 * time.Minute, 40},
+		{"this app's own upload", 20 * time.Second, 10},
+		{"read here since", -time.Hour, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeBookPlugin{readAt: time.Now().Add(tc.readAt)}
+			env, p := newBookPluginEnv(t, fake)
+			f := env.a.ensureFQ()
+			if _, err := f.svc.SetProgress(fq.ShelfItem{SourceID: "plugin-weread", BookID: "b1", LastItemID: "c2", LastOrder: 2, ParagraphIndex: 10}); err != nil {
+				t.Fatal(err)
+			}
+			f.reloadLocal()
+			env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书"})
+			env.wait(t, "the book", func() bool { return env.a.fqHosted() && f.reader.chapter != nil && f.reader.pendingPara < 0 })
+			if got := f.reader.currentParagraphIndex(); f.reader.itemID != "c2" || got < tc.near-5 || got > tc.near+5 {
+				t.Fatalf("opened %s at paragraph %d, want near %d", f.reader.itemID, got, tc.near)
+			}
+		})
+	}
+}
+
+// Reading uploads the place to the plugin when the page rests, as MyFanqie's
+// books go up to Fanqie, not only on leaving the chapter.
+func TestReaderPluginUploadsWhileReading(t *testing.T) {
+	t.Parallel()
+	fake := &fakeBookPlugin{}
+	env, p := newBookPluginEnv(t, fake)
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书"})
+	f := env.a.fq
+	env.wait(t, "the book", func() bool { return env.a.fqHosted() && f.reader.chapter != nil && f.reader.pendingPara < 0 })
+	f.progressSync.idleDirty = true
+	f.progressSync.idleMoveAt = time.Time{} // the page has rested longer than fqCloudProgressIdleDebounce
+	env.wait(t, "the upload", func() bool { fake.mu.Lock(); defer fake.mu.Unlock(); return len(fake.saved) == 1 })
+	if got := fake.saved[0]; got.BookID != "b1" || got.ItemID != "c2" || got.Paragraph < 35 {
+		t.Fatalf("uploaded %+v", got)
+	}
+	env.tt.Frame()
+	if fake.mu.Lock(); len(fake.saved) != 1 {
+		t.Fatalf("uploaded again without reading on: %d", len(fake.saved))
+	}
+	fake.mu.Unlock()
+}
+
+// 继续阅读 puts the books read here and the home's cards read elsewhere
+// (ReadAt) together, latest first, one card per book.
+func TestReaderPluginReadingSection(t *testing.T) {
+	now := time.Now()
+	entries := []plugin.HistoryEntry{
+		{VariantID: "here", Title: "这里读的", EpisodeTitle: "第三章", UpdatedAt: now.Add(-time.Hour)},
+		{VariantID: "both", Title: "两边都读", EpisodeTitle: "第一章", UpdatedAt: now.Add(-3 * time.Hour)},
+	}
+	home := []plugin.FeedSection{{ID: "shelf", Cards: []plugin.CatalogCard{
+		{ID: "both", Title: "两边都读", Remarks: "已读 40%", ReadAt: now.Add(-2 * time.Hour).UnixMilli()},
+		{ID: "phone", Title: "手机读的", Remarks: "已读 10%", ReadAt: now.UnixMilli()},
+		{ID: "unread", Title: "没读的"},
+	}}}
+	var got []string
+	for _, c := range pluginReadingSection(entries, home).Cards {
+		got = append(got, c.Title+"|"+c.Remarks)
+	}
+	if want := []string{"手机读的|已读 10%", "这里读的|读到 第三章", "两边都读|已读 40%"}; !slices.Equal(got, want) {
+		t.Fatalf("继续阅读 = %q, want %q", got, want)
 	}
 }
 
