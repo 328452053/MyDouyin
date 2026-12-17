@@ -2232,6 +2232,21 @@ func (a *app) pluginPlayerView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		return
 	}
 
+	if pluginIsWaterfall(p) { // the site's note page, the video on its left
+		var cm *pluginComments
+		if _, ok := p.commentsCapable(); ok {
+			if pl.comments == nil {
+				pl.comments = newPluginComments(pl.card.ID)
+			}
+			cm = pl.comments
+		}
+		var detail *plugin.WorkDetail
+		if !pl.detailLoading {
+			detail = &pl.detail
+		}
+		a.pluginNoteLayout(c, p, prefix+"-note", pl.card, detail, cm, true, func() { a.pluginStage(c, p, pl, false) })
+		return
+	}
 	inset := pluginPageInset(winW)
 	hasFooterBar := len(pl.lines) > 0 || p.hasCap(plugin.CapDanmaku) || !pl.drawerOpen
 	watchMain := func() {

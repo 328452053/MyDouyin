@@ -206,11 +206,15 @@ func (a *app) pluginView(c *ui.Context) {
 			a.pluginReaderView(c, p, top) // full-canvas, as in MyFanqie
 			return
 		}
-		a.pluginDock(c, p, winH)
+		if pluginIsWaterfall(p) {
+			a.pluginWaterfallSidebar(c, p, winH)
+		} else {
+			a.pluginDock(c, p, winH)
+		}
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
 			a.pluginTopBar(c, p)
-			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft()).Children(func() {
+			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pluginContentLeft(p)).Children(func() {
 				if top := p.top(); top != nil {
 					switch top.kind {
 					case pluginPageSearch:
@@ -330,6 +334,10 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 			Background(onOff(focused, pal.searchFocus, pal.searchTint)).
 			Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).
 			Shadow(0, 6, 18, -8, pal.searchShadow)
+		if pluginIsWaterfall(p) { // the site's long pill, over the notes
+			left, fieldW = a.pluginWaterfallSearchField(c, p)
+			field.Top((topBarHeight-44)/2).Left(left).Width(fieldW).Height(44).Radius(22).Padding(0, 6, 0, 20)
+		}
 		p.searchFieldEl = field
 		field.Children(func() {
 			searchLbl := "搜索 " + p.displayLabel()

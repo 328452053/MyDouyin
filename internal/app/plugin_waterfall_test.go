@@ -155,3 +155,103 @@ func mustChannel(t *testing.T, p *pluginApp, id string) plugin.ChannelSpec {
 	t.Fatalf("no channel %q", id)
 	return plugin.ChannelSpec{}
 }
+
+// fakeNotePlugin adds one image note with its social side and comments, and
+// records the likes, collects and follows pressed.
+type fakeNotePlugin struct {
+	fakeNotesPlugin
+	acts []string
+}
+
+func (f *fakeNotePlugin) Detail(context.Context, string) (plugin.WorkDetail, error) {
+	return plugin.WorkDetail{
+		Card:        plugin.CatalogCard{ID: "n1", Title: "不敢细想", ContentKind: plugin.ContentKindGallery},
+		Description: "正文 #旅行[话题]#",
+		Images:      []plugin.GalleryImage{{URL: "https://sns-webpic-qc.xhscdn.com/1.jpg"}},
+		Social: &plugin.NoteSocial{AuthorName: "作者小红", TimeText: "11-19", Location: "黑龙江",
+			Likes: 4801, Collects: 332, Comments: 328},
+	}, nil
+}
+
+func (f *fakeNotePlugin) Comments(context.Context, string, string, string, string) (plugin.CommentsPage, error) {
+	return plugin.CommentsPage{Comments: []plugin.CommentItem{{ID: "c1", Author: "路人", Text: "好看", TimeText: "11-20", Location: "安徽", LikeCount: 12, ReplyCount: 3}}}, nil
+}
+
+func (f *fakeNotePlugin) PostComment(_ context.Context, in plugin.CommentPostInput) (plugin.CommentItem, error) {
+	return plugin.CommentItem{ID: "c2", Author: "我", Text: in.Text}, nil
+}
+
+func (f *fakeNotePlugin) Interact(_ context.Context, workID, action string, on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.acts = append(f.acts, fmt.Sprintf("%s/%s/%v", workID, action, on))
+	return nil
+}
+
+// A note opens as the site's note page: the author with 关注, the text with
+// its topic, date and place, 共 N 条评论 and the comments, and the counts at
+// the foot; signed in, 关注, 赞 and 收藏 reach the account, a guest is asked
+// to sign in instead.
+func TestWaterfallNotePageAndInteract(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	b, _ := plugin.BuiltinBundle("xhs")
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeNotePlugin{}
+	env.a.ensurePluginRegistry().RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.tt.SetSize(1600, 1000)
+	env.a.switchMode(pluginMode("xhs"))
+	p := env.a.activePlugin()
+	env.wait(t, "notes", func() bool { return env.tt.HasText("home笔记0") })
+	if !env.tt.HasText("登录") {
+		t.Fatalf("a guest's sidebar has no 登录: %q", env.tt.Texts())
+	}
+
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "n1", Title: "不敢细想", ContentKind: plugin.ContentKindGallery})
+	env.wait(t, "note page", func() bool { return env.tt.HasText("好看") })
+	for _, s := range []string{"作者小红", "关注", "#旅行 ", "11-19 黑龙江", "共 328 条评论", "11-20 安徽", "展开 3 条回复", "说点什么…", "4801", "332"} {
+		if !env.tt.HasText(s) {
+			t.Fatalf("note page misses %q: %q", s, env.tt.Texts())
+		}
+	}
+	if env.tt.HasText("[话题]") {
+		t.Fatal("topic markup shown raw")
+	}
+
+	// A guest's 赞 asks to sign in and reaches nothing.
+	if err := env.tt.Click("4801"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if !p.authOpen || len(fake.acts) != 0 {
+		t.Fatalf("guest 赞: authOpen %v acts %q", p.authOpen, fake.acts)
+	}
+	p.authOpen = false
+	env.wait(t, "guest auth check done", func() bool { return !p.authLoading })
+
+	fake.mu.Lock()
+	fake.signedIn = true
+	fake.mu.Unlock()
+	env.a.pluginRefreshAuthFor(p)
+	env.wait(t, "signed in", func() bool { return p.authInfo.SignedIn })
+	for _, s := range []string{"关注", "4801", "332"} {
+		if err := env.tt.Click(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.wait(t, "pressed", func() bool {
+		return env.tt.HasText("已关注") && env.tt.HasText("4802") && env.tt.HasText("333")
+	})
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if got := fmt.Sprint(fake.acts); got != "[n1/follow/true n1/like/true n1/collect/true]" {
+		t.Fatalf("interactions = %s", got)
+	}
+}

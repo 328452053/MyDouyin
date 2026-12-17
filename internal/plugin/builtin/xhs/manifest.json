@@ -38,7 +38,8 @@
     "cookie_auth",
     "qr_login",
     "comments",
-    "comment_post"
+    "comment_post",
+    "interact"
   ],
   "channels": [
     {

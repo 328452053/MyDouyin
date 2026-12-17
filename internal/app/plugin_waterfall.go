@@ -20,8 +20,9 @@ import (
 // channel's id and the tab as that filter's value.
 
 const (
-	pluginWaterfallMinW   = 220
-	pluginWaterfallGap    = 16
+	pluginWaterfallMinW   = 250 // 5 columns at a full-width window, as the site has
+	pluginWaterfallMaxCol = 5
+	pluginWaterfallGap    = 20
 	pluginWaterfallFooter = 64 // title and author line under a cover, for balancing the columns
 )
 
@@ -35,6 +36,7 @@ type pluginWaterfall struct {
 	lists       map[string]*pluginCardList
 	scroll      ui.ScrollState
 	scrollOwner string
+	notes       map[string]*pluginNoteState // by work id (plugin_note.go)
 }
 
 func pluginIsWaterfall(p *pluginApp) bool {
@@ -207,8 +209,7 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 	if !ok {
 		return
 	}
-	inset, cols, cardW := a.pluginPosterLayout(c)
-	innerW := cardW*float32(cols) + pluginPosterGap*float32(cols-1)
+	inset, innerW := a.pluginWaterfallInner(c, p)
 	prefix := "pl-" + p.id + "-wf"
 	l := p.waterfallList(ch)
 	_, tabs := waterfallTabs(ch)
@@ -302,7 +303,7 @@ func pluginWaterfallAspect(card plugin.CatalogCard) float32 {
 // that is shortest so far, so the columns end about level.
 func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, cards []plugin.CatalogCard, innerW float32) {
 	gap := float32(pluginWaterfallGap)
-	cols := max(2, min(6, int((innerW+gap)/(pluginWaterfallMinW+gap))))
+	cols := max(2, min(pluginWaterfallMaxCol, int((innerW+gap)/(pluginWaterfallMinW+gap))))
 	colW := (innerW - gap*float32(cols-1)) / float32(cols)
 	columns := make([][]int, cols)
 	heights := make([]float32, cols)
@@ -373,4 +374,85 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 	if btn.Clicked() {
 		a.pluginOpenCardFor(p, card)
 	}
+}
+
+// pluginSideW is a waterfall plugin's sidebar, kept open down the left as on
+// xiaohongshu.com, rather than the floating dock of the other modes.
+const pluginSideW = 200
+
+// pluginContentLeft is where a plugin's pages start: past the waterfall
+// sidebar, or the dock's.
+func (a *app) pluginContentLeft(p *pluginApp) float32 {
+	if pluginIsWaterfall(p) {
+		return pluginSideW
+	}
+	return a.pageLeft()
+}
+
+// pluginWaterfallSidebar is the site's sidebar: the plugin's channels, 历史,
+// and at the foot a 登录 button until one signs in.
+func (a *app) pluginWaterfallSidebar(c *ui.Context, p *pluginApp, winH float32) {
+	prefix := "pl-" + p.id + "-side"
+	chans := p.waterfallChannels()
+	cur, _ := p.waterfallChannel()
+	const rowH, top = 48, float32(topBarHeight + 8)
+	a.dockFrameRect = dockFrameMetrics{key: prefix, top: top, bottom: top + float32(len(chans)+1)*(rowH+4), winH: winH, shown: true}
+	row := func(key string, icon *ui.SVG, label string, on bool) bool {
+		b := ui.ButtonBase(c.Key(prefix+":"+key)).Row().Height(rowH).Radius(rowH/2).Padding(0, 12, 0, 16).Gap(12).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl(label))
+		b.Background(onOff(on, pal.well, onOff(b.Hovered(), pal.hover, ui.Transparent))).Children(func() {
+			ui.Icon(c, icon).Size(22, 22).TextColor(onOff(on, pal.strong, pal.text))
+			ui.Text(c, tl(label)).FontSize(16).FontWeight(onOff(on, 600, 500)).TextColor(onOff(on, pal.strong, pal.text)).SingleLine()
+		})
+		return b.Clicked()
+	}
+	ui.Column(c.Key(prefix)).Absolute().Left(0).Top(top).Bottom(0).Width(pluginSideW).Padding(0, 16, 24, 20).Gap(4).ZIndex(30).Children(func() {
+		for _, ch := range chans {
+			if row("ch:"+ch.ID, pluginWaterfallDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), len(p.stack) == 0 && ch.ID == cur.ID) {
+				a.pluginWaterfallSelect(p, ch.ID)
+			}
+		}
+		if row("hist", iconHistory, "历史", a.hubUI.open) {
+			a.openHubHistory()
+		}
+		ui.Box(c).Grow(1)
+		if !p.authInfo.SignedIn && (pluginQRCapable(p) || p.hasCap(plugin.CapCookieAuth)) {
+			b := ui.ButtonBase(c.Key(prefix + ":login")).Height(rowH).Radius(rowH / 2).Center().FocusRing(false).Label(tl("登录"))
+			b.Background(onOff(b.Hovered(), pal.accent.Alpha(0.88), pal.accent)).Children(func() {
+				ui.Text(c, tl("登录")).FontSize(16).FontWeight(600).TextColor(white)
+			})
+			if b.Clicked() {
+				a.pluginOpenAuth(p)
+			}
+		}
+	})
+}
+
+// pluginWaterfallInner is the width a waterfall's columns share, and the
+// side margin around them.
+func (a *app) pluginWaterfallInner(c *ui.Context, p *pluginApp) (inset, inner float32) {
+	w, _ := a.roomSize(c)
+	inset = 24
+	return inset, max(360, w-a.pluginContentLeft(p)-2*inset-barGutter)
+}
+
+// pluginWaterfallSearchField centers the site's wider search pill over the
+// notes, between the top bar's left and right groups.
+func (a *app) pluginWaterfallSearchField(c *ui.Context, p *pluginApp) (left, width float32) {
+	w, _ := a.roomSize(c)
+	l, r := a.topLeftEnd, a.topRightX
+	if l <= 0 {
+		l = brandBarLeft() + 150
+	}
+	if r <= 0 {
+		r = w - 330
+	}
+	l, r = l+topGap, r-topGap
+	mid := (w + a.pluginContentLeft(p)) / 2
+	width = min(600, 2*min(mid-l, r-mid))
+	if width >= 260 {
+		return mid - width/2, width
+	}
+	width = max(0, min(600, r-l))
+	return r - width, width
 }

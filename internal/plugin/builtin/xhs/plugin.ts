@@ -104,6 +104,24 @@ export interface WorkDetail {
   episode_progress_text?: string;
   images?: GalleryImage[];
   variants?: Array<{ id: string; title: string; remarks?: string }>;
+  social?: NoteSocial;
+}
+
+// NoteSocial：笔记页右栏要的作者、时间地点、话题、互动数和自己的互动状态。
+export interface NoteSocial {
+  author_id?: string;
+  author_name?: string;
+  author_avatar?: string;
+  time_text?: string;
+  location?: string;
+  tags?: string[];
+  likes?: number;
+  collects?: number;
+  comments?: number;
+  shares?: number;
+  liked?: boolean;
+  collected?: boolean;
+  following?: boolean;
 }
 
 export interface EpisodeItem {
@@ -722,6 +740,22 @@ export async function detail(workID: string): Promise<WorkDetail> {
   const cm = parseCount(interact.comment_count);
   const fav = parseCount(interact.collected_count);
   const share = parseCount(interact.share_count);
+  const relation = trimStr(interact.relation);
+  detail.social = {
+    author_id: trimStr(user.user_id || user.userId) || undefined,
+    author_name: trimStr(user.nickname || user.nick_name) || undefined,
+    author_avatar: trimStr(user.avatar || user.image) || undefined,
+    time_text: fmtCommentTime(parseFlexibleInt(nc.time)) || undefined,
+    location: trimStr(nc.ip_location) || undefined,
+    tags: tagNames.length ? tagNames : undefined,
+    likes: like || undefined,
+    collects: fav || undefined,
+    comments: cm || undefined,
+    shares: share || undefined,
+    liked: interact.liked === true || undefined,
+    collected: interact.collected === true || undefined,
+    following: interact.followed === true || relation === "follows" || relation === "both" || undefined,
+  };
   if (like || cm || fav) {
     const parts = [`${fmtCount(like)} 赞`, `${fmtCount(cm)} 评论`, `${fmtCount(fav)} 收藏`];
     if (share) parts.push(`${fmtCount(share)} 转发`);
@@ -1039,6 +1073,37 @@ function mapComment(c: any): CommentItem | null {
     images: commentImagesOf(c),
   };
   return out;
+}
+
+// interact：点赞 / 收藏笔记、关注作者，on=false 是取消。接口照网页版（与开源 xhs 客户端一致）：
+// note/like|dislike {note_oid}、note/collect {note_id}、note/uncollect {note_ids}、
+// user/follow|unfollow {target_user_id}。workID 是笔记卡 id；follow 用笔记作者。
+export async function interact(workID: string, action: string, on: boolean): Promise<void> {
+  if (!(await apiAuthStatus()).authenticated) throw new Error("xhs: 请先登录小红书");
+  const { noteID, xsecToken } = decodeNoteID(workID);
+  let api = "", data: Record<string, unknown> = {};
+  switch (action) {
+    case "like":
+      api = on ? "/api/sns/web/v1/note/like" : "/api/sns/web/v1/note/dislike";
+      data = { note_oid: noteID };
+      break;
+    case "collect":
+      api = on ? "/api/sns/web/v1/note/collect" : "/api/sns/web/v1/note/uncollect";
+      data = on ? { note_id: noteID } : { note_ids: noteID };
+      break;
+    case "follow": {
+      const nc = await fetchNoteCard(noteID, xsecToken);
+      const uid = trimStr(nc?.user?.user_id || nc?.user?.userId);
+      if (!uid) throw new Error("xhs: 找不到作者");
+      api = on ? "/api/sns/web/v1/user/follow" : "/api/sns/web/v1/user/unfollow";
+      data = { target_user_id: uid };
+      break;
+    }
+    default:
+      throw new Error("xhs: 不支持的操作 " + action);
+  }
+  await signedJSON("POST", api, { data }).catch((e) => { throw mapErr(e); });
+  kvSet(NOTE_CACHE_KEY, ""); // 详情缓存里的互动状态已经旧了
 }
 
 // comments：rootCommentID 为空取一级评论分页；非空取该楼中楼分页。

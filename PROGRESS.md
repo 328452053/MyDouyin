@@ -1,5 +1,16 @@
 # PROGRESS
 
+## MyXHS 照网页版：5 列、宽侧栏、大搜索框、笔记详情页，点赞/收藏/关注（2026-12-17）
+
+- 瀑布流：最小列宽 250，最多 5 列（`plugin_waterfall.go`），窗口铺满时和网页一样是 5 列。
+- 侧栏：waterfall 插件不再用浮动的 dock，改成常驻的 200 宽侧栏（`pluginWaterfallSidebar`，入口 `pluginView`），有 发现 / 视频 / 我 / 历史，未登录时底部是红色「登录」。页面左边距统一走 `pluginContentLeft`。
+- 搜索框：44 高的长条圆角，最宽 600，在笔记区上方居中（`pluginWaterfallSearchField`，`pluginTopBar`）。
+- 笔记详情（`plugin_note.go`）：图文（`pluginGalleryView`）和视频（`pluginPlayerView`，非全屏时）都走 `pluginNoteLayout`。左边是图片或视频；右边依次是作者头像、昵称和「关注」，标题，正文（`#xx[话题]#` 显示成蓝色 #xx），日期和地点，「共 N 条评论」，评论按网页样式排（头像 36、♡ 数、💬 回复数、回复缩进、「展开 N 条回复」）；底部是「说点什么…」（点开是输入框加发送和取消）和 ♡ ☆ 💬 计数。
+- 契约：`WorkDetail.Social`（`NoteSocial`：作者、时间、地点、话题、各项计数、自己是否点赞/收藏/关注），`clone.go` 已覆盖。新能力 `interact`、钩子 `interact(workID, action, on)` 对应 `plugin.Interactor`。xhs 用的接口是 `note/like|dislike {note_oid}`、`note/collect {note_id}`、`note/uncollect {note_ids}`、`user/follow|unfollow {target_user_id}`，写法照开源 xhs 客户端，**还没在真账号上按过**。界面先变，失败就退回并显示错误；未登录点击会打开扫码登录。
+- 测试：`TestXHSNoteSocialAndInteract`（详情的 social 字段、未登录不能点赞、六个接口的路径和参数）、`TestWaterfallNotePageAndInteract`（详情页内容、话题不显示原始标记、未登录点赞打开登录、登录后关注 / 赞 / 收藏，计数 +1）。
+- 开发版实测（已登录）：5 列、宽侧栏、图文详情布局都正常。**有一次刚打开图文时左边一直显示「图片载入中…」，原因还没查明**（这块的图片加载没改过）。
+- 还没做：侧栏的 通知 / 消息 / 直播，需要先在网页上登录后抓接口。
+
 ## MyWXRead 阅读进度与网页/App 双向同步（2026-12-17）
 
 - **打开书谁新用谁**：插件 `readChapter("")` 带回云端记录的时间（`/web/book/getProgress` 的 `updateTime` → 契约 `ChapterContent.ProgressAt`）。`pluginRecordNewer`（`internal/app/plugin_reader.go`）比较它和本机记录（`fq.LocalReadTime`）：云端晚 1 分钟以上就从云端位置打开，同一章也一样（原来同一章一律用本机位置，手机上往后读的部分接不上）；1 分钟的余量是本 App 自己的上报，它比本机保存晚几秒到。云端胜出时显式传段落号（原来传 -1 会回到本机那章的旧位置）。

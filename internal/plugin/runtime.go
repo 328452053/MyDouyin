@@ -963,6 +963,16 @@ func (s *scriptInstance) PostComment(ctx context.Context, in CommentPostInput) (
 	return out, nil
 }
 
+// Interact implements Interactor when the plugin exports an interact hook.
+func (s *scriptInstance) Interact(ctx context.Context, workID, action string, on bool) error {
+	if !s.compiled.hooks.interact.ok {
+		return ErrUnsupported
+	}
+	return s.callHook(ctx, s.compiled.hooks.interact, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(workID), moejs.String(action), moejs.Bool(on)}, nil
+	}, nil)
+}
+
 // QRSessionStart implements QRAuthenticator when the plugin exports qrStart.
 func (s *scriptInstance) QRSessionStart(ctx context.Context) (QRSessionStart, error) {
 	if !s.compiled.hooks.qrStart.ok {

@@ -214,7 +214,20 @@ func cloneWorkDetail(wd WorkDetail) WorkDetail {
 		TotalEpisodeCount:   wd.TotalEpisodeCount,
 		EpisodeProgressText: strings.Clone(wd.EpisodeProgressText),
 		Variants:            vars,
+		Social:              cloneNoteSocial(wd.Social),
 	}
+}
+
+func cloneNoteSocial(in *NoteSocial) *NoteSocial {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	for _, s := range []*string{&out.AuthorID, &out.AuthorName, &out.AuthorAvatar, &out.TimeText, &out.Location} {
+		*s = strings.Clone(*s)
+	}
+	out.Tags = cloneStringSlice(in.Tags)
+	return &out
 }
 
 func cloneEpisodeItem(ep EpisodeItem) EpisodeItem {

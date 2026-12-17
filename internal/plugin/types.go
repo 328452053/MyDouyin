@@ -41,6 +41,9 @@ const (
 	CapComments = "comments"
 	// CapCommentPost declares the plugin can publish comments (postComment hook).
 	CapCommentPost = "comment_post"
+	// CapInteract declares the plugin can like and collect a work and follow
+	// its author for the signed-in account (interact hook).
+	CapInteract = "interact"
 	// CapReader declares the plugin serves long-form text chapters
 	// (readChapter/saveChapterProgress hooks) surfaced through the mode's
 	// chapter endpoints.
@@ -396,6 +399,39 @@ type WorkDetail struct {
 	TotalEpisodeCount   int             `json:"total_episode_count,omitempty"`
 	EpisodeProgressText string          `json:"episode_progress_text,omitempty"`
 	Variants            []SeasonVariant `json:"variants,omitempty"`
+	// Social is a social note's author, counts and the viewer's own likes,
+	// for a detail laid out as the site's note page (MyXHS).
+	Social *NoteSocial `json:"social,omitempty"`
+}
+
+type NoteSocial struct {
+	AuthorID     string   `json:"author_id,omitempty"`
+	AuthorName   string   `json:"author_name,omitempty"`
+	AuthorAvatar string   `json:"author_avatar,omitempty"`
+	TimeText     string   `json:"time_text,omitempty"`
+	Location     string   `json:"location,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Likes        int64    `json:"likes,omitempty"`
+	Collects     int64    `json:"collects,omitempty"`
+	Comments     int64    `json:"comments,omitempty"`
+	Shares       int64    `json:"shares,omitempty"`
+	Liked        bool     `json:"liked,omitempty"`
+	Collected    bool     `json:"collected,omitempty"`
+	Following    bool     `json:"following,omitempty"`
+}
+
+// Interaction actions for Interactor.Interact.
+const (
+	InteractLike    = "like"
+	InteractCollect = "collect"
+	InteractFollow  = "follow"
+)
+
+// Interactor is optionally implemented by plugin runtimes that like and
+// collect a work and follow its author (manifest capability "interact");
+// on false undoes it.
+type Interactor interface {
+	Interact(ctx context.Context, workID, action string, on bool) error
 }
 
 type EpisodeItem struct {

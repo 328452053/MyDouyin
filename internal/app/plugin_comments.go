@@ -28,6 +28,7 @@ type pluginComments struct {
 	replyTo   string // comment id being replied; "" posts a root comment
 	replyName string
 	wantFocus bool
+	composing bool // a note's comment box is open (plugin_note.go)
 	sending   bool
 	postErr   string
 }

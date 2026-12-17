@@ -235,3 +235,75 @@ func TestXHSVideoChannelFallsBackToRecommendVideos(t *testing.T) {
 		t.Fatalf("requests = %s", got)
 	}
 }
+
+// A note's detail carries what the site's note page shows beside it: the
+// author, date and place, topics, counts and the viewer's own like, collect
+// and follow. Signed in, interact likes, collects and follows through the
+// web's endpoints, and undoes each.
+func TestXHSNoteSocialAndInteract(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		posts []string
+	)
+	inst := openXHSAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/sns/web/v2/user/me":
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"user_id":"u42","nickname":"me"}}`))
+		case "/api/sns/web/v1/feed":
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"items":[{"id":"66f000000000000000000001","note_card":{
+				"type":"normal","title":"不敢细想","desc":"正文 #旅行[话题]#","time":1797400000000,"ip_location":"黑龙江",
+				"user":{"user_id":"a1","nickname":"作者","avatar":"https://sns-avatar-qc.xhscdn.com/a.jpg"},
+				"tag_list":[{"name":"旅行"}],
+				"interact_info":{"liked":true,"liked_count":"4801","collected_count":"332","comment_count":"328","relation":"follows"},
+				"image_list":[{"url_default":"https://sns-webpic-qc.xhscdn.com/1.jpg","width":1080,"height":1440}]}}]}}`))
+		default:
+			b, _ := io.ReadAll(r.Body)
+			if !strings.Contains(r.URL.Path, "/note/") && !strings.Contains(r.URL.Path, "/user/") {
+				_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{}}`))
+				return // session bootstrap
+			}
+			mu.Lock()
+			posts = append(posts, r.URL.Path+" "+string(b))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{}}`))
+		}
+	}))
+	ctx := context.Background()
+	id := "66f000000000000000000001"
+	d, err := inst.Detail(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := d.Social
+	if s == nil || s.AuthorID != "a1" || s.AuthorName != "作者" || s.Location != "黑龙江" || s.TimeText == "" ||
+		s.Likes != 4801 || s.Collects != 332 || s.Comments != 328 || !s.Liked || s.Collected || !s.Following ||
+		len(s.Tags) != 1 || s.Tags[0] != "旅行" {
+		t.Fatalf("social = %+v", s)
+	}
+	if err := inst.Interact(ctx, id, InteractLike, true); err == nil {
+		t.Fatal("a guest's like went through")
+	}
+	if err := inst.ImportCookie("a1=abc; web_session=s1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		action string
+		on     bool
+	}{{InteractLike, true}, {InteractLike, false}, {InteractCollect, true}, {InteractCollect, false}, {InteractFollow, true}, {InteractFollow, false}} {
+		if err := inst.Interact(ctx, id, step.action, step.on); err != nil {
+			t.Fatalf("%s %v: %v", step.action, step.on, err)
+		}
+	}
+	want := []string{
+		`/api/sns/web/v1/note/like {"note_oid":"` + id + `"}`,
+		`/api/sns/web/v1/note/dislike {"note_oid":"` + id + `"}`,
+		`/api/sns/web/v1/note/collect {"note_id":"` + id + `"}`,
+		`/api/sns/web/v1/note/uncollect {"note_ids":"` + id + `"}`,
+		`/api/sns/web/v1/user/follow {"target_user_id":"a1"}`,
+		`/api/sns/web/v1/user/unfollow {"target_user_id":"a1"}`,
+	}
+	if strings.Join(posts, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("posts:\n%s\nwant:\n%s", strings.Join(posts, "\n"), strings.Join(want, "\n"))
+	}
+}
