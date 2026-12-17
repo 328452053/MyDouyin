@@ -1475,6 +1475,24 @@ var settingsKeyScopes = []struct {
 	{"fanqie", "番茄阅读"},
 }
 
+// keyNote is what 快捷键 says under action id: what a key taken system wide
+// does, or why it could not be taken.
+func (a *app) keyNote(id keyActionID) string {
+	switch id {
+	case actBoss:
+		return onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
+	case actStealth:
+		return onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
+	case actGlobalPlay:
+		return onOff(a.globalPlayErr != "", a.globalPlayErr, globalPlayKeyNote)
+	case actGlobalMute:
+		return onOff(a.globalMuteErr != "", a.globalMuteErr, globalMuteKeyNote)
+	case actAppMute:
+		return appMuteKeyNote
+	}
+	return ""
+}
+
 func keyGroupScope(title string) string {
 	switch title {
 	case "窗口":
@@ -3099,18 +3117,7 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 		}
 		var acts []keyActionID
 		for _, id := range g.acts {
-			act := keyActions[id]
-			desc := ""
-			if id == actBoss {
-				desc = onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
-			}
-			if id == actStealth {
-				desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
-			}
-			if id == actGlobalPlay {
-				desc = onOff(a.globalPlayErr != "", a.globalPlayErr, globalPlayKeyNote)
-			}
-			if matches(g.title, act.what, desc, a.bound(id).name) {
+			if matches(g.title, keyActions[id].what, a.keyNote(id), a.bound(id).name) {
 				acts = append(acts, id)
 			}
 		}
@@ -3126,17 +3133,7 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 				act := keyActions[id]
 				r := a.keyRec
 				if r == nil || r.id != id {
-					desc := ""
-					if id == actBoss {
-						desc = onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
-					}
-					if id == actStealth {
-						desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
-					}
-					if id == actGlobalPlay {
-						desc = onOff(a.globalPlayErr != "", a.globalPlayErr, globalPlayKeyNote)
-					}
-					s.row(act.what, desc, func() {
+					s.row(act.what, a.keyNote(id), func() {
 						b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))
 						pill(b, a.bound(id).name, onOff(b.Hovered(), pal.accent, pal.hairline))
 						if b.Clicked() {

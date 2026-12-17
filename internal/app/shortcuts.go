@@ -122,6 +122,8 @@ const (
 	actFocusSearch
 	actPrev
 	actNext
+	actAppMute
+	actGlobalMute
 	actCount
 	actNone keyActionID = -1
 )
@@ -290,8 +292,12 @@ var keyActions = [actCount]keyAction{
 
 	// None by default: a key taken system wide is taken from every app.
 	actBoss:       {"boss", scopeGlobal, "老板键", nil, nil},
-	actStealth:    {"stealth", scopeGlobal, "隐身模式", nil, nil},         // #370
-	actGlobalPlay: {"globalPlay", scopeGlobal, "全局播放 / 暂停", nil, nil}, // #531
+	actStealth:    {"stealth", scopeGlobal, "隐身模式", nil, nil},           // #370
+	actGlobalPlay: {"globalPlay", scopeGlobal, "全局播放 / 暂停", nil, nil},   // #531
+	actGlobalMute: {"globalMute", scopeGlobal, "全局静音 / 取消静音", nil, nil}, // #981
+	// #981: the window's, wherever it is; none by default, so that it takes
+	// no key from anyone.
+	actAppMute: {"appMute", scopeWindow, "应用静音 / 取消静音", nil, nil},
 }
 
 // fixedKey is a key 快捷键 lists that cannot be bound elsewhere: one view
@@ -351,7 +357,7 @@ var keyGroups = []struct {
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
-	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actBoss, actStealth, actGlobalPlay}},
+	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actAppMute, actBoss, actStealth, actGlobalPlay, actGlobalMute}},
 	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
@@ -684,6 +690,8 @@ func (a *app) recordKey(ev ui.InputEvent) {
 			r.note = "隐身模式在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
 		case actGlobalPlay:
 			r.note = "全局播放 / 暂停在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+		case actGlobalMute:
+			r.note = "全局静音在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
 		}
 		return
 	}
@@ -1292,10 +1300,15 @@ func nudgedVolume(base, delta float64) float64 {
 	return v
 }
 
-// nudgeVolume turns the sound up or down by d, unmuted.
+// nudgeVolume turns the sound up or down by d, unmuted. Under 全局静音 the
+// volume changes for after it, and the indicator says the sound stays off.
 func (a *app) nudgeVolume(d float64) {
-	a.setVolume(nudgedVolume(a.loudness(), d), false)
-	a.indicate("音量", fmt.Sprintf("%d%%", int(math.Round(a.loudness()*100))))
+	base := a.volume
+	if a.muted {
+		base = 0
+	}
+	a.setVolume(nudgedVolume(base, d), false)
+	a.indicate(onOff(a.globalMute, "音量（已全局静音）", "音量"), fmt.Sprintf("%d%%", int(math.Round(a.volume*100))))
 }
 
 // indicatorFade is how long the stage's indicator takes to fade out.

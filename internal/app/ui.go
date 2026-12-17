@@ -531,6 +531,7 @@ func (a *app) view(c *ui.Context) {
 				}
 			})
 		}
+		a.appMuteKeys(c) // #981
 		if a.hgPlaying() && a.hg.player != nil {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}
@@ -3218,6 +3219,7 @@ func (a *app) pipView(c *ui.Context) {
 		}
 	})
 	a.playerKeys(c, false, true)
+	a.appMuteKeys(c)
 	if lcell != nil {
 		a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(ls, d) })
 	}
@@ -4540,13 +4542,16 @@ func (a *app) speedMenu(c *ui.Context) {
 }
 
 func (a *app) speakerButton(c *ui.Context) ui.Element {
-	// Silent is muted, or a slider dragged to zero: either way the speaker
-	// offers sound, and a click brings it back.
-	silent := a.muted || a.volume == 0
+	// Silent is muted, a slider dragged to zero or 全局静音 (#981): any way
+	// the speaker offers sound, and a click brings it back.
+	silent := a.muted || a.volume == 0 || a.globalMute
 	b := iconButton(c.Key("volume"), onOff(silent, iconMuted, iconVolume), 17, white, onOff(silent, "取消静音", "静音")).
 		HandleInput(a.volumeWheel(a.nudgeVolume))
 	if b.Clicked() {
 		if silent {
+			if a.globalMute {
+				a.setGlobalMute(false)
+			}
 			if a.volume == 0 {
 				a.volume = 0.5
 			}

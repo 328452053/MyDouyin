@@ -323,7 +323,9 @@ func (cell *liveCell) applyVolume(gain float64, muted bool) {
 		return
 	}
 	effGain := gain
-	if muted {
+	// A detached window's cell keeps its own sound, but not under 全局静音
+	// (#981); the hub's cells have it from a.sound already.
+	if muted || cell.owner != nil && cell.owner.app.globalMute {
 		effGain = 0
 	}
 	if cell.pl.live != nil {
