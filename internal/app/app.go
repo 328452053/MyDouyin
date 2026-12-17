@@ -1609,9 +1609,20 @@ func (a *app) write(s *slot, busy, on *bool, n *int, send func(string, bool) err
 		return
 	}
 	turn(on, n, !*on)
+	a.toast = turnedToast(what == "收藏", *on)
 	if !*busy {
 		a.sendWrite(s, busy, on, n, send, what, !*on)
 	}
+}
+
+// turnedToast is what a like or a save (收藏) says as it turns (#967): in
+// 清屏 and full screen the rail with its icons is hidden, and a key or a
+// double click turns it with the eyes on the picture.
+func turnedToast(save, on bool) string {
+	if save {
+		return onOff(on, "已收藏", "已取消收藏")
+	}
+	return onOff(on, "已点赞", "已取消点赞")
 }
 
 // turn sets on to want, n counting it.
@@ -1684,6 +1695,7 @@ func (a *app) toggleCommentLike(sh *sheet, id string, reply bool) {
 		step = -1
 	}
 	cm.Liked, cm.Likes = want, cm.Likes+step
+	a.toast = onOff(want, "已赞评论", "已取消评论赞")
 	if sh.liking == nil {
 		sh.liking = map[string]bool{}
 	}
