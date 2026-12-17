@@ -691,7 +691,8 @@ type ChapterContent struct {
 	// ProgressAt is when that record was last written, from any device
 	// (Unix milliseconds; 0 when the plugin keeps no record or does not say).
 	ProgressAt int64 `json:"progress_at,omitempty"`
-	// Images are the chapter's pictures, each standing in an empty paragraph.
+	// Images are the chapter's pictures, each standing in an empty paragraph
+	// or, Inline, at a U+FFFC in a paragraph's text.
 	Images []ChapterImage `json:"images,omitempty"`
 }
 
@@ -701,6 +702,10 @@ type ChapterImage struct {
 	Index int     `json:"index"`
 	URL   string  `json:"url"`
 	Ratio float64 `json:"ratio,omitempty"`
+	// Inline: a picture inside the paragraph's text (a rare character the
+	// book has no glyph for), at its next U+FFFC rather than a paragraph of
+	// its own, shown at the text's size.
+	Inline bool `json:"inline,omitempty"`
 }
 
 // ChapterProgress is a reading position upload for one chapter.

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -186,10 +187,12 @@ func TestPluginCookieFromInput(t *testing.T) {
 // (on another device) in chapter 2 at paragraph 40.
 type fakeBookPlugin struct {
 	fakeShelfPlugin
-	saved   []plugin.ChapterProgress
-	locked  bool      // every chapter a short preview behind a paywall
-	picture bool      // chapter 2 opens with a tall picture, then one line of text
-	readAt  time.Time // when the record (chapter 2, paragraph 40) was written; zero for no time
+	saved    []plugin.ChapterProgress
+	locked   bool      // every chapter a short preview behind a paywall
+	picture  bool      // chapter 2 opens with a tall picture, then one line of text
+	readAt   time.Time // when the record (chapter 2, paragraph 40) was written; zero for no time
+	glyph    bool      // chapter 2 is a sentence with a rare character set as a picture
+	glyphURL string
 }
 
 func (f *fakeBookPlugin) AllEpisodes(context.Context, string) ([]plugin.EpisodeItem, error) {
@@ -216,6 +219,10 @@ func (f *fakeBookPlugin) ReadChapter(_ context.Context, bookID, itemID string) (
 		}
 		if !f.readAt.IsZero() && itemID == "c2" {
 			ch.ProgressAt = f.readAt.UnixMilli()
+		}
+		if f.glyph {
+			ch.Paragraphs, ch.Paragraph = []string{"来自山乡圪\uFFFC，谁没在野山野地里吃过饭呢？", "下一段。"}, 0
+			ch.Images = []plugin.ChapterImage{{Index: 0, URL: cmp.Or(f.glyphURL, "https://img.example/leng.png"), Ratio: 1.143, Inline: true}}
 		}
 		if f.picture {
 			ch.Paragraphs, ch.Paragraph = []string{"", "图后的文字"}, 0
@@ -456,6 +463,36 @@ func TestReaderPluginReadingSection(t *testing.T) {
 	}
 	if want := []string{"手机读的|已读 10%", "这里读的|读到 第三章", "两边都读|已读 40%"}; !slices.Equal(got, want) {
 		t.Fatalf("继续阅读 = %q, want %q", got, want)
+	}
+}
+
+// A rare character the book sets as a picture stays in its sentence, a
+// character wide, in the single page and the two-page spread; it is not a
+// picture paragraph of its own.
+func TestReaderPluginInlineGlyph(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{fqPageModePaged, fqPageModeDouble} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			env, p := newBookPluginEnv(t, &fakeBookPlugin{glyph: true})
+			env.tt.SetSize(1400, 900)
+			env.a.fqPageMode = mode
+			env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书"})
+			env.wait(t, "the chapter", func() bool { return env.a.fqHosted() && env.tt.HasText("下一段。") })
+			env.tt.Frame()
+			rd := &env.a.fq.reader
+			if !env.tt.HasText("来自山乡圪\u3000，谁没在野山野地里吃过饭呢？") {
+				t.Fatalf("sentence not shown with the character's place: %q", env.tt.Texts())
+			}
+			if len(rd.chapter.Images) != 0 || len(rd.inlineAt[0]) != 1 || rd.inlineAt[0][0] != len("来自山乡圪") {
+				t.Fatalf("pictures %v, inline at %v", rd.chapter.Images, rd.inlineAt)
+			}
+			if mode == fqPageModePaged {
+				if gap := rd.paraY[1] - rd.paraY[0]; gap > 120 {
+					t.Fatalf("the sentence is %.0f tall, a picture's height", gap)
+				}
+			}
+		})
 	}
 }
 

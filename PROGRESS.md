@@ -1,5 +1,14 @@
 # PROGRESS
 
+## MyWXRead 生僻字图片排在句子里，不再当插图（2026-12-17）
+
+- 用户报《平凡的世界》第一章出现半页大的「塄」。原文是 `山乡圪<img class="s-pic" … data-w="175px" data-ratio="1.143"/>，谁没在…`：书里没有字形的生僻字用图代替，网页按字号排在行内。上次的插图解析把文字段里的图也拎成了单独的插图段（宽 175px 过了 60px 的小图门槛），句子里反而少了这个字。
+- 插件（`chapter.ts` `xhtmlContent`）：文字段里的图原地留 U+FFFC，`images` 记 `inline: true`；脚注角标（note 类、相对路径）连占位符一起去掉；只有图没有字的段落照旧当插图。进度定位的探针取占位符前面的字。
+- 桌面（`prepareChapter`）把 U+FFFC 换成同为 3 字节的全角空格并记下位置 `rd.inlineAt`；`fqReaderInlinePictures` 用 `ShapeText` + `CaretAt(…, TextDownstream)` 求出那个空格的位置，把图按一个字宽、按比例的高度（最多 1.3 个字高）叠上去。单页用段落外包盒子上一帧的宽度排版，双页用 `layout.textW` 并只画落在本页切片里的。核心层给 TV/手机的正文去掉占位符（它们不画图）。
+- 验证：`TestWeReadWireDecryptsEncryptedFragments`（s-pic 留在句子里且标 inline）、`TestWeReadCryptoGoldens`（脚注角标仍去掉）、`TestReaderPluginInlineGlyph`（单页/双页：句子显示一个字宽空位、不产生插图段、段高是一行）。真实账号离屏渲染该章：大图消失，「圪塄」在句中；用真实「塄」字图片渲染确认大小与正文一致。开发数据里 11 本书的微信读书章节缓存移到临时目录（旧格式）。
+- 市场版 0.2.0 不跟进这次改动：v0.3.21 不认识 U+FFFC，会把它显示成方框。
+- **发现的问题（未修）**：扫码登录约 1.5 小时后会被登出。`/web/login/renewal` 回 `-2013 鉴权失败` 并下发清空 `wr_vid/wr_skey/wr_rt/wr_pf` 的 Set-Cookie。网页版扫码确认后还会调 `/web/login/weblogin {vid, skey, code, fp, uid}` 换正式 Cookie（`wr_rt` 与指纹绑定），插件跳过了这一步，直接把 `accessToken` 写成 `wr_skey`。修复需要真实扫码验证。
+
 ## MyXHS 照网页版：5 列、宽侧栏、大搜索框、笔记详情页，点赞/收藏/关注（2026-12-17）
 
 - 瀑布流：最小列宽 250，最多 5 列（`plugin_waterfall.go`），窗口铺满时和网页一样是 5 列。

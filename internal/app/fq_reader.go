@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -261,6 +262,7 @@ type fqReaderState struct {
 	preparedParaLen  int
 	trimmedParas     []string
 	indentedParas    []string
+	inlineAt         map[int][]int // byte offsets in trimmedParas[i] of the spaces standing for ch.InlineImages[i]
 	scrollKey        string
 	chapterWordCount int
 	chapterWordLabel string
@@ -774,8 +776,25 @@ func (rd *fqReaderState) prepareChapter(ch *fq.ChapterContent) {
 		rd.indentedParas = rd.indentedParas[:n]
 	}
 	words := 0
+	clear(rd.inlineAt)
 	for i, raw := range ch.Paragraphs {
 		t := strings.TrimSpace(raw)
+		if strings.Contains(t, fqInlineMark) {
+			// A picture in the text takes an ideographic space, one character
+			// wide and the same three bytes, which fqReaderInlinePictures covers.
+			if rd.inlineAt == nil {
+				rd.inlineAt = map[int][]int{}
+			}
+			for off := 0; ; {
+				at := strings.Index(t[off:], fqInlineMark)
+				if at < 0 {
+					break
+				}
+				rd.inlineAt[i] = append(rd.inlineAt[i], off+at)
+				off += at + len(fqInlineMark)
+			}
+			t = strings.ReplaceAll(t, fqInlineMark, "\u3000")
+		}
 		rd.trimmedParas[i] = t
 		if t != "" && fqNeedsIndent(t) {
 			rd.indentedParas[i] = "\u3000\u3000" + t
@@ -2543,6 +2562,27 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 					el.Selectable().SelectionColor(selColor)
 				}
 			}
+			if offs := rd.inlineAt[i]; len(offs) > 0 {
+				// The text in a box of its own, whose last width is the one it wraps at.
+				text := renderPara
+				renderPara = func() {
+					tb := ui.Box(c.Key("fq-para-inline"))
+					w := tb.Bounds().W
+					tb.Children(func() {
+						shown := p
+						if indentOn && i < len(rd.indentedParas) {
+							shown = rd.indentedParas[i]
+						}
+						prefix := len(shown) - len(p)
+						at := make([]int, len(offs))
+						for k, off := range offs {
+							at[k] = prefix + off
+						}
+						a.fqReaderInlinePictures(c, f, shown, at, ch.InlineImages[i], ui.Font{Family: customFont, Size: fontSize, LineHeight: lineH}, w)
+						text()
+					})
+				}
+			}
 			row.Children(func() {
 				switch {
 				case isTTSPara:
@@ -3887,4 +3927,31 @@ func (a *app) fqReaderImage(c *ui.Context, f *fqApp, rp fqReaderPalette, im fq.C
 		}
 		box.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Contain) })
 	})
+}
+
+// fqInlineMark stands for a picture inside a paragraph's text (U+FFFC,
+// OBJECT REPLACEMENT CHARACTER): a rare character the book has no glyph for.
+const fqInlineMark = "\uFFFC"
+
+// fqReaderInlinePictures draws a paragraph's inline pictures, a character
+// high, over the ideographic spaces standing for them at byte offsets at of
+// shown, which is laid out in font at width w as the text drawn after it.
+func (a *app) fqReaderInlinePictures(c *ui.Context, f *fqApp, shown string, at []int, pics []fq.ChapterImage, font ui.Font, w float32) {
+	if w <= 0 {
+		return
+	}
+	lt := ui.ShapeText(shown, font, w)
+	for k, off := range at {
+		if k >= len(pics) || off < 0 || off > len(shown) {
+			break
+		}
+		r := lt.CaretAt(ui.TextCaretPosition{Index: len(utf16.Encode([]rune(shown[:off]))), Affinity: ui.TextDownstream})
+		// A character wide; as tall as the picture's shape makes it there,
+		// which for a glyph drawn taller than wide is a little over a character.
+		h := font.Size * min(max(float32(pics[k].Ratio), 1), 1.3)
+		box := ui.Box(c).Absolute().Left(r.X).Top(r.Y+(r.H-h)/2).Size(font.Size, h).PassThrough()
+		if bmp := f.img.getSized(pics[k].URL, 160); bmp != nil {
+			box.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Contain) })
+		}
+	}
 }

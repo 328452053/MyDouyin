@@ -132,20 +132,29 @@ func (s *pluginBookSource) Chapter(ctx context.Context, bookID, itemID string) (
 	}
 	book, _ := s.summary(bookID)
 	var images map[int]fq.ChapterImage
+	var inline map[int][]fq.ChapterImage
 	for _, im := range ch.Images {
 		if im.Index < 0 || im.Index >= len(ch.Paragraphs) || im.URL == "" {
+			continue
+		}
+		pic := fq.ChapterImage{URL: im.URL, Ratio: im.Ratio}
+		if im.Inline {
+			if inline == nil {
+				inline = map[int][]fq.ChapterImage{}
+			}
+			inline[im.Index] = append(inline[im.Index], pic)
 			continue
 		}
 		if images == nil {
 			images = map[int]fq.ChapterImage{}
 		}
-		images[im.Index] = fq.ChapterImage{URL: im.URL, Ratio: im.Ratio}
+		images[im.Index] = pic
 	}
 	return &fq.ChapterContent{
 		BookID: bookID, ItemID: ch.ItemID, SourceID: pluginBookSourceID(s.inst.ID()),
 		Title: ch.Title, BookName: book.Title, Author: book.Author,
 		Order: ch.Index + 1, PrevItemID: ch.PrevID, NextItemID: ch.NextID,
-		Paragraphs: ch.Paragraphs, Images: images, Locked: ch.Locked, LockReason: ch.Notice,
+		Paragraphs: ch.Paragraphs, Images: images, InlineImages: inline, Locked: ch.Locked, LockReason: ch.Notice,
 		SourceName: s.inst.Manifest().Label,
 	}, nil
 }

@@ -1007,6 +1007,21 @@ func (a *app) fqReaderDualLeaf(c *ui.Context, f *fqApp, rd *fqReaderState, rp fq
 						}
 
 						row.Children(func() {
+							if offs := rd.inlineAt[b.paraIdx]; len(offs) > 0 {
+								shown, prefix := sliceText, 0
+								if sliceIndent {
+									shown, prefix = "\u3000\u3000"+sliceText, len("\u3000\u3000")
+								}
+								var at []int
+								var pics []fq.ChapterImage
+								for k, off := range offs {
+									if off >= sliceStart && off < sliceEnd && k < len(ch.InlineImages[b.paraIdx]) {
+										at = append(at, prefix+off-sliceStart)
+										pics = append(pics, ch.InlineImages[b.paraIdx][k])
+									}
+								}
+								a.fqReaderInlinePictures(c, f, shown, at, pics, ui.Font{Family: shapeFont, Size: fontSize, LineHeight: lineH}, layout.textW)
+							}
 							if isTTSPara || isCommentPara {
 								shown := sliceText
 								if sliceIndent {

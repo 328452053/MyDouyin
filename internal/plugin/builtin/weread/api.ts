@@ -486,8 +486,9 @@ export async function readChapterText(bookId: string, chapterUid: number, format
   const source = isTxt ? plain.text : plain.html;
   const preview = !isTxt && !!plain.html && plain.html.indexOf("<") < 0;
   const { paragraphs, images } = isTxt || preview ? { paragraphs: splitLines(source), images: [] } : xhtmlContent(plain.html);
-  const probes = paragraphs.slice();
-  for (const im of images) probes[im.index] = im.url;
+  // 段落在正文里的开头：插图段用图片地址，行内图（U+FFFC）之后的字在原文里隔着 <img>。
+  const probes = paragraphs.map((p) => p.split("\uFFFC")[0]);
+  for (const im of images) if (!im.inline) probes[im.index] = im.url;
   return { paragraphs, images, offsets: paragraphOffsets(source, probes), empty: plain.empty || !source, preview };
 }
 

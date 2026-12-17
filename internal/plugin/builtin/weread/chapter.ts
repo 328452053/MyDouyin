@@ -262,16 +262,22 @@ function scanTagEnd(s: string, from: number): number {
 
 // collect：与 Go 版一致——收集节点全部后代文本（内联标签不切断），
 // 即使内部嵌套块级元素也并入本段。
-function collectText(node: XmlNode, out: string[]): void {
+// imgs 不为空时，图片在文字里的位置留一个 U+FFFC，图按顺序记进 imgs。
+function collectText(node: XmlNode, out: string[], imgs?: XmlNode[]): void {
   for (let i = 0; i < node.children.length; i++) {
     const c = node.children[i];
     if (c.tag === "") {
       out.push(c.text);
+    } else if (c.tag === "img" && imgs) {
+      out.push(OBJ);
+      imgs.push(c);
     } else {
-      collectText(c, out);
+      collectText(c, out, imgs);
     }
   }
 }
+
+const OBJ = "\uFFFC";
 
 // ChapterImage 是正文里的一张插图：paragraphs[index] 是它占的空段，
 // ratio 是高/宽（网页版 img 的 data-ratio），不知道时为 0。
@@ -279,6 +285,9 @@ export interface ChapterImage {
   index: number;
   url: string;
   ratio: number;
+  // inline：句子里的图（书里没有字形的生僻字，如 class="s-pic"），不占段：
+  // paragraphs[index] 里按顺序的 U+FFFC 就是它们的位置，按字号显示。
+  inline?: boolean;
 }
 
 export interface XhtmlContent {
@@ -292,11 +301,6 @@ function isDecor(node: XmlNode): boolean {
   return /basemap/i.test((node.attrs && node.attrs["class"]) || "");
 }
 
-function collectImages(node: XmlNode, out: XmlNode[]): void {
-  if (isDecor(node)) return;
-  if (node.tag === "img") out.push(node);
-  for (let i = 0; i < node.children.length; i++) collectImages(node.children[i], out);
-}
 
 // 行内小图（注释角标、生僻字图）不当插图：宽度不到 60px 或注释类。
 function imageOf(img: XmlNode): { url: string; ratio: number } | null {
@@ -334,6 +338,19 @@ export function xhtmlContent(xhtml: string): XhtmlContent {
       paras.push("");
     }
   };
+  // 文字段里的图是句子的一部分：留下占位符，记成这一段的行内图；
+  // 脚注角标（note 类、相对路径）不是正文，连占位符一起去掉。
+  const inlineText = (t: string, imgs: XmlNode[]): string => {
+    let k = 0;
+    return t.split(OBJ).reduce((acc, piece) => {
+      const img = imgs[k++];
+      const a = (img && img.attrs) || {};
+      const url = (a["src"] || "").trim();
+      if (!/^https?:\/\//.test(url) || /note/i.test(a["class"] || "")) return acc + piece;
+      images.push({ index: paras.length, url, ratio: parseFloat(a["data-ratio"] || "") || 0, inline: true });
+      return acc + OBJ + piece;
+    });
+  };
   // decor：在装饰底图页里，照常出文字段，不出图。
   const walk = (node: XmlNode, decor: boolean): void => {
     for (let i = 0; i < node.children.length; i++) {
@@ -341,12 +358,12 @@ export function xhtmlContent(xhtml: string): XhtmlContent {
       const inDecor = decor || isDecor(c);
       if (c.tag !== "" && BLOCK_TAGS[c.tag]) {
         const parts: string[] = [];
-        collectText(c, parts);
+        const imgs: XmlNode[] = [];
+        collectText(c, parts, imgs);
         const t = parts.join("").replace(/^\s+|\s+$/g, "");
-        if (t !== "") paras.push(t);
-        if (!inDecor) {
-          const imgs: XmlNode[] = [];
-          collectImages(c, imgs);
+        if (t.split(OBJ).join("") !== "") {
+          paras.push(inlineText(t, imgs));
+        } else if (!inDecor) {
           pushImages(imgs);
         }
         continue;

@@ -265,18 +265,21 @@ type ChapterContent struct {
 	Paragraphs       []string `json:"paragraphs"`
 	ParagraphIndices []int    `json:"paragraph_indices,omitempty"`
 	// Images are pictures standing in empty paragraphs, by paragraph index.
-	Images          map[int]ChapterImage `json:"images,omitempty"`
-	Locked          bool                 `json:"locked,omitempty"`
-	NeedPay         int                  `json:"need_pay,omitempty"`
-	PaidPublication bool                 `json:"paid_publication,omitempty"`
-	PaidStory       bool                 `json:"paid_story,omitempty"`
-	LockReason      string               `json:"lock_reason,omitempty"`
-	FontID          string               `json:"font_id,omitempty"`
-	FontUnmapped    bool                 `json:"font_unmapped,omitempty"`
-	RawFontURL      string               `json:"raw_font_url,omitempty"`
-	SourceName      string               `json:"source_name,omitempty"`
-	Cached          bool                 `json:"cached,omitempty"`
-	FetchedAt       time.Time            `json:"fetched_at,omitempty"`
+	// InlineImages are pictures inside a paragraph's text (rare characters a
+	// book has no glyph for), one for each U+FFFC in it, in order.
+	InlineImages    map[int][]ChapterImage `json:"inline_images,omitempty"`
+	Images          map[int]ChapterImage   `json:"images,omitempty"`
+	Locked          bool                   `json:"locked,omitempty"`
+	NeedPay         int                    `json:"need_pay,omitempty"`
+	PaidPublication bool                   `json:"paid_publication,omitempty"`
+	PaidStory       bool                   `json:"paid_story,omitempty"`
+	LockReason      string                 `json:"lock_reason,omitempty"`
+	FontID          string                 `json:"font_id,omitempty"`
+	FontUnmapped    bool                   `json:"font_unmapped,omitempty"`
+	RawFontURL      string                 `json:"raw_font_url,omitempty"`
+	SourceName      string                 `json:"source_name,omitempty"`
+	Cached          bool                   `json:"cached,omitempty"`
+	FetchedAt       time.Time              `json:"fetched_at,omitempty"`
 }
 
 // ChapterImage is a picture in a chapter; Ratio is its height over its
