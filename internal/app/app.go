@@ -6489,6 +6489,7 @@ func Run() error {
 		if f := stallFile(); f != "" {
 			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
 		}
+		healLaunchWindowState(runtime.GOOS)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     tl(a.windowTitle()),
 			Hidden:    os.Getenv("DY_LIVE_WRITE") != "",
@@ -6496,7 +6497,7 @@ func Run() error {
 			Height:    launchWinH,
 			MinWidth:  minWinW,
 			MinHeight: minWinH,
-			StateKey:  "main",
+			StateKey:  mainStateKey,
 			// As MySpotify's: no title bar, the window buttons inset at the top left.
 			TitleBarStyle:        mygo.TitleBarHidden,
 			TitleBarHeight:       topBarHeight,
