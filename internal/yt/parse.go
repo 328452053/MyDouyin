@@ -337,6 +337,32 @@ func normalizeThumb(videoID, u string) string {
 	return ""
 }
 
+func watchedPercent(raw any) int {
+	if f, ok := raw.(float64); ok && (f < 0 || f > 100) {
+		return 0
+	}
+	if n := asInt(raw); n > 0 && n <= 100 {
+		return n
+	}
+	return 0
+}
+
+func parseThumbnailOverlays(v *Video, overlays any) {
+	for _, ov := range asSlice(overlays) {
+		if r := asMap(getPath(ov, "thumbnailOverlayResumePlaybackRenderer")); r != nil {
+			v.WatchedPercent = watchedPercent(r["percentDurationWatched"])
+		}
+		if r := asMap(getPath(ov, "thumbnailOverlayTimeStatusRenderer")); r != nil {
+			txt := textOf(r["text"])
+			if strings.Contains(asString(r["style"]), "LIVE") || strings.EqualFold(txt, "LIVE") || txt == "直播" {
+				v.IsLive = true
+			}
+			v.DurationText = cmp.Or(v.DurationText, txt)
+		}
+	}
+	v.DurationSec = parseDurationText(v.DurationText)
+}
+
 // parseLegacyVideoRenderer parses videoRenderer, compactVideoRenderer,
 // gridVideoRenderer, and playlistVideoRenderer objects.
 func parseLegacyVideoRenderer(m map[string]any) (Video, bool) {
@@ -364,20 +390,7 @@ func parseLegacyVideoRenderer(m map[string]any) (Video, bool) {
 	if v.ViewText == "" {
 		v.ViewText = textOf(m["viewCountText"])
 	}
-	if v.DurationText == "" {
-		// Check thumbnailOverlays for time status badge.
-		for _, ov := range asSlice(m["thumbnailOverlays"]) {
-			if tr := asMap(getPath(ov, "thumbnailOverlayTimeStatusRenderer")); tr != nil {
-				if style := asString(tr["style"]); style == "LIVE" {
-					v.IsLive = true
-				}
-				if t := textOf(tr["text"]); t != "" {
-					v.DurationText = t
-				}
-			}
-		}
-	}
-	v.DurationSec = parseDurationText(v.DurationText)
+	parseThumbnailOverlays(&v, m["thumbnailOverlays"])
 
 	// Author & ChannelID
 	for _, field := range []string{"ownerText", "longBylineText", "shortBylineText"} {
@@ -478,6 +491,9 @@ func parseLockupViewModel(m map[string]any) (Video, bool) {
 		thumb = getPath(image, "thumbnailViewModel")
 	}
 	v.Cover = normalizeThumb(v.ID, bestThumbnail(thumb))
+	for _, bar := range findAll(image, "thumbnailOverlayProgressBarViewModel") {
+		v.WatchedPercent = watchedPercent(bar["startPercent"])
+	}
 	for _, tb := range findAll(image, "thumbnailBadgeViewModel") {
 		txt := textOf(tb["text"])
 		if v.PlaylistID != "" {
@@ -575,23 +591,7 @@ func parseTileRenderer(m map[string]any) (Video, bool) {
 	hdr := asMap(getPath(m, "header", "tileHeaderRenderer"))
 	v.Title = title
 	v.Cover = normalizeThumb(v.ID, bestThumbnail(getPath(hdr, "thumbnail")))
-	for _, ov := range asSlice(getPath(hdr, "thumbnailOverlays")) {
-		ts := asMap(ov)
-		if ts == nil {
-			continue
-		}
-		if r := asMap(ts["thumbnailOverlayTimeStatusRenderer"]); r != nil {
-			txt := textOf(r["text"])
-			style := asString(r["style"])
-			if strings.Contains(style, "LIVE") || strings.EqualFold(txt, "LIVE") || txt == "直播" {
-				v.IsLive = true
-			}
-			if txt != "" && v.DurationText == "" {
-				v.DurationText = txt
-			}
-		}
-	}
-	v.DurationSec = parseDurationText(v.DurationText)
+	parseThumbnailOverlays(&v, hdr["thumbnailOverlays"])
 
 	// Parse metadata lines (line 0 = author/channel, subsequent lines = views/date)
 	for i, line := range asSlice(getPath(md, "lines")) {
