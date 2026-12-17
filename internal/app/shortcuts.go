@@ -124,6 +124,7 @@ const (
 	actNext
 	actAppMute
 	actGlobalMute
+	actVideoMute
 	actCount
 	actNone keyActionID = -1
 )
@@ -231,6 +232,8 @@ var keyActions = [actCount]keyAction{
 		}
 		a.toast = onOff(a.dmShows(a.shortMode()), "已开启弹幕", "已关闭弹幕")
 	}},
+	// Shift+M as B 站's 静音, whose scope this one's leaves (#980).
+	actVideoMute: {"videoMute", scopeDouyin, "临时单视频静音 / 取消静音", []keyCombo{{ui.Shift, ui.KeyM}}, func(a *app, s *slot) { a.toggleVideoMute(s) }},
 
 	actRotateVideo: {"rotateVideo", scopePlayer, "顺时针旋转画面 90°", key1(ui.KeyR), func(a *app, _ *slot) {
 		a.videoRotation.change(func(o *orientation) { o.turn(1) })
@@ -358,7 +361,7 @@ var keyGroups = []struct {
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
 	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actAppMute, actBoss, actStealth, actGlobalPlay, actGlobalMute}},
-	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actNotInterested, actRecommend}},
+	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actVideoMute, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
 	{"哔哩哔哩", []fixedKey{{"F5", "刷新首页、动态等当前列表或搜索结果"}}, []keyActionID{
@@ -553,6 +556,7 @@ func resolveKeys(overrides map[string]string) (b keyBindings) {
 		actBiliLater, actBiliFollow, actBiliPrev, actBiliNext, actBiliBack,
 		actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage,
 		actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind, actFQComments, actFQParaBubbles,
+		actVideoMute,
 	} {
 		act := keyActions[id]
 		if _, configured := overrides[act.id]; !configured {
@@ -996,7 +1000,7 @@ func (a *app) seekStart(c *ui.Context, pip bool) {
 // full screen in the main window, minimized behind it.
 var pipActs = map[keyActionID]bool{
 	actVolumeUp: true, actVolumeDown: true, actSpeedUp: true, actSpeedDown: true, actSpeedReset: true,
-	actClear: true, actDanmaku: true, actAutoNext: true, actHGNextDrama: true,
+	actClear: true, actDanmaku: true, actAutoNext: true, actVideoMute: true, actHGNextDrama: true,
 	actBiliDanmaku: true, actBiliMute: true, actBiliPrev: true, actBiliNext: true, actBiliAutoNext: true,
 }
 
@@ -1303,6 +1307,7 @@ func nudgedVolume(base, delta float64) float64 {
 // nudgeVolume turns the sound up or down by d, unmuted. Under 全局静音 the
 // volume changes for after it, and the indicator says the sound stays off.
 func (a *app) nudgeVolume(d float64) {
+	a.unmuteShownVideo() // #980: the video muted for itself has its sound back
 	base := a.volume
 	if a.muted {
 		base = 0

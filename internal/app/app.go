@@ -544,6 +544,11 @@ type app struct {
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
 	turnToastsOff   bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
 
+	// 临时单视频静音 (#980): the short videos muted for themselves, and
+	// whether the players have the sound of one now.
+	videoMutes  videoMutes
+	videoMuteOn bool
+
 	dockLabels     bool    // 侧栏显示文字: the dock's names stay under its icons (#151)
 	theater        bool    // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev    bool    // theater as it was when full screen came on, which leaving it by toggle restores (#24)
@@ -2115,10 +2120,10 @@ type atomicFloat struct{ bits atomic.Uint64 }
 func (f *atomicFloat) Load() float64   { return math.Float64frombits(f.bits.Load()) }
 func (f *atomicFloat) Store(v float64) { f.bits.Store(math.Float64bits(v)) }
 
-// loudness is the gain the sound plays at: the volume, or none when muted
-// or 全局静音 is on (#981).
+// loudness is the gain the sound plays at: the volume, or none when muted,
+// while 全局静音 is on (#981) or over a video muted for itself (#980).
 func (a *app) loudness() float64 {
-	if a.muted || a.globalMute {
+	if a.muted || a.globalMute || a.shownVideoMuted() {
 		return 0
 	}
 	return a.volume
@@ -2165,6 +2170,7 @@ func (a *app) setVolumeBoost(on bool, pct int) {
 func (a *app) setVolume(v float64, muted bool) {
 	a.volume, a.muted = max(0, min(a.maxVolume(), v)), muted
 	a.refreshTrayMenu()
+	a.videoMuteOn = a.shownVideoMuted()
 	g := a.loudness()
 	volumeNow.Store(g)
 	for _, p := range a.pages {

@@ -210,6 +210,10 @@ type settings struct {
 	HiddenDMs       hiddenDMs              `json:"hiddenDMs,omitempty"`
 	DMNotifications dmNotificationSettings `json:"dmNotifications"`
 
+	// MutedVideos are the short videos muted for themselves, by ID, oldest
+	// first, at most maxVideoMutes (#980).
+	MutedVideos []string `json:"mutedVideos,omitempty"`
+
 	// ModeSpeeds are each mode's speed by appMode.String, 1x left out (#217).
 	// nil, as written before, plays every mode at PlaybackSpeed.
 	ModeSpeeds map[string]float64 `json:"modeSpeeds,omitempty"`
@@ -417,6 +421,7 @@ func (s settings) equal(other settings) bool {
 		strings.TrimSpace(s.FQSidecarChapterPath) == strings.TrimSpace(other.FQSidecarChapterPath) &&
 		eqFQTTSSettings(s.FQTTS, other.FQTTS) &&
 		maps.Equal(s.KeyBindings, other.KeyBindings) &&
+		slices.Equal(s.MutedVideos, other.MutedVideos) &&
 		s.DMNotifications == other.DMNotifications &&
 		maps.EqualFunc(s.HiddenDMs, other.HiddenDMs, maps.Equal[map[string]int64, map[string]int64])
 }
@@ -808,6 +813,7 @@ func (a *app) loadSettings(file string) {
 	a.volumeStepPct = s.VolumeStepPercent
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
+	a.videoMutes.load(s.MutedVideos)
 	a.hiddenDMs = s.HiddenDMs
 	a.dmPrefs = s.DMNotifications
 	a.dmPrefs.normalize()
@@ -1108,6 +1114,7 @@ func (a *app) current() settings {
 		AISubAuto:             a.aiSub.autoEnable,
 		Lang:                  uiLang(),
 		KeyBindings:           a.keyOverrides,
+		MutedVideos:           a.videoMutes.ids,
 		HiddenDMs:             a.hiddenDMs,
 		DMNotifications:       a.dmPrefs.withDefaults(),
 
@@ -1273,6 +1280,7 @@ func (a *app) saveSettings() {
 	}
 	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
 	s.KeyBindings = maps.Clone(s.KeyBindings)
+	s.MutedVideos = slices.Clone(s.MutedVideos)
 	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
 	a.saved = s
 	w.mu.Lock()

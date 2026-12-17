@@ -126,13 +126,14 @@ func (a *app) movable(m appMode) bool {
 }
 
 // sound is the gain and the mute m's player plays at: the volume and the
-// mute of the pane m shows in, silent under 全局静音 (#981).
+// mute of the pane m shows in, silent under 全局静音 (#981) and over a
+// short video muted for itself (#980).
 func (a *app) sound(m appMode) (float64, bool) {
 	volume, muted := a.volume, a.muted
 	if a.split.on && m == a.split.side {
 		volume, muted = a.sideVolume(), a.split.sideMuted
 	}
-	if muted || a.globalMute {
+	if muted || a.globalMute || m == a.mode && a.shownVideoMuted() {
 		return 0, true
 	}
 	return volume, false

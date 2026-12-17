@@ -468,6 +468,7 @@ func (a *app) view(c *ui.Context) {
 	a.syncClip() // as the slideshow moved on, or the mode changed
 	a.syncAwake()
 	a.syncNowPlaying()
+	a.syncVideoMute()
 	t.Accent, t.AccentText = pal.accent, white
 	t.Inverse, t.InverseText = onOff(pal.dark, white, ui.Hex("#11141e")), onOff(pal.dark, ui.Hex("#11141e"), white) // toasts': by default the text is the Background, clear here
 	t.Selection = pal.accent.Alpha(0.35)
@@ -3178,6 +3179,7 @@ func (a *app) inPip(c *ui.Context, cover *ui.Bitmap) {
 // leaves the main window minimized (#177), as a browser's
 // picture-in-picture does (#178). Escape is 回到主窗口.
 func (a *app) pipView(c *ui.Context) {
+	a.syncVideoMute() // the main window may not draw under 小窗
 	s := a.shownVideo()
 	shortVOD := s != nil && s.v.Live == nil && !s.v.IsAlbum()
 	var hp *hgPlayer
@@ -4542,13 +4544,15 @@ func (a *app) speedMenu(c *ui.Context) {
 }
 
 func (a *app) speakerButton(c *ui.Context) ui.Element {
-	// Silent is muted, a slider dragged to zero or 全局静音 (#981): any way
-	// the speaker offers sound, and a click brings it back.
-	silent := a.muted || a.volume == 0 || a.globalMute
+	// Silent is muted, a slider dragged to zero, 全局静音 (#981) or a video
+	// muted for itself (#980): any way the speaker offers sound, and a click
+	// brings it back.
+	silent := a.muted || a.volume == 0 || a.globalMute || a.shownVideoMuted()
 	b := iconButton(c.Key("volume"), onOff(silent, iconMuted, iconVolume), 17, white, onOff(silent, "取消静音", "静音")).
 		HandleInput(a.volumeWheel(a.nudgeVolume))
 	if b.Clicked() {
 		if silent {
+			a.unmuteShownVideo()
 			if a.globalMute {
 				a.setGlobalMute(false)
 			}
@@ -4572,6 +4576,7 @@ func (a *app) volumeButton(c *ui.Context) {
 	}
 	barMenuRect(c, "volume-menu", b, &a.volumeOpen, 48, func() {
 		if v, ok := a.volumeControl(c, "volume", "音量大小", a.loudness(), &a.volumeHeld); ok {
+			a.unmuteShownVideo() // #980
 			a.setVolume(v, false)
 		}
 	}, &a.volumeRect)

@@ -1,8 +1,10 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -139,5 +141,121 @@ func TestMute981GlobalHotkey(t *testing.T) {
 	next.resetKeys()
 	if len(nextHost.callbacks) != 0 || len(next.bound(actGlobalMute).combos) != 0 {
 		t.Fatalf("恢复默认 left %v", nextHost.callbacks)
+	}
+}
+
+// #980: Shift+M mutes the video showing alone. The next plays at the volume
+// set, going back to the muted one finds it muted, and Shift+M or a turn of
+// the volume over it gives it its sound back and forgets it.
+func TestMute980VideoMuteByID(t *testing.T) {
+	t.Parallel()
+	p, music := mutePage(3)
+	a := withRoots(&app{pages: []*page{p}, volume: 0.8})
+	tt := newTester(a)
+	tt.Frame()
+	press := func(mods ui.Modifiers, k ui.Key) {
+		t.Helper()
+		a.lastNav = time.Time{}
+		tt.Key(mods, k)
+		tt.Frame()
+		tt.Frame() // the frame after a step gives the players the new video's sound
+	}
+	// preload is video i's player opened ahead at the sound playing then.
+	preload := func(i int, vol float64) *fakeMusic {
+		m := &fakeMusic{vol: vol}
+		p.list[i].music = m
+		return m
+	}
+
+	press(ui.Shift, ui.KeyM)
+	if !a.videoMutes.has("A") || music[0].volume() != 0 || a.loudness() != 0 || a.indicator.label != "当前视频已临时静音" {
+		t.Fatalf("Shift+M on A: muted %v, music %g, loudness %g, indicator %q", a.videoMutes.has("A"), music[0].volume(), a.loudness(), a.indicator.label)
+	}
+	b := preload(1, 0)
+	press(0, ui.KeyS)
+	if a.cur().idx != 1 || b.volume() != 0.8 || a.loudness() != 0.8 {
+		t.Fatalf("on to B: at %d, music %g, loudness %g; want B at 0.8", a.cur().idx, b.volume(), a.loudness())
+	}
+	again := preload(0, 0.8)
+	press(0, ui.KeyW)
+	if a.cur().idx != 0 || again.volume() != 0 || a.loudness() != 0 {
+		t.Fatalf("back to A: at %d, music %g, loudness %g; want A silent", a.cur().idx, again.volume(), a.loudness())
+	}
+	press(ui.Shift, ui.KeyM)
+	if a.videoMutes.has("A") || again.volume() != 0.8 || a.indicator.label != "当前视频已恢复声音" {
+		t.Fatalf("Shift+M again: muted %v, music %g, indicator %q", a.videoMutes.has("A"), again.volume(), a.indicator.label)
+	}
+
+	press(ui.Shift, ui.KeyM)
+	press(ui.Shift, ui.KeyEqual) // 增大音量
+	if a.videoMutes.has("A") || a.volume != 0.9 || again.volume() != 0.9 {
+		t.Fatalf("volume up over A: muted %v, volume %g, music %g; want forgotten at 0.9", a.videoMutes.has("A"), a.volume, again.volume())
+	}
+}
+
+// #980 with #981: under 全局静音 every video is silent; lifted, the video
+// muted for itself stays muted and the others have their sound.
+func TestMute980GlobalMuteFirst(t *testing.T) {
+	t.Parallel()
+	p, music := mutePage(2)
+	a := withRoots(&app{pages: []*page{p}, volume: 0.7})
+	tt := newTester(a)
+	tt.Frame()
+	a.toggleVideoMute(a.shownVideo())
+	a.setGlobalMute(true)
+	if a.loudness() != 0 || music[0].volume() != 0 || music[1].volume() != 0 {
+		t.Fatalf("全局静音: loudness %g, A %g, B %g", a.loudness(), music[0].volume(), music[1].volume())
+	}
+	a.toggleVideoMute(a.shownVideo())
+	a.toggleVideoMute(a.shownVideo())
+	if a.indicator.label != "当前视频已临时静音" || a.loudness() != 0 {
+		t.Fatalf("toggled twice under 全局静音: %q loudness %g", a.indicator.label, a.loudness())
+	}
+	a.setGlobalMute(false)
+	if a.loudness() != 0 || music[0].volume() != 0 {
+		t.Fatalf("全局静音 lifted over A: loudness %g, A %g; want A still silent", a.loudness(), music[0].volume())
+	}
+	b := &fakeMusic{} // B's player, opened ahead while A was silent
+	p.list[1].music = b
+	tt.Key(0, ui.KeyS)
+	tt.Frame()
+	tt.Frame()
+	if a.cur().idx != 1 || a.loudness() != 0.7 || b.volume() != 0.7 {
+		t.Fatalf("on to B: at %d, loudness %g, B %g; want 0.7", a.cur().idx, a.loudness(), b.volume())
+	}
+}
+
+// #980: the videos muted for themselves are kept in settings.json, the
+// newest maxVideoMutes of them.
+func TestMute980RememberedBounded(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "settings.json")
+	p, _ := mutePage(1)
+	a := withRoots(&app{pages: []*page{p}})
+	a.loadSettings(file)
+	t.Cleanup(a.settingsSave.cancel)
+	a.toggleVideoMute(a.shownVideo())
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(file)
+	t.Cleanup(next.settingsSave.cancel)
+	if !next.videoMutes.has("A") {
+		t.Fatalf("read back: %v", next.videoMutes.ids)
+	}
+
+	var m videoMutes
+	for i := range maxVideoMutes + 1 {
+		m.add(fmt.Sprint(i))
+	}
+	if len(m.ids) != maxVideoMutes || len(m.set) != maxVideoMutes || m.has("0") || !m.has(fmt.Sprint(maxVideoMutes)) {
+		t.Fatalf("%d muted: kept %d (%d), 0 kept %v", maxVideoMutes+1, len(m.ids), len(m.set), m.has("0"))
+	}
+	ids := make([]string, 600)
+	for i := range ids {
+		ids[i] = fmt.Sprint(i)
+	}
+	m.load(ids)
+	if len(m.ids) != maxVideoMutes || m.has("99") || !m.has("100") || !m.has("599") {
+		t.Fatalf("600 read: kept %d, 99 %v, 100 %v", len(m.ids), m.has("99"), m.has("100"))
 	}
 }
