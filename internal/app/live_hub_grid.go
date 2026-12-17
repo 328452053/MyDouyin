@@ -2168,6 +2168,16 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 				return true
 			}
 		}
+		if overPicture := ev.Y < bounds.H-liveCellBarHeight && !(inFullScreen && ev.Y <= 48); hasRoom && overPicture &&
+			a.rightClickFullScreenInput(ev, func() {
+				if lw != nil {
+					lw.toggleFullScreen()
+				} else {
+					a.liveToggleFullScreen(slotIdx)
+				}
+			}) {
+			return true
+		}
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 			l.focusCell(cell)
 			// A second click on a control belongs to that button.

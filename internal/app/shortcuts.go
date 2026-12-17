@@ -1362,7 +1362,11 @@ func (a *app) indicatorElsewhere(c *ui.Context) {
 // (#130); Escape only leaves it.
 func (a *app) toggleTheater() {
 	if a.fullScreen() {
-		a.win.SetFullScreen(false)
+		if a.win != nil {
+			a.win.SetFullScreen(false)
+		} else {
+			a.winFS = false
+		}
 	}
 	a.theater = !a.theater || a.fullScreen()
 	if a.ytPlaying() {

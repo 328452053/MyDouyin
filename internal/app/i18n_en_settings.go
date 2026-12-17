@@ -696,4 +696,9 @@ var enTextSettings = map[string]string{
 	"超 100% 音量增益开关": "Volume over 100% toggle",
 	"音量上限选择":        "Maximum volume",
 	"所有播放器的音量可调到上限，超出 100% 的部分经软限幅防爆音；部分音源受系统播放器限制仍为 100%": "Every player's volume goes up to the maximum; a soft limiter keeps the part over 100% from clipping. Some sources stay at 100% where the system player allows no more",
+
+	// 播放时鼠标右键切换全屏 (#963)
+	"播放时鼠标右键切换全屏 / 退出全屏": "Right-click the video to enter / exit full screen",
+	"在播放画面上单击右键进入或退出全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准": "A right click on a playing video enters or exits full screen instead of opening the picture's menu. Bilibili's own right-click actions on the picture take precedence when set",
+	"鼠标右键切换全屏开关": "Right-click full screen toggle",
 }

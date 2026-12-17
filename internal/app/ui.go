@@ -1992,6 +1992,9 @@ type likeHeart struct {
 const likeHeartTime = 500 * time.Millisecond
 
 func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
+	if a.rightClickFullScreenInput(ev, a.toggleFullScreen) {
+		return true
+	}
 	if ev.Button != 0 {
 		return false
 	}
@@ -4128,6 +4131,8 @@ func (a *app) toggleFullScreen() {
 	if a.win != nil {
 		a.win.SetFullScreenMaximized(a.fullScreenMaximized)
 		a.win.SetFullScreen(on)
+	} else {
+		a.winFS = on
 	}
 	a.theater = on || a.theaterPrev
 }
@@ -4155,12 +4160,35 @@ func wheelVolume(ev ui.InputEvent) (float64, bool) {
 	return math.Copysign(step, -float64(ev.DY)), true
 }
 
+// rightClickFullScreenInput is 设置's 播放时鼠标右键切换全屏 over a
+// video's picture (#963): turned on, a right click there calls toggle, which
+// goes full screen or back, and takes the press from the picture's menu.
+// It reports whether it took ev.
+func (a *app) rightClickFullScreenInput(ev ui.InputEvent, toggle func()) bool {
+	if !a.rightClickFullScreen || ev.Button != 1 {
+		return false
+	}
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		return true
+	case ui.InputPointerUp:
+		if !ev.Canceled {
+			toggle()
+		}
+		return true
+	}
+	return false
+}
+
 // videoInput is what the pointer does over a long video's picture (#194): a
 // click plays or pauses it; a double click goes full screen or back, the
 // first click's pause undone; the wheel turns the sound up or down rather
 // than going to another episode.
 func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
+		if a.rightClickFullScreenInput(ev, a.toggleFullScreen) {
+			return true
+		}
 		switch {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
 			a.blurClick.onPointerDown(a.clockNow(), ev.Clicks, a.blurResume != nil)

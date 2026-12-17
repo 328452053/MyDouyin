@@ -1000,6 +1000,9 @@ func (bw *biliWindow) ensureOSWindow() {
 func (bw *biliWindow) pictureInput(bp *biliPlayer) func(ui.InputEvent) bool {
 	a := bw.app
 	return func(ev ui.InputEvent) bool {
+		if a.rightClickFullScreenInput(ev, bw.toggleFullScreen) {
+			return true
+		}
 		switch {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
 			bw.blurClick.onPointerDown(a.clockNow(), ev.Clicks, a.blurResume != nil)
