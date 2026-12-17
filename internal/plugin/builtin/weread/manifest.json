@@ -29,10 +29,11 @@
     "search",
     "suggest",
     "reader",
-    "cookie_auth"
+    "cookie_auth",
+    "qr_login"
   ],
   "channels": [
-    { "id": "shelf", "title": "书架", "kind": "shelves" }
+    { "id": "shelf", "title": "首页", "kind": "shelves" }
   ],
   "open": {
     "urlHosts": ["weread.qq.com"],

@@ -8,30 +8,50 @@ import (
 	"douyin/internal/plugin"
 )
 
-// fakeShelfPlugin is a reader plugin whose home (the shelf) stays empty
-// until a session Cookie is imported.
+// fakeShelfPlugin is a reader plugin that signs in by QR code: weread.qq.com's
+// home sections, and a QR that is confirmed on its second poll.
 type fakeShelfPlugin struct {
 	emptyPluginInstance
 	mu       sync.Mutex
-	imported string
+	polls    int
+	signedIn bool
+}
+
+func (f *fakeShelfPlugin) HomeFeed(context.Context, string) (plugin.HomeFeed, error) {
+	book := func(id, title string) plugin.CatalogCard {
+		return plugin.CatalogCard{ID: id, Title: title, Actors: []string{"作者"}, Remarks: "322 人在读"}
+	}
+	return plugin.HomeFeed{Sections: []plugin.FeedSection{
+		{ID: "hot", Type: "chips", Title: "最近热搜", Cards: []plugin.CatalogCard{book("9", "瘸腿的先进去")}},
+		{ID: "promo", Title: "大家都在看", Cards: []plugin.CatalogCard{book("1", "明朝那些事儿")}},
+		{ID: "rank_rising", Type: "ranking", Title: "飙升榜", Subtitle: "微信读书用户近期热读的出版书", Cards: []plugin.CatalogCard{book("2", "这就是人性")}},
+		{ID: "rank_newbook", Type: "ranking", Title: "新书榜", Cards: []plugin.CatalogCard{book("3", "农民自杀研究")}},
+	}}, nil
 }
 
 func (f *fakeShelfPlugin) AuthStatus(context.Context) (plugin.AuthInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return plugin.AuthInfo{SignedIn: f.imported != "", Nickname: "读者"}, nil
+	return plugin.AuthInfo{SignedIn: f.signedIn, Nickname: "读者"}, nil
 }
 
-func (f *fakeShelfPlugin) ImportCookie(raw string) error {
+func (f *fakeShelfPlugin) QRSessionStart(context.Context) (plugin.QRSessionStart, error) {
+	return plugin.QRSessionStart{SessionID: "u1", QRURL: "https://weread.qq.com/web/confirm?uid=u1", ExpiresInSec: 55, PollIntervalSec: 1, Hint: "用微信扫一扫"}, nil
+}
+
+func (f *fakeShelfPlugin) QRSessionPoll(context.Context, string) (plugin.QRSessionPoll, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.imported = raw
-	return nil
+	if f.polls++; f.polls < 2 {
+		return plugin.QRSessionPoll{Status: "waiting", Message: "等待微信扫码确认…"}, nil
+	}
+	f.signedIn = true
+	return plugin.QRSessionPoll{Status: "confirmed", Account: "读者"}, nil
 }
 
-// MyWXRead on desktop is the weread plugin: a signed-out shelf says how to
-// sign in, and a DevTools "Copy as cURL" pasted there imports its Cookie.
-func TestReaderPluginSignedOutShelfImportsCurlCookie(t *testing.T) {
+// MyWXRead's desktop home reads like weread.qq.com (a centered search, hot
+// searches, 大家都在看, rankings), and signing in is a QR code, not a paste.
+func TestReaderPluginHomeAndQRSignIn(t *testing.T) {
 	t.Parallel()
 	env := newPluginTestEnv(t)
 	reg := env.a.ensurePluginRegistry()
@@ -47,27 +67,39 @@ func TestReaderPluginSignedOutShelfImportsCurlCookie(t *testing.T) {
 	internPluginManifest(m)
 
 	env.a.switchMode(parseModeWith("myweread", reg)) // the former built-in's saved name
-	env.wait(t, "signed-out shelf", func() bool {
+	env.wait(t, "home", func() bool {
 		p := env.a.activePlugin()
 		return p != nil && p.id == "weread" && p.homeLoaded && p.authChecked && !p.authLoading
 	})
-	if !env.tt.HasText("我的书架") || !env.tt.HasText("登录后这里会显示你的内容；未登录也可以先搜索") {
-		t.Fatalf("signed-out shelf: %q", env.tt.Texts())
+	for _, text := range []string{"瘸腿的先进去", "大家都在看", "明朝那些事儿", "飙升榜", "新书榜", "1", "扫码登录"} {
+		if !env.tt.HasText(text) {
+			t.Fatalf("home misses %q: %q", text, env.tt.Texts())
+		}
 	}
-	if err := env.tt.Click("去登录 / 导入 Cookie"); err != nil {
-		t.Fatal(err)
-	}
-	env.tt.Frame()
 	p := env.a.activePlugin()
-	p.cookieDraft = "curl 'https://weread.qq.com/web/user?userVid=1' \\\n  -H 'accept: application/json' \\\n  -b 'wr_vid=1; wr_skey=abc' \\\n  -H 'user-agent: x'"
-	if err := env.tt.Click("保存会话"); err != nil {
+	if err := env.tt.Click("扫码登录"); err != nil {
 		t.Fatal(err)
 	}
-	env.wait(t, "cookie imported", func() bool { return !p.authOpen && p.authInfo.SignedIn })
-	fake.mu.Lock()
-	got := fake.imported
-	fake.mu.Unlock()
-	if got != "wr_vid=1; wr_skey=abc" {
-		t.Fatalf("imported %q, want the cURL's cookie", got)
+	env.wait(t, "QR shown", func() bool { return p.qr.bmp != nil })
+	if !env.tt.HasText("用微信扫一扫") || env.tt.HasText("保存会话") {
+		t.Fatalf("QR dialog: %q", env.tt.Texts())
+	}
+	env.wait(t, "signed in by QR", func() bool { return !p.authOpen && p.authInfo.SignedIn })
+	if env.tt.HasText("扫码登录") {
+		t.Fatalf("signed-in home still offers 扫码登录: %q", env.tt.Texts())
+	}
+}
+
+// A plugin's Cookie import takes DevTools "Copy as cURL" as well as a header.
+func TestPluginCookieFromInput(t *testing.T) {
+	for in, want := range map[string]string{
+		"wr_vid=1; wr_skey=abc": "wr_vid=1; wr_skey=abc",
+		"curl 'https://weread.qq.com/web/user?userVid=1' \\\n  -H 'accept: application/json' \\\n  -b 'wr_vid=1; wr_skey=abc' \\\n  -H 'user-agent: x'": "wr_vid=1; wr_skey=abc",
+		"curl 'https://x.example/' -H 'Cookie: a=1; b=2'": "a=1; b=2",
+		"curl 'https://x.example/' -H 'accept: */*'":      "",
+	} {
+		if got := pluginCookieFromInput(in); got != want {
+			t.Errorf("pluginCookieFromInput(%.40q) = %q, want %q", in, got, want)
+		}
 	}
 }

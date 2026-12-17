@@ -137,14 +137,22 @@ func (a *app) pluginReaderEnsureTOC(p *pluginApp, pg *pluginPage) {
 	}
 }
 
-// pluginOpenAuth surfaces the mode's sign-in surface, for the login guidance
-// on a failed chapter or a home that is empty until sign-in.
+// pluginOpenAuth surfaces the mode's sign-in surface: the top-right account
+// button, the login guidance on a failed chapter or a signed-out home.
 func (a *app) pluginOpenAuth(p *pluginApp) {
 	if p == nil {
 		return
 	}
 	if p.hasCap(plugin.CapWebLogin) {
 		a.pluginShowLogin(p)
+		return
+	}
+	if pluginQRCapable(p) {
+		p.authOpen = true
+		if !p.authInfo.SignedIn {
+			a.pluginStartQR(p)
+		}
+		a.pluginRefreshAuthFor(p)
 		return
 	}
 	if p.hasCap(plugin.CapCookieAuth) {

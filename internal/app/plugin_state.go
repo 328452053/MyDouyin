@@ -610,6 +610,10 @@ type pluginApp struct {
 	importing   bool
 	logoutBusy  bool
 	authErr     string
+	qr          pluginQRLogin
+
+	heroQuery string // the reader home's centered search field
+	heroBox   ui.Handle
 
 	preferredProviderID string
 	player              *pluginPlayer
@@ -1695,8 +1699,9 @@ func (a *app) pluginAccountRow(c *ui.Context, m plugin.Manifest, row func(string
 	}
 	id := strings.TrimSpace(m.ID)
 	label := pluginDisplayLabel(m)
+	qr := m.HasCapability(plugin.CapQRLogin) // signs in by QR code, never a paste
 	// Passive read only: never call ensurePlugin() while rendering settings.
-	who := "匿名直连（免登录可看全库影视与短剧）"
+	who := onOff(qr, "未登录", "匿名直连（免登录可看全库影视与短剧）")
 	signedIn := false
 	var loaded *pluginApp
 	if a.plugins != nil {
@@ -1704,14 +1709,20 @@ func (a *app) pluginAccountRow(c *ui.Context, m plugin.Manifest, row func(string
 	}
 	if loaded != nil && loaded.authInfo.SignedIn {
 		signedIn = true
-		who = pluginFirstNonEmpty(loaded.authInfo.Nickname, "已导入会话 Cookie")
+		who = pluginFirstNonEmpty(loaded.authInfo.Nickname, onOff(qr, "已登录", "已导入会话 Cookie"))
 		if loaded.authInfo.QuotaMax > 0 {
 			who += fmt.Sprintf(" · 额度 %d / %d", loaded.authInfo.QuotaUsed, loaded.authInfo.QuotaMax)
 		}
 	}
-	row(label+"会话", who, func() {
+	row(onOff(qr, label+"账号", label+"会话"), who, func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("plugin-settings-cookie:"+id), tl("导入 Cookie")).Clicked() {
+			if qr && !signedIn {
+				if ui.Button(c.Key("plugin-settings-qr:"+id), tl("登录"+label)).Clicked() {
+					a.settingsOpen = false
+					a.switchMode(pluginMode(id))
+					a.pluginOpenAuth(a.ensurePlugin(id))
+				}
+			} else if !qr && ui.Button(c.Key("plugin-settings-cookie:"+id), tl("导入 Cookie")).Clicked() {
 				a.settingsOpen = false
 				a.switchMode(pluginMode(id))
 				if p := a.ensurePlugin(id); p != nil {
@@ -1720,7 +1731,7 @@ func (a *app) pluginAccountRow(c *ui.Context, m plugin.Manifest, row func(string
 				}
 			}
 			if signedIn && loaded != nil {
-				if ui.Button(c.Key("plugin-settings-logout:"+id), tl("退出会话")).Clicked() {
+				if ui.Button(c.Key("plugin-settings-logout:"+id), tl(onOff(qr, "退出登录", "退出会话"))).Clicked() {
 					a.settingsOpen = false
 					a.pluginLogoutFor(loaded)
 				}

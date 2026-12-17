@@ -297,6 +297,9 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 		if !p.hasCap(plugin.CapSearch) && !p.hasCap(plugin.CapAISearch) {
 			return
 		}
+		if pluginReaderHome(p) {
+			return // the home's centered search field takes its place
+		}
 
 		left, fieldW := a.searchField(c)
 		focused := c.Focused(p.searchBox)
@@ -401,11 +404,17 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 			a.pluginShowLogin(p)
 			return
 		}
-		p.authOpen = !p.authOpen
-		p.authErr = ""
 		if p.authOpen {
-			a.pluginRefreshAuthFor(p)
+			p.authOpen = false
+			return
 		}
+		if pluginQRCapable(p) {
+			a.pluginOpenAuth(p)
+			return
+		}
+		p.authOpen = true
+		p.authErr = ""
+		a.pluginRefreshAuthFor(p)
 	}
 }
 
@@ -415,7 +424,17 @@ func (a *app) pluginDialogs(c *ui.Context) {
 		a.pluginWebDialog(c, p)
 		return
 	}
-	if p == nil || !p.authOpen || !p.hasCap(plugin.CapCookieAuth) {
+	if p != nil && !p.authOpen && p.qr.cancel != nil {
+		a.pluginStopQR(p) // the QR dialog was dismissed
+	}
+	if p == nil || !p.authOpen {
+		return
+	}
+	if pluginQRCapable(p) {
+		a.pluginQRDialog(c, p)
+		return
+	}
+	if !p.hasCap(plugin.CapCookieAuth) {
 		return
 	}
 	prefix := "pl-" + p.id
@@ -763,25 +782,14 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 
 	a.registerBackToTopScroll(&p.homeScroll)
 	reader := p.hasCap(plugin.CapReader)
+	innerW := cardW*float32(cols) + pluginPosterGap*float32(cols-1)
 	ui.Scroll(c.Key(prefix+"-home-scroll")).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(22).
 		TrackScroll(&p.homeScroll).Children(func() {
-		ui.Row(c.Key(prefix + "-home-head")).AlignItems(ui.Center).Children(func() {
-			title := p.displayLabel() + "推荐"
-			sub := "热播影视精选与你的续看片单"
-			if reader {
-				title = "我的书架"
-				sub = "在读与书架上的书，点开直接阅读"
-			} else if isRadioPlugin(p) {
-				sub = "全球直播电台精选与最近收听"
-			} else if p.hasCap(plugin.CapShortDrama) {
-				sub = "热播电影、剧集、动漫、短剧与你的续看片单"
-			}
-			ui.Column(c).Gap(2).Grow(1).Children(func() {
-				ui.Text(c, tl(title)).FontSize(20).FontWeight(700).TextColor(pal.strong)
-				ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)
-			})
-			a.pluginRefreshBtn(c, prefix+"-home-refresh", p.homeLoading, func() { a.pluginLoadHomeFor(p, false) })
-		})
+		if reader {
+			a.pluginReaderHero(c, p, innerW)
+		} else {
+			a.pluginHomeHead(c, p)
+		}
 
 		if p.hist != nil {
 			entries := p.hist.List()
@@ -795,39 +803,71 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 		if (p.homeLoading || p.hasCap(plugin.CapWebLogin) && p.authLoading) && len(p.homeSections) == 0 {
 			loadMsg := onOff(isRadioPlugin(p), "正在加载推荐电台…", "正在加载推荐片单…")
 			if reader {
-				loadMsg = "正在加载书架…"
+				loadMsg = "正在加载…"
 			}
 			ui.Text(c, tl(loadMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 		if p.homeLoaded && len(p.homeSections) == 0 && p.homeErr == "" {
-			if p.hasCap(plugin.CapCookieAuth) && p.authChecked && !p.authLoading && !p.authInfo.SignedIn {
-				// A shelf-style home is empty until sign-in; say so and offer it.
-				ui.Row(c.Key(prefix+"-home-login")).Gap(12).AlignItems(ui.Center).Padding(20, 0).Children(func() {
-					ui.Text(c, tl("登录后这里会显示你的内容；未登录也可以先搜索")).FontSize(13.5).TextColor(pal.muted)
-					if ui.Button(c.Key(prefix+"-home-login-btn"), tl("去登录 / 导入 Cookie")).Clicked() {
-						a.pluginOpenAuth(p)
-					}
-				})
-				return
-			}
 			ui.Text(c, tl(onOff(reader, "书架还是空的，去搜索框找一本书", "暂无推荐内容"))).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 
-		for idx, sec := range p.homeSections {
-			ui.Column(c.Key(fmt.Sprintf("%s-home-sec:%d:%s", prefix, idx, sec.ID))).Gap(12).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					rawText(c, pluginFirstNonEmpty(sec.Title, sec.ID)).FontSize(16.5).FontWeight(700).TextColor(pal.strong)
-					if strings.TrimSpace(sec.Subtitle) != "" {
-						rawText(c, sec.Subtitle).FontSize(12).TextColor(pal.muted)
-					}
+		secs := p.homeSections
+		for idx := 0; idx < len(secs); idx++ {
+			sec := secs[idx]
+			key := fmt.Sprintf("%s-home-sec:%d:%s", prefix, idx, sec.ID)
+			switch sec.Type {
+			case "chips":
+				if !reader { // the reader hero shows them under its search field
+					a.pluginChipRow(c, p, key, sec)
+				}
+			case "ranking":
+				// Rankings sit two to a row, as on weread.qq.com.
+				pair := []plugin.FeedSection{sec}
+				if idx+1 < len(secs) && secs[idx+1].Type == "ranking" {
+					pair = append(pair, secs[idx+1])
+					idx++
+				}
+				a.pluginRankRow(c, p, key, pair, innerW)
+			default:
+				ui.Column(c.Key(key)).Gap(12).Children(func() {
+					ui.Column(c).Gap(2).Children(func() {
+						rawText(c, pluginFirstNonEmpty(sec.Title, sec.ID)).FontSize(16.5).FontWeight(700).TextColor(pal.strong)
+						if strings.TrimSpace(sec.Subtitle) != "" {
+							rawText(c, sec.Subtitle).FontSize(12).TextColor(pal.muted)
+						}
+					})
+					a.pluginCardGrid(c, p, key+":grid", sec.Cards, cols, cardW)
 				})
-				a.pluginCardGrid(c, p, fmt.Sprintf("%s-sec-grid:%d", prefix, idx), sec.Cards, cols, cardW)
-			})
+			}
 		}
 
 		a.pluginLoadMoreBtn(c, prefix+":home", &p.homeAuto, len(p.homeSections), p.homeLoading, p.homeHasMore, p.homeErr, func() { a.pluginLoadHomeFor(p, true) })
+	})
+}
+
+// pluginReaderHome: a reader plugin (MyWXRead) on its home, where the
+// centered search field replaces the top bar's.
+func pluginReaderHome(p *pluginApp) bool {
+	return p != nil && p.hasCap(plugin.CapReader) && p.root == pluginRootHome && p.top() == nil
+}
+
+func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
+	prefix := "pl-" + p.id
+	ui.Row(c.Key(prefix + "-home-head")).AlignItems(ui.Center).Children(func() {
+		title := p.displayLabel() + "推荐"
+		sub := "热播影视精选与你的续看片单"
+		if isRadioPlugin(p) {
+				sub = "全球直播电台精选与最近收听"
+			} else if p.hasCap(plugin.CapShortDrama) {
+				sub = "热播电影、剧集、动漫、短剧与你的续看片单"
+			}
+		ui.Column(c).Gap(2).Grow(1).Children(func() {
+			ui.Text(c, tl(title)).FontSize(20).FontWeight(700).TextColor(pal.strong)
+			ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)
+		})
+		a.pluginRefreshBtn(c, prefix+"-home-refresh", p.homeLoading, func() { a.pluginLoadHomeFor(p, false) })
 	})
 }
 

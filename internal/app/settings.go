@@ -2521,7 +2521,9 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			cardTitle := fmt.Sprintf("%s（%s）", pluginDisplayLabel(pm), pluginDisplayTitle(pm))
 			a.settingsModeCard(s, m, cardTitle, isCurrent, collapsible, func() {
 				a.pluginAccountRow(c, pm, s.row)
-				if pm.ID == "dongpian" || pm.HasCapability(plugin.CapAISearch) {
+				if pm.HasCapability(plugin.CapReader) {
+					s.row("书架与阅读", "首页同步书架，点书直接阅读；字号和行距在阅读页顶部调整", nil)
+				} else if pm.ID == "dongpian" || pm.HasCapability(plugin.CapAISearch) {
 					s.row("AI 智能找片与多线路解析", "支持自然语言剧情搜索、竖屏短剧直播与官方 1080P/4K + 直连备份线路切换", nil)
 				} else {
 					s.row("影视插件与多线路播放", "浏览片单、按分类筛选和选集播放，观看记录保存在本机", nil)

@@ -171,7 +171,6 @@ func init() {
 	enText["正在搜索片库…"] = "Searching catalog…"
 	enText["没有找到匹配的影视，可点击右上角「改用 AI 智能找片」试试剧情检索"] = "No exact matches found. Click 'Try AI Finder' to search by plot"
 	enText["没有找到匹配的影视"] = "No matching titles found"
-	enText["正在加载…"] = "Loading…"
 	enText["加载更多"] = "Load More"
 
 	enText["描述剧情片段、人物设定、经典台词或此刻的观影心情，AI 将实时为你检索并推荐可直接播放的影视与短剧。"] = "Describe a plot scene, character setup, quote, or mood, and AI will stream recommendations you can play immediately."
@@ -289,4 +288,23 @@ func init() {
 	enText["共找到 %d 本相关书籍"] = "Found %d matching books"
 	enText["正在搜索书籍…"] = "Searching books…"
 	enText["没有找到相关书籍"] = "No matching books found"
+	enText["登录后同步你的书架和阅读进度"] = "Sign in to sync your shelf and reading progress"
+
+	// 扫码登录 for qr_login plugins (plugin_qr.go) and their poll messages.
+	enText["正在生成…"] = "Generating…"
+	enText["等待扫码…"] = "Waiting for scan…"
+	enText["获取二维码失败，请刷新重试"] = "Couldn't get a QR code; refresh to retry"
+	enText["二维码已失效，请刷新"] = "QR code expired; refresh"
+	enText["二维码已失效"] = "QR code expired"
+	enText["获取失败"] = "Failed"
+	enText["用微信扫一扫，在手机上确认登录微信读书"] = "Scan with WeChat and confirm on your phone to sign in to WeRead"
+	enText["等待微信扫码确认…"] = "Waiting for WeChat confirmation…"
+	enText["扫码登录失败：%s"] = "QR sign-in failed: %s"
+	enText["已登录%s：%s"] = "Signed in to %s: %s"
+	enText["已登录%s"] = "Signed in to %s"
+	enText["扫码登录%s"] = "Sign in to %s with QR code"
+	enText["打开%s App 扫码登录"] = "Open the %s app and scan to sign in"
+	enText["%s账号"] = "%s account"
+	enText["书架与阅读"] = "Shelf & reading"
+	enText["首页同步书架，点书直接阅读；字号和行距在阅读页顶部调整"] = "Home syncs your shelf; open a book to read; font size and line height sit atop the reader"
 }

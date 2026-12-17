@@ -1,5 +1,13 @@
 # PROGRESS
 
+## MyWXRead 首页仿网页版 + 微信扫码登录（2026-12-17）
+
+- **首页照 weread.qq.com 排版**（接口用 ego lite 从网页版抓的，全部免登录）：居中 Logo 与大搜索框、「最近热搜」chips（`/api/rank/indexPage` 的 hot_search 前 5）、登录后的在读/书架、「大家都在看」（`/api/promo/list`，带推荐语或推荐值）、6 个榜单（飙升/新书/小说/总榜/神作/神作潜力，两列面板、名次、「N 人在读」）。插件契约只加了两种 section type：`chips` 与 `ranking`，桌面通用插件界面按 type 渲染（`internal/app/plugin_reader_home.go`）。任一来源失败只少一块。
+- **微信扫码登录，不再粘贴 Cookie**：照网页版流程，`GET /api/auth/getLoginUid` 拿 uid，二维码内容 `https://weread.qq.com/web/confirm?uid=<uid>`；`/api/auth/getLoginInfo` 是长轮询（未扫码约 55s 回 LOGIN_TIMEOUT），确认后回 `webLoginVid`/`accessToken`，即 `wr_vid`/`wr_skey`。插件实现现有 `qrStart`/`qrPoll` 契约（每次长轮询最多 20s，适配 TV 的 45s 读超时），TV 自动可用；桌面新增 `plugin_qr.go` 原生二维码弹窗，声明 `qr_login` 的插件（微信读书、小红书）点登录直接出二维码，设置页的账号行也改为「登录微信读书 / 退出登录」。
+- 触发入口：桌面切到 MyWXRead → 首页 `pluginHomeView` → `pluginReaderHero`；右上角「登录」或首页「扫码登录」→ `pluginOpenAuth` → `pluginStartQR`（`internal/app/plugin_qr.go`）。
+- 验证：`TestWeReadHomeMirrorsWebIndex`、`TestWeReadQRLogin`（插件）、`TestReaderPluginHomeAndQRSignIn`（桌面界面）；线上实测首页 8 个分区数据齐全；真实微信扫码登录成功（开发版），登录后书架出现、《三体全集》第 15/109 章正文正常解密显示，重启开发版后仍是登录状态（`weread-session.json`）。
+- 已知局限：扫码后若微信要求输入手机上的 4 位验证码（`NEED_OTP`），目前只提示刷新重试，契约里还没有输入通道；本次实测未触发。进度上报 `/web/book/read` 协议仍是错的（阅读页底部一直显示「进度待同步」），见下面两条。
+
 ## MyWXRead 只剩插件：删除桌面原生实现（2026-12-17）
 
 - 删除 `internal/weread`（Go 客户端与加密链）、`cmd/wrsign`、桌面原生界面 `internal/app/wr_state.go`/`wr_ui.go`/`wr_auth.go`、`modeWeread` 及其 Logo；桌面不再隐藏 weread 插件，微信读书在桌面、TV、手机上都是同一个 `internal/plugin/builtin/weread` 插件。旧设置里保存的模式名 `myweread`（当前模式、排序、隐藏）通过 `legacyModeNames` 映射到插件 `weread`；CLI `wr`、`myweread` 照常可用。

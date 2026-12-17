@@ -8,7 +8,9 @@ import {
   authStatus as apiAuthStatus, fetchShelf, searchBooks, fetchBookInfo,
   fetchChapterInfos, readChapterText, uploadProgress,
   importCookie as apiImportCookie, logout as apiLogout,
+  fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL,
 } from "./api";
+import type { ListBook } from "./api";
 
 declare const host: {
   config(): { baseUrl: string; proxyUrl: string; direct: boolean };
@@ -65,28 +67,69 @@ function cardOf(b: { bookId: string; title: string; author: string; cover: strin
   };
 }
 
-// ---------- 首页：书架 ----------
+// ---------- 首页：照网页版 weread.qq.com 的版式 ----------
+//
+// 最近热搜（type chips，热搜榜前几名）→ 在读/书架（登录后）→ 大家都在看 → 各榜单（type ranking）。
+// 任一来源失败只少一块，全部失败才报错。
 
-// homeFeed 的入参是翻页 cursor；书架是单页，直接忽略。
+const RANK_ORDER: { id: string; title: string; subtitle?: string }[] = [
+  { id: "rising", title: "飙升榜", subtitle: "微信读书用户近期热读的出版书" },
+  { id: "newbook", title: "新书榜", subtitle: "最近 90 天出版的热门书籍" },
+  { id: "general_novel_rising", title: "小说榜" },
+  { id: "all", title: "总榜" },
+  { id: "newrating_publish", title: "神作榜" },
+  { id: "newrating_potential_publish", title: "神作潜力榜" },
+];
+const HOT_CHIPS = 5;
+const PROMO_COUNT = 12;
+
+function listCard(b: ListBook): CatalogCard {
+  return cardOf(b, b.note);
+}
+
+// homeFeed 的入参是翻页 cursor；首页是单页，直接忽略。
 export async function homeFeed(_cursor: string): Promise<any> {
   const auth = await apiAuthStatus();
-  if (!auth.signedIn) {
-    return { sections: [], has_more: false };
+  const [shelf, promo, ranks] = await Promise.allSettled([
+    auth.signedIn ? fetchShelf() : Promise.resolve([]),
+    fetchPromo(PROMO_COUNT),
+    fetchRanks(),
+  ]);
+  if (shelf.status === "rejected" && promo.status === "rejected" && ranks.status === "rejected") {
+    throw promo.reason;
   }
-  const books = await fetchShelf();
-  const reading = books.filter((b) => b.readProgress > 0 && b.readProgress < 100);
-  const rest = books.filter((b) => !(b.readProgress > 0 && b.readProgress < 100));
   const sections: FeedSection[] = [];
-  if (reading.length) {
-    sections.push({
-      id: "reading", title: "在读",
-      cards: reading.map((b) => cardOf(b, "已读 " + b.readProgress + "%")),
-    });
+  const rankLists = ranks.status === "fulfilled" ? ranks.value : [];
+  const hot = rankLists.find((r) => r.id === "hot_search");
+  if (hot) {
+    sections.push({ id: "hot", type: "chips", title: "最近热搜", cards: hot.books.slice(0, HOT_CHIPS).map(listCard) });
   }
-  sections.push({
-    id: "shelf", title: "书架",
-    cards: rest.map((b) => cardOf(b, b.finished ? "已完结" : "")),
-  });
+  if (shelf.status === "fulfilled") {
+    const books = shelf.value;
+    const reading = books.filter((b) => b.readProgress > 0 && b.readProgress < 100);
+    const rest = books.filter((b) => !(b.readProgress > 0 && b.readProgress < 100));
+    if (reading.length) {
+      sections.push({
+        id: "reading", title: "在读",
+        cards: reading.map((b) => cardOf(b, "已读 " + b.readProgress + "%")),
+      });
+    }
+    if (rest.length) {
+      sections.push({
+        id: "shelf", title: "书架",
+        cards: rest.map((b) => cardOf(b, b.finished ? "已完结" : "")),
+      });
+    }
+  }
+  if (promo.status === "fulfilled" && promo.value.length) {
+    sections.push({ id: "promo", title: "大家都在看", cards: promo.value.map(listCard) });
+  }
+  for (const r of RANK_ORDER) {
+    const list = rankLists.find((x) => x.id === r.id);
+    if (list) {
+      sections.push({ id: "rank_" + r.id, type: "ranking", title: r.title, subtitle: r.subtitle, cards: list.books.map(listCard) });
+    }
+  }
   return { sections, has_more: false };
 }
 
@@ -260,6 +303,49 @@ export async function authStatus(): Promise<any> {
 
 export function importCookie(raw: string): void {
   apiImportCookie(raw);
+}
+
+// ---------- 扫码登录（qr_login 契约） ----------
+//
+// 与网页一致：一个 uid 约 55s 无人确认就失效。宿主按自己的节奏反复调 qrPoll，
+// 每次长轮询最多 20s（TV 读超时 45s），没结果就报 waiting。会话放 kv：各 worker 共享。
+
+const QR_TTL_MS = 55000;
+const QR_POLL_MS = 20000;
+
+export async function qrStart(): Promise<any> {
+  const uid = await getLoginUid();
+  host.kvSet("qr_started_" + uid, String(host.nowMillis()));
+  return {
+    session_id: uid,
+    qr_url: LOGIN_CONFIRM_URL + uid,
+    expires_in_sec: Math.floor(QR_TTL_MS / 1000),
+    poll_interval_sec: 1,
+    hint: "用微信扫一扫，在手机上确认登录微信读书",
+  };
+}
+
+export async function qrPoll(sessionID: string): Promise<any> {
+  const started = Number(host.kvGet("qr_started_" + sessionID) || 0);
+  const left = started + QR_TTL_MS - host.nowMillis();
+  if (!started || left <= 0) return { status: "expired", message: "二维码已失效，请刷新" };
+  const info = await getLoginInfo(sessionID, "", Math.min(QR_POLL_MS, left));
+  if (!info) return { status: "waiting", message: "等待微信扫码确认…" };
+  if (info.succeed && info.webLoginVid && info.accessToken) {
+    host.kvSet("qr_started_" + sessionID, "");
+    apiImportCookie("wr_vid=" + info.webLoginVid + "; wr_skey=" + info.accessToken);
+    const a = await apiAuthStatus();
+    return { status: "confirmed", account: a.account || "已登录" };
+  }
+  switch (info.logicCode) {
+    case "LOGIN_TIMEOUT":
+      return { status: "expired", message: "二维码已失效，请刷新" };
+    case "NEED_OTP":
+      // 网页此时让用户输入手机上显示的 4 位验证码；契约里没有输入通道。
+      return { status: "failed", message: "微信要求输入手机上显示的验证码，暂不支持，请刷新二维码重试" };
+    default:
+      return { status: "waiting", message: "等待微信扫码确认…" };
+  }
 }
 
 export async function logout(): Promise<void> {

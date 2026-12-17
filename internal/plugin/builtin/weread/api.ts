@@ -64,6 +64,7 @@ async function rawRequest(
   url: string,
   body?: unknown,
   extraHeaders?: Record<string, string>,
+  timeoutMs?: number,
 ): Promise<{ status: number; text: string }> {
   const headers: Record<string, string> = {
     "User-Agent": UA,
@@ -80,9 +81,18 @@ async function rawRequest(
     headers["Content-Type"] = "application/json;charset=UTF-8";
     init.body = JSON.stringify(body);
   }
-  const resp = await fetch(url, init);
-  const text = await resp.text();
-  return { status: resp.status, text };
+  if (!timeoutMs) {
+    const resp = await fetch(url, init);
+    return { status: resp.status, text: await resp.text() };
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, { ...init, signal: ac.signal });
+    return { status: resp.status, text: await resp.text() };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function qs(params: Record<string, string | number>): string {
@@ -102,9 +112,10 @@ function errFor(out: any): ApiError {
   return new ApiError(out.errCode, out.errMsg || ("errCode " + out.errCode));
 }
 
-async function webGet(path: string, params: Record<string, string | number>): Promise<any> {
-  const url = apiBase() + path + (params ? "?" + qs(params) : "");
-  const r = await rawRequest("GET", url);
+async function webGet(path: string, params: Record<string, string | number>, timeoutMs?: number): Promise<any> {
+  const query = params ? qs(params) : "";
+  const url = apiBase() + path + (query ? "?" + query : "");
+  const r = await rawRequest("GET", url, undefined, undefined, timeoutMs);
   let out: any;
   try {
     out = JSON.parse(r.text);
@@ -158,6 +169,105 @@ export async function authStatus(): Promise<{ signedIn: boolean; account: string
   } catch (e) {
     return { signedIn: false, account: "", vid: "" };
   }
+}
+
+// ---------- 扫码登录（网页版同款） ----------
+//
+// getLoginUid 拿一个 uid，二维码内容是 https://weread.qq.com/web/confirm?uid=<uid>；
+// getLoginInfo 是长轮询：未扫码时服务端挂 ~55s 后回 LOGIN_TIMEOUT（网页当作二维码失效），
+// 确认后回 { succeed, webLoginVid, accessToken }，网页把它们写成 wr_vid / wr_skey Cookie。
+// 扫码状态存在服务端（NEED_OTP 后网页带验证码用同一 uid 再轮询），所以轮询可以分段。
+
+export const LOGIN_CONFIRM_URL = "https://weread.qq.com/web/confirm?uid=";
+
+export async function getLoginUid(): Promise<string> {
+  const out = await webGet("/api/auth/getLoginUid", {});
+  if (!out || !out.uid) throw new ApiError(-1, "获取登录二维码失败，请刷新重试");
+  return String(out.uid);
+}
+
+export interface LoginInfo {
+  succeed: boolean;
+  logicCode: string;
+  webLoginVid: string;
+  accessToken: string;
+}
+
+// 最多等 timeoutMs；到点没结果返回 null（下一次轮询接着等）。
+export async function getLoginInfo(uid: string, otp: string, timeoutMs: number): Promise<LoginInfo | null> {
+  let out: any;
+  try {
+    out = await webGet("/api/auth/getLoginInfo", { uid, otp }, timeoutMs);
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    return null; // 超时中止
+  }
+  return {
+    succeed: !!out.succeed,
+    logicCode: String(out.logicCode || ""),
+    webLoginVid: out.webLoginVid ? String(out.webLoginVid) : "",
+    accessToken: String(out.accessToken || ""),
+  };
+}
+
+// ---------- 首页：大家都在看 + 榜单（未登录可用） ----------
+
+export interface ListBook {
+  bookId: string;
+  title: string;
+  author: string;
+  cover: string;
+  note: string; // 推荐语 / 在读人数等一行说明
+}
+
+function ratingNote(b: any): string {
+  const r = Number(b && b.newRating);
+  if (!r) return "";
+  const title = b.newRatingDetail && b.newRatingDetail.title;
+  return (title ? title + " · " : "") + "推荐值 " + (r / 10).toFixed(1) + "%";
+}
+
+// promoGuestId：网页为游客生成的推荐标识，同一会话内保持不变，换一批靠服务端轮换。
+function promoGuestId(): string {
+  let id = host.kvGet("promo_guest_id") || "";
+  if (!id) {
+    id = String(1e10 + Math.floor(Math.random() * 9e9));
+    host.kvSet("promo_guest_id", id);
+  }
+  return id;
+}
+
+export async function fetchPromo(count: number): Promise<ListBook[]> {
+  const out = await webGet("/api/promo/list", { promoGuestId: promoGuestId(), type: "recommend_web", count });
+  return (out.books || []).map((b: any) => ({
+    bookId: String(b.bookId || ""), title: b.title || "", author: b.author || "",
+    cover: coverURL(b.cover), note: b.lPushName || ratingNote(b),
+  })).filter((b: ListBook) => b.bookId);
+}
+
+export interface RankList {
+  id: string;
+  title: string;
+  books: ListBook[];
+}
+
+export async function fetchRanks(): Promise<RankList[]> {
+  const out = await webGet("/api/rank/indexPage", {});
+  const lists: RankList[] = [];
+  for (const group of out.data || []) {
+    for (const c of group.categories || []) {
+      const books: ListBook[] = (c.lectureBooks || []).map((x: any) => {
+        const b = x.bookInfo || x;
+        const n = Number(x.readingCount) || 0;
+        return {
+          bookId: String(b.bookId || ""), title: b.title || "", author: b.author || "",
+          cover: coverURL(b.cover), note: n ? (n >= 10000 ? (n / 10000).toFixed(1) + " 万人在读" : n + " 人在读") : "",
+        };
+      }).filter((b: ListBook) => b.bookId);
+      if (c.CategoryId && books.length) lists.push({ id: String(c.CategoryId), title: c.title || "", books });
+    }
+  }
+  return lists;
 }
 
 // ---------- 书架 ----------

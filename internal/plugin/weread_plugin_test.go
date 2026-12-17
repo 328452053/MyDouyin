@@ -345,3 +345,83 @@ func TestWeReadSearchSendsKeyword(t *testing.T) {
 		t.Fatalf("cover = %q, want %q", got, want)
 	}
 }
+
+// The home reads like weread.qq.com's: hot searches, then (signed in) the
+// shelf, then 大家都在看 and the rankings, each from the public endpoints.
+func TestWeReadHomeMirrorsWebIndex(t *testing.T) {
+	book := func(id, title string, n int) map[string]any {
+		return map[string]any{"bookInfo": map[string]any{"bookId": id, "title": title, "author": "作者",
+			"cover": "https://cdn.weread.qq.com/weread/cover/1/x/s_" + id + ".jpg"}, "readingCount": n}
+	}
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/rank/indexPage":
+			json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"categories": []any{
+				map[string]any{"CategoryId": "rising", "title": "飙升·出版", "lectureBooks": []any{book("1", "飙升一", 23000)}},
+				map[string]any{"CategoryId": "hot_search", "title": "热搜榜", "lectureBooks": []any{book("9", "热搜一", 0), book("8", "热搜二", 0)}},
+			}}}})
+		case "/api/promo/list":
+			json.NewEncoder(w).Encode(map[string]any{"books": []any{map[string]any{"bookId": "5", "title": "在看一", "author": "甲", "lPushName": "一本书让你爱上历史。"}}})
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"errCode": -2012})
+		}
+	}))
+	hf, err := inst.HomeFeed(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range hf.Sections {
+		got = append(got, s.ID+"/"+s.Type)
+	}
+	if want := "hot/chips promo/ rank_rising/ranking"; strings.Join(got, " ") != want {
+		t.Fatalf("sections = %q, want %q", got, want)
+	}
+	rising := hf.Sections[2]
+	if rising.Title != "飙升榜" || rising.Cards[0].Remarks != "2.3 万人在读" || !strings.Contains(rising.Cards[0].PosterURL, "/t6_1.jpg") {
+		t.Fatalf("rising = %+v", rising)
+	}
+	if hf.Sections[0].Cards[1].Title != "热搜二" || hf.Sections[1].Cards[0].Remarks != "一本书让你爱上历史。" {
+		t.Fatalf("hot/promo = %+v", hf.Sections[:2])
+	}
+}
+
+// 扫码登录 as the web page does it: a confirm?uid= QR, then getLoginInfo hands
+// back wr_vid/wr_skey, which sign the plugin in; LOGIN_TIMEOUT expires it.
+func TestWeReadQRLogin(t *testing.T) {
+	var confirm bool
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/getLoginUid":
+			json.NewEncoder(w).Encode(map[string]any{"uid": "u-1"})
+		case "/api/auth/getLoginInfo":
+			if !confirm {
+				json.NewEncoder(w).Encode(map[string]any{"succeed": false, "logicCode": "LOGIN_TIMEOUT"})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"succeed": true, "webLoginVid": 88, "accessToken": "sk"})
+		case "/web/user":
+			if r.Header.Get("Cookie") == "" || !strings.Contains(r.Header.Get("Cookie"), "wr_skey=sk") {
+				json.NewEncoder(w).Encode(map[string]any{"errCode": -2012})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"userVid": 88, "name": "读者"})
+		}
+	}))
+	ctx := context.Background()
+	s, err := inst.QRSessionStart(ctx)
+	if err != nil || s.SessionID != "u-1" || s.QRURL != "https://weread.qq.com/web/confirm?uid=u-1" {
+		t.Fatalf("start = %+v, %v", s, err)
+	}
+	if p, err := inst.QRSessionPoll(ctx, s.SessionID); err != nil || p.Status != "expired" {
+		t.Fatalf("unscanned poll = %+v, %v", p, err)
+	}
+	confirm = true
+	p, err := inst.QRSessionPoll(ctx, s.SessionID)
+	if err != nil || p.Status != "confirmed" || p.Account != "读者" {
+		t.Fatalf("confirmed poll = %+v, %v", p, err)
+	}
+	if a, err := inst.AuthStatus(ctx); err != nil || !a.SignedIn || a.UserID != "88" {
+		t.Fatalf("after QR: %+v, %v", a, err)
+	}
+}
