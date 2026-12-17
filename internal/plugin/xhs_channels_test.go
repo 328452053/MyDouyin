@@ -293,8 +293,10 @@ func TestXHSNoteSocialAndInteract(t *testing.T) {
 		len(s.Tags) != 1 || s.Tags[0] != "旅行" {
 		t.Fatalf("social = %+v", s)
 	}
-	// A picture stored abroad keeps its region in the rebuilt link, or ci answers 404.
-	if len(d.Images) != 1 || d.Images[0].URL != "https://ci.xiaohongshu.com/oss-sg/notes_pre_post/1040g3mo328m?imageView2/format/jpeg" {
+	// A picture stored abroad keeps its region in the rebuilt link, or ci
+	// answers 404; and it comes at most 2560 on its long edge, as an
+	// original can be past what the desktop decodes (16M pixels).
+	if len(d.Images) != 1 || d.Images[0].URL != "https://ci.xiaohongshu.com/oss-sg/notes_pre_post/1040g3mo328m?imageView2/2/w/2560/h/2560/format/jpeg" {
 		t.Fatalf("images = %+v", d.Images)
 	}
 	// The emoji names map to their pictures, fetched once and then kept.

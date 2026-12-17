@@ -231,9 +231,7 @@ func TestWaterfallNotePageAndInteract(t *testing.T) {
 	if env.tt.HasText("[话题]") {
 		t.Fatal("topic markup shown raw")
 	}
-	if p.wf.emojis["[微笑R]"] == "" {
-		t.Fatalf("emojis not loaded: %v", p.wf.emojis)
-	}
+	env.wait(t, "emojis", func() bool { return p.wf.emojis["[微笑R]"] != "" })
 	// A comment's picture opens in the app's picture viewer.
 	if err := env.tt.Click("查看评论图片"); err != nil {
 		t.Fatal(err)

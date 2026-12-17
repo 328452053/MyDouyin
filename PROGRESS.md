@@ -2,6 +2,9 @@
 
 ## MyXHS 视频笔记的滚轮也切笔记，Alt+滚轮调音量；鼠标侧键返回（2026-12-17）
 
+- **大图显示不出来**：桌面端解码图片有上限，16M 像素（`maxPicturePixels`，`internal/app/images.go:218`）。小红书原图可以到 4080×4400（约 1800 万像素），超了就显示「图片没载入」。插件统一用 `ciImageURL` 拼 ci 链接，加上 `imageView2/2/w/2560/h/2560`，长边最多 2560，小图不放大；实测《巴菲特遗嘱里还免除了牌友的债务》这张从 1.1MB 降到 0.54MB，能正常解码。笔记图和评论图都走这里。
+- **侧键实测**：在开发版窗口上用 CGEvent 发一次标准后退键（buttonNumber 3），笔记页能回到列表。主人反馈侧键没反应，当时是远程控制这台 Mac：用事件监听在 90 秒里只录到键盘事件，没有任何鼠标侧键事件，说明远程工具没把侧键转发过来，App 根本没收到。
+- 修了 `TestWaterfallNotePageAndInteract` 的一处竞态：表情是异步加载的，测试没等加载完就去检查。
 - 之前视频笔记上滚轮调音量，图文笔记上滚轮切换笔记，两边不一致。现在 waterfall 插件的视频笔记（非全屏时）也用 `pluginNoteWheel` 切上一篇/下一篇，按住 Alt 再滚才调音量（和红果 `hgWheelVolume` 的 Alt 习惯一致）。入口在 `pluginStage` 的画面输入。全屏时保持原样，滚轮仍调音量。
 - 鼠标侧键（后退）本来就走 `a.escape` → `pluginEscape` → `pluginPopFor`（#33）。这次在测试里给图文笔记和视频笔记都按了一下，确认能回到列表。
 - 测试：`TestWaterfallVideoNoteWheelAndMouseBack`（滚轮切到下一篇且音量不变、Alt+滚轮改音量、侧键返回；去掉修复时卡在「滚轮切下一篇」，音量被调到 0%）、`TestWaterfallNoteStepsThroughItsList` 加了侧键。开发版窗口在台前调度条里，点击发不进去，没在真窗口上滚过，也没按过实体侧键。

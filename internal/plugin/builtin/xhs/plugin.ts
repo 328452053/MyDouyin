@@ -666,6 +666,12 @@ async function fetchNoteCard(noteID: string, xsecToken?: string): Promise<any> {
   return nc;
 }
 
+// ciImageURL：ci 节点的无水印 JPEG，长边限制在 2560 以内（imageView2/2 只缩小、不放大）。
+// 原图可以到 4080×4400，超过桌面端解码上限 16M 像素就显示不出来（2026-12-17 实测）。
+function ciImageURL(token: string): string {
+  return `https://ci.xiaohongshu.com/${token}?imageView2/2/w/2560/h/2560/format/jpeg`;
+}
+
 function imageListOf(nc: any): GalleryImage[] {
   const out: GalleryImage[] = [];
   const list: any[] = Array.isArray(nc?.image_list) ? nc.image_list : [];
@@ -685,7 +691,7 @@ function imageListOf(nc: any): GalleryImage[] {
     if (rebuildable) {
       const token = imageTraceToken(srcURL);
       if (token) {
-        url = `https://ci.xiaohongshu.com/${token}?imageView2/format/jpeg`;
+        url = ciImageURL(token);
       }
     }
     if (!url && stream) url = stream;
@@ -1049,7 +1055,7 @@ function commentImagesOf(c: any): string[] | undefined {
     if (/notes_pre_post\/|\/spectrum\/|\.jpg/.test(src)) {
       const token = imageTraceToken(src);
       if (token) {
-        out.push(`https://ci.xiaohongshu.com/${token}?imageView2/format/jpeg`);
+        out.push(ciImageURL(token));
         continue;
       }
     }
