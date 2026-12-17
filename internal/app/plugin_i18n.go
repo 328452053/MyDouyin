@@ -323,6 +323,8 @@ func init() {
 	enText["共 %d 条评论"] = "%d comments"
 	enText["展开更多评论"] = "More comments"
 	enText["回复加载失败，重试"] = "Replies failed to load, retry"
+	enText["上一篇"] = "Previous note"
+	enText["下一篇"] = "Next note"
 	enText["查看全部"] = "See all"
 	enText["查看全部 · %d 个"] = "See all · %d"
 	enText["书架与阅读"] = "Shelf & reading"

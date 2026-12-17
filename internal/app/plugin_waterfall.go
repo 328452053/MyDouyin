@@ -37,6 +37,11 @@ type pluginWaterfall struct {
 	scroll      ui.ScrollState
 	scrollOwner string
 	notes       map[string]*pluginNoteState // by work id (plugin_note.go)
+	// seq is the list a note was opened from, which ↑/↓ and the wheel
+	// step through (plugin_note.go); its pages loaded later count too.
+	seq      *pluginCardList
+	wheelAcc float32
+	wheelAt  time.Time
 }
 
 func pluginIsWaterfall(p *pluginApp) bool {
@@ -260,7 +265,7 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 			}
 			return
 		}
-		a.pluginWaterfall(c, p, prefix+"-grid:"+owner, l.items, innerW)
+		a.pluginWaterfall(c, p, prefix+"-grid:"+owner, l, innerW)
 		a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
 	})
 }
@@ -301,7 +306,8 @@ func pluginWaterfallAspect(card plugin.CatalogCard) float32 {
 
 // pluginWaterfall lays cards out in columns, each card going to the column
 // that is shortest so far, so the columns end about level.
-func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, cards []plugin.CatalogCard, innerW float32) {
+func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, l *pluginCardList, innerW float32) {
+	cards := l.items
 	gap := float32(pluginWaterfallGap)
 	cols := max(2, min(pluginWaterfallMaxCol, int((innerW+gap)/(pluginWaterfallMinW+gap))))
 	colW := (innerW - gap*float32(cols-1)) / float32(cols)
@@ -321,7 +327,7 @@ func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, cards []p
 		for j, idx := range columns {
 			ui.Column(c.Key(fmt.Sprintf("%s:col:%d", key, j))).Width(colW).Gap(gap + 4).Children(func() {
 				for _, i := range idx {
-					a.pluginNoteCard(c, p, fmt.Sprintf("%s:%d:%s", key, i, cards[i].ID), cards[i], colW)
+					a.pluginNoteCard(c, p, fmt.Sprintf("%s:%d:%s", key, i, cards[i].ID), cards[i], colW, l)
 				}
 			})
 		}
@@ -330,7 +336,7 @@ func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, cards []p
 
 // pluginNoteCard is one note in the waterfall: its cover (▶ on a video), a
 // title of up to two lines, the author's avatar and name, and the likes.
-func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, w float32) {
+func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, w float32, from *pluginCardList) {
 	title := pluginFirstNonEmpty(card.Title, card.ID)
 	btn := ui.ButtonBase(c.Key(key)).Column().Width(w).Gap(8).AlignItems(ui.Stretch).FocusRing(false).Label(rawStr(title))
 	a.coverMenu(btn, p.img, card.PosterURL, p.id, title, card.ID)
@@ -372,6 +378,7 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 		})
 	})
 	if btn.Clicked() {
+		p.wf.seq = from
 		a.pluginOpenCardFor(p, card)
 	}
 }

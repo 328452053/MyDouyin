@@ -1282,7 +1282,7 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		}
 
 		if pluginIsWaterfall(p) {
-			a.pluginWaterfall(c, p, prefix+"-search-grid", l.items, cardW*float32(cols)+pluginPosterGap*float32(cols-1))
+			a.pluginWaterfall(c, p, prefix+"-search-grid", l, cardW*float32(cols)+pluginPosterGap*float32(cols-1))
 			a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })
 			return
 		}

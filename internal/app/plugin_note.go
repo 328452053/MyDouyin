@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -97,23 +98,129 @@ func (a *app) pluginInteract(p *pluginApp, st *pluginNoteState, workID, action s
 
 // pluginNoteLayout lays a note out as the site's note page, media drawing the
 // pictures or the video into the left side.
+//
+// A video's picture is drawn under the window where the stage leaves it
+// clear (nativeSurface), so nothing over the stage may paint: the card has
+// no background of its own, only its panel and an image note's side do.
+//
+// Browsing as one does on the site: Esc, ✕ or a press beside the card goes
+// back to the notes; ↑/↓, the ︿/﹀ buttons, or the wheel over an image note
+// step to the note before or after in the list it was opened from.
 func (a *app) pluginNoteLayout(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, detail *plugin.WorkDetail, cm *pluginComments, dark bool, media func()) {
 	winW, _ := a.roomSize(c)
 	width := winW - a.pageLeft() - 48
 	panelW := min(float32(pluginNotePanelW), max(320, width*0.36))
+	typing := cm != nil && c.Focused(cm.inputBox)
+	if !typing && !p.authOpen {
+		if c.Shortcut(0, ui.KeyUp) {
+			a.pluginNoteStep(p, card.ID, -1)
+		}
+		if c.Shortcut(0, ui.KeyDown) {
+			a.pluginNoteStep(p, card.ID, 1)
+		}
+	}
+	prev, next := a.pluginNoteNeighbors(p, card.ID)
 	ui.Row(c.Key(key)).Grow(1).MinHeight(0).Padding(4, 24, 20, 24).AlignItems(ui.Stretch).Children(func() {
+		// A press beside the card goes back, as on the site's note overlay.
+		if ui.ButtonBase(c.Key(key + "-beside")).Absolute().Top(0).Left(0).Right(0).Bottom(0).FocusRing(false).Label(tl("返回")).Clicked() {
+			a.pluginPopFor(p)
+		}
 		ui.Row(c.Key(key+"-card")).Grow(1).MinWidth(0).Radius(20).Clip().AlignItems(ui.Stretch).
-			Background(pal.raised).Border(1, pal.cardBorder).Shadow(0, 12, 36, -12, pal.cardShadow).Children(func() {
-			m := ui.Box(c.Key(key + "-media")).Grow(1).MinWidth(0).Background(onOff(dark, ui.RGB(0, 0, 0), pal.well))
-			if dark { // the video stage fills it
+			Border(1, pal.cardBorder).ZIndex(1).Children(func() { // over the press-beside area
+			m := ui.Box(c.Key(key + "-media")).Grow(1).MinWidth(0)
+			if dark { // the video stage fills it, and paints its own black
 				m.Column().AlignItems(ui.Stretch)
 			} else {
-				m.Center()
+				m.Center().Background(pal.well).HandleInput(a.pluginNoteWheel(p, card.ID))
 			}
-			m.Children(media)
+			m.Children(func() {
+				media()
+				iconBtn := func(k string, icon *ui.SVG, label string) bool {
+					b := ui.ButtonBase(c.Key(key+k)).Size(40, 40).Radius(20).Center().FocusRing(false).Label(tl(label))
+					b.Background(ui.RGBA(0, 0, 0, onOff(b.Hovered(), float32(0.62), 0.38)))
+					b.Children(func() { ui.Icon(c, icon).Size(18, 18).TextColor(white) })
+					return b.Clicked()
+				}
+				ui.Box(c).Absolute().Top(16).Left(16).Children(func() {
+					if iconBtn("-close", iconClose, "关闭") {
+						a.pluginPopFor(p)
+					}
+				})
+				if prev == nil && next == nil {
+					return
+				}
+				ui.Column(c).Absolute().Top(16).Right(16).Gap(10).Children(func() {
+					if prev != nil && iconBtn("-prev", iconChevronUp, "上一篇") {
+						a.pluginNoteStep(p, card.ID, -1)
+					}
+					if next != nil && iconBtn("-next", iconChevronDown, "下一篇") {
+						a.pluginNoteStep(p, card.ID, 1)
+					}
+				})
+			})
 			a.pluginNotePanel(c, p, key+"-panel", card, detail, cm, panelW)
 		})
 	})
+}
+
+// pluginNoteNeighbors are the notes before and after workID in the list it
+// was opened from, nil at either end or when it was opened from elsewhere.
+func (a *app) pluginNoteNeighbors(p *pluginApp, workID string) (prev, next *plugin.CatalogCard) {
+	l := p.wf.seq
+	if l == nil {
+		return nil, nil
+	}
+	for i := range l.items {
+		if l.items[i].ID != workID {
+			continue
+		}
+		if i > 0 {
+			prev = &l.items[i-1]
+		}
+		if i+1 < len(l.items) {
+			next = &l.items[i+1]
+		}
+		return prev, next
+	}
+	return nil, nil
+}
+
+// pluginNoteStep opens the note delta away from workID in its list, in place
+// of this one, so 返回 still goes back to the notes.
+func (a *app) pluginNoteStep(p *pluginApp, workID string, delta int) {
+	prev, next := a.pluginNoteNeighbors(p, workID)
+	to := next
+	if delta < 0 {
+		to = prev
+	}
+	if to == nil {
+		return
+	}
+	card := *to
+	a.pluginPopFor(p)
+	a.pluginOpenCardFor(p, card)
+}
+
+// pluginNoteWheel steps notes by the wheel over an image note: one notch,
+// or a trackpad swipe past a threshold, is one note, and the swipe's
+// momentum steps no further.
+func (a *app) pluginNoteWheel(p *pluginApp, workID string) func(ui.InputEvent) bool {
+	return func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || ev.DY == 0 {
+			return false
+		}
+		if ev.Momentum || a.clockNow().Sub(p.wf.wheelAt) < 450*time.Millisecond {
+			return true
+		}
+		p.wf.wheelAcc += ev.DY
+		if !ev.Precise || p.wf.wheelAcc > 80 || p.wf.wheelAcc < -80 {
+			delta := onOff(p.wf.wheelAcc > 0, 1, -1)
+			p.wf.wheelAcc = 0
+			p.wf.wheelAt = a.clockNow()
+			a.pluginNoteStep(p, workID, delta)
+		}
+		return true
+	}
 }
 
 func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, detail *plugin.WorkDetail, cm *pluginComments, w float32) {
@@ -123,7 +230,7 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 	}
 	st := p.noteState(card.ID, social)
 	ui.Box(c.Key(key + "-rule")).Width(1).Background(pal.hairline)
-	ui.Column(c.Key(key)).Width(w).Shrink(0).MinHeight(0).Children(func() {
+	ui.Column(c.Key(key)).Width(w).Shrink(0).MinHeight(0).Background(pal.raised).Children(func() {
 		// The author and 关注.
 		ui.Row(c.Key(key+"-author")).Padding(20, 20, 16, 20).Gap(12).AlignItems(ui.Center).Children(func() {
 			name, avatar := "", card.AvatarURL

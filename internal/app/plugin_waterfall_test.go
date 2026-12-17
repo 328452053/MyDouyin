@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"douyin/internal/plugin"
 )
 
@@ -253,5 +255,59 @@ func TestWaterfallNotePageAndInteract(t *testing.T) {
 	defer fake.mu.Unlock()
 	if got := fmt.Sprint(fake.acts); got != "[n1/follow/true n1/like/true n1/collect/true]" {
 		t.Fatalf("interactions = %s", got)
+	}
+}
+
+// From the waterfall, ↓ and ︿ step through the notes of the list a note was
+// opened from, each in place of the last, and ✕ goes back to the notes.
+func TestWaterfallNoteStepsThroughItsList(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	b, _ := plugin.BuiltinBundle("xhs")
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeNotePlugin{}
+	env.a.ensurePluginRegistry().RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.tt.SetSize(1600, 1000)
+	env.a.switchMode(pluginMode("xhs"))
+	p := env.a.activePlugin()
+	env.wait(t, "notes", func() bool { return env.tt.HasText("home笔记0") })
+	shown := func() string {
+		if top := p.top(); top != nil && top.gallery != nil {
+			return top.gallery.card.Title
+		}
+		return ""
+	}
+	if err := env.tt.Click("home笔记0"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "first note", func() bool { return env.tt.HasText("好看") })
+	if env.tt.HasText("上一篇") || !env.tt.HasText("下一篇") {
+		t.Fatalf("first note's steps: %q", env.tt.Texts())
+	}
+	env.tt.Key(0, ui.KeyDown)
+	env.wait(t, "↓", func() bool { return shown() == "home笔记1" || shown() == "不敢细想" && len(p.stack) == 1 })
+	if top := p.top(); len(p.stack) != 1 || top.gallery.card.ID != p.wf.seq.items[1].ID {
+		t.Fatalf("after ↓: stack %d, top %+v", len(p.stack), top.gallery.card)
+	}
+	if err := env.tt.Click("上一篇"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if top := p.top(); len(p.stack) != 1 || top.gallery.card.ID != p.wf.seq.items[0].ID {
+		t.Fatalf("after 上一篇: stack %d", len(p.stack))
+	}
+	if err := env.tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if len(p.stack) != 0 || !env.tt.HasText("home笔记0") {
+		t.Fatalf("✕ did not go back to the notes: stack %d", len(p.stack))
 	}
 }
