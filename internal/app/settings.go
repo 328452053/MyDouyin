@@ -125,6 +125,7 @@ type settings struct {
 	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`       // 空闲时保留标题 in 沉浸播放 (#795)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
 	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
+	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight        float32       `json:"commentsHeight,omitempty"`        // their height there, as the divider left it; 0 for the default
 	CommentsWidth         float32       `json:"commentsWidth,omitempty"`         // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
@@ -333,6 +334,7 @@ func (s settings) equal(other settings) bool {
 		s.KeepIdleCaption == other.KeepIdleCaption &&
 		s.ClearScreen == other.ClearScreen &&
 		s.ClearDanmaku == other.ClearDanmaku &&
+		s.LiveChatHidden == other.LiveChatHidden &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
@@ -790,6 +792,7 @@ func (a *app) loadSettings(file string) {
 	a.keepIdleCaption = s.KeepIdleCaption
 	a.setClear(s.ClearScreen)
 	a.clearDanmaku = s.ClearDanmaku
+	a.setLiveChatHidden(s.LiveChatHidden)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels = s.DockLabels
@@ -1025,6 +1028,7 @@ func (a *app) current() settings {
 		KeepIdleCaption:       a.keepIdleCaption,
 		ClearScreen:           a.clear,
 		ClearDanmaku:          a.clearDanmaku,
+		LiveChatHidden:        a.liveChatHidden,
 		CommentsBelow:         a.commentsBelow,
 		CommentsHeight:        a.commentsH,
 		CommentsWidth:         a.commentsW,
@@ -2598,6 +2602,12 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Switch(c.Key("keepIdleCaption"), &a.keepIdleCaption).Label(tl("空闲时保留标题开关"))
 			})
 		}
+		s.row("默认展开抖音直播互动面板", "在直播间手动开关面板也会更新此设置", func() {
+			on := !a.liveChatHidden
+			if ui.Switch(c.Key("liveChat"), &on).Label(tl("默认展开抖音直播互动面板开关")).Changed() {
+				a.setLiveChatHidden(!on)
+			}
+		})
 		s.row("互动面板位置", "评论区和直播互动展开的位置，下方支持拖动调高", func() {
 			cur := onOff(a.commentsBelow, "下方", "右侧")
 			s.seg("commentsBelow", "互动面板位置选择", cur, []string{"右侧", "下方"}, func(v string) {

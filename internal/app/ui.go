@@ -2996,11 +2996,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 							a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.scaleOpen = false, false, false, false, false
 						})
 						if !a.theater && chip(c.Key("live-chat"), "互动", !chat.hidden && !a.clear).Clicked() {
-							chat.hidden = !chat.hidden && !a.clear
-							if !chat.hidden {
-								a.clear = false
-								a.notes, a.dms, a.sheet = nil, nil, nil
-							}
+							a.toggleLiveChat()
 						}
 					}
 				} else {

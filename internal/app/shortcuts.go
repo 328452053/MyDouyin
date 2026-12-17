@@ -174,7 +174,11 @@ var keyActions = [actCount]keyAction{
 		a.sendVideoFeedback(s, feedbackRecommend)
 	}},
 	actComments: {"comments", scopeDouyin, "打开/关闭评论", key1(ui.KeyX), func(a *app, s *slot) {
-		if a.isTikTok() && s.v.Live == nil && a.sheet != nil {
+		if s.v.Live != nil {
+			a.toggleLiveChat()
+			return
+		}
+		if a.isTikTok() && a.sheet != nil {
 			a.sheet = nil
 			return
 		}

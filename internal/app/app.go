@@ -389,6 +389,7 @@ type app struct {
 	group               groupPreview
 	picViewer           picViewer
 	liveChat            *liveRoomView
+	liveChatHidden      bool // Douyin room preference, independent of clear and theater modes
 
 	searchBox      ui.Handle
 	toast          string     // a message to show once
