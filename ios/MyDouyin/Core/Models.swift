@@ -144,6 +144,16 @@ struct MediaCard: Hashable, Sendable {
         }
     }
 
+    /// The cover's width over height a waterfall lays the card out at: the plugin's measured
+    /// poster shape, else the card's aspect.
+    var coverRatio: CGFloat {
+        let measured = extra["posterAspect"].flatMap { value -> Double? in
+            if case .double(let d) = value { return d }
+            return value.intValue.map(Double.init)
+        } ?? 0
+        return measured > 0 ? CGFloat(min(max(measured, 0.5), 2)) : aspect.widthToHeight
+    }
+
     /// A plugin's photo note (contentKind "gallery"), read through the detail's post body.
     var isGalleryNote: Bool { extra["contentKind"]?.stringValue == "gallery" }
 
@@ -175,6 +185,20 @@ struct MediaPostBody: Hashable, Sendable {
     let title: String
     let images: [URL]
     let blocks: [Block]
+
+    /// A photo note: pictures first, then its text (as plugins send it), not an article with
+    /// pictures between paragraphs.
+    var isPhotoNote: Bool {
+        guard case .image? = blocks.first else { return false }
+        let firstText = blocks.firstIndex { if case .text = $0 { return true } else { return false } } ?? blocks.count
+        return !blocks[firstText...].contains { if case .image = $0 { return true } else { return false } }
+    }
+
+    /// The first picture's width over height; 0 when unknown.
+    var leadRatio: Double {
+        if case .image(_, let ratio)? = blocks.first { return ratio }
+        return 0
+    }
 }
 
 /// How a list draws a card, from what its mode serves and the card's shape, so a plugin's cards

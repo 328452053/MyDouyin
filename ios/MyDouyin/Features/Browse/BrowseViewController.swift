@@ -23,6 +23,8 @@ final class BrowseViewController: UIViewController {
         case liveGrid(title: String?, items: [MediaCard])
         case bookRows(title: String?, items: [MediaCard])
         case audioRows(title: String?, items: [MediaCard])
+        /// A note community's two columns, each card at its cover's own shape.
+        case waterfall(title: String?, items: [MediaCard])
         case tvboxSources(items: [TvboxSourceItem])
 
         var itemCount: Int {
@@ -42,6 +44,7 @@ final class BrowseViewController: UIViewController {
             case .liveGrid(_, let items): return items.count
             case .bookRows(_, let items): return items.count
             case .audioRows(_, let items): return items.count
+            case .waterfall(_, let items): return items.count
             case .tvboxSources(let items): return items.count
             }
         }
@@ -58,7 +61,8 @@ final class BrowseViewController: UIViewController {
                  .landscapeGrid(let title, _),
                  .liveGrid(let title, _),
                  .bookRows(let title, _),
-                 .audioRows(let title, _):
+                 .audioRows(let title, _),
+                 .waterfall(let title, _):
                 guard let title, !title.isEmpty else { return nil }
                 return (title, "")
             case .tvboxSources:
@@ -80,7 +84,8 @@ final class BrowseViewController: UIViewController {
                  .landscapeGrid(_, let items),
                  .liveGrid(_, let items),
                  .bookRows(_, let items),
-                 .audioRows(_, let items):
+                 .audioRows(_, let items),
+                 .waterfall(_, let items):
                 return items.indices.contains(index) ? items[index] : nil
             case .continueResume(let card):
                 return index == 0 ? card : nil
@@ -101,7 +106,8 @@ final class BrowseViewController: UIViewController {
                  .landscapeGrid(_, let items),
                  .liveGrid(_, let items),
                  .bookRows(_, let items),
-                 .audioRows(_, let items):
+                 .audioRows(_, let items),
+                 .waterfall(_, let items):
                 return items
             case .continueResume(let card):
                 return [card]
@@ -122,14 +128,41 @@ final class BrowseViewController: UIViewController {
         }
     }
 
+    /// Height under a note's cover: two title lines, the author row and their spacing.
+    static let waterfallTextHeight: CGFloat = 66
+
+    /// One group holding every card of a waterfall: each goes under the shortest column, as tall
+    /// as its cover's shape at the column's width plus its text.
+    static func waterfallGroup(ratios: [CGFloat], columns: Int, width: CGFloat, gutter: CGFloat) -> NSCollectionLayoutGroup {
+        let frames = waterfallFrames(ratios: ratios, columns: columns, width: width, gutter: gutter)
+        let height = max(frames.map(\.maxY).max() ?? 1, 1)
+        return NSCollectionLayoutGroup.custom(
+            layoutSize: NSCollectionLayoutSize(widthDimension: .absolute(width), heightDimension: .absolute(height))
+        ) { _ in frames.map { NSCollectionLayoutGroupCustomItem(frame: $0) } }
+    }
+
+    static func waterfallFrames(ratios: [CGFloat], columns: Int, width: CGFloat, gutter: CGFloat) -> [CGRect] {
+        let count = max(columns, 1)
+        let columnWidth = max((width - gutter * CGFloat(count - 1)) / CGFloat(count), 1)
+        var heights = Array(repeating: CGFloat(0), count: count)
+        return ratios.map { ratio in
+            let column = heights.indices.min { heights[$0] < heights[$1] } ?? 0
+            let itemHeight = columnWidth / max(ratio, 0.01) + waterfallTextHeight
+            let frame = CGRect(x: CGFloat(column) * (columnWidth + gutter), y: heights[column], width: columnWidth, height: itemHeight)
+            heights[column] += itemHeight + gutter * 1.5
+            return frame
+        }
+    }
+
     /// How a mode's browse page is composed, from what the mode serves and how it lays out.
     enum BrowseStyle: Equatable {
-        case hongguo, liveHub, shortVideo, landscape, poster, books, audio
+        case hongguo, liveHub, shortVideo, landscape, poster, waterfall, books, audio
 
         static func of(_ mode: ModeID, firstAspect: MediaAspect?) -> BrowseStyle {
             // 红果 and 聚合直播 keep their own pages (compact rows, multi-room grid).
             if mode == .hongguo { return .hongguo }
             if mode == .live { return .liveHub }
+            if mode.isWaterfallLayout { return .waterfall }
             switch mode.content {
             case .shortVideo: return .shortVideo
             case .reader: return .books
@@ -1004,6 +1037,25 @@ final class BrowseViewController: UIViewController {
             }
             return layoutSection
 
+        case .waterfall(let title, let items):
+            let columns = width >= 960 ? 4 : (width >= 600 ? 3 : 2)
+            let gutter: CGFloat = 8
+            let group = Self.waterfallGroup(
+                ratios: items.map(\.coverRatio), columns: columns,
+                width: width - (gutter + 2) * 2, gutter: gutter
+            )
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(
+                top: Theme.Space.sm,
+                leading: gutter + 2,
+                bottom: Theme.Space.xxl,
+                trailing: gutter + 2
+            )
+            if title != nil {
+                layoutSection.boundarySupplementaryItems = [makeSectionHeaderItem()]
+            }
+            return layoutSection
+
         case .posterGrid(let title, _, _):
             let columns = width >= 960 ? 5 : (width >= 600 ? 4 : 3)
             let itemSize = NSCollectionLayoutSize(
@@ -1760,6 +1812,12 @@ final class BrowseViewController: UIViewController {
                 result.append(.landscapeGrid(title: nil, items: items))
             }
 
+        case .waterfall:
+            appendShelves()
+            if !items.isEmpty {
+                result.append(.waterfall(title: nil, items: items))
+            }
+
         case .poster:
             appendHero(limit: 4)
             appendResume()
@@ -2255,6 +2313,15 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 for: indexPath
             ) as? ShortVideoCardCell else { return UICollectionViewCell() }
             cell.configure(with: items[indexPath.item])
+            return cell
+
+        case .waterfall(_, let items):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: ShortVideoCardCell.reuseId,
+                for: indexPath
+            ) as? ShortVideoCardCell else { return UICollectionViewCell() }
+            let card = items[indexPath.item]
+            cell.configure(with: card, coverRatio: card.coverRatio)
             return cell
 
         case .posterGrid(_, let items, let aspect):

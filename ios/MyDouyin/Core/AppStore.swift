@@ -874,6 +874,16 @@ final class AppStore {
         }
     }
 
+    /// Likes or unlikes a work (POST /api/v1/play/interact with `like`); returns the core's like
+    /// state and count, which a plugin reads back from the site.
+    func setLiked(_ on: Bool, card: MediaCard) async throws -> (liked: Bool, likeCount: Int64) {
+        guard !usesMockData else { return (on, 0) }
+        let actions = try await client().interact(CoreInteraction(
+            source: card.source, id: card.id, authorId: card.authorId, action: .like, on: on
+        ))
+        return (actions.liked, actions.likeCount)
+    }
+
     /// Follows or unfollows a creator (POST /api/v1/play/interact with `follow`); returns the core's answer.
     func setFollowing(_ on: Bool, source: ModeID, id: String, authorId: String) async throws -> Bool {
         guard !usesMockData else { return on }

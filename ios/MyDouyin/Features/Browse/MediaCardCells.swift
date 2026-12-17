@@ -284,6 +284,7 @@ final class ShortVideoCardCell: UICollectionViewCell {
     private let authorLabel = UILabel()
     private let heartIcon = UIImageView()
     private let likesLabel = UILabel()
+    private var aspectConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -332,14 +333,12 @@ final class ShortVideoCardCell: UICollectionViewCell {
         likesLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(likesLabel)
 
-        let aspectConstraint = artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor, multiplier: 4.0 / 3.0)
-        aspectConstraint.priority = .defaultHigh
+        setCoverRatio(3.0 / 4.0)
 
         NSLayoutConstraint.activate([
             artworkView.topAnchor.constraint(equalTo: contentView.topAnchor),
             artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            aspectConstraint,
 
             titleLabel.topAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: Theme.Space.sm),
             titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
@@ -371,7 +370,19 @@ final class ShortVideoCardCell: UICollectionViewCell {
         }
     }
 
-    func configure(with card: MediaCard) {
+    /// Width over height of the cover; a note keeps its own shape in a waterfall.
+    private func setCoverRatio(_ ratio: CGFloat) {
+        let multiplier = 1 / max(ratio, 0.01)
+        if let aspectConstraint, abs(aspectConstraint.multiplier - multiplier) < 0.001 { return }
+        aspectConstraint?.isActive = false
+        let constraint = artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor, multiplier: multiplier)
+        constraint.priority = .defaultHigh
+        constraint.isActive = true
+        aspectConstraint = constraint
+    }
+
+    func configure(with card: MediaCard, coverRatio: CGFloat = 3.0 / 4.0) {
+        setCoverRatio(coverRatio)
         let accent = Theme.accent(for: card.source)
         artworkView.configure(
             mood: card.artworkMood,
