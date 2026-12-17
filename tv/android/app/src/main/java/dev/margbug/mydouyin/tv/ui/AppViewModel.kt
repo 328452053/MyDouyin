@@ -318,6 +318,7 @@ const val READER_TOUCH_FONT_DEFAULT = 18
 private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
+private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -1068,6 +1069,22 @@ class AppViewModel internal constructor(
         shortCoversLarge = !shortCoversLarge
         modePreferences.edit().putBoolean(PREF_SHORT_COVERS_LARGE, shortCoversLarge).apply()
     }
+
+    /**
+     * Douyin 推荐 on a phone or tablet as a grid of videos instead of the single-video swipe feed
+     * (#936, the desktop's #907), switched in its top bar or in settings.
+     */
+    var douyinRecommendGrid by mutableStateOf(modePreferences.getBoolean(PREF_DOUYIN_RECOMMEND_GRID, false))
+        private set
+
+    fun toggleDouyinRecommendGrid() {
+        douyinRecommendGrid = !douyinRecommendGrid
+        modePreferences.edit().putBoolean(PREF_DOUYIN_RECOMMEND_GRID, douyinRecommendGrid).apply()
+    }
+
+    /** True when [channelId] of the current mode is Douyin 推荐 shown as a grid (#936). */
+    internal fun showsDouyinRecommendGrid(channelId: String?): Boolean =
+        douyinRecommendGrid && mode == Mode.DOUYIN && channelId == "recommend"
 
     var themeMode by mutableStateOf(loadThemeMode(modePreferences, isTv))
         private set
