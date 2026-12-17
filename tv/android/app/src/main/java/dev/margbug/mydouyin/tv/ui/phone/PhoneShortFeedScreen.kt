@@ -488,7 +488,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 )
             }
         } else if (drawer) {
-            FeedSheet(host.embedded) { ShortDrawerSheet(vm, session!!, host) }
+            FeedSheet(host.embedded) { ShortDrawerSheet(vm, session!!, card, host) }
         }
     }
 }
@@ -970,7 +970,7 @@ private fun avatarFor(vm: AppViewModel, session: PlaySession?, card: MediaCard?)
 
 /** Comments, or for a multi-episode drama on the episodes tab, the episode grid. */
 @Composable
-private fun ShortDrawerSheet(vm: AppViewModel, session: PlaySession, host: ShortFeedHost) {
+private fun ShortDrawerSheet(vm: AppViewModel, session: PlaySession, card: MediaCard?, host: ShortFeedHost) {
     if (host.drawerTab == ShortDrawerTab.EPISODES && session.episodes.size > 1) {
         PhoneDramaEpisodeSheet(
             title = session.title,
@@ -993,7 +993,11 @@ private fun ShortDrawerSheet(vm: AppViewModel, session: PlaySession, host: Short
     val scope = rememberCoroutineScope()
     val target = remember(session.sessionId, session.currentEpisodeIndex) { commentTargetFor(session) }
     val controller = remember(target, core) { CommentsController(core, scope, target, onMessage = { vm.showToast(it) }) }
-    PhoneCommentsSheet(controller, core, vm::startVerification) { host.closeSheet() }
+    // #983: sideways swipes over Douyin's comments, the left one to the author's page as the avatar opens it.
+    val swipe = if (session.source == Mode.DOUYIN && vm.commentSwipeGestures) {
+        CommentSwipe(if (canOpenCreatorPage(session, card)) vm::openCurrentPlayerCreator else null)
+    } else null
+    PhoneCommentsSheet(controller, core, vm::startVerification, swipe) { host.closeSheet() }
 }
 
 private fun moreActions(vm: AppViewModel, session: PlaySession, card: MediaCard?, context: Context, toggleClean: () -> Unit) = ShortMoreActions(

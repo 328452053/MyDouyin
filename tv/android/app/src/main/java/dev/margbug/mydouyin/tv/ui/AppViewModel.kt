@@ -325,6 +325,7 @@ private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
 private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
+private const val PREF_COMMENT_SWIPE_GESTURES = "commentSwipeGestures"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -1100,6 +1101,15 @@ class AppViewModel internal constructor(
     fun toggleDouyinRecommendGrid() {
         douyinRecommendGrid = !douyinRecommendGrid
         modePreferences.edit().putBoolean(PREF_DOUYIN_RECOMMEND_GRID, douyinRecommendGrid).apply()
+    }
+
+    /** Sideways swipes over Douyin's comments: right closes them, left opens the author (#983). On by default. */
+    var commentSwipeGestures by mutableStateOf(modePreferences.getBoolean(PREF_COMMENT_SWIPE_GESTURES, true))
+        private set
+
+    fun updateCommentSwipeGestures(on: Boolean) {
+        commentSwipeGestures = on
+        modePreferences.edit().putBoolean(PREF_COMMENT_SWIPE_GESTURES, on).apply()
     }
 
     /** True when [channelId] of the current mode is Douyin 推荐 shown as a grid (#936). */

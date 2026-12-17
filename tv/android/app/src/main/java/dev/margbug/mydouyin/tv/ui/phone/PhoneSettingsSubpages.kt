@@ -872,6 +872,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             subtitle = "关闭时为单视频沉浸流",
                         ) { on -> if (on != vm.douyinRecommendGrid) vm.toggleDouyinRecommendGrid() }
                     }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.Comment,
+                            "评论区左右滑手势",
+                            vm.commentSwipeGestures,
+                            subtitle = "右滑退出评论区，左滑进入作者主页",
+                        ) { on -> vm.updateCommentSwipeGestures(on) }
+                    }
                     vm.douyinChannelCatalog.forEach { tab ->
                         add {
                             SettingsSwitchRow(
