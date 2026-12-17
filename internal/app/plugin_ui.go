@@ -223,6 +223,8 @@ func (a *app) pluginView(c *ui.Context) {
 					return
 				}
 				switch p.root {
+				case pluginRootWaterfall:
+					a.pluginWaterfallView(c, p)
 				case pluginRootCatalog:
 					a.pluginCatalogView(c, p)
 				case pluginRootShortDrama:
@@ -265,6 +267,24 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 	}
 
 	prefix := "pl-" + p.id + "-dock"
+	if pluginIsWaterfall(p) {
+		chans := p.waterfallChannels()
+		cur, _ := p.waterfallChannel()
+		dock, look := a.dockFrame(c, prefix, winH, len(chans)+1, 1)
+		dock.Children(func() {
+			if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open, pal.accent, look, "") {
+				a.openHubHistory()
+			}
+			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
+			for _, ch := range chans {
+				on := len(p.stack) == 0 && ch.ID == cur.ID
+				if dockRow(c, prefix+":ch:"+ch.ID, pluginWaterfallDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
+					a.pluginWaterfallSelect(p, ch.ID)
+				}
+			}
+		})
+		return
+	}
 	dock, look := a.dockFrame(c, prefix, winH, len(items)+1, 1)
 	dock.Children(func() {
 		if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open, pal.accent, look, "") {
@@ -1212,6 +1232,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 					foundMsg = fmt.Sprintf("共找到 %d 个相关电台", len(l.items))
 				} else if p.hasCap(plugin.CapReader) {
 					foundMsg = fmt.Sprintf("共找到 %d 本相关书籍", len(l.items))
+				} else if pluginIsWaterfall(p) {
+					foundMsg = fmt.Sprintf("共找到 %d 篇相关笔记", len(l.items))
 				}
 				ui.Text(c, tl(foundMsg)).FontSize(12.5).TextColor(pal.muted)
 			}
@@ -1236,6 +1258,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			searchLoad := onOff(isRadioPlugin(p), "正在搜索电台库…", "正在搜索片库…")
 			if p.hasCap(plugin.CapReader) {
 				searchLoad = "正在搜索书籍…"
+			} else if pluginIsWaterfall(p) {
+				searchLoad = "正在搜索笔记…"
 			}
 			ui.Text(c, tl(searchLoad)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
@@ -1246,11 +1270,18 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				emptyMsg = "没有找到匹配的电台"
 			} else if p.hasCap(plugin.CapReader) {
 				emptyMsg = "没有找到相关书籍"
+			} else if pluginIsWaterfall(p) {
+				emptyMsg = "没有找到相关笔记"
 			}
 			ui.Text(c, tl(emptyMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 
+		if pluginIsWaterfall(p) {
+			a.pluginWaterfall(c, p, prefix+"-search-grid", l.items, cardW*float32(cols)+pluginPosterGap*float32(cols-1))
+			a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })
+			return
+		}
 		a.pluginCardGrid(c, p, prefix+"-search-grid", l.items, cols, cardW)
 		a.pluginLoadMoreBtn(c, prefix+":search", &l.auto, len(l.items), l.loading, l.hasMore, l.err, func() { a.pluginLoadSearchPage(p, pg, true) })
 	})

@@ -46,6 +46,8 @@ export interface CatalogCard {
   heat_value?: number;
   score?: string;
   playable?: boolean;
+  poster_aspect?: number; // 封面宽/高，瀑布流按它排
+  avatar_url?: string;    // 作者头像
 }
 
 export interface FeedSection {
@@ -173,6 +175,7 @@ export interface ShortDramaFeed {
 // 与 internal/plugin/types.go AuthInfo 的 JSON 键对齐（signed_in）
 export interface AuthInfo {
   signed_in: boolean;
+  is_guest?: boolean;
   user_id?: string;
   nickname?: string;
 }
@@ -182,17 +185,21 @@ export interface AuthInfo {
 const IMAGE_FORMATS = ["jpg", "webp", "avif"];
 
 // manifest「频道」筛选项 value → homefeed category
+// 网页版「发现」顶部的频道，顺序与 id 照 www.xiaohongshu.com/explore 的
+// __INITIAL_STATE__.feed.channels（2026-12-17 抓取）。
 const HOME_CATEGORIES: Record<string, string> = {
   home: "homefeed_recommend",
   fashion: "homefeed.fashion_v3",
   food: "homefeed.food_v3",
   cosmetics: "homefeed.cosmetics_v3",
+  movie: "homefeed.movie_and_tv_v3",
+  career: "homefeed.career_v3",
+  love: "homefeed.love_v3",
+  household: "homefeed.household_product_v3",
+  gaming: "homefeed.gaming_v3",
   travel: "homefeed.travel_v3",
   fitness: "homefeed.fitness_v3",
-  career: "homefeed.career_v3",
-  tech: "homefeed.tech_v3",
-  pets: "homefeed.pets_v3",
-  live: "homefeed.live_stream_v3",
+  video: "homefeed.video_v3",
 };
 
 // ---------- 工具 ----------
@@ -318,12 +325,15 @@ function noteToCard(idRaw: unknown, item: any): CatalogCard | null {
 
   let poster = "";
   const cover = nc.cover || {};
+  let shape = cover;
   if (isVideo) {
     poster = firstStreamURL(nc.video || item.video) || trimStr(cover.url_default || cover.url);
   } else {
     const img = (nc.image_list || [])[0];
     poster = trimStr(img?.url_default || img?.url) || trimStr(cover.url_default || cover.url);
+    if (img && trimStr(img.url_default || img.url)) shape = img;
   }
+  const w = parseFlexibleInt(shape.width), h = parseFlexibleInt(shape.height);
 
   const card: CatalogCard = {
     id: encodeNoteID(noteID, xsec),
@@ -334,6 +344,8 @@ function noteToCard(idRaw: unknown, item: any): CatalogCard | null {
     actors: author ? [author] : undefined,
     remarks: isVideo ? "视频" : "图文",
     playable: true,
+    poster_aspect: w > 0 && h > 0 ? Math.round((w / h) * 1000) / 1000 : undefined,
+    avatar_url: trimStr(user.avatar || user.image) || undefined,
   };
   if (!isVideo) card.content_kind = "gallery";
   return card;
@@ -403,7 +415,7 @@ export async function homeFeed(cursor: string): Promise<HomeFeed> {
 
 export async function shortDramaFeed(_sort: string, cursor: string, limit: number): Promise<ShortDramaFeed> {
   const raw = await signedJSON("POST", "/api/sns/web/v1/homefeed", {
-    data: homefeedBody(HOME_CATEGORIES.home, cursor),
+    data: homefeedBody(HOME_CATEGORIES.video, cursor),
   }).catch((e) => { throw mapErr(e); });
   const items: any[] = Array.isArray(raw?.items) ? raw.items : [];
   const out: ShortDramaItem[] = [];
@@ -499,9 +511,64 @@ async function categoryFeedPage(categoryKey: string, page: number): Promise<Brow
   return { cards, page, has_more: raw?.has_more !== false && !!next };
 }
 
+// 频道（左侧栏）：发现（顶部按 category 分频道）、视频，登录后多一个「我」
+// （笔记/收藏/点赞）。频道的列表都走 browseCatalog，kind 是频道 id。
+const EXPLORE_CHANNEL = {
+  id: "explore", title: "发现", kind: "grid",
+  filters: [{
+    key: "category", label: "频道",
+    options: [
+      ["home", "推荐"], ["fashion", "穿搭"], ["food", "美食"], ["cosmetics", "彩妆"], ["movie", "影视"],
+      ["career", "职场"], ["love", "情感"], ["household", "家居"], ["gaming", "游戏"], ["travel", "旅行"],
+      ["fitness", "健身"],
+    ].map(([value, label]) => ({ value, label })),
+  }],
+};
+const VIDEO_CHANNEL = { id: "video", title: "视频", kind: "short_feed" };
+const ME_CHANNEL = {
+  id: "me", title: "我", kind: "grid",
+  filters: [{
+    key: "tab", label: "我的",
+    options: [["notes", "笔记"], ["collect", "收藏"], ["like", "点赞"]].map(([value, label]) => ({ value, label })),
+  }],
+};
+
+export async function channels(): Promise<any[]> {
+  const signedIn = (await apiAuthStatus()).authenticated;
+  return signedIn ? [EXPLORE_CHANNEL, VIDEO_CHANNEL, ME_CHANNEL] : [EXPLORE_CHANNEL, VIDEO_CHANNEL];
+}
+
+// 「我」的三栏：网页个人页的笔记/收藏/点赞，游标分页（cursor 同样按页码存 kv）。
+const ME_APIS: Record<string, string> = {
+  notes: "/api/sns/web/v1/user_posted",
+  collect: "/api/sns/web/v2/note/collect/page",
+  like: "/api/sns/web/v1/note/like/page",
+};
+
+async function myNotesPage(tab: string, page: number): Promise<BrowsePage> {
+  const api = ME_APIS[tab] || ME_APIS.notes;
+  let uid = kvGet("sess_user_id");
+  if (!uid) uid = (await apiAuthStatus()).userId || "";
+  if (!uid) throw new Error("xhs: 请先登录小红书");
+  const cursorKey = (p: number) => `xhs_me_cursor:${api}:${p}`;
+  const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
+  if (page > 1 && !cursor) return { cards: [], page, has_more: false };
+  const data = await signedJSON("GET", api, {
+    query: { num: 30, cursor, user_id: uid, image_formats: IMAGE_FORMATS.join(",") },
+  }).catch((e) => { throw mapErr(e); });
+  const cards = (Array.isArray(data?.notes) ? data.notes : [])
+    .map((n: any) => noteToCard(n.note_id || n.id, n))
+    .filter((c: CatalogCard | null): c is CatalogCard => !!c);
+  const next = trimStr(data?.cursor);
+  if (next) kvSet(cursorKey(page + 1), next);
+  return { cards, page, has_more: !!data?.has_more && !!next };
+}
+
 export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
   const query = trimStr(q.query);
   const page = Math.max(1, q.page || 1);
+  if (!query && q.kind === "me") return myNotesPage(trimStr(q.filters?.tab), page);
+  if (!query && q.kind === "video") return categoryFeedPage("video", page);
   if (!query) return categoryFeedPage(trimStr(q.filters?.category), page);
   const data = await signedJSON("POST", "/api/sns/web/v2/search/notes", {
     host: SO,
@@ -788,6 +855,7 @@ export async function authStatus(): Promise<AuthInfo> {
   const s = await apiAuthStatus();
   return {
     signed_in: s.authenticated,
+    is_guest: s.guest || undefined,
     user_id: s.userId,
     nickname: s.nickname,
   };

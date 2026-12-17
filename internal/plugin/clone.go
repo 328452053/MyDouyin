@@ -69,26 +69,19 @@ func cloneChannelSpecs(in []ChannelSpec) []ChannelSpec {
 	return out
 }
 
+// cloneCatalogCard starts from a copy of c, so a field added to CatalogCard
+// is carried over even before it is listed here; the strings and slices are
+// then detached from the script runtime's memory.
 func cloneCatalogCard(c CatalogCard) CatalogCard {
-	return CatalogCard{
-		ID:          strings.Clone(c.ID),
-		WorkID:      strings.Clone(c.WorkID),
-		Title:       strings.Clone(c.Title),
-		ContentKind: strings.Clone(c.ContentKind),
-		Year:        c.Year,
-		Area:        strings.Clone(c.Area),
-		Language:    strings.Clone(c.Language),
-		Genres:      cloneStringSlice(c.Genres),
-		Actors:      cloneStringSlice(c.Actors),
-		Directors:   cloneStringSlice(c.Directors),
-		PosterURL:   strings.Clone(c.PosterURL),
-		BackdropURL: strings.Clone(c.BackdropURL),
-		Remarks:     strings.Clone(c.Remarks),
-		Description: strings.Clone(c.Description),
-		HeatValue:   c.HeatValue,
-		Score:       strings.Clone(c.Score),
-		Playable:    c.Playable,
+	out := c
+	for _, s := range []*string{&out.ID, &out.WorkID, &out.Title, &out.ContentKind, &out.Area, &out.Language,
+		&out.PosterURL, &out.BackdropURL, &out.Remarks, &out.Description, &out.Score, &out.AvatarURL} {
+		*s = strings.Clone(*s)
 	}
+	out.Genres = cloneStringSlice(c.Genres)
+	out.Actors = cloneStringSlice(c.Actors)
+	out.Directors = cloneStringSlice(c.Directors)
+	return out
 }
 
 func cloneCatalogCards(in []CatalogCard) []CatalogCard {

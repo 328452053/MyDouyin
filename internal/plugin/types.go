@@ -95,14 +95,18 @@ type OpenMatcher struct {
 }
 
 type Manifest struct {
-	ID               string         `json:"id"`
-	Version          string         `json:"version,omitempty"`
-	Name             string         `json:"name"`
-	Label            string         `json:"label"`
-	Aliases          []string       `json:"aliases,omitempty"`
-	Group            string         `json:"group,omitempty"`
-	AccentColor      string         `json:"accentColor,omitempty"`
-	IsVertical       bool           `json:"isVertical,omitempty"`
+	ID          string   `json:"id"`
+	Version     string   `json:"version,omitempty"`
+	Name        string   `json:"name"`
+	Label       string   `json:"label"`
+	Aliases     []string `json:"aliases,omitempty"`
+	Group       string   `json:"group,omitempty"`
+	AccentColor string   `json:"accentColor,omitempty"`
+	IsVertical  bool     `json:"isVertical,omitempty"`
+	// Layout "waterfall" (LayoutWaterfall): the desktop shows the plugin's
+	// channels in its sidebar and their notes as a masonry of covers, as
+	// xiaohongshu.com does.
+	Layout           string         `json:"layout,omitempty"`
 	Entry            string         `json:"entry,omitempty"`
 	Icon             string         `json:"icon,omitempty"`
 	IconPNG          string         `json:"iconPng,omitempty"`
@@ -265,6 +269,9 @@ func (m Manifest) MatchOpen(text string) (itemID, rawURL, searchQuery string, ok
 	return "", foundURL, "", false
 }
 
+// LayoutWaterfall is Manifest.Layout for a note-community site (MyXHS).
+const LayoutWaterfall = "waterfall"
+
 // ContentKindGallery opens a photo post through detail, without episode or stream requests.
 const ContentKindGallery = "gallery"
 
@@ -286,6 +293,10 @@ type CatalogCard struct {
 	HeatValue   float64  `json:"heat_value,omitempty"`
 	Score       string   `json:"score,omitempty"`
 	Playable    bool     `json:"playable,omitempty"`
+	// PosterAspect is the poster's width over its height, for a waterfall
+	// that keeps each cover's shape; AvatarURL is the author's picture.
+	PosterAspect float64 `json:"poster_aspect,omitempty"`
+	AvatarURL    string  `json:"avatar_url,omitempty"`
 }
 
 type FeedSection struct {

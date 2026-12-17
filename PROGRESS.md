@@ -1,5 +1,15 @@
 # PROGRESS
 
+## MyXHS 桌面端对标 xiaohongshu.com：侧栏频道、顶部频道 tab、瀑布流笔记卡；访客不再当已登录（2026-12-17）
+
+- **侧栏**：manifest 新增 `"layout": "waterfall"`（`plugin.LayoutWaterfall`）。这类插件的侧栏直接列插件自己的频道（`Channels()`），不再写死「推荐 / 影视库」：历史、发现、视频，登录后多一个「我」。入口 `pluginDock`（`internal/app/plugin_ui.go`）→ `pluginWaterfallSelect`；登录状态变了会重新读频道（`pluginWaterfallEnsure`）。
+- **发现页**：顶部一排频道 tab，照网页 `__INITIAL_STATE__.feed.channels`（ego lite 抓的）：推荐 穿搭 美食 彩妆 影视 职场 情感 家居 游戏 旅行 健身。网页 tab 里的「视频」放在侧栏（`homefeed.video_v3`）。去掉了「小红书推荐 / 热播影视精选」这种影视站的标题。tab 是频道的第一个 filter，`BrowseCatalog{Kind: 频道 id, Filters: {key: tab}}`。
+- **瀑布流**（`internal/app/plugin_waterfall.go`）：封面按原图宽高比（限制在 3:4 到 4:3，和网页一样），卡片进当前最短的一列；卡片是标题最多两行、头像加昵称、♡ 点赞数，视频右上角 ▶，不再出现两遍「图文」角标。搜索结果也用同样的瀑布流。契约新增 `CatalogCard.PosterAspect`、`AvatarURL`。`clone.go` 的卡片复制改成先整体拷贝再分离字符串，新字段不会再被漏掉（之前 `FeedSection.More` 被漏过一次）。
+- **「我」**：笔记 / 收藏 / 点赞，接口是 `user_posted`、`note/collect/page`、`note/like/page`，按 cursor 翻页（cursor 按页码存 kv）。**还没用真账号验证**，开发版没登录小红书；返回结构照 `user_posted`（`notes` / `cursor` / `has_more`）写的。
+- **访客误判成已登录（老 bug）**：访客激活也会发 `web_session`，`user/me` 对访客返回 `{guest:true, user_id}`（线上实测），原来照样算已登录，右上角显示「已导入会话」。现在 guest 算未登录并标 `is_guest`；风控挡住 `user/me` 时，只有以前真登录过（kv 里有 user_id）才继续算登录。
+- 访客翻页撞到人机验证时，底部显示「登录后继续浏览更多笔记」和「登录」按钮，不再出现红色 Error。
+- **开发版 CLI 修复**：`MYGO_DEV=1 mydouyin-dev plugin install` 以前装进了正式版的插件目录（registry 在定 profile 路径之前就打开了）。现在 `main.go` 先调 `app.InitRuntimePaths()` 再跑 CLI，`RunCLI` 本身不改进程级路径。第一版把这一步放进了 `RunCLI`，结果 `TestRunCLI` 把 mygo 的 WebKit 目录改到别处，后面的 companion 测试在 `Cookies.List` 上卡死，所以改成放在 main 里（`TestDevBuildCLIInstallsIntoDevProfile`）。
+- 验证：`TestXHSChannelsAndMyNotes`（访客 / 登录的频道、我的收藏按 cursor 翻页、封面比例、头像、1.2万 解析；去掉 guest 修复时这个测试失败）、`TestXHSExploreChannelFollowsCategoryAndCursor`、`TestWaterfallPluginSidebarTabsAndNotes`（侧栏频道、tab、封面高度不同、访客第 2 页提示登录、美食 tab、视频、登录后出现「我」）。开发版实测发现页、翻页和访客状态都正常。
 ## MyWXRead 首页「继续阅读」与「我的书架」分开 + 阅读器书评（2026-12-17）
 
 - **继续阅读**：微信读书没有阅读记录接口（`/web/shelf/sync` 只给书架上的书的进度），没加书架的书只有本机知道。复用插件自带、由宿主持久化的观看历史 `p.hist`（`<id>-history.json`）：读书时记 hub 历史的同一处（`fqRecordHubProgress`，`internal/app/fq_hg_link.go`）同时写一条（书名、封面、作者、读到的章节）；阅读类插件首页用阅读首页的小横卡画成「继续阅读」（`pluginReadingSection`，`internal/app/plugin_reader_home.go`；`pluginHomeView` 原来对阅读类插件隐藏这份历史）。点卡片照常从阅读器自己的记录续读。插件 kv 只在内存里，不能拿来存。
@@ -16,6 +26,7 @@
 - **付费章节**：原来的「（本章只有图片）」多数其实是没买的章节——epub 书没买时回约 200 字的试读纯文本（无标签、结尾「...」），XHTML 解析不出段落。现在显示试读正文，下面接「试读结束」的购买提示（锁定卡片）。测试 `TestWeReadTrialChapterShowsTrialThenLocks`。
 - 验证：真实账号（开发数据副本，进度上报替换为空操作，没有写回微信读书）离屏渲染《非暴力沟通》：封面章双页/单页都完整显示封面；第一章不再有章首空白；第二章显示试读 + 购买提示；读完后历史条目为 weread 来源、书名封面正确、第 9 章。
 - 已知局限：TV 端不画图片，图片位置是空段；开发数据里此前记下的 11 条 `src:plugin-weread:*` 番茄历史条目不迁移（功能未发布，只存在于开发数据）。
+
 
 ## MyWXRead 首页收紧成网页版版式 + 分类；修双页阅读点「重新加载」崩溃（2026-12-17）
 

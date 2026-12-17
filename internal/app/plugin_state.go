@@ -388,6 +388,7 @@ const (
 	pluginRootShortDrama
 	pluginRootCalendar
 	pluginRootAISearch
+	pluginRootWaterfall // a waterfall plugin's channels (plugin_waterfall.go)
 )
 
 func (r pluginRootKind) title() string {
@@ -560,6 +561,8 @@ type pluginApp struct {
 	root  pluginRootKind
 	stack []*pluginPage
 
+	wf pluginWaterfall
+
 	homeSections []plugin.FeedSection
 	homeSeenSec  map[string]bool
 	homeBatch    map[string]int  // a "batch" section's first card shown (换一批)
@@ -708,6 +711,9 @@ func (p *pluginApp) hasCap(capName string) bool {
 func (p *pluginApp) availableRoots() []pluginRootKind {
 	if p == nil {
 		return []pluginRootKind{pluginRootHome}
+	}
+	if pluginIsWaterfall(p) {
+		return []pluginRootKind{pluginRootWaterfall}
 	}
 	var out []pluginRootKind
 	for _, entry := range []struct {
@@ -1109,6 +1115,8 @@ func (a *app) pluginEnsureLoadedFor(p *pluginApp) {
 		return
 	}
 	switch p.root {
+	case pluginRootWaterfall:
+		a.pluginWaterfallEnsure(p)
 	case pluginRootHome:
 		if p.hasCap(plugin.CapHome) && !p.homeLoaded && !p.homeLoading && p.homeErr == "" {
 			a.pluginLoadHomeFor(p, false)
