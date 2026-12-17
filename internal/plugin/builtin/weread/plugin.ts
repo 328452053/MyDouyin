@@ -143,8 +143,23 @@ function loadToc(bookId: string): any[] | null {
   }
 }
 
+// 正文解密要按 epub/txt 分流，记下格式，翻章时不必每章都重拉一次书籍信息。
+function formatKey(bookId: string): string {
+  return "fmt_" + bookId;
+}
+
+async function bookFormat(bookId: string): Promise<string> {
+  const cached = host.kvGet(formatKey(bookId));
+  if (cached) return cached;
+  const info = await fetchBookInfo(bookId);
+  const format = info.format || "epub";
+  host.kvSet(formatKey(bookId), format);
+  return format;
+}
+
 export async function detail(variantId: string): Promise<any> {
   const info = await fetchBookInfo(variantId);
+  host.kvSet(formatKey(variantId), info.format || "epub");
   const chapters = await fetchChapterInfos(variantId);
   saveToc(variantId, chapters);
   return {
@@ -205,7 +220,6 @@ export async function readChapter(bookId: string, itemId: string): Promise<any> 
     if (idx < 0) throw new Error("目录里没有这一章");
   }
   const meta = chapters[idx];
-  const info = await fetchBookInfo(bookId);
   const out: any = {
     book_id: bookId,
     item_id: String(meta.chapterUid),
@@ -215,7 +229,7 @@ export async function readChapter(bookId: string, itemId: string): Promise<any> 
   };
   if (idx > 0) out.prev_id = String(chapters[idx - 1].chapterUid);
   if (idx + 1 < chapters.length) out.next_id = String(chapters[idx + 1].chapterUid);
-  const ct = await readChapterText(bookId, meta.chapterUid, info.format || "epub");
+  const ct = await readChapterText(bookId, meta.chapterUid, await bookFormat(bookId));
   if (ct.empty || !ct.paragraphs.length) {
     out.locked = true;
     out.notice = "这一章需要在微信读书里购买或开通会员后才能读";

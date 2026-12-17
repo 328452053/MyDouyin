@@ -181,27 +181,19 @@ export interface AuthInfo {
 // ---------- 常量 ----------
 
 const IMAGE_FORMATS = ["jpg", "webp", "avif"];
-const CURSOR_PREFIX = "cursor:";
 
-const HOME_CATEGORIES: Record<string, { title: string; category: string }> = {
-  home:      { title: "推荐", category: "homefeed_recommend" },
-  fashion:   { title: "穿搭", category: "homefeed.fashion_v3" },
-  food:      { title: "美食", category: "homefeed.food_v3" },
-  cosmetics: { title: "美妆", category: "homefeed.cosmetics_v3" },
-  travel:    { title: "旅行", category: "homefeed.travel_v3" },
-  fitness:   { title: "健身", category: "homefeed.fitness_v3" },
-  career:    { title: "职场", category: "homefeed.career_v3" },
-  tech:      { title: "数码", category: "homefeed.tech_v3" },
-  pets:      { title: "宠物", category: "homefeed.pets_v3" },
-  live:      { title: "直播", category: "homefeed.live_stream_v3" },
-};
-
-const SEARCH_SORTS: Record<string, string> = {
-  general: "general",
-  latest: "time_descending",
-  hot: "popularity_descending",
-  comments: "comment_descending",
-  collects: "collect_descending",
+// manifest「频道」筛选项 value → homefeed category
+const HOME_CATEGORIES: Record<string, string> = {
+  home: "homefeed_recommend",
+  fashion: "homefeed.fashion_v3",
+  food: "homefeed.food_v3",
+  cosmetics: "homefeed.cosmetics_v3",
+  travel: "homefeed.travel_v3",
+  fitness: "homefeed.fitness_v3",
+  career: "homefeed.career_v3",
+  tech: "homefeed.tech_v3",
+  pets: "homefeed.pets_v3",
+  live: "homefeed.live_stream_v3",
 };
 
 // ---------- 工具 ----------
@@ -317,7 +309,8 @@ function noteToCard(idRaw: unknown, item: any): CatalogCard | null {
   const nc = item.note_card || item.noteCard || item;
   const type = trimStr(nc.type || item.model_type); // video | normal
   const isVideo = type === "video";
-  const title = trimStr(nc.title) || trimStr(nc.desc).slice(0, 48) || "小红书笔记";
+  // 详情 /feed 给 title；homefeed 的 note_card 只给 display_title（2026-12-17 线上实测）
+  const title = trimStr(nc.title) || trimStr(nc.display_title) || trimStr(nc.desc).slice(0, 48) || "小红书笔记";
   const desc = trimStr(nc.desc);
   const user = nc.user || {};
   const author = trimStr(user.nickname || user.nick_name);
@@ -391,10 +384,8 @@ function homefeedBody(category: string, cursor: string): Record<string, unknown>
 }
 
 export async function homeFeed(cursor: string): Promise<HomeFeed> {
-  const chan = "home";
-  const category = HOME_CATEGORIES[chan].category;
   const raw = await signedJSON("POST", "/api/sns/web/v1/homefeed", {
-    data: homefeedBody(category, cursor),
+    data: homefeedBody(HOME_CATEGORIES.home, cursor),
   }).catch((e) => { throw mapErr(e); });
   const items: any[] = Array.isArray(raw?.items) ? raw.items : [];
   const cards: CatalogCard[] = [];
@@ -411,12 +402,9 @@ export async function homeFeed(cursor: string): Promise<HomeFeed> {
 
 // ---------- 短 feed（视频流） ----------
 
-const SHORT_CURSOR_KEY = "xhs_short_cursor";
-
 export async function shortDramaFeed(_sort: string, cursor: string, limit: number): Promise<ShortDramaFeed> {
   const raw = await signedJSON("POST", "/api/sns/web/v1/homefeed", {
-    data: homefeedBody("homefeed_recommend", cursor),
-    userId: undefined,
+    data: homefeedBody(HOME_CATEGORIES.home, cursor),
   }).catch((e) => { throw mapErr(e); });
   const items: any[] = Array.isArray(raw?.items) ? raw.items : [];
   const out: ShortDramaItem[] = [];
@@ -493,19 +481,29 @@ function newSessionUUID(): string {
   return u;
 }
 
+// 无关键词的目录页（「频道」tab）：按 filters.category 取对应 homefeed。
+// 目录契约只回传整数页码，所以每页的 cursor_score 存进 kv（各 worker 共享），
+// 下一页按页码取回；取不到（实例重建）就停在这里，不拿首页冒充下一页。
+async function categoryFeedPage(categoryKey: string, page: number): Promise<BrowsePage> {
+  const category = HOME_CATEGORIES[categoryKey] || HOME_CATEGORIES.home;
+  const cursorKey = (p: number) => `xhs_feed_cursor:${category}:${p}`;
+  const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
+  if (page > 1 && !cursor) return { cards: [], page, has_more: false };
+  const raw = await signedJSON("POST", "/api/sns/web/v1/homefeed", {
+    data: homefeedBody(category, cursor),
+  }).catch((e) => { throw mapErr(e); });
+  const cards = (Array.isArray(raw?.items) ? raw.items : [])
+    .map((it: any) => noteToCard(it.id, it))
+    .filter((c: CatalogCard | null): c is CatalogCard => !!c);
+  const next = trimStr(raw?.cursor_score);
+  if (next) kvSet(cursorKey(page + 1), next);
+  return { cards, page, has_more: raw?.has_more !== false && !!next };
+}
+
 export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
   const query = trimStr(q.query);
   const page = Math.max(1, q.page || 1);
-  if (!query) {
-    // 无关键词：用首页 feed 做浏览
-    const raw = await signedJSON("POST", "/api/sns/web/v1/homefeed", {
-      data: homefeedBody("homefeed_recommend", ""),
-    }).catch((e) => { throw mapErr(e); });
-    const cards = (Array.isArray(raw?.items) ? raw.items : [])
-      .map((it: any) => noteToCard(it.id, it))
-      .filter((c: CatalogCard | null): c is CatalogCard => !!c);
-    return { cards, page, has_more: raw?.has_more !== false };
-  }
+  if (!query) return categoryFeedPage(trimStr(q.filters?.category), page);
   const data = await signedJSON("POST", "/api/sns/web/v2/search/notes", {
     host: SO,
     data: searchBody(q),
@@ -542,7 +540,16 @@ export async function suggest(prefix: string): Promise<Suggestion[]> {
 
 // ---------- 详情 ----------
 
+// 单槽缓存最近一条笔记：点开详情后紧接着播放/选线路是同一条笔记，
+// 不必再发一次签名 /feed（多一次请求就多一分风控概率）。
+const NOTE_CACHE_KEY = "xhs_last_note";
+const NOTE_CACHE_TTL_MS = 5 * 60 * 1000;
+
 async function fetchNoteCard(noteID: string, xsecToken?: string): Promise<any> {
+  try {
+    const hit = JSON.parse(kvGet(NOTE_CACHE_KEY) || "null");
+    if (hit && hit.id === noteID && Date.now() - hit.at < NOTE_CACHE_TTL_MS) return hit.nc;
+  } catch { /* 缓存坏了就当没命中 */ }
   const body: Record<string, unknown> = {
     source_note_id: noteID,
     image_formats: IMAGE_FORMATS,
@@ -553,7 +560,9 @@ async function fetchNoteCard(noteID: string, xsecToken?: string): Promise<any> {
   const data = await signedJSON("POST", "/api/sns/web/v1/feed", { data: body })
     .catch((e) => { throw mapErr(e); });
   const item = Array.isArray(data?.items) ? data.items[0] : null;
-  return item?.note_card || item || null;
+  const nc = item?.note_card || item || null;
+  if (nc) kvSet(NOTE_CACHE_KEY, JSON.stringify({ id: noteID, at: Date.now(), nc }));
+  return nc;
 }
 
 function imageListOf(nc: any): GalleryImage[] {
@@ -587,12 +596,6 @@ function imageListOf(nc: any): GalleryImage[] {
     });
   }
   return out;
-}
-
-function noteDate(nc: any): number | undefined {
-  const t = parseFlexibleInt(nc?.time || nc?.last_update_time);
-  if (!t) return undefined;
-  return new Date(t).getFullYear();
 }
 
 export async function detail(workID: string): Promise<WorkDetail> {
@@ -652,7 +655,6 @@ function fmtCount(n: number): string {
 }
 
 export async function episodes(workID: string, offset: number, limit: number): Promise<EpisodePage> {
-  const { noteID } = decodeNoteID(workID);
   return {
     episodes: offset === 0 ? [{
       id: workID,
@@ -809,13 +811,30 @@ export interface QRSession {
   code: string;
 }
 
-let activeQR: { id: string; qrId: string; code: string; expiresAt: number } | null = null;
+// 扫码会话放 kv 而不是模块变量：宿主是 worker 池，每个 worker 各有一份 JS 全局，
+// qrPoll 落到另一个 worker 时模块变量是空的，会误报「已过期」。
+const QR_KEY = "xhs_qr_session";
+
+type ActiveQR = { id: string; qrId: string; code: string; expiresAt: number };
+
+function loadQR(): ActiveQR | null {
+  try {
+    return JSON.parse(kvGet(QR_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function clearQR(): void {
+  kvSet(QR_KEY, "");
+}
 
 export async function qrStart(): Promise<{ session_id: string; qr_url: string; expires_in_sec: number; hint: string }> {
   await ensureSession();
   const qr = await qrCreate().catch((e) => { throw mapErr(e); });
   const sessionID = "xhs-qr-" + host.randomHex(8);
-  activeQR = { id: sessionID, qrId: qr.qrId, code: qr.code, expiresAt: Date.now() + 180000 };
+  const active: ActiveQR = { id: sessionID, qrId: qr.qrId, code: qr.code, expiresAt: Date.now() + 180000 };
+  kvSet(QR_KEY, JSON.stringify(active));
   return {
     session_id: sessionID,
     qr_url: qr.url || qr.code, // 上游 qr_url=data.url（xhslink.com/… 短链）
@@ -825,15 +844,16 @@ export async function qrStart(): Promise<{ session_id: string; qr_url: string; e
 }
 
 export async function qrPoll(sessionID: string): Promise<{ status: string; message?: string; account?: string }> {
-  if (!activeQR || activeQR.id !== sessionID || Date.now() > activeQR.expiresAt) {
+  const active = loadQR();
+  if (!active || active.id !== sessionID || Date.now() > active.expiresAt) {
     return { status: "expired", message: "二维码已过期，请刷新" };
   }
-  const { qrId, code } = activeQR;
+  const { qrId, code } = active;
   const codeStatus = await qrUserinfo(qrId, code).catch(() => -1);
   if (codeStatus === 2) {
     // 已确认：走正式 status GET 换 session（带 X25519 公钥）
     const ok = await qrFinalize(qrId, code).catch(() => false);
-    activeQR = null;
+    clearQR();
     if (!ok) {
       return { status: "failed", message: "登录确认后换 session 失败，请重试或改用 Cookie 导入" };
     }
@@ -841,7 +861,7 @@ export async function qrPoll(sessionID: string): Promise<{ status: string; messa
     return { status: "confirmed", account: a.nickname || a.userId || "已登录" };
   }
   if (codeStatus === 3) {
-    activeQR = null;
+    clearQR();
     return { status: "expired", message: "二维码已过期，请刷新" };
   }
   if (codeStatus === 1) {
@@ -1005,9 +1025,7 @@ export async function postComment(workID: string, text: string, targetCommentID:
     at_users: [],
   };
   if (targetCommentID) body.target_comment_id = targetCommentID;
-  if (xsecToken) {
-    // post 接口的 xsec_token 走 query
-  }
+  // post 接口的 xsec_token 走 query
   const data = await signedJSON("POST", "/api/sns/web/v1/comment/post", {
     data: body,
     query: xsecToken ? { xsec_token: xsecToken } : undefined,

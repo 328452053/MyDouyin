@@ -20,8 +20,9 @@ import (
 )
 
 // wr_state.go is MyWXRead's desktop state: shelf/search/detail plus the shared
-// generic text reader, over the pure-Go weread client (the same chain
-// internal/core's wereadMode serves to TV/mobile).
+// generic text reader, over the pure-Go weread client. TV/mobile reach the
+// same service through the TypeScript port in internal/plugin/builtin/weread,
+// so protocol changes land in both.
 
 const (
 	wrRequestTimeout = 20 * time.Second
@@ -227,7 +228,7 @@ func wrCoverURL(cover string) string {
 }
 
 // wrChapterSource adapts the weread client to the generic reader, mirroring
-// wereadMode.Chapter/SaveProgress in internal/core.
+// the weread plugin's readChapter/saveChapterProgress hooks.
 type wrChapterSource struct {
 	client *weread.Client
 }

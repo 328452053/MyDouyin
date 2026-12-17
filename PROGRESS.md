@@ -1,5 +1,19 @@
 # PROGRESS
 
+## MyXHS / MyWXRead 评审修复（2026-12-17，插件 0.1.1）
+
+- **MyWXRead 书架在 TV 上为空**：`shelf` 频道原为 `kind: grid`，core 把它路由到 `browseCatalog`（空 query 直接返回空），`homeFeed` 从未被调用；改为 `kind: shelves`。没有实现的「榜单」频道已删除。触发：TV 进入微信读书 → 默认/书架 tab（`internal/core/mode_plugin.go:353` → `weread/plugin.ts` `homeFeed`）。回归测试 `TestWeReadShelfChannelServesHomeFeed`。
+- **MyXHS「频道」tab**：`browseCatalog` 原先忽略 `filters.category`、也不带 cursor，10 个分类和每一页都是同一份推荐流；现在按分类映射 homefeed category，并把每页的 `cursor_score` 存进 kv，下一页按页码取回。触发：TV 小红书 → 频道 tab → 选分类/下滑翻页。线上实测「美食」返回美食笔记。回归测试 `TestXHSExploreChannelFollowsCategoryAndCursor`。
+- **MyXHS 信息流卡片标题全是「小红书笔记」**：homefeed 的 note_card 只给 `display_title`，`noteToCard` 只读 `title`。线上实测修复后标题正常。
+- **MyXHS 扫码登录**：会话原存在模块变量里，宿主是 worker 池，轮询期间只要有并发 hook（例如加载信息流），`qrPoll` 就会落到另一个 worker 上，误报「二维码已过期」；改存 kv。回归测试 `TestXHSQRPollOnAnotherWorker`。
+- **网络白名单**：两个 manifest 都删掉了 `"*"`（moejs 见到 `"*"` 就放行所有 host），以及 `sns-img-*.xhscdn.com` 这类 moejs 不支持的中间通配符。封面和视频走 media client，不受影响；`TestXHSLiveSmoke` 线上通过。
+- **0101 签名回归**：`TestXHSCmpUpstream` 原先只打日志，现在断言 x3/x-s/x-s-common。实测把 `MNS0101_KEYSTREAM` 改坏一个字符，新断言会失败，而原有的 0301 golden 测试照样通过。
+- 少发请求：小红书最近一条笔记缓存 5 分钟（详情→播放不再重复请求 `/feed`）；微信读书记住每本书的 epub/txt 格式，翻章不再每章都拉一次书籍信息。
+- 已知局限：
+  - 小红书游客会话第二次请求 homefeed（任何分类，包括推荐翻页）就会触发人机验证，详情、联想、评论则不受影响；登录态下未测。这是之前就有的问题，此前线上只测过第 1 页。
+  - 微信读书进度上报 `/web/book/read` 的参数格式不对：网页版实际发 `b/c`（encodeE）、`ci`、`co`、`pr`、`rt`、`sg=sha256(ts+rn+KEY)`、`s=chapterSign(sortedQS)`（公开实现 funnyzak/weread-bot、findmover/wxread），Go（`internal/weread/webapi.go` `ReadProgressUpload`）和 TS（`weread/api.ts` `uploadProgress`）发的都是 `bookId/progress/sig:""`，且两边已经不一致。`appId`/`ps`/`pc` 的生成规则需要拿真实账号抓一次包才能确定。
+  - 微信读书有两份实现：桌面走 `internal/weread`（Go，生产在用，不只是参考实现），TV 走 `internal/plugin/builtin/weread`（TS）；协议改动要两边同步改。
+
 ## MyWXRead 微信读书插件化：reader 契约 + 加密链 TS 移植（2026-12-17）
 
 - **插件契约扩展**：`internal/plugin` 新增 `CapReader`/`ChapterContent`/`ChapterProgress`/`ChapterReader` 可选接口（与 QRAuthenticator 同模式），`readChapter`/`saveChapterProgress` 两个沙箱 hook；core 新增泛化端点 `GET /api/v1/modes/{mode}/chapter` 与 `POST /api/v1/modes/{mode}/progress`（任何实现 chapterServer 的 adapter——fanqie/weread/reader 插件），legacy `/api/v1/weread/chapter` 保留转发兼容旧 TV 客户端。

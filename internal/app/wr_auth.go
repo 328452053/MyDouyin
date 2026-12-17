@@ -12,7 +12,7 @@ import (
 )
 
 // wr_auth.go is MyWXRead's sign-in surface: cookie import from a desktop
-// browser session (wr_vid/wr_skey), as internal/core's wereadMode documents.
+// browser session (wr_vid/wr_skey), the same cookies the weread plugin imports.
 
 func (a *app) wrModalOpen() bool {
 	return a.mode == modeWeread && a.wr != nil && a.wr.authOpen
