@@ -36,6 +36,7 @@ import (
 // the login's cookies.
 type settings struct {
 	AutoNext              bool          `json:"autoNext"`
+	BiliAutoNext          *bool         `json:"biliAutoNext,omitempty"` // B 站连播 (#949); nil, as before it was its own, takes AutoNext
 	ReverseNext           bool          `json:"reverseNext,omitempty"`  // 倒序连播 in an author's works or a 合集 (#229)
 	FollowLatest          bool          `json:"followLatest,omitempty"` // 关注 sorted 最新, the newest videos first (#227)
 	SearchVideos          bool          `json:"searchVideos,omitempty"` // 抖音 searches 视频 only, not 综合 (#358)
@@ -205,6 +206,14 @@ type settings struct {
 	PluginAutoUpdate bool     `json:"pluginAutoUpdate,omitempty"`
 }
 
+// biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
+func (s settings) biliAutoNext() bool {
+	if s.BiliAutoNext == nil {
+		return s.AutoNext
+	}
+	return *s.BiliAutoNext
+}
+
 func (s settings) equal(other settings) bool {
 	d1, d2 := true, true
 	if s.HGDirect != nil {
@@ -244,6 +253,7 @@ func (s settings) equal(other settings) bool {
 		return va == vb
 	}
 	return s.AutoNext == other.AutoNext &&
+		s.biliAutoNext() == other.biliAutoNext() &&
 		s.ReverseNext == other.ReverseNext &&
 		s.FollowLatest == other.FollowLatest &&
 		s.SearchVideos == other.SearchVideos &&
@@ -622,6 +632,7 @@ func (a *app) loadSettings(file string) {
 		hgDirect = *s.HGDirect
 	}
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
+	a.biliAutoNext = s.biliAutoNext()
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
 	a.dmOffBy = negated(s.DanmakuByMode)
@@ -934,6 +945,7 @@ func (a *app) current() settings {
 	}
 	return settings{
 		AutoNext:              a.autoNext,
+		BiliAutoNext:          new(a.biliAutoNext),
 		ReverseNext:           a.reverseNext,
 		FollowLatest:          a.followLatest,
 		SearchVideos:          a.searchVideos,
@@ -2541,8 +2553,13 @@ func (a *app) settingsChannelsBody(s *settingsUI, includeAccounts bool) {
 func (a *app) settingsWatchBody(s *settingsUI) {
 	c := s.c
 	s.group("通用播放", func() {
-		s.row("播完自动连播", "当前视频结束后自动切到下一个", func() {
-			ui.Switch(c.Key("autoNext"), &a.autoNext).Label(tl("连播开关"))
+		s.row("播完自动连播", "抖音、TikTok 等短视频与 B 站分 P、合集、播放列表各自开关", func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tl("抖音")).FontSize(13).TextColor(pal.muted)
+				ui.Switch(c.Key("autoNext"), &a.autoNext).Label(tl("连播开关"))
+				ui.Text(c, tl("B 站")).FontSize(13).TextColor(pal.muted)
+				ui.Switch(c.Key("biliAutoNext"), &a.biliAutoNext).Label(tl("B 站连播开关"))
+			})
 		})
 		s.row("音量均衡", "自动平衡不同视频和直播间的响度差异", func() {
 			on := a.loudnessNorm

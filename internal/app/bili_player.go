@@ -1774,7 +1774,7 @@ func (a *app) biliFinish(bp *biliPlayer, at, dur time.Duration) {
 	bp.lastAt = donePos
 	bp.resume = donePos
 	a.biliReportProgress(bp, donePos, true)
-	if !a.autoNext {
+	if !a.biliAutoNext {
 		bp.paused = true
 		bp.pauseMedia()
 	} else if bp.pgc != nil && bp.pgcEpIdx+1 < len(bp.pgc.Episodes) {
@@ -2630,7 +2630,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	}
 	hasAudio := bp.pb.DASH != nil && bp.pb.DASH.Audio != nil && len(bp.pb.AcceptAudioQualities) > 1
 	show, dmInputW := biliBarFit(w-fit.width(), base, [biliBarItems]float32{
-		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: drawerW,
+		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarAutoNext: onOff(hasMulti, float32(73), 0), biliBarDrawer: drawerW,
 		biliBarChapters: onOff(hasChapters, chapterBarNeed(w), 0),
 		biliBarDanmaku:  36, biliBarQuality: onOff(bp.audioOnly, float32(0), 82), biliBarAudio: onOff(hasAudio, float32(116), 0),
 		biliBarSplit: onOff(inMain, float32(36), 0), biliBarPip: onOff(inMain && !bp.audioOnly, float32(36), 0), biliBarDownload: 36, biliBarStealth: onOff(inMain, float32(36), 0), biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34,
@@ -2702,6 +2702,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 
 			ui.Box(c).Grow(1)
 
+			if hasMulti && show[biliBarAutoNext] && toggleChip(c.Key("bili-next"), "连播", a.biliAutoNext).Clicked() {
+				a.biliAutoNext = !a.biliAutoNext
+			}
 			if show[biliBarClear] && toggleChip(c.Key("bili-clear"), "清屏", clear).Clicked() {
 				a.biliSetClear(bw, !clear)
 				if a.biliClear(bw) {
@@ -2824,6 +2827,7 @@ func (a *app) biliInlineDanmakuInput(c *ui.Context, bp *biliPlayer, width float3
 const (
 	biliBarDrawer   = iota // the comments and the parts beside, or over, the video
 	biliBarNav             // 上一集 and 下一集
+	biliBarAutoNext        // 连播 (#949), where there is a next to go on to
 	biliBarChapters        // 章节要点 (#513)
 	biliBarQuality
 	biliBarAudio
