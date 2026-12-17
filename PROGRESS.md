@@ -10,6 +10,12 @@
 - 桌面壳泛化阅读器另见下条（进行中）。
 - internal/weread Go 包保留为算法参考实现与 golden 测试载体（core 不再接线）。
 
+## 小红书插件评论区 + 图文无水印修复（2026-12-17）
+
+- 插件契约新增 `comments`/`comment_post` 能力与 `Commenter`/`CommentPoster` 可选接口：`comments(workID, cursor, rootCommentID, replyCursor)` 一级分页与楼中楼展开合一（rootCommentID 非空走 `comment/sub/page`）、`postComment` 发表一级或回复；桌面端 `plugin_comments.go` 通用评论区挂在图文画廊侧栏与视频播放页抽屉（头像/作者/时间/IP 属地/点赞数/带图评论/展开回复/分页/回复输入框）。
+- 图文图片修复：`notes_pre_post`/`spectrum`/`.jpg` 三种已知形状重建为 `ci.xiaohongshu.com` 无水印永久链（token 必须保留 `notes_pre_post/` 目录段，上游 Spider_XHS 同款规则），其余形状直接用接口返回的原始签名 `url_default`（裸 token 重建是死链）。线上实测 13/13 张全部 200。
+- 验证：wire 测试覆盖 comment/page+sub/page+post 的字段映射与游标；`TestXHSLiveSmoke` 线上实测一级评论真实数据（作者/内容/点赞/楼中楼数/分页游标）。已知局限：游客态 `comment/sub/page` 触发人机验证（服务端风控），登录态解锁；发表评论需登录态（`/comment/post` 需 x-rap-param，已实现但未在真实账号上实测）。
+
 ## 小红书（MyXHS）插件：Web 端签名栈还原 + 扫码登录契约（2026-12-16）
 
 - 新增内置插件 `internal/plugin/builtin/xhs`（市场按需安装，不在首启预装列表）：`crypto.ts`（CRC32/gens9、xxHash32、murmur3_32、SHA-1、RC4、XXTEA、AES-128-ECB 可换 S 盒、AES-256-GCM 解密、X25519 BigInt、gzip 存储块、自定义 Base64/58 字母表）、`sign.ts`（144 字节明文帧、dsf、MNS 0101/0201/0301 三档签名、`XYS_` 信封、x-s-common、xy-direction、`x-rap-param` 指纹模板、XYW_ 回退；signVersion 4.4.3 / webBuild 6.57.6 常量内嵌）、`api.ts`（a1/webId 本地生成、`_dsl`/b1 会话自举、webSsk X25519+AES-256-GCM 激活、riskHeaders、签名请求与错误映射）、`plugin.ts`（契约 hooks）。完整算法与常量基线见 `docs/xhs-web-signing-spec.md`。
