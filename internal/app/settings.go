@@ -144,6 +144,7 @@ type settings struct {
 	RightClickFullScreen  bool          `json:"rightClickFullScreen,omitempty"`  // RightClickAction is "fullscreen", for builds before it (#963)
 	RightClickAction      string        `json:"rightClickAction,omitempty"`      // 播放画面鼠标右键单击: "", "fullscreen" or "theater" (#963)
 	MiddleClickAction     string        `json:"middleClickAction,omitempty"`     // 播放画面鼠标中键单击, as RightClickAction (#963)
+	StageWheel            string        `json:"stageWheel,omitempty"`            // 播放画面鼠标滚轮: "", "volume", "leftVideo" or "leftVolume" (#972)
 	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	CompanionMode         string        `json:"companionMode,omitempty"`         // "off", "server", or "client" (#416)
 	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales or a wheel's 5% step; 0 for 100%
@@ -378,6 +379,7 @@ func (s settings) equal(other settings) bool {
 		s.RightClickFullScreen == other.RightClickFullScreen &&
 		s.RightClickAction == other.RightClickAction &&
 		s.MiddleClickAction == other.MiddleClickAction &&
+		s.StageWheel == other.StageWheel &&
 		s.Companion == other.Companion &&
 		normalizeCompanionMode(s.CompanionMode, s.Companion) == normalizeCompanionMode(other.CompanionMode, other.Companion) &&
 		s.UIScale == other.UIScale &&
@@ -850,6 +852,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.setRightClick(right)
 	a.middleClick = parsePictureAction(s.MiddleClickAction)
+	a.stageWheel = parseStageWheel(s.StageWheel)
 	a.comp.mode = normalizeCompanionMode(s.CompanionMode, s.Companion)
 	a.comp.on = a.comp.mode == companionModeServer // started once the hub's log is open (Run)
 	if validUIScale(s.UIScale) {
@@ -1100,6 +1103,7 @@ func (a *app) current() settings {
 		RightClickFullScreen:  a.pictureButtonAction(1) == pictureFullScreen,
 		RightClickAction:      string(a.pictureButtonAction(1)),
 		MiddleClickAction:     string(a.middleClick),
+		StageWheel:            string(a.stageWheel),
 		Companion:             compMode == companionModeServer,
 		CompanionMode:         onOff(compMode == companionModeOff, "", compMode),
 		UIScale:               onOff(a.uiScale == 1, 0, a.uiScale),
@@ -2752,6 +2756,20 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		})
 		s.row("播放画面鼠标中键（滚轮键）单击", "在播放画面上按一下滚轮键进入或退出全屏 / 网页全屏", func() {
 			s.pictureActionSeg("middleClickAction", "鼠标中键动作选择", "", a.middleClick, func(v pictureAction) { a.middleClick = v })
+		})
+		s.row("播放画面鼠标滚轮", "抖音与 TikTok 播放画面上滚动滚轮的作用，左右分控以画面中线为界；按住 Alt 滚动临时改为另一种操作，评论区等画面外的区域照常滚动", func() {
+			labels := make([]string, len(stageWheels))
+			for i, w := range stageWheels {
+				labels[i] = w.label
+			}
+			cur := a.stageWheel.label()
+			if trSelect(c.Key("stageWheel"), &cur, labels).Width(190).Label(tl("播放画面鼠标滚轮选择")).Changed() {
+				for _, w := range stageWheels {
+					if w.label == cur {
+						a.stageWheel = w.wheel
+					}
+				}
+			}
 		})
 		s.row("互动面板位置", "评论区和直播互动展开的位置，下方支持拖动调高", func() {
 			cur := onOff(a.commentsBelow, "下方", "右侧")

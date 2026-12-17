@@ -710,6 +710,15 @@ var enTextSettings = map[string]string{
 	"切换全屏":                       "Toggle full screen",
 	"切换网页全屏":                     "Toggle web full screen",
 
+	// 播放画面鼠标滚轮 (#972)
+	"播放画面鼠标滚轮": "Mouse wheel on the video",
+	"抖音与 TikTok 播放画面上滚动滚轮的作用，左右分控以画面中线为界；按住 Alt 滚动临时改为另一种操作，评论区等画面外的区域照常滚动": "What turning the wheel over a Douyin or TikTok video does; the split choices divide the picture at its middle. Hold Alt while turning to do the other action for the moment. The comments and everything else outside the picture scroll as usual",
+	"播放画面鼠标滚轮选择":  "Mouse wheel action on the video",
+	"切换视频":        "Switch videos",
+	"调节音量":        "Change volume",
+	"左切视频 / 右调音量": "Left switches videos, right changes volume",
+	"左调音量 / 右切视频": "Left changes volume, right switches videos",
+
 	// Ctrl + 鼠标滚轮缩放界面 (#965)
 	"允许 Ctrl + 鼠标滚轮缩放界面": "Ctrl + mouse wheel zooms the interface",
 	"按住 Ctrl（macOS 上 Ctrl 或 ⌘）滚动滚轮放大或缩小界面，右上角短暂显示百分比，Ctrl + 0（macOS ⌘0）恢复 100%；开启后这个组合键不再翻页、切视频、调音量或缩放视频画面": "Hold Ctrl (Ctrl or ⌘ on macOS) and turn the wheel to zoom the interface in or out; the top right corner shows the percentage briefly, and Ctrl + 0 (⌘0 on macOS) goes back to 100%. Turned on, this combination no longer scrolls, switches videos, changes the volume or zooms the video picture",

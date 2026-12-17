@@ -680,6 +680,7 @@ type app struct {
 	// with rightClick: on, with no action chosen, it is 切换全屏.
 	rightClick, middleClick pictureAction
 	rightClickFullScreen    bool
+	stageWheel              stageWheel // 播放画面鼠标滚轮 over 抖音's and TikTok's picture (#972)
 
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 
