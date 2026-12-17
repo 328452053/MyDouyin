@@ -193,3 +193,45 @@ func TestXHSChannelsAndMyNotes(t *testing.T) {
 		t.Fatalf("collect requests = %q, want u42 from the start, then cursor k2", gets)
 	}
 }
+
+// 视频 reads the web's video channel; when that comes back empty, as it has
+// for a guest, it takes the video notes of 推荐 and pages on through 推荐.
+func TestXHSVideoChannelFallsBackToRecommendVideos(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		seen []string
+	)
+	inst := openXHSAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/api/sns/web/v1/homefeed" {
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{}}`))
+			return
+		}
+		var body struct {
+			Category string `json:"category"`
+			Cursor   string `json:"cursor_score"`
+		}
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &body)
+		mu.Lock()
+		seen = append(seen, body.Category+"@"+body.Cursor)
+		mu.Unlock()
+		if body.Category == "homefeed.video_v3" {
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"items":[],"has_more":false}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"cursor_score":"r` + body.Cursor + `1","has_more":true,"items":[
+			{"id":"66f000000000000000000001","xsec_token":"T=","note_card":{"type":"normal","display_title":"图文"}},
+			{"id":"66f000000000000000000002","xsec_token":"T=","note_card":{"type":"video","display_title":"视频` + body.Cursor + `"}}]}}`))
+	}))
+	ctx := context.Background()
+	for page, want := range []string{"视频", "视频r1"} {
+		pg, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "video", Page: page + 1})
+		if err != nil || len(pg.Cards) != 1 || pg.Cards[0].Title != want || !pg.HasMore {
+			t.Fatalf("视频 page %d = %+v, %v", page+1, pg, err)
+		}
+	}
+	if got := strings.Join(seen, " "); got != "homefeed.video_v3@ homefeed_recommend@ homefeed_recommend@r1" {
+		t.Fatalf("requests = %s", got)
+	}
+}

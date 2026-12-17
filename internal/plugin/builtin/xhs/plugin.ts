@@ -564,11 +564,26 @@ async function myNotesPage(tab: string, page: number): Promise<BrowsePage> {
   return { cards, page, has_more: !!data?.has_more && !!next };
 }
 
+// 「视频」：网页的 homefeed.video_v3。访客拿到过空列表（2026-12-17 开发版实测，没有报错），
+// 这时改从推荐流里挑视频笔记，之后几页也接着翻推荐流（kv 记住走的是哪条）。
+const VIDEO_FROM_HOME = "xhs_video_from_home";
+
+async function videoFeedPage(page: number): Promise<BrowsePage> {
+  if (page === 1) kvSet(VIDEO_FROM_HOME, "");
+  if (kvGet(VIDEO_FROM_HOME) !== "1") {
+    const pg = await categoryFeedPage("video", page);
+    if (pg.cards.length || page > 1) return pg;
+    kvSet(VIDEO_FROM_HOME, "1");
+  }
+  const pg = await categoryFeedPage("home", page);
+  return { ...pg, cards: pg.cards.filter((c) => c.content_kind !== "gallery") };
+}
+
 export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
   const query = trimStr(q.query);
   const page = Math.max(1, q.page || 1);
   if (!query && q.kind === "me") return myNotesPage(trimStr(q.filters?.tab), page);
-  if (!query && q.kind === "video") return categoryFeedPage("video", page);
+  if (!query && q.kind === "video") return videoFeedPage(page);
   if (!query) return categoryFeedPage(trimStr(q.filters?.category), page);
   const data = await signedJSON("POST", "/api/sns/web/v2/search/notes", {
     host: SO,

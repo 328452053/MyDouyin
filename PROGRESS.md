@@ -5,6 +5,7 @@
 - **侧栏**：manifest 新增 `"layout": "waterfall"`（`plugin.LayoutWaterfall`）。这类插件的侧栏直接列插件自己的频道（`Channels()`），不再写死「推荐 / 影视库」：历史、发现、视频，登录后多一个「我」。入口 `pluginDock`（`internal/app/plugin_ui.go`）→ `pluginWaterfallSelect`；登录状态变了会重新读频道（`pluginWaterfallEnsure`）。
 - **发现页**：顶部一排频道 tab，照网页 `__INITIAL_STATE__.feed.channels`（ego lite 抓的）：推荐 穿搭 美食 彩妆 影视 职场 情感 家居 游戏 旅行 健身。网页 tab 里的「视频」放在侧栏（`homefeed.video_v3`）。去掉了「小红书推荐 / 热播影视精选」这种影视站的标题。tab 是频道的第一个 filter，`BrowseCatalog{Kind: 频道 id, Filters: {key: tab}}`。
 - **瀑布流**（`internal/app/plugin_waterfall.go`）：封面按原图宽高比（限制在 3:4 到 4:3，和网页一样），卡片进当前最短的一列；卡片是标题最多两行、头像加昵称、♡ 点赞数，视频右上角 ▶，不再出现两遍「图文」角标。搜索结果也用同样的瀑布流。契约新增 `CatalogCard.PosterAspect`、`AvatarURL`。`clone.go` 的卡片复制改成先整体拷贝再分离字符串，新字段不会再被漏掉（之前 `FeedSection.More` 被漏过一次）。
+- **「视频」**：请求网页的 `homefeed.video_v3`。开发版里访客拿到的是空列表（没有报错）。这时改从推荐流里挑视频笔记，后面几页也接着翻推荐流（`videoFeedPage`，`TestXHSVideoChannelFallsBackToRecommendVideos`）。`video_v3` 对登录用户返回什么还没验证：当时连续探测触发了 IP 风控，推荐流也开始要人机验证，就停了。
 - **「我」**：笔记 / 收藏 / 点赞，接口是 `user_posted`、`note/collect/page`、`note/like/page`，按 cursor 翻页（cursor 按页码存 kv）。**还没用真账号验证**，开发版没登录小红书；返回结构照 `user_posted`（`notes` / `cursor` / `has_more`）写的。
 - **访客误判成已登录（老 bug）**：访客激活也会发 `web_session`，`user/me` 对访客返回 `{guest:true, user_id}`（线上实测），原来照样算已登录，右上角显示「已导入会话」。现在 guest 算未登录并标 `is_guest`；风控挡住 `user/me` 时，只有以前真登录过（kv 里有 user_id）才继续算登录。
 - 访客翻页撞到人机验证时，底部显示「登录后继续浏览更多笔记」和「登录」按钮，不再出现红色 Error。
