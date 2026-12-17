@@ -570,6 +570,9 @@ type app struct {
 	volumeHeld     bool         // the volume slider pressed: it stays open while the drag strays
 	pip            *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn          bool
+	pipGen         int              // counts setPip's turns: a window one made late is not the open 小窗 (#977)
+	pipWins        []pipWindow      // every 小窗 window opened that has not reported closed (#977)
+	newPip         func() pipWindow // a test's 小窗 window; nil opens a real one
 	pipPress       pipPress
 	pipUnpinned    bool      // false keeps 小窗 pinned over other windows by default (#531)
 	pipRatio       float64   // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
@@ -2260,30 +2263,83 @@ func (a *app) sendBullet(s *slot) {
 	}()
 }
 
+// pipWindow is what setPip opens and closes: a *mygo.Window, or a test's.
+type pipWindow interface {
+	Close()
+	OnClosed(func()) (off func())
+}
+
 // setPip opens 小窗, which plays the current video over other windows, or
 // closes it; the main window shows the video's cover meanwhile, minimized
 // out of the way as 小窗 opens (#177): leavePip brings it back.
+//
+// mygo runs the main window's focus and blur, and what was posted, within
+// its own calls (an await, AppKit's delegates), so setPip may run again
+// while it opens a window (#977). Each turn counts in pipGen: a window
+// whose turn passed while it was made closes at once. Every window opened
+// stays in pipWins until it reports closed, and is closed again before
+// another opens, so no 小窗 is left over, black, beside the one playing.
 func (a *app) setPip(on bool) {
 	if on == a.pipOn {
 		return
 	}
 	a.pipOn = on
+	a.pipGen++
 	a.pipPress = pipPress{}
 	if !on {
 		a.pipVideo.hide()
-		if a.pip != nil {
-			w := a.pip
-			a.pip = nil
-			w.Close()
-		}
+		a.pip = nil
+		a.closePips()
 		a.redraw()
 		return
 	}
-	a.pipRatio = 0    // shaped to the picture as it first shows
-	if a.win == nil { // a test's view
+	a.pipRatio = 0 // shaped to the picture as it first shows
+	open := a.newPip
+	if open == nil {
+		if a.win == nil { // a test's view
+			return
+		}
+		open = a.openPipWindow
+	}
+	a.closePips()
+	gen := a.pipGen
+	w := open()
+	a.pipWins = append(a.pipWins, w)
+	w.OnClosed(func() {
+		a.pipWins = slices.DeleteFunc(a.pipWins, func(x pipWindow) bool { return x == w })
+		if a.pipOn && gen == a.pipGen { // closed from its own window
+			a.pipGen++
+			a.pipVideo.hide()
+			a.pip, a.pipOn = nil, false
+			a.pipPress = pipPress{}
+			a.showMain()
+			a.redraw()
+		}
+	})
+	if gen != a.pipGen { // setPip ran again while the window was made
+		w.Close()
 		return
 	}
-	a.pip = mygo.NewWindow(mygo.WindowOptions{
+	if mw, ok := w.(*mygo.Window); ok {
+		a.pip = mw
+		mw.SetAlwaysOnTop(!a.pipUnpinned)
+		mw.SetOpacity(1 - a.seeThrough)
+	}
+	if gen == a.pipGen && a.win != nil {
+		a.win.Minimize()
+	}
+}
+
+// closePips closes every 小窗 window not yet closed, the one showing and
+// any left from before; each leaves pipWins as it reports closed.
+func (a *app) closePips() {
+	for _, w := range slices.Clone(a.pipWins) {
+		w.Close()
+	}
+}
+
+func (a *app) openPipWindow() pipWindow {
+	return mygo.NewWindow(mygo.WindowOptions{
 		Title:           tl("MyDouyin 小窗"),
 		Width:           480,
 		Height:          270,
@@ -2295,19 +2351,6 @@ func (a *app) setPip(on bool) {
 		BackgroundColor: "#000000",
 		Content:         ui.View(a.pipView),
 	})
-	a.pip.SetAlwaysOnTop(!a.pipUnpinned)
-	a.pip.SetOpacity(1 - a.seeThrough)
-	w := a.pip
-	w.OnClosed(func() {
-		if a.pip == w { // closed from its own window
-			a.pipVideo.hide()
-			a.pip, a.pipOn = nil, false
-			a.pipPress = pipPress{}
-			a.showMain()
-			a.redraw()
-		}
-	})
-	a.win.Minimize()
 }
 
 // pipMinSide is the least 小窗's shorter side can be.
