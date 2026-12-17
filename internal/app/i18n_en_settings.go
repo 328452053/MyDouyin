@@ -303,7 +303,7 @@ var enTextSettings = map[string]string{
 	"已关闭弹幕":                      "Danmaku off",
 	"已开启弹幕":                      "Danmaku on",
 	"顺时针旋转画面 90°":                "Rotate video 90° clockwise",
-	"画面回正":                       "Reset rotation",
+	"画面回正":                       "Reset rotation & mirroring",
 	"换一部（刷剧里的下一部，别处进入刷剧）": "Next drama (next in Binge; opens Binge elsewhere)",
 	"追剧/取消追剧":             "Add to/remove from My shows",
 	"选集：方向键挑、回车播放、Esc 关闭": "Episodes: arrow keys to pick, Enter to play, Esc to close",
