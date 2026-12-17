@@ -567,6 +567,7 @@ func TestFanqieOfficialAudioTonesAndPlay(t *testing.T) {
 		bookNoAudio  = "7200000000000000299"
 		ch1          = "7200000000000000211"
 		ch2          = "7200000000000000212"
+		chUnrendered = "7200000000000000213"
 		expireUnix   = int64(1799000000)
 	)
 	audioBytes80 := []byte("FAKE-FANQIE-OFFICIAL-AUDIO-TONE-80-PAYLOAD")
@@ -633,7 +634,7 @@ func TestFanqieOfficialAudioTonesAndPlay(t *testing.T) {
 			mu.Lock()
 			seenFallbackTones = append(seenFallbackTones, tone)
 			mu.Unlock()
-			if tone == "80" {
+			if tone == "80" || itemID == chUnrendered {
 				_, _ = io.WriteString(w, `{"code": 101019, "message": "NO_THIS_TONE"}`)
 				return
 			}
@@ -779,7 +780,16 @@ func TestFanqieOfficialAudioTonesAndPlay(t *testing.T) {
 		t.Fatalf("DELETE /api/v1/play/%s: HTTP %d", play2.SessionID, st)
 	}
 
-	// 5. Input validation and not-found error mapping.
+	// 5. A listed tone with no audio for the chapter answers no_chapter_audio, so the
+	// client streams it.
+	var noAudio struct {
+		Error Error `json:"error"`
+	}
+	if st := call(t, c, "GET", "/api/v1/fanqie/audio/play?book="+bookFallback+"&item="+chUnrendered+"&tone=74", nil, &noAudio); st != http.StatusNotFound || noAudio.Error.Code != "no_chapter_audio" {
+		t.Fatalf("unrendered chapter = HTTP %d %+v, want 404 no_chapter_audio", st, noAudio)
+	}
+
+	// 6. Input validation and not-found error mapping.
 	for _, tc := range []struct {
 		name string
 		path string
