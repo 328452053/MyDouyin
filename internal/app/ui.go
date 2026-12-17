@@ -6415,6 +6415,8 @@ func (a *app) dmReplyInput(c *ui.Context, d *dms, open *dy.Chat) {
 	wrap := ui.Column(c.Key("dm-compose")).Padding(8, 12, 12, 12).Gap(6)
 	wrap.Children(func() {
 		a.dmPending(c, d, open.ID)
+		// Only an upload holds the composer: text replies go behind each other (#950).
+		uploading := d.sending && len(d.outgoing) == 0
 		var smile, in ui.Element
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			files := iconButton(c.Key("dm-files"), iconFolder, 17, pal.muted, "图片、视频和文件").Disabled(d.sending || d.preparing || open.ID == "")
@@ -6424,7 +6426,7 @@ func (a *app) dmReplyInput(c *ui.Context, d *dms, open *dy.Chat) {
 			}
 			in = ui.TextInputBase(c.Key("dm-input"), &d.draft).Bind(&d.input).Grow(1).Shrink(1).MinWidth(0).
 				Height(32).PaddingX(9).Radius(7).Background(pal.hover).FontSize(13).
-				Placeholder(tl("回复私信…")).Label(tl("私信回复内容")).Disabled(d.sending).OnPaste(func(text string) bool {
+				Placeholder(tl("回复私信…")).Label(tl("私信回复内容")).Disabled(uploading).OnPaste(func(text string) bool {
 				if text != "" || d.sending || d.preparing {
 					return false
 				}
@@ -6439,7 +6441,7 @@ func (a *app) dmReplyInput(c *ui.Context, d *dms, open *dy.Chat) {
 				in.Focus().SetTextSelection(d.caret-1, d.caret-1)
 				d.caret = 0
 			}
-			smile = iconButton(c.Key("dm-emoji"), iconSmile, 18, onOff(d.emojiOpen, pal.accent, pal.muted), "选择表情").Disabled(d.sending || d.preparing)
+			smile = iconButton(c.Key("dm-emoji"), iconSmile, 18, onOff(d.emojiOpen, pal.accent, pal.muted), "选择表情").Disabled(uploading || d.preparing)
 			if smile.Clicked() {
 				d.emojiOpen = !d.emojiOpen
 				if d.emojiOpen {
@@ -6447,14 +6449,15 @@ func (a *app) dmReplyInput(c *ui.Context, d *dms, open *dy.Chat) {
 				}
 			}
 			count := len(d.pending[open.ID])
+			busy := d.sending && (count > 0 || uploading)
 			caption := "发送"
-			if d.sending {
+			if busy {
 				caption = "发送中…"
 			} else if count > 0 && d.sendError != "" {
 				caption = "重试"
 			}
 			button := ui.Button(c.Key("dm-send"), tl(caption)).Label(tl("发送私信")).
-				Disabled(d.sending || d.preparing || count == 0 && strings.TrimSpace(d.draft) == "" || open.ShortID == 0)
+				Disabled(busy || d.preparing || count == 0 && strings.TrimSpace(d.draft) == "" || open.ShortID == 0)
 			if in.Changed() {
 				d.sendError = ""
 			}
@@ -6510,6 +6513,7 @@ func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
 				}
 			})
 		}
+		a.dmOutgoingBubbles(c, d, ch.ID)
 	})
 	// A poll can replace old messages or refresh signed image URLs.
 	for id, im := range d.pictures {
