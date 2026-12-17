@@ -594,7 +594,7 @@ enum EmotePanelCache {
     private static var panels: [String: [EmotePackageItem]] = [:]
 
     static func packages(for card: MediaCard, store: AppStore) async -> [EmotePackageItem] {
-        let key = card.rawSourceID ?? card.source.rawValue
+        let key = card.source.rawValue
         if let cached = panels[key] { return cached }
         guard let repository = store.coreRepository else { return [] }
         do {

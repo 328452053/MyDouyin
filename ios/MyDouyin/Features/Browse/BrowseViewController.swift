@@ -122,6 +122,24 @@ final class BrowseViewController: UIViewController {
         }
     }
 
+    /// How a mode's browse page is composed, from what the mode serves and how it lays out.
+    enum BrowseStyle: Equatable {
+        case hongguo, liveHub, shortVideo, landscape, poster, books, audio
+
+        static func of(_ mode: ModeID, firstAspect: MediaAspect?) -> BrowseStyle {
+            // 红果 and 聚合直播 keep their own pages (compact rows, multi-room grid).
+            if mode == .hongguo { return .hongguo }
+            if mode == .live { return .liveHub }
+            switch mode.content {
+            case .shortVideo: return .shortVideo
+            case .reader: return .books
+            case .audio: return .audio
+            case .drama: return .poster
+            case .video: return mode.group == .videoCommunity || firstAspect == .landscape ? .landscape : .poster
+            }
+        }
+    }
+
     /// What the feed area says when it has no cards to show, or below the cards while the next page loads.
     fileprivate enum BrowseStatus {
         case loading
@@ -1659,8 +1677,7 @@ final class BrowseViewController: UIViewController {
             episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "",
             likeCountText: "", commentCountText: "", publishedText: "",
             artworkMood: CoreMediaRepository.mood(seed: "tvbox/" + entry.id),
-            artworkMonogram: CoreMediaRepository.monogram(entry.name), coverURL: entry.coverURL,
-            rawSourceID: ModeID.tvbox.rawValue
+            artworkMonogram: CoreMediaRepository.monogram(entry.name), coverURL: entry.coverURL
         )
     }
 
@@ -1713,7 +1730,7 @@ final class BrowseViewController: UIViewController {
             return result
         }
 
-        switch mode {
+        switch BrowseStyle.of(mode, firstAspect: items.first?.aspect ?? feed.shelves.first?.aspect) {
         case .hongguo:
             appendHero(limit: 4)
             appendResume()
@@ -1735,7 +1752,7 @@ final class BrowseViewController: UIViewController {
                 }
             }
 
-        case .bili, .youtube:
+        case .landscape:
             appendHero(limit: 4)
             appendResume()
             appendShelves()
@@ -1743,7 +1760,7 @@ final class BrowseViewController: UIViewController {
                 result.append(.landscapeGrid(title: nil, items: items))
             }
 
-        case .renren, .tvbox, .dongpian:
+        case .poster:
             appendHero(limit: 4)
             appendResume()
             if channelId != "mine" {
@@ -1754,7 +1771,7 @@ final class BrowseViewController: UIViewController {
                 result.append(.posterGrid(title: "全部片单", items: items, aspect: .poster))
             }
 
-        case .douyin, .tiktok:
+        case .shortVideo:
             appendHero(limit: 4)
             appendResume()
             appendShelves()
@@ -1762,7 +1779,7 @@ final class BrowseViewController: UIViewController {
                 result.append(.shortGrid(title: channel.title, items: items))
             }
 
-        case .live:
+        case .liveHub:
             appendHero(limit: 4)
             result.append(.multiLiveCallout)
             appendShelves()
@@ -1770,7 +1787,7 @@ final class BrowseViewController: UIViewController {
                 result.append(.liveGrid(title: "全部直播间", items: items))
             }
 
-        case .fanqie:
+        case .books:
             appendHero(limit: 4)
             appendResume()
             appendShelves()
@@ -1778,7 +1795,7 @@ final class BrowseViewController: UIViewController {
                 result.append(.bookRows(title: channel.title, items: items))
             }
 
-        case .ximalaya:
+        case .audio:
             appendHero(limit: 4)
             appendResume()
             appendShelves()
@@ -1842,12 +1859,11 @@ final class BrowseViewController: UIViewController {
     private func toggleCollection(_ card: MediaCard) {
         let wanted = !store.isCollected(card)
         let actionVerb: String
-        switch card.source {
-        case .hongguo, .renren, .tvbox, .dongpian:
-            actionVerb = wanted ? "已加入追剧" : "已取消追剧"
-        case .fanqie:
+        if card.source.isReaderMode {
             actionVerb = wanted ? "已加入书架" : "已移出书架"
-        default:
+        } else if card.source.group == .vodDrama || card.source.content == .drama {
+            actionVerb = wanted ? "已加入追剧" : "已取消追剧"
+        } else {
             actionVerb = wanted ? "已加入收藏" : "已移出收藏"
         }
         Task { [weak self] in
@@ -2013,7 +2029,7 @@ final class BrowseViewController: UIViewController {
 
     @objc private func handleAudioDidChange() {
         refreshBottomOverlayInset()
-        if store.activeMode == .ximalaya && !isShowingImmersiveSwipe {
+        if store.activeMode.isAudioMode && !isShowingImmersiveSwipe {
             collectionView.reloadData()
         }
     }
@@ -2412,7 +2428,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 image: UIImage(systemName: "person.crop.circle")
             ) { [weak self] _ in
                 guard let self else { return }
-                self.router.openCreator(authorId: card.authorId, name: card.author, source: card.source, from: self)
+                self.router.openCreator(of: card, from: self)
             }
 
             var children = [detailAction, collectAction, creatorAction]
@@ -2819,7 +2835,7 @@ private final class FloatingModePillButton: UIControl {
     }
 
     func configure(mode: ModeID) {
-        iconView.image = UIImage(named: mode.iconAssetName)
+        ModeIcon.apply(mode, to: iconView)
         titleLabel.text = mode.label
         accentDot.backgroundColor = Theme.accent(for: mode)
         accessibilityLabel = "当前平台 \(mode.label)，点击切换"
@@ -3060,7 +3076,7 @@ private final class ImmersiveModePillButton: UIControl {
     }
 
     func configure(mode: ModeID) {
-        iconView.image = UIImage(named: mode.iconAssetName)
+        ModeIcon.apply(mode, to: iconView)
         titleLabel.text = mode.shortLabel
         accessibilityLabel = "当前平台 \(mode.label)，点击切换"
     }
@@ -3415,9 +3431,9 @@ private final class ContinueResumeStripCell: UICollectionViewCell {
         )
 
         var metaParts: [String] = ["继续观看"]
-        if card.source == .fanqie {
+        if card.source.isReaderMode {
             metaParts = ["继续阅读", "第 \(max(1, card.episode)) 章"]
-        } else if card.source == .ximalaya {
+        } else if card.source.isAudioMode {
             metaParts = ["继续收听", "第 \(max(1, card.episode)) 期"]
         } else {
             if card.totalEpisodes > 1 || card.episode > 1 {
@@ -3431,7 +3447,7 @@ private final class ContinueResumeStripCell: UICollectionViewCell {
         eyebrowLabel.textColor = accent
         titleLabel.text = card.title
 
-        let symbol = card.source == .fanqie ? "book.fill" : (card.source == .ximalaya ? "headphones" : "play.fill")
+        let symbol = card.source.isReaderMode ? "book.fill" : (card.source.isAudioMode ? "headphones" : "play.fill")
         let cfg = UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
         playBadge.image = UIImage(systemName: symbol, withConfiguration: cfg)
         playBadge.tintColor = accent

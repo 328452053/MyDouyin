@@ -266,7 +266,7 @@ final class QRLoginViewController: UIViewController {
         spinner.startAnimating()
         statusLabel.text = "正在获取二维码…"
         hintLabel.text = nil
-        let mode = CoreModeID(self.mode)
+        let mode = self.mode
         pollTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -308,7 +308,7 @@ final class QRLoginViewController: UIViewController {
         imageView.isHidden = false
     }
 
-    private func poll(client: CoreClient, mode: CoreModeID, session: CoreQRStart) async throws {
+    private func poll(client: CoreClient, mode: ModeID, session: CoreQRStart) async throws {
         var interval = max(session.pollIntervalSec, 1)
         let deadline = Date().addingTimeInterval(TimeInterval(max(session.expiresInSec, 30)))
         while !Task.isCancelled {

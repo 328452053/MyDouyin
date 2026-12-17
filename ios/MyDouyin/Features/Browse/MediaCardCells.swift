@@ -258,11 +258,11 @@ final class HeroSpotlightCell: UICollectionViewCell {
             metaBadge.isHidden = true
         }
 
-        switch card.source {
-        case .fanqie:
+        switch card.source.content {
+        case .reader:
             ctaLabel.text = "立即阅读"
             ctaIcon.image = UIImage(systemName: "book.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
-        case .ximalaya:
+        case .audio:
             ctaLabel.text = "立即收听"
             ctaIcon.image = UIImage(systemName: "headphones", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
         default:
@@ -496,7 +496,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
             bottomRightText: bottomTag,
             progress: card.progressFraction,
             progressAccent: accent,
-            bookStyle: card.source == .fanqie,
+            bookStyle: card.source.isReaderMode,
             coverURL: card.coverURL
         )
 
@@ -504,9 +504,9 @@ final class DramaPosterCardCell: UICollectionViewCell {
 
         if card.source == .hongguo {
             metaLabel.text = card.likeCountText.isEmpty ? card.publishedText : card.likeCountText
-        } else if card.source == .fanqie {
+        } else if card.source.isReaderMode {
             metaLabel.text = card.episode > 1 ? "读至第 \(card.episode) 章" : card.author
-        } else if card.source == .ximalaya {
+        } else if card.source.isAudioMode {
             metaLabel.text = "\(card.author) · \(card.viewerCountText)"
         } else {
             metaLabel.text = [card.categoryTag, card.publishedText].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -671,7 +671,7 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
 
         modeIconView.isHidden = !showModeBadge
         if showModeBadge {
-            modeIconView.image = UIImage(named: card.source.iconAssetName)
+            ModeIcon.apply(card.source, to: modeIconView)
         }
 
         titleLabel.text = card.title
@@ -1712,14 +1712,14 @@ final class CinematicHeroCell: UICollectionViewCell {
         let symbolName: String
         let actionLabel: String
 
-        switch card.source {
-        case .fanqie:
+        switch card.source.content {
+        case .reader:
             symbolName = "book.fill"
             actionLabel = card.episode > 1 ? "续读 第 \(card.episode) 章" : "开始阅读"
-        case .ximalaya:
+        case .audio:
             symbolName = "headphones"
-            actionLabel = card.episode > 1 ? "续听 第 \(card.episode) 期" : "立即收听"
-        case .live:
+            actionLabel = card.isLive ? "立即收听" : (card.episode > 1 ? "续听 第 \(card.episode) 期" : "立即收听")
+        case _ where card.isLive:
             symbolName = "play.fill"
             actionLabel = "进入直播"
         default:
@@ -1753,11 +1753,11 @@ final class CinematicHeroCell: UICollectionViewCell {
         eyebrowDot.isHidden = true
         var prefixParts: [String] = []
         switch card.source {
-        case .bili, .youtube:
+        case _ where card.source.group == .videoCommunity:
             if !card.badge.isEmpty { prefixParts.append(card.badge) }
             if !card.author.isEmpty { prefixParts.append(card.author) }
             else { prefixParts.append(card.source.label) }
-        case .hongguo, .renren, .tvbox, .dongpian, .fanqie, .ximalaya:
+        case _ where card.source.group == .vodDrama || [.drama, .reader, .audio].contains(card.source.content):
             if !card.categoryTag.isEmpty {
                 prefixParts.append(card.categoryTag)
             } else if !card.badge.isEmpty {
@@ -1993,7 +1993,7 @@ final class RankedPosterCardCell: UICollectionViewCell {
             monogram: card.artworkMonogram,
             progress: card.progressFraction,
             progressAccent: accent,
-            bookStyle: card.source == .fanqie,
+            bookStyle: card.source.isReaderMode,
             showBottomScrim: card.progressFraction > 0.01,
             coverURL: card.coverURL
         )
@@ -2003,7 +2003,7 @@ final class RankedPosterCardCell: UICollectionViewCell {
         switch card.source {
         case .hongguo:
             metaLabel.text = card.likeCountText.isEmpty ? card.categoryTag : card.likeCountText
-        case .fanqie:
+        case _ where card.source.isReaderMode:
             metaLabel.text = card.viewerCountText.isEmpty ? card.author : card.viewerCountText
         case .bili, .youtube:
             metaLabel.text = card.viewerCountText.isEmpty ? card.author : card.viewerCountText
