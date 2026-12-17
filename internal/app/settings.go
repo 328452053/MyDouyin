@@ -186,6 +186,10 @@ type settings struct {
 	FQSidecarAllowRemote bool   `json:"fqSidecarAllowRemote,omitempty"`
 	FQSidecarChapterPath string `json:"fqSidecarChapterPath,omitempty"`
 
+	// 泛化文本阅读器（插件读书 / MyWXRead）排版：与番茄同一套字号行距区间。
+	TRFontSize   int `json:"trFontSize,omitempty"`
+	TRLineHeight int `json:"trLineHeight,omitempty"`
+
 	FQTTS *fqTTSSettingsJSON `json:"fqTTS,omitempty"`
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
@@ -836,6 +840,8 @@ func (a *app) loadSettings(file string) {
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
 	a.fqFontSize = clampFQFontSize(s.FQFontSize)
 	a.fqLineHeightPct = clampFQLineHeightPct(s.FQLineHeight)
+	a.trFontSize = clampFQFontSize(s.TRFontSize)
+	a.trLineHeightPc = clampFQLineHeightPct(s.TRLineHeight)
 	a.fqPageWidth = clampFQPageWidth(s.FQPageWidth)
 	a.fqPaperTheme = normalizeFQPaperTheme(s.FQPaperTheme)
 	a.fqReaderFont = fqChoiceValue(fqReaderFonts, s.FQReaderFont)
@@ -1089,6 +1095,8 @@ func (a *app) current() settings {
 		FQSidecarAllowRemote: a.fqSidecarAllowRemote,
 		FQSidecarChapterPath: strings.TrimSpace(a.fqSidecarChapterPath),
 		FQTTS:                a.exportFQTTSSettings(),
+		TRFontSize:           onOff(a.trFontSize == fqDefaultFontSize, 0, a.trFontSize),
+		TRLineHeight:         onOff(a.trLineHeightPc == fqDefaultLineHeightPct, 0, a.trLineHeightPc),
 		PluginMarketURLs:     slices.Clone(a.pluginMarketURLs),
 		PluginAutoUpdate:     a.pluginAutoUpdate,
 	}
@@ -2444,6 +2452,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 		a.settingsModeCard(s, modeXimalaya, "喜马拉雅（MyXimalaya）", isCurrent, collapsible, func() {
 			a.xmAccountRow(c, s.row)
 			s.row("跨模式底部迷你播放器", "切到番茄小说或其他模式时有声书在底栏继续后台播放，其他模式播放视频时自动暂停", nil)
+		})
+
+	case modeWeread:
+		a.settingsModeCard(s, modeWeread, "微信读书（MyWXRead）", isCurrent, collapsible, func() {
+			a.wrAccountRow(c, s.row)
+			s.row("字号与行距", "阅读界面顶部「字号 −/+」即时调整，设置跟随番茄阅读器同一套区间持久保存", nil)
 		})
 
 	default:

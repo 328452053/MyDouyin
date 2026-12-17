@@ -608,13 +608,22 @@ internal fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimi
 /** Where a touch tap on a card goes (iOS `MediaCard.destination` and `player`). */
 internal enum class PhoneCardRoute { DYNAMIC_POST, CREATOR, LIVE_PLAYER, DETAIL, SHORT_FEED, READER, LONG_PLAYER }
 
+/**
+ * Text-readable card sources: the built-in novel modes plus reader plugins.
+ * Static, top-level variant for phoneCardRouteFor (which cannot reach the
+ * ViewModel's dynamic capabilities); "weread" is both the legacy builtin id
+ * and the preinstalled reader plugin id, so the plugin path is covered.
+ */
+internal fun isReadableSource(source: Mode): Boolean =
+    source == Mode.FANQIE || source == Mode.WEREAD || source.id == "weread" || source.id == "mywxread"
+
 internal fun phoneCardRouteFor(card: MediaCard): PhoneCardRoute = when {
     card.isDynamicPostCard -> PhoneCardRoute.DYNAMIC_POST
     card.isUserCard -> PhoneCardRoute.CREATOR
     card.isLive || card.source == Mode.LIVE -> PhoneCardRoute.LIVE_PLAYER
     card.isCollection -> PhoneCardRoute.DETAIL
     card.source == Mode.DOUYIN || card.source == Mode.TIKTOK || card.source == Mode.HONGGUO -> PhoneCardRoute.SHORT_FEED
-    card.source == Mode.FANQIE || card.source == Mode.WEREAD -> PhoneCardRoute.READER
+    isReadableSource(card.source) -> PhoneCardRoute.READER
     card.source == Mode.XIMALAYA || card.source == Mode.BILI || card.source == Mode.YOUTUBE ||
         card.source == Mode.RENREN || card.source == Mode.TVBOX || card.source == Mode.DONGPIAN -> PhoneCardRoute.LONG_PLAYER
     // Plugin modes keep the shared rules.
@@ -2412,7 +2421,7 @@ class AppViewModel internal constructor(
         restoreFocusKey = lastFocusKey
         when {
             card.isUserCard -> openCreator(card)
-            card.source == Mode.FANQIE || card.source == Mode.WEREAD -> openReader(card)
+            isReadableSource(card.source) -> openReader(card)
             openActionFor(card) == OpenAction.DETAIL -> {
                 playOrigin = card
                 play(requestFor(card), live = card.isLive)
@@ -2585,7 +2594,7 @@ class AppViewModel internal constructor(
         val route = det.routes.firstOrNull { it.id == routeId } ?: det.routes.firstOrNull()
         val ep = route?.episodes?.firstOrNull { it.index == episodeIndex }
         val card = det.card ?: d.card
-        if (card.source == Mode.FANQIE || card.source == Mode.WEREAD) return openReader(card, if (resume) "" else ep?.id.orEmpty())
+        if (isReadableSource(card.source)) return openReader(card, if (resume) "" else ep?.id.orEmpty())
         playOrigin = card
         val req = PlayRequest(card.source, card.id, routeId = route?.id.orEmpty(), episodeIndex = episodeIndex, episodeId = ep?.id.orEmpty(), extra = card.extra)
         val start = when {

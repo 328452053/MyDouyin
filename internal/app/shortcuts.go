@@ -743,6 +743,8 @@ func (a *app) focusSearch(c *ui.Context, mode appMode) {
 		box = &a.ml.inputBox
 	case modeXimalaya:
 		box = &a.xm.searchBox
+	case modeWeread:
+		box = &a.wr.searchBox
 	default:
 		p := a.activePlugin()
 		if p == nil || !p.hasCap(plugin.CapSearch) && !p.hasCap(plugin.CapAISearch) {

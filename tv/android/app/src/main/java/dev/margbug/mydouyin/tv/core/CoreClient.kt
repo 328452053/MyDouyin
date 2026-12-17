@@ -275,17 +275,10 @@ class CoreClient(
     /** An empty [item] is where the book was left, else its first chapter. Literal
      * segments keep TestCoreRoutesCoverKotlinClientPaths able to see both families. */
     suspend fun readChapter(book: String, item: String = "", source: Mode = Mode.FANQIE): ReadChapter =
-        if (source == Mode.WEREAD) {
-            get(v1("weread", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
-        } else {
-            get(v1("fanqie", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
-        }
+        get(v1("modes", source.id, "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
+
     suspend fun saveReadProgress(p: ReadProgress, source: Mode = Mode.FANQIE) {
-        if (source == Mode.WEREAD) {
-            post<ReadProgress, Map<String, Boolean>>(v1("weread", "progress"), p)
-        } else {
-            post<ReadProgress, Map<String, Boolean>>(v1("fanqie", "progress"), p)
-        }
+        post<ReadProgress, Map<String, Boolean>>(v1("modes", source.id, "progress"), p)
     }
     suspend fun fanqieAudioTones(book: String): FanqieAudioTones =
         get(v1("fanqie", "audio", "tones").addQueryParameter("book", book))

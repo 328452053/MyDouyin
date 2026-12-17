@@ -1960,3 +1960,43 @@ func decodePluginBundle(raw []byte) (plugin.Bundle, error) {
 		Files:        files,
 	}, nil
 }
+
+// --- reader capability (manifest "reader") ---
+
+// chapterReader exposes the instance when it implements plugin.ChapterReader.
+func (p *pluginMode) chapterReader() (plugin.ChapterReader, error) {
+	r, ok := p.inst.(plugin.ChapterReader)
+	if !ok {
+		return nil, ErrUnsupported("该插件不支持章节阅读")
+	}
+	return r, nil
+}
+
+// Chapter reads one text chapter through the plugin's readChapter hook.
+func (p *pluginMode) Chapter(ctx context.Context, bookID, itemID string) (ReadChapter, error) {
+	r, err := p.chapterReader()
+	if err != nil {
+		return ReadChapter{}, err
+	}
+	cc, err := r.ReadChapter(ctx, bookID, itemID)
+	if err != nil {
+		return ReadChapter{}, err
+	}
+	return ReadChapter{
+		BookID: cc.BookID, ItemID: cc.ItemID, Title: cc.Title,
+		Paragraphs: cc.Paragraphs, Locked: cc.Locked, Notice: cc.Notice,
+		Index: cc.Index, Total: cc.Total, PrevID: cc.PrevID, NextID: cc.NextID,
+		Paragraph: cc.Paragraph,
+	}, nil
+}
+
+// SaveProgress uploads the reading position through the plugin hook.
+func (p *pluginMode) SaveProgress(ctx context.Context, rp ReadProgress) error {
+	r, err := p.chapterReader()
+	if err != nil {
+		return err
+	}
+	return r.SaveChapterProgress(ctx, plugin.ChapterProgress{
+		BookID: rp.BookID, ItemID: rp.ItemID, Paragraph: rp.Paragraph, Offset: rp.Offset,
+	})
+}

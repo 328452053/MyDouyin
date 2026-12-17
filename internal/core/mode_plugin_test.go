@@ -387,7 +387,12 @@ func TestModePluginDongpianVerticalSliceAndEndpoints(t *testing.T) {
 	if l := c.lazyModeOf(ModeDongpian); l == nil || l.loaded() != nil || fake.built {
 		t.Fatal("ModeDongpian built before first mode request")
 	}
-	dpInfo := modesResp.Modes[len(modesResp.Modes)-1]
+	var dpInfo ModeInfo
+	for _, mi := range modesResp.Modes {
+		if mi.ID == ModeDongpian {
+			dpInfo = mi
+		}
+	}
 	if dpInfo.ID != ModeDongpian || !dpInfo.IsPlugin || dpInfo.Group != plugin.GroupVODDrama || dpInfo.IconURL != "/api/v1/modes/dongpian/icon" {
 		t.Fatalf("unexpected dongpian ModeInfo: %+v", dpInfo)
 	}
