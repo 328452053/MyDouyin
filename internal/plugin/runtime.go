@@ -963,6 +963,18 @@ func (s *scriptInstance) PostComment(ctx context.Context, in CommentPostInput) (
 	return out, nil
 }
 
+// Emojis implements Emojier when the plugin exports an emojis hook.
+func (s *scriptInstance) Emojis(ctx context.Context) (map[string]string, error) {
+	if !s.compiled.hooks.emojis.ok {
+		return nil, ErrUnsupported
+	}
+	var out map[string]string
+	if err := s.callHook(ctx, s.compiled.hooks.emojis, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Interact implements Interactor when the plugin exports an interact hook.
 func (s *scriptInstance) Interact(ctx context.Context, workID, action string, on bool) error {
 	if !s.compiled.hooks.interact.ok {

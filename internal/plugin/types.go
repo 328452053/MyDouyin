@@ -427,6 +427,13 @@ const (
 	InteractFollow  = "follow"
 )
 
+// Emojier is optionally implemented by plugin runtimes whose texts carry
+// the site's emoji names, as "[微笑R]" on xiaohongshu.com: Emojis maps each
+// name to its picture (plugin hook emojis).
+type Emojier interface {
+	Emojis(ctx context.Context) (map[string]string, error)
+}
+
 // Interactor is optionally implemented by plugin runtimes that like and
 // collect a work and follow its author (manifest capability "interact");
 // on false undoes it.

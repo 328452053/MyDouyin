@@ -6,9 +6,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/dy"
 	"douyin/internal/plugin"
 )
 
@@ -119,6 +121,7 @@ func (a *app) pluginNoteLayout(c *ui.Context, p *pluginApp, key string, card plu
 			a.pluginNoteStep(p, card.ID, 1)
 		}
 	}
+	a.pluginEnsureEmojis(p)
 	prev, next := a.pluginNoteNeighbors(p, card.ID)
 	ui.Row(c.Key(key)).Grow(1).MinHeight(0).Padding(4, 24, 20, 24).AlignItems(ui.Stretch).Children(func() {
 		// A press beside the card goes back, as on the site's note overlay.
@@ -270,12 +273,7 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 			}
 			rawText(c, title).FontSize(18).FontWeight(600).LineHeight(1.4).TextColor(pal.strong).Selectable()
 			if desc != "" && desc != title {
-				spans := pluginNoteSpans(desc)
-				var shown strings.Builder
-				for _, s := range spans {
-					shown.WriteString(s.Text)
-				}
-				ui.RichText(c, spans...).FontSize(15.5).LineHeight(1.6).TextColor(pal.text).Label(rawStr(shown.String())).Selectable()
+				a.pluginNoteText(c, p, desc, 15.5).LineHeight(1.6).TextColor(pal.text)
 			}
 			if st != nil {
 				if meta := strings.TrimSpace(st.social.TimeText + " " + st.social.Location); meta != "" {
@@ -297,22 +295,104 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 // pluginNoteTopicRe matches the site's inline topic markup, "#旅行[话题]#".
 var pluginNoteTopicRe = regexp.MustCompile(`#([^#\[\]\n]+)\[话题\]#`)
 
-// pluginNoteSpans is a note's text with its topics as the site shows them:
-// "#旅行" in its link blue.
-func pluginNoteSpans(desc string) []ui.Span {
-	var out []ui.Span
-	last := 0
-	for _, m := range pluginNoteTopicRe.FindAllStringSubmatchIndex(desc, -1) {
-		if m[0] > last {
-			out = append(out, ui.Span{Text: desc[last:m[0]]})
+// pluginNoteEmojiRe matches a name the site may draw as an emoji, "[微笑R]".
+var pluginNoteEmojiRe = regexp.MustCompile(`\[[^\[\]\n]{1,16}\]`)
+
+// pluginNoteText is a note's or a comment's text as the site shows it: its
+// topics as "#旅行" in the link blue, and the emojis the plugin names
+// (Emojier) as their pictures, a little taller than the text. Its label
+// keeps the emojis' names.
+func (a *app) pluginNoteText(c *ui.Context, p *pluginApp, text string, size float32) ui.Element {
+	pics := emojiPics{}
+	var spans []ui.Span
+	var label strings.Builder
+	at := 0 // runes so far, where DrawObjects finds each picture
+	add := func(s string, color ui.Color) {
+		spans = append(spans, ui.Span{Text: s, Color: color})
+		label.WriteString(s)
+		at += utf8.RuneCountInString(s)
+	}
+	plain := func(s string) {
+		last := 0
+		for _, m := range pluginNoteEmojiRe.FindAllStringIndex(s, -1) {
+			url := p.wf.emojis[s[m[0]:m[1]]]
+			if url == "" {
+				continue
+			}
+			if m[0] > last {
+				add(s[last:m[0]], ui.Color{})
+			}
+			if p.img != nil {
+				pics[at] = p.img.getSized(url, emojiEdge)
+			}
+			spans = append(spans, ui.Span{Text: "\uFFFC", ObjectWidth: size * 1.25, ObjectHeight: size * 1.25, ObjectDescent: size * 0.25})
+			label.WriteString(s[m[0]:m[1]])
+			at++
+			last = m[1]
 		}
-		out = append(out, ui.Span{Text: "#" + desc[m[2]:m[3]] + " ", Color: pluginNoteLinkColor()})
+		if last < len(s) {
+			add(s[last:], ui.Color{})
+		}
+	}
+	last := 0
+	for _, m := range pluginNoteTopicRe.FindAllStringSubmatchIndex(text, -1) {
+		plain(text[last:m[0]])
+		add("#"+text[m[2]:m[3]]+" ", pluginNoteLinkColor())
 		last = m[1]
 	}
-	if last < len(desc) {
-		out = append(out, ui.Span{Text: desc[last:]})
+	plain(text[last:])
+	return ui.RichText(c, spans...).FontSize(size).Label(rawStr(label.String())).DrawObjects(pics.draw).Selectable()
+}
+
+// pluginEnsureEmojis asks the plugin once for its emojis' pictures.
+func (a *app) pluginEnsureEmojis(p *pluginApp) {
+	em, ok := p.inst.(plugin.Emojier)
+	if !ok || p.wf.emojisAsked {
+		return
 	}
-	return out
+	p.wf.emojisAsked = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
+		m, err := em.Emojis(ctx)
+		cancel()
+		a.post(func() {
+			if !a.pluginAlive(p) {
+				return
+			}
+			if err != nil {
+				p.wf.emojisAsked = false // the next note asks again
+				return
+			}
+			p.wf.emojis = m
+		})
+	}()
+}
+
+// pluginNoteCommentPics are a comment's pictures, larger alone, and a press
+// opens them in the app's picture viewer.
+func (a *app) pluginNoteCommentPics(c *ui.Context, p *pluginApp, key string, it plugin.CommentItem) {
+	if len(it.Images) == 0 || p.img == nil {
+		return
+	}
+	pics := make([]dy.CommentPic, len(it.Images))
+	for i, u := range it.Images {
+		pics[i] = dy.CommentPic{Thumb: u, Origin: u}
+	}
+	side := onOff(len(it.Images) == 1, float32(140), 96)
+	ui.Row(c.Key(key+"-pics")).Gap(6).Wrap().Margin(2, 0, 0, 0).Children(func() {
+		for i, u := range it.Images {
+			b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-pic:%d", key, i))).Size(side, side).Radius(8).Clip().
+				Background(pal.well).FocusRing(false).Label(tl("查看评论图片"))
+			b.Children(func() {
+				if bmp := p.img.getKeyed(fmt.Sprintf("@cmimg:%s:%d", it.ID, i), u, 320); bmp != nil {
+					ui.Image(c, bmp).Absolute().Top(0).Bottom(0).Left(0).Right(0).Fit(ui.Cover).PassThrough()
+				}
+			})
+			if b.Clicked() {
+				a.openPicViewer(p.img, pics, i)
+			}
+		}
+	})
 }
 
 func pluginNoteLinkColor() ui.Color {
@@ -389,8 +469,8 @@ func (a *app) pluginNoteCommentBody(c *ui.Context, p *pluginApp, cm *pluginComme
 	if replyTo != "" {
 		text = tl("回复") + " " + replyTo + "：" + text
 	}
-	rawText(c, text).FontSize(size).LineHeight(1.5).TextColor(pal.strong).Selectable()
-	a.pluginCommentImages(c, p, it)
+	a.pluginNoteText(c, p, text, size).LineHeight(1.5).TextColor(pal.strong)
+	a.pluginNoteCommentPics(c, p, key, it)
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		if meta := strings.TrimSpace(it.TimeText + " " + it.Location); meta != "" {
 			rawText(c, meta).FontSize(12.5).TextColor(pal.faint).Grow(1)

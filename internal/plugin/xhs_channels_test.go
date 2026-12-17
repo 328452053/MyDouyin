@@ -242,8 +242,9 @@ func TestXHSVideoChannelFallsBackToRecommendVideos(t *testing.T) {
 // web's endpoints, and undoes each.
 func TestXHSNoteSocialAndInteract(t *testing.T) {
 	var (
-		mu    sync.Mutex
-		posts []string
+		mu         sync.Mutex
+		posts      []string
+		emojiCalls int
 	)
 	inst := openXHSAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -257,6 +258,13 @@ func TestXHSNoteSocialAndInteract(t *testing.T) {
 				"tag_list":[{"name":"旅行"}],
 				"interact_info":{"liked":true,"liked_count":"4801","collected_count":"332","comment_count":"328","relation":"follows"},
 				"image_list":[{"url_default":"http://sns-webpic-qc.xhscdn.com/202612171556/b7fe/oss-sg/notes_pre_post/1040g3mo328m!nd_dft_wlteh_webp_3","width":1080,"height":1440}]}}]}}`))
+		case "/api/im/redmoji/detail":
+			mu.Lock()
+			emojiCalls++
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"version":5,"emoji":{"tabs":[{"collection":[
+				{"name":"小红薯表情","emoji":[{"image_name":"[微笑R]","image":"https://picasso-static.xiaohongshu.com/fe-platform/smile.png"}]},
+				{"name":"Emoji 表情","emoji":[{"image_name":"[天幕R]","image":"https://fe-video-qc.xhscdn.com/fe-platform/tent.png"}]}]}]}}}`))
 		case "/api/sns/web/v2/comment/page":
 			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"comments":[{"id":"c1","content":"好看","user_info":{"nickname":"路人"},"sub_comment_count":"5",
 				"sub_comments":[{"id":"r1","content":"同意","user_info":{"nickname":"甲"},"target_comment":{"user_info":{"nickname":"路人"}}}],
@@ -288,6 +296,16 @@ func TestXHSNoteSocialAndInteract(t *testing.T) {
 	// A picture stored abroad keeps its region in the rebuilt link, or ci answers 404.
 	if len(d.Images) != 1 || d.Images[0].URL != "https://ci.xiaohongshu.com/oss-sg/notes_pre_post/1040g3mo328m?imageView2/format/jpeg" {
 		t.Fatalf("images = %+v", d.Images)
+	}
+	// The emoji names map to their pictures, fetched once and then kept.
+	for range 2 {
+		em, err := inst.Emojis(ctx)
+		if err != nil || len(em) != 2 || em["[微笑R]"] != "https://picasso-static.xiaohongshu.com/fe-platform/smile.png" || em["[天幕R]"] == "" {
+			t.Fatalf("emojis = %v, %v", em, err)
+		}
+	}
+	if emojiCalls != 1 {
+		t.Fatalf("redmoji fetched %d times, want 1", emojiCalls)
 	}
 	// A comment comes with the replies the site lists under it.
 	cp, err := inst.Comments(ctx, id, "", "", "")

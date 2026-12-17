@@ -1111,6 +1111,31 @@ export async function interact(workID: string, action: string, on: boolean): Pro
   kvSet(NOTE_CACHE_KEY, ""); // 详情缓存里的互动状态已经旧了
 }
 
+// emojis：评论和正文里 [微笑R] 这类表情名对应的图片，取自网页同款 /api/im/redmoji/detail
+// （data.emoji.tabs[].collection[].emoji[] 的 image_name → image，访客也能拿，2026-12-17 实测 166 个）。
+// 存 kv 一天，各 worker 共用。
+const EMOJI_KEY = "xhs_redmoji";
+const EMOJI_TTL_MS = 24 * 3600 * 1000;
+
+export async function emojis(): Promise<Record<string, string>> {
+  try {
+    const hit = JSON.parse(kvGet(EMOJI_KEY) || "null");
+    if (hit && Date.now() - hit.at < EMOJI_TTL_MS && hit.map) return hit.map;
+  } catch { /* 坏缓存当没命中 */ }
+  const data = await signedJSON("GET", "/api/im/redmoji/detail").catch((e) => { throw mapErr(e); });
+  const map: Record<string, string> = {};
+  for (const tab of data?.emoji?.tabs || []) {
+    for (const col of tab?.collection || []) {
+      for (const e of col?.emoji || []) {
+        const name = trimStr(e?.image_name), url = trimStr(e?.image);
+        if (name && url) map[name] = url;
+      }
+    }
+  }
+  if (Object.keys(map).length) kvSet(EMOJI_KEY, JSON.stringify({ at: Date.now(), map }));
+  return map;
+}
+
 // comments：rootCommentID 为空取一级评论分页；非空取该楼中楼分页。
 export async function comments(
   workID: string, cursor: string, rootCommentID: string, replyCursor: string,

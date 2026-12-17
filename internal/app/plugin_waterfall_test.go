@@ -177,8 +177,13 @@ func (f *fakeNotePlugin) Detail(context.Context, string) (plugin.WorkDetail, err
 
 func (f *fakeNotePlugin) Comments(context.Context, string, string, string, string) (plugin.CommentsPage, error) {
 	return plugin.CommentsPage{Comments: []plugin.CommentItem{{ID: "c1", Author: "路人", Text: "好看", TimeText: "11-20", Location: "安徽", LikeCount: 12, ReplyCount: 3,
+		Images:      []string{"https://ci.xiaohongshu.com/comment1.jpg"},
 		Replies:     []plugin.CommentReplyItem{{CommentItem: plugin.CommentItem{ID: "r1", Author: "甲", Text: "同意"}, ReplyTo: "路人"}},
 		ReplyCursor: "r1", ReplyHasMore: true}}}, nil
+}
+
+func (f *fakeNotePlugin) Emojis(context.Context) (map[string]string, error) {
+	return map[string]string{"[微笑R]": "https://picasso-static.xiaohongshu.com/fe-platform/smile.png"}, nil
 }
 
 func (f *fakeNotePlugin) PostComment(_ context.Context, in plugin.CommentPostInput) (plugin.CommentItem, error) {
@@ -226,6 +231,19 @@ func TestWaterfallNotePageAndInteract(t *testing.T) {
 	if env.tt.HasText("[话题]") {
 		t.Fatal("topic markup shown raw")
 	}
+	if p.wf.emojis["[微笑R]"] == "" {
+		t.Fatalf("emojis not loaded: %v", p.wf.emojis)
+	}
+	// A comment's picture opens in the app's picture viewer.
+	if err := env.tt.Click("查看评论图片"); err != nil {
+		t.Fatal(err)
+	}
+	if v := env.a.picViewer; !v.open || len(v.pics) != 1 || v.pics[0].Full() != "https://ci.xiaohongshu.com/comment1.jpg" {
+		t.Fatalf("picture viewer = open %v pics %+v", v.open, v.pics)
+	}
+	env.a.picViewer.open = false
+	env.tt.Frame()
+	env.tt.Frame()
 
 	// A guest's 赞 asks to sign in and reaches nothing.
 	if err := env.tt.Click("4801"); err != nil {

@@ -1,5 +1,11 @@
 # PROGRESS
 
+## MyXHS 表情显示成图片、评论图片点开看大图（2026-12-17）
+
+- 表情：插件新钩子 `emojis()`（契约 `plugin.Emojier`），读网页同款 `GET /api/im/redmoji/detail`，取 `data.emoji.tabs[].collection[].emoji[]` 的 `image_name → image`。访客也能拿到，实测 166 个，名字形如 `[微笑R]`；结果在 kv 里缓存一天。桌面端打开笔记时请求一次，存在 `p.wf.emojis`（失败的话下一篇再请求）。笔记正文、评论和回复都用 `pluginNoteText` 排版：表情名换成 1.25 倍字高的内嵌图（复用 B 站评论的 `emojiPics` / `DrawObjects`），话题照旧是蓝色。不在表里的方括号保持原样。开发版实测评论里的表情能显示成图片。
+- 评论图片：`pluginNoteCommentPics`，一张时 140 见方，多张时 96 见方，点击用 App 现有的图片查看器（`openPicViewer`，能缩放、复制、保存）打开大图。
+- 测试：`TestXHSNoteSocialAndInteract`（表情表的解析，第二次请求走缓存，只请求一次接口）、`TestWaterfallNotePageAndInteract`（表情已加载，点评论图片打开查看器）。
+
 ## MyXHS 视频笔记黑屏、翻帖子更顺手（2026-12-17）
 
 - **视频黑屏**：原生播放器把画面画在窗口底层，舞台上面那一块必须是透明的（`nativeSurface.background` 留出的洞）。笔记卡片原来铺了 `pal.raised` 底色，左侧又铺了黑底，把画面盖住了，只剩进度在走。现在卡片本身不画底色，只给右侧面板和图文笔记的左侧画底色（`pluginNoteLayout`）。开发版实测视频能出画面（H264 720p）。

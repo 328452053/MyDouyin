@@ -39,9 +39,12 @@ type pluginWaterfall struct {
 	notes       map[string]*pluginNoteState // by work id (plugin_note.go)
 	// seq is the list a note was opened from, which ↑/↓ and the wheel
 	// step through (plugin_note.go); its pages loaded later count too.
-	seq      *pluginCardList
-	wheelAcc float32
-	wheelAt  time.Time
+	seq *pluginCardList
+	// emojis are the plugin's emoji pictures by name (plugin_note.go).
+	emojis      map[string]string
+	emojisAsked bool
+	wheelAcc    float32
+	wheelAt     time.Time
 }
 
 func pluginIsWaterfall(p *pluginApp) bool {
