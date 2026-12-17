@@ -49,6 +49,7 @@ import dev.margbug.mydouyin.tv.core.ErrorDetail
 import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.InteractRequest
+import dev.margbug.mydouyin.tv.core.PlayActions
 import dev.margbug.mydouyin.tv.core.LiveGroup
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
@@ -1707,7 +1708,7 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun showError(e: Throwable) {
+    private fun showError(e: Throwable, prefix: String = "") {
         val detail = (e as? CoreException)?.detail
         val hint = when (detail?.action) {
             ErrorAction.LOGIN -> "（到 设置 → 平台与账号 扫码登录）"
@@ -1715,7 +1716,7 @@ class AppViewModel internal constructor(
             ErrorAction.COMPANION -> if (detail.code == NEED_LOCAL_T3) "（需要桌面伴侣，或在设置开启本机解析 T3）" else "（需要桌面伴侣在线）"
             else -> if (detail?.code == NEED_SOURCE) "（MyTV → 片源，或用手机扫码助手粘贴订阅）" else ""
         }
-        showToast((detail?.message ?: e.message ?: "出错了") + hint, ToastLevel.ERROR)
+        showToast(prefix + (detail?.message ?: e.message ?: "出错了") + hint, ToastLevel.ERROR)
     }
 
     private fun errorOf(e: Throwable): ErrorDetail =
@@ -3542,19 +3543,20 @@ class AppViewModel internal constructor(
             removed[key] = state to updated
             feeds[key] = updated
         }
+        val done = actionToast(card.source, InteractAction.DISLIKE, PlayActions())
+        showToast(done)
         viewModelScope.launch {
             val request = InteractRequest(Mode.DOUYIN, card.id, InteractAction.DISLIKE, true, card.authorId)
             val result = runCatching { c.interact(request) }
             pendingDislikes.remove(card.id)
-            val actions = result.getOrElse { error ->
+            result.getOrElse { error ->
                 removed.forEach { (key, states) ->
                     val (original, updated) = states
                     if (feeds[key] === updated) feeds[key] = original
                 }
-                showError(error)
+                showError(error, prefix = done.removePrefix("已") + "失败：")
                 return@launch
             }
-            showToast(actionToast(card.source, request.action, actions))
             if (remote !is RemoteState.ShortFeed || playback.session?.source != Mode.DOUYIN) return@launch
             val queue = playbackQueue
             val remaining = queue?.cards.orEmpty().filterNot { it.id == card.id }
@@ -3582,17 +3584,22 @@ class AppViewModel internal constructor(
         val s = playback.session ?: return
         val c = client ?: return
         val current = s.actions
-        val target = when (action) {
-            InteractAction.LIKE -> !current.liked
-            InteractAction.COLLECT -> !current.collected
-            InteractAction.FOLLOW -> !current.followed
-            else -> true
+        val target = current.stateOf(action)?.not() ?: true
+        // A toggle shows its new state and says so at once, clean screen included; the site's answer then
+        // confirms it, corrects it or rolls it back (#967).
+        val shown = current.toggled(action, target)
+        if (shown != null) {
+            playback.updateActions(shown)
+            showToast(actionToast(s.source, action, shown))
         }
+        // A later tap on the same video owns what shows; its own answer settles it.
+        fun stillShown() = playback.session?.sessionId == s.sessionId && (shown == null || playback.session?.actions == shown)
         viewModelScope.launch {
             val videoId = if (s.routes.any { it.id == "collection" && it.active }) commentTargetId(s) else s.id
             runCatching { c.interact(InteractRequest(s.source, videoId, action, target, authorIdOf(s))) }
                 .onSuccess { a ->
-                    if (playback.session?.sessionId == s.sessionId) playback.updateActions(a)
+                    val settles = stillShown()
+                    if (settles) playback.updateActions(a)
                     detail?.load?.valueOrNull?.let { det ->
                         val detCard = det.card ?: detail?.card
                         if (detCard?.source == s.source && detCard.id == s.id) {
@@ -3612,9 +3619,36 @@ class AppViewModel internal constructor(
                     if (s.source == Mode.YOUTUBE && action == InteractAction.COLLECT) {
                         feeds.remove(feedKey(Mode.YOUTUBE, "library"))
                     }
-                    showToast(actionToast(s.source, action, a))
+                    if (shown == null || settles && a.stateOf(action) != target) showToast(actionToast(s.source, action, a))
                 }
-                .onFailure(::showError)
+                .onFailure { e ->
+                    if (shown != null && stillShown()) playback.updateActions(current)
+                    // 已点赞 → 点赞失败：, 已取消收藏 → 取消收藏失败：
+                    showError(e, prefix = shown?.let { actionToast(s.source, action, it).removePrefix("已") + "失败：" }.orEmpty())
+                }
+        }
+    }
+
+    /** Whether [action] is on; null for an action that is not a toggle. */
+    private fun PlayActions.stateOf(action: InteractAction): Boolean? = when (action) {
+        InteractAction.LIKE -> liked
+        InteractAction.COLLECT -> collected
+        InteractAction.FOLLOW -> followed
+        else -> null
+    }
+
+    /** These actions with [action] turned [on] and its count moved along; null for an action that is not a toggle. */
+    private fun PlayActions.toggled(action: InteractAction, on: Boolean): PlayActions? {
+        fun Long.moved(was: Boolean) = when {
+            on == was -> this
+            on -> this + 1
+            else -> (this - 1).coerceAtLeast(0)
+        }
+        return when (action) {
+            InteractAction.LIKE -> copy(liked = on, likeCount = likeCount.moved(liked))
+            InteractAction.COLLECT -> copy(collected = on, favoriteCount = favoriteCount.moved(collected))
+            InteractAction.FOLLOW -> copy(followed = on)
+            else -> null
         }
     }
 
@@ -3625,7 +3659,7 @@ class AppViewModel internal constructor(
                 ?: ""
         }
 
-    private fun actionToast(source: Mode, action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
+    private fun actionToast(source: Mode, action: InteractAction, a: PlayActions) = when (action) {
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"
         InteractAction.COLLECT -> if (source == Mode.XIMALAYA) {
             if (a.collected) "已订阅" else "已取消订阅"

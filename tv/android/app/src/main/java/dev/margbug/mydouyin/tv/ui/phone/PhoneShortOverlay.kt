@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
@@ -381,6 +382,8 @@ internal fun TopPill(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+internal const val HEART_BURST_TAG = "short_heart_burst"
+
 /** A heart popped at a tap, tilted, rising and fading out. */
 internal data class HeartBurst(val id: Long, val at: Offset, val tilt: Float)
 
@@ -400,6 +403,7 @@ internal fun HeartBurstView(burst: HeartBurst, onDone: () -> Unit) {
     Box(
         Modifier.offset { IntOffset((burst.at.x - half).roundToInt(), (burst.at.y - half - p * half).roundToInt()) }
             .size(side)
+            .testTag(HEART_BURST_TAG)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
