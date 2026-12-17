@@ -1000,7 +1000,7 @@ func (bw *biliWindow) ensureOSWindow() {
 func (bw *biliWindow) pictureInput(bp *biliPlayer) func(ui.InputEvent) bool {
 	a := bw.app
 	return func(ev ui.InputEvent) bool {
-		if a.rightClickFullScreenInput(ev, bw.toggleFullScreen) {
+		if a.pictureClickInput(ev, bw.toggleFullScreen, bw.toggleTheater) {
 			return true
 		}
 		switch {

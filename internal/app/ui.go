@@ -1994,7 +1994,7 @@ type likeHeart struct {
 const likeHeartTime = 500 * time.Millisecond
 
 func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
-	if a.rightClickFullScreenInput(ev, a.toggleFullScreen) {
+	if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) {
 		return true
 	}
 	if ev.Button != 0 {
@@ -4174,12 +4174,77 @@ func wheelVolume(ev ui.InputEvent) (float64, bool) {
 	return math.Copysign(step, -float64(ev.DY)), true
 }
 
-// rightClickFullScreenInput is 设置's 播放时鼠标右键切换全屏 over a
-// video's picture (#963): turned on, a right click there calls toggle, which
-// goes full screen or back, and takes the press from the picture's menu.
-// It reports whether it took ev.
-func (a *app) rightClickFullScreenInput(ev ui.InputEvent, toggle func()) bool {
-	if !a.rightClickFullScreen || ev.Button != 1 {
+// pictureAction is what 设置 has a click of the right or the middle button
+// do over a playing video's picture (#963).
+type pictureAction string
+
+const (
+	pictureNone       pictureAction = ""
+	pictureFullScreen pictureAction = "fullscreen"
+	pictureTheater    pictureAction = "theater"
+)
+
+var pictureActions = []struct {
+	action pictureAction
+	label  string
+}{{pictureNone, "无"}, {pictureFullScreen, "切换全屏"}, {pictureTheater, "切换网页全屏"}}
+
+// parsePictureAction reads a saved action; anything else is none.
+func parsePictureAction(s string) pictureAction {
+	for _, p := range pictureActions {
+		if string(p.action) == s {
+			return p.action
+		}
+	}
+	return pictureNone
+}
+
+func pictureActionLabel(act pictureAction) string {
+	for _, p := range pictureActions {
+		if p.action == act {
+			return p.label
+		}
+	}
+	return pictureActions[0].label
+}
+
+// pictureButtonAction is what button 1 (right) or 2 (middle) does over the
+// picture. The right button's former switch, rightClickFullScreen, still
+// means 切换全屏 where no action was chosen.
+func (a *app) pictureButtonAction(button int) pictureAction {
+	switch button {
+	case 1:
+		if a.rightClick == pictureNone && a.rightClickFullScreen {
+			return pictureFullScreen
+		}
+		return a.rightClick
+	case 2:
+		return a.middleClick
+	}
+	return pictureNone
+}
+
+// setRightClick chooses the right button's action, keeping its former switch
+// in step for a build that reads only that.
+func (a *app) setRightClick(act pictureAction) {
+	a.rightClick = act
+	a.rightClickFullScreen = act == pictureFullScreen
+}
+
+// pictureClickInput is 设置's right and middle click over a video's picture
+// (#963): a click of a button set to 切换全屏 calls fullScreen, one set to
+// 切换网页全屏 calls theater, and the press is the picture's, not its
+// menu's. theater is nil where the picture has no 网页全屏; the click is
+// then left alone. It reports whether it took ev.
+func (a *app) pictureClickInput(ev ui.InputEvent, fullScreen, theater func()) bool {
+	var act func()
+	switch a.pictureButtonAction(ev.Button) {
+	case pictureFullScreen:
+		act = fullScreen
+	case pictureTheater:
+		act = theater
+	}
+	if act == nil {
 		return false
 	}
 	switch ev.Kind {
@@ -4187,7 +4252,7 @@ func (a *app) rightClickFullScreenInput(ev ui.InputEvent, toggle func()) bool {
 		return true
 	case ui.InputPointerUp:
 		if !ev.Canceled {
-			toggle()
+			act()
 		}
 		return true
 	}
@@ -4200,7 +4265,7 @@ func (a *app) rightClickFullScreenInput(ev ui.InputEvent, toggle func()) bool {
 // than going to another episode.
 func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
-		if a.rightClickFullScreenInput(ev, a.toggleFullScreen) || a.zoomWheel(ev) {
+		if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) || a.zoomWheel(ev) {
 			return true
 		}
 		switch {

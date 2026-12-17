@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,7 +140,9 @@ type settings struct {
 	DockAwayMode          string        `json:"dockAwayMode,omitempty"`          // "" (off), "playing", or "always"
 	SoftwareRender        bool          `json:"softwareRender,omitempty"`        // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
 	FullScreenMaximized   bool          `json:"fullScreenMaximized,omitempty"`   // Windows 全屏时使用最大化窗口形态, for top-edge tools (#757)
-	RightClickFullScreen  bool          `json:"rightClickFullScreen,omitempty"`  // 播放时鼠标右键切换全屏 / 退出全屏 (#963)
+	RightClickFullScreen  bool          `json:"rightClickFullScreen,omitempty"`  // RightClickAction is "fullscreen", for builds before it (#963)
+	RightClickAction      string        `json:"rightClickAction,omitempty"`      // 播放画面鼠标右键单击: "", "fullscreen" or "theater" (#963)
+	MiddleClickAction     string        `json:"middleClickAction,omitempty"`     // 播放画面鼠标中键单击, as RightClickAction (#963)
 	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	CompanionMode         string        `json:"companionMode,omitempty"`         // "off", "server", or "client" (#416)
 	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales or a wheel's 5% step; 0 for 100%
@@ -367,6 +370,8 @@ func (s settings) equal(other settings) bool {
 		s.SoftwareRender == other.SoftwareRender &&
 		s.FullScreenMaximized == other.FullScreenMaximized &&
 		s.RightClickFullScreen == other.RightClickFullScreen &&
+		s.RightClickAction == other.RightClickAction &&
+		s.MiddleClickAction == other.MiddleClickAction &&
 		s.Companion == other.Companion &&
 		normalizeCompanionMode(s.CompanionMode, s.Companion) == normalizeCompanionMode(other.CompanionMode, other.Companion) &&
 		s.UIScale == other.UIScale &&
@@ -830,7 +835,12 @@ func (a *app) loadSettings(file string) {
 	a.dockAwayMode = dockAwayMode(normalizeDockAwayMode(s.DockAwayMode, s.DockAway))
 	a.softwareRender = s.SoftwareRender
 	a.fullScreenMaximized = s.FullScreenMaximized
-	a.rightClickFullScreen = s.RightClickFullScreen
+	right := parsePictureAction(s.RightClickAction)
+	if right == pictureNone && s.RightClickFullScreen {
+		right = pictureFullScreen // the switch before the choice
+	}
+	a.setRightClick(right)
+	a.middleClick = parsePictureAction(s.MiddleClickAction)
 	a.comp.mode = normalizeCompanionMode(s.CompanionMode, s.Companion)
 	a.comp.on = a.comp.mode == companionModeServer // started once the hub's log is open (Run)
 	if validUIScale(s.UIScale) {
@@ -1077,7 +1087,9 @@ func (a *app) current() settings {
 		DockAwayMode:          string(a.dockAwayMode),
 		SoftwareRender:        a.softwareRender,
 		FullScreenMaximized:   a.fullScreenMaximized,
-		RightClickFullScreen:  a.rightClickFullScreen,
+		RightClickFullScreen:  a.pictureButtonAction(1) == pictureFullScreen,
+		RightClickAction:      string(a.pictureButtonAction(1)),
+		MiddleClickAction:     string(a.middleClick),
 		Companion:             compMode == companionModeServer,
 		CompanionMode:         onOff(compMode == companionModeOff, "", compMode),
 		UIScale:               onOff(a.uiScale == 1, 0, a.uiScale),
@@ -1966,14 +1978,37 @@ func (s *settingsUI) seg(key, label, cur string, opts []string, onPick func(stri
 	segmented(s.c, key, label, cur, opts, onPick)
 }
 
+// pictureActionSeg chooses a pictureAction: 无, 切换全屏 or 切换网页全屏.
+// fullScreenName, if given, names the 切换全屏 button.
+func (s *settingsUI) pictureActionSeg(key, label, fullScreenName string, cur pictureAction, onPick func(pictureAction)) {
+	opts := make([]string, 0, len(pictureActions))
+	for _, p := range pictureActions {
+		opts = append(opts, p.label)
+	}
+	names := map[string]string{pictureActionLabel(pictureFullScreen): fullScreenName}
+	segmentedNamed(s.c, key, label, pictureActionLabel(cur), opts, names, func(v string) {
+		for _, p := range pictureActions {
+			if p.label == v {
+				onPick(p.action)
+			}
+		}
+	})
+}
+
 func segmented(c *ui.Context, key, label, cur string, opts []string, onPick func(string)) {
+	segmentedNamed(c, key, label, cur, opts, nil, onPick)
+}
+
+// segmentedNamed is segmented whose names[opt], where given, names opt's
+// button in place of opt.
+func segmentedNamed(c *ui.Context, key, label, cur string, opts []string, names map[string]string, onPick func(string)) {
 	ui.Row(c.Key(key)).Padding(3).Gap(2).Radius(9).AlignItems(ui.Center).
 		Background(onOff(pal.dark, ui.RGBA(0, 0, 0, 0.28), ui.RGBA(17, 20, 30, 0.06))).
 		Border(1, pal.hairline).Label(tl(label)).Children(func() {
 		for _, opt := range opts {
 			on := opt == cur
 			b := ui.ButtonBase(c.Key(key + ":" + opt)).Height(26).PaddingX(10).Radius(6).Center().FocusRing(false).
-				AccessSelected(on).Label(tl(opt))
+				AccessSelected(on).Label(tl(cmp.Or(names[opt], opt)))
 			switch {
 			case on:
 				b.Background(onOff(pal.dark, ui.Hex("#2c2e38"), ui.Hex("#ffffff")))
@@ -2676,8 +2711,11 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.setLiveChatHidden(!on)
 			}
 		})
-		s.row("播放时鼠标右键切换全屏 / 退出全屏", "在播放画面上单击右键进入或退出全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准", func() {
-			ui.Switch(c.Key("rightClickFullScreen"), &a.rightClickFullScreen).Label(tl("鼠标右键切换全屏开关"))
+		s.row("播放画面鼠标右键单击", "在播放画面上单击右键进入或退出全屏 / 网页全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准", func() {
+			s.pictureActionSeg("rightClickAction", "鼠标右键动作选择", "鼠标右键切换全屏开关", a.pictureButtonAction(1), a.setRightClick)
+		})
+		s.row("播放画面鼠标中键（滚轮键）单击", "在播放画面上按一下滚轮键进入或退出全屏 / 网页全屏", func() {
+			s.pictureActionSeg("middleClickAction", "鼠标中键动作选择", "", a.middleClick, func(v pictureAction) { a.middleClick = v })
 		})
 		s.row("互动面板位置", "评论区和直播互动展开的位置，下方支持拖动调高", func() {
 			cur := onOff(a.commentsBelow, "下方", "右侧")

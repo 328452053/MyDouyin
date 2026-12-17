@@ -697,10 +697,16 @@ var enTextSettings = map[string]string{
 	"音量上限选择":        "Maximum volume",
 	"所有播放器的音量可调到上限，超出 100% 的部分经软限幅防爆音；部分音源受系统播放器限制仍为 100%": "Every player's volume goes up to the maximum; a soft limiter keeps the part over 100% from clipping. Some sources stay at 100% where the system player allows no more",
 
-	// 播放时鼠标右键切换全屏 (#963)
-	"播放时鼠标右键切换全屏 / 退出全屏": "Right-click the video to enter / exit full screen",
-	"在播放画面上单击右键进入或退出全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准": "A right click on a playing video enters or exits full screen instead of opening the picture's menu. Bilibili's own right-click actions on the picture take precedence when set",
-	"鼠标右键切换全屏开关": "Right-click full screen toggle",
+	// 播放画面鼠标右键 / 中键单击 (#963)
+	"播放画面鼠标右键单击": "Right-click on the video",
+	"在播放画面上单击右键进入或退出全屏 / 网页全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准": "A right click on a playing video enters or exits full screen or web full screen instead of opening the picture's menu. Bilibili's own right-click actions on the picture take precedence when set",
+	"鼠标右键动作选择":                   "Right-click action on the video",
+	"鼠标右键切换全屏开关":                 "Right-click toggles full screen",
+	"播放画面鼠标中键（滚轮键）单击":            "Middle-click (wheel button) on the video",
+	"在播放画面上按一下滚轮键进入或退出全屏 / 网页全屏": "Press the wheel button on a playing video to enter or exit full screen or web full screen",
+	"鼠标中键动作选择":                   "Middle-click action on the video",
+	"切换全屏":                       "Toggle full screen",
+	"切换网页全屏":                     "Toggle web full screen",
 
 	// Ctrl + 鼠标滚轮缩放界面 (#965)
 	"允许 Ctrl + 鼠标滚轮缩放界面": "Ctrl + mouse wheel zooms the interface",

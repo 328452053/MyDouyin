@@ -3903,8 +3903,8 @@ const biliRightDoubleWait = 500 * time.Millisecond
 // biliPictureInput is the picture's: a click plays or pauses and a double
 // click goes full screen, as on every player; a right click and a right
 // double click do what 设置 chose (#361). Without a double-click action a
-// right click acts at once; with none at all it is 播放时鼠标右键切换全屏's
-// if that is on (#963), else the picture leaves it alone.
+// right click acts at once; with none at all it is 播放画面鼠标右键单击's
+// (#963), as the middle button always is.
 func (a *app) biliPictureInput(bp *biliPlayer) func(ui.InputEvent) bool {
 	left := a.videoInput(func() { a.biliTogglePlayFor(bp) })
 	if bw := bp.owner; bw != nil {

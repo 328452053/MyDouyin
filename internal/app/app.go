@@ -663,9 +663,12 @@ type app struct {
 	// fullScreenMaximized has Windows full screen keep the window maximized,
 	// so that tools at the screen's top edge still show over it (#757).
 	fullScreenMaximized bool
-	// rightClickFullScreen has a right click on a playing video's picture go
-	// full screen or back, in place of the picture's menu (#963).
-	rightClickFullScreen bool
+	// rightClick and middleClick are what a click of the right and the middle
+	// button does on a playing video's picture, in place of its menu (#963).
+	// rightClickFullScreen is the right button's former switch, kept in step
+	// with rightClick: on, with no action chosen, it is 切换全屏.
+	rightClick, middleClick pictureAction
+	rightClickFullScreen    bool
 
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 
