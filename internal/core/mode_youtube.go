@@ -599,9 +599,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	if !ws.IsLive {
 		pos, duration := m.progress(id, d.DurationSec, d.WatchedPercent)
 		s.DurationSec = duration
-		if pos > 5 && (duration <= 0 || duration-pos > max(5, duration/20)) {
-			s.ResumePositionSec = pos
-		}
+		s.ResumePositionSec = resumeSec(pos, duration)
 		for i, ch := range d.Chapters {
 			end := d.DurationSec
 			if i+1 < len(d.Chapters) {
