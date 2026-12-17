@@ -1158,11 +1158,8 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 		return
 	}
 	if pluginReaderOf(p) != nil {
-		ep := epID
-		if ep == "" {
-			ep = epToken
-		}
-		a.pluginOpenReaderWork(p, card, ep)
+		// Where to resume is the reader's record, not the watch history's episode.
+		a.pluginOpenReaderWork(p, card)
 		return
 	}
 	if top := p.top(); top != nil && top.kind == pluginPageGallery {

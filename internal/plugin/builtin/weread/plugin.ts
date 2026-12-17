@@ -8,7 +8,7 @@ import {
   authStatus as apiAuthStatus, fetchShelf, searchBooks, fetchBookInfo,
   fetchChapterInfos, readChapterText, uploadProgress,
   importCookie as apiImportCookie, logout as apiLogout,
-  fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL,
+  fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL, fetchProgress,
 } from "./api";
 import type { ListBook } from "./api";
 
@@ -245,11 +245,43 @@ export async function allEpisodes(variantId: string): Promise<any[]> {
 
 // ---------- 章节阅读（reader 能力） ----------
 
+// 最近读的一章正文留在 kv 里：上报进度要把段落号换算成章内字符偏移和摘要。
+function textKey(bookId: string): string {
+  return "text_" + bookId;
+}
+
+// 进度上报的阅读时长从这本书打开（或上次上报）算起。
+function readStartKey(bookId: string): string {
+  return "read_start_" + bookId;
+}
+
+const MAX_READ_SECONDS = 1800;
+
+// 进度里的 chapterOffset 是解密正文里的字符位置（见 api.ts ChapterText.offsets）。
+function paragraphAtOffset(offsets: number[], offset: number): number {
+  let at = 0;
+  for (let i = 0; i < offsets.length; i++) {
+    if (offsets[i] <= offset) at = i;
+    else break;
+  }
+  return at;
+}
+
+// readChapter("") 打开服务端记录的位置（在任一端读到的地方），没有记录就从第一章。
 export async function readChapter(bookId: string, itemId: string): Promise<any> {
   let chapters = loadToc(bookId);
   if (!chapters) {
     chapters = await fetchChapterInfos(bookId);
     saveToc(bookId, chapters);
+  }
+  if (!host.kvGet(readStartKey(bookId))) host.kvSet(readStartKey(bookId), String(host.nowMillis()));
+  let resumeOffset = -1;
+  if (!itemId) {
+    const sp = await fetchProgress(bookId).catch(() => null);
+    if (sp) {
+      itemId = String(sp.chapterUid);
+      resumeOffset = sp.offset;
+    }
   }
   let idx = 0;
   if (itemId) {
@@ -273,21 +305,52 @@ export async function readChapter(bookId: string, itemId: string): Promise<any> 
   if (idx > 0) out.prev_id = String(chapters[idx - 1].chapterUid);
   if (idx + 1 < chapters.length) out.next_id = String(chapters[idx + 1].chapterUid);
   const ct = await readChapterText(bookId, meta.chapterUid, await bookFormat(bookId));
-  if (ct.empty || !ct.paragraphs.length) {
+  if (ct.empty) {
     out.locked = true;
     out.notice = "这一章需要在微信读书里购买或开通会员后才能读";
+  } else if (!ct.paragraphs.length) {
+    // 封面、插图页这类只有图片的章节：正文解密成功，只是没有文字。
+    out.paragraphs = ["（本章只有图片）"];
   } else {
     out.paragraphs = ct.paragraphs;
+    if (resumeOffset > 0) out.paragraph = paragraphAtOffset(ct.offsets, resumeOffset);
+    host.kvSet(textKey(bookId), JSON.stringify({ uid: String(meta.chapterUid), paras: ct.paragraphs, offsets: ct.offsets }));
   }
   return out;
 }
 
 export async function saveChapterProgress(
-  bookId: string, itemId: string, paragraph: number, offset: number,
+  bookId: string, itemId: string, paragraph: number, _offset: number,
 ): Promise<void> {
   const uid = parseInt(itemId, 10);
   if (!uid) return;
-  await uploadProgress(bookId, uid, uid, Math.min(99, Math.max(1, paragraph)));
+  const chapters = loadToc(bookId) || [];
+  let idx = chapters.findIndex((c: any) => String(c.chapterUid) === String(uid));
+  if (idx < 0) idx = 0;
+  let paras: string[] = [];
+  let offsets: number[] = [];
+  try {
+    const t = JSON.parse(host.kvGet(textKey(bookId)) || "null");
+    if (t && t.uid === String(uid)) {
+      paras = t.paras || [];
+      offsets = t.offsets || [];
+    }
+  } catch (e) { /* 没有正文缓存就只报章节 */ }
+  const p = Math.max(0, Math.min(paragraph, Math.max(0, paras.length - 1)));
+  const offset = offsets[p] || 0;
+  const within = paras.length > 1 ? p / (paras.length - 1) : 0;
+  const total = Math.max(1, chapters.length);
+  const now = host.nowMillis();
+  const started = Number(host.kvGet(readStartKey(bookId)) || now);
+  const readSeconds = Math.max(0, Math.min(MAX_READ_SECONDS, Math.floor((now - started) / 1000)));
+  await uploadProgress(bookId, {
+    chapterUid: uid,
+    chapterIdx: Number(chapters[idx] && chapters[idx].chapterIdx) || idx + 1,
+    offset,
+    summary: paras.slice(p).join("").slice(0, 20), // 网页同款：从该位置起的前 20 字
+    progress: Math.max(0, Math.min(100, Math.round(100 * (idx + within) / total))),
+  }, readSeconds);
+  host.kvSet(readStartKey(bookId), String(now));
 }
 
 // ---------- 登录 ----------
@@ -356,3 +419,4 @@ export async function logout(): Promise<void> {
 
 export { encodeE, chapterSign, chkStrip, decryptDT } from "./crypto";
 export { xhtmlParagraphs } from "./chapter";
+export { appIdFor } from "./api";

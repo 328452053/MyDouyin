@@ -1877,6 +1877,9 @@ func fqSourceBadge(f *fqApp, rd *fqReaderState, ch *fq.ChapterContent) (label st
 	if ch.SourceName == fq.SourceSidecar {
 		return "Sidecar", true
 	}
+	if fq.IsExternalSource(rd.sourceID) && ch.SourceName != "" {
+		return ch.SourceName, true // the reader plugin's name (微信读书)
+	}
 	if fqNormSource(rd.sourceID) != fq.BuiltinSourceID {
 		return f.sourceLabel(rd.sourceID), true
 	}
@@ -2642,6 +2645,11 @@ func (a *app) fqReaderLockedCard(c *ui.Context, rd *fqReaderState, rp fqReaderPa
 		title = "付费章节"
 		body = "当前为付费章节，仅支持阅读已授权内容"
 	}
+	// A reader plugin's book: its own reason, and its own sign-in.
+	plugin := a.pluginOfSource(rd.sourceID)
+	if plugin != nil && strings.TrimSpace(ch.LockReason) != "" {
+		body = ch.LockReason
+	}
 
 	ui.Column(c.Key("fq-rd-locked")).Margin(6, 0, 20, 0).AlignItems(ui.Stretch).Children(func() {
 		if len(rd.trimmedParas) > 0 {
@@ -2656,10 +2664,14 @@ func (a *app) fqReaderLockedCard(c *ui.Context, rd *fqReaderState, rp fqReaderPa
 			ui.Text(c, tl(title)).FontSize(15).FontWeight(700).TextColor(rp.strong)
 			ui.Text(c, tl(body)).FontSize(13).LineHeight(1.55).TextColor(rp.muted).TextAlign(ui.Center).MaxWidth(440)
 			ui.Row(c).Margin(4, 0, 0, 0).Gap(10).Justify(ui.Center).AlignItems(ui.Center).Wrap().Children(func() {
-				if fqReaderPrimaryBtn(c.Key("fq-rd-lock-login"), rp, iconUser, "登录网页账号").HandleInput(fqShieldPointer).Clicked() {
+				if plugin != nil {
+					if !plugin.authInfo.SignedIn && fqReaderPrimaryBtn(c.Key("fq-rd-lock-plogin"), rp, iconUser, "登录").HandleInput(fqShieldPointer).Clicked() {
+						a.pluginOpenAuth(plugin)
+					}
+				} else if fqReaderPrimaryBtn(c.Key("fq-rd-lock-login"), rp, iconUser, "登录网页账号").HandleInput(fqShieldPointer).Clicked() {
 					a.fqOpenAuthDialog()
 				}
-				if !isPaid {
+				if !isPaid && plugin == nil {
 					if fqReaderOutlineBtn(c.Key("fq-rd-lock-src"), rp, iconLayers, "配置外部解析 / 书源").HandleInput(fqShieldPointer).Clicked() {
 						a.fqOpenSourcesDialog()
 					}
@@ -3798,9 +3810,18 @@ func (a *app) fqReaderSaveLocalProgress() {
 // mode suspend, or app close.
 func (a *app) fqReaderCheckpoint() {
 	a.fqReaderSaveLocalProgress()
-	if f := a.fq; f != nil {
-		a.fqProgressUploadCurrent(f, &f.reader)
+	f := a.fq
+	if f == nil {
+		return
 	}
+	if rd := &f.reader; fq.IsExternalSource(rd.sourceID) {
+		// Not before layout restored the saved position, which it would clobber.
+		if rd.chapter != nil && !rd.chapter.Locked && a.fqRecordHistoryEnabled() && rd.pendingPara < 0 && rd.pendingRestoreRatio < 0 {
+			a.pluginUploadReadProgress(rd.sourceID, rd.bookID, rd.itemID, rd.currentParagraphIndex())
+		}
+		return
+	}
+	a.fqProgressUploadCurrent(f, &f.reader)
 }
 
 // fqReaderHasOverlay reports whether any reader drawer, popover, or search bar is open.

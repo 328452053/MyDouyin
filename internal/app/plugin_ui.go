@@ -202,6 +202,10 @@ func (a *app) pluginView(c *ui.Context) {
 			a.pluginDock(c, p, winH) // at the left edge (#890)
 			return
 		}
+		if top := p.top(); top != nil && top.kind == pluginPageReader {
+			a.pluginReaderView(c, p, top) // full-canvas, as in MyFanqie
+			return
+		}
 		a.pluginDock(c, p, winH)
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
@@ -215,8 +219,6 @@ func (a *app) pluginView(c *ui.Context) {
 						a.pluginPlayerView(c, p, top)
 					case pluginPageGallery:
 						a.pluginGalleryView(c, p, top)
-					case pluginPageReader:
-						a.pluginReaderView(c, p, top)
 					}
 					return
 				}
@@ -791,7 +793,7 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			a.pluginHomeHead(c, p)
 		}
 
-		if p.hist != nil {
+		if p.hist != nil && !reader { // a reader plugin's books resume from the reader's record
 			entries := p.hist.List()
 			if len(entries) > 0 {
 				a.pluginContinueWatchingRail(c, p, entries[:min(cols, len(entries))], cardW)
@@ -859,10 +861,10 @@ func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
 		title := p.displayLabel() + "推荐"
 		sub := "热播影视精选与你的续看片单"
 		if isRadioPlugin(p) {
-				sub = "全球直播电台精选与最近收听"
-			} else if p.hasCap(plugin.CapShortDrama) {
-				sub = "热播电影、剧集、动漫、短剧与你的续看片单"
-			}
+			sub = "全球直播电台精选与最近收听"
+		} else if p.hasCap(plugin.CapShortDrama) {
+			sub = "热播电影、剧集、动漫、短剧与你的续看片单"
+		}
 		ui.Column(c).Gap(2).Grow(1).Children(func() {
 			ui.Text(c, tl(title)).FontSize(20).FontWeight(700).TextColor(pal.strong)
 			ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)

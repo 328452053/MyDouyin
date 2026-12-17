@@ -865,8 +865,6 @@ type app struct {
 	openPluginStream     func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	fqFontSize           int    // default 18 (13..32)
 	fqLineHeightPct      int    // default 175 (130..240 -> 1.30..2.40)
-	trFontSize           int    // generic text reader font size (13..32), shares fq's defaults
-	trLineHeightPc       int    // generic text reader line-height percent (130..240)
 	fqPageWidth          int    // default 760 (520..1200)
 	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
 	fqReaderFont         string

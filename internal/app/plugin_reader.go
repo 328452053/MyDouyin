@@ -2,139 +2,274 @@ package app
 
 import (
 	"context"
+	"errors"
+	"log"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/fq"
 	"douyin/internal/plugin"
 )
 
-// plugin_reader.go wires the generic text reader (text_reader.go) into plugin
-// modes whose manifest declares the "reader" capability: opening a book there
-// reads instead of playing.
+// plugin_reader.go opens the books of reader plugins (manifest capability
+// "reader", such as MyWXRead) in MyFanqie's reader: the plugin is plugged in
+// as an fq external source ("plugin-<id>"), so paging, fonts, themes,
+// auto-reading, bookmarks, in-book search and local progress are the ones
+// MyFanqie readers already have. The reader draws full-canvas on the plugin's
+// page, and progress also goes up to the plugin (the service's own record).
 
-// pluginReader is one book's reading session inside a plugin mode page.
-type pluginReader struct {
-	rd *textReader
-}
-
-// pluginReaderOf answers the plugin instance as a textChapterSource when the
+// pluginReaderOf answers the plugin instance as a chapter reader when the
 // plugin both declares the reader capability and implements the contract.
-func pluginReaderOf(p *pluginApp) textChapterSource {
+func pluginReaderOf(p *pluginApp) plugin.ChapterReader {
 	if p == nil || p.inst == nil || !p.hasCap(plugin.CapReader) {
 		return nil
 	}
-	return chapterReaderOf(p.inst)
+	cr, _ := p.inst.(plugin.ChapterReader)
+	return cr
 }
 
-// pluginOpenReaderWork opens card as a book in the generic reader, pushing a
-// reader page on the plugin's stack. epID preselects the chapter.
-func (a *app) pluginOpenReaderWork(p *pluginApp, card plugin.CatalogCard, epID string) {
-	if p == nil {
+func pluginBookSourceID(id string) string {
+	return fq.ExternalSourcePrefix + id
+}
+
+// pluginOfSource is the loaded reader plugin behind an fq source, if any.
+func (a *app) pluginOfSource(sourceID string) *pluginApp {
+	if !fq.IsExternalSource(sourceID) || a.plugins == nil {
+		return nil
+	}
+	return a.plugins[strings.TrimPrefix(sourceID, fq.ExternalSourcePrefix)]
+}
+
+// pluginBookSource serves a reader plugin's books to fq.Service.
+type pluginBookSource struct {
+	inst plugin.Instance
+	cr   plugin.ChapterReader
+
+	mu   sync.Mutex
+	last plugin.ChapterContent // the chapter just resolved on open, served once to the reader
+}
+
+func (s *pluginBookSource) BookDetail(ctx context.Context, bookID string) (*fq.BookDetail, error) {
+	d, err := s.inst.Detail(ctx, bookID)
+	if err != nil {
+		return nil, err
+	}
+	author := ""
+	if len(d.Card.Actors) > 0 {
+		author = d.Card.Actors[0]
+	}
+	return &fq.BookDetail{BookSummary: fq.BookSummary{
+		BookID: bookID, SourceID: pluginBookSourceID(s.inst.ID()),
+		Title: d.Card.Title, Author: author, Abstract: d.Description, CoverURL: d.Card.PosterURL,
+	}}, nil
+}
+
+func (s *pluginBookSource) Directory(ctx context.Context, bookID string) (*fq.Directory, error) {
+	eps, err := s.inst.AllEpisodes(ctx, bookID)
+	if err != nil {
+		return nil, err
+	}
+	src := pluginBookSourceID(s.inst.ID())
+	dir := &fq.Directory{BookID: bookID, SourceID: src}
+	for i, ep := range eps {
+		id := pluginFirstNonEmpty(ep.ID, ep.Token)
+		if id == "" {
+			continue
+		}
+		dir.AllItemIDs = append(dir.AllItemIDs, id)
+		dir.Chapters = append(dir.Chapters, fq.ChapterMeta{
+			ItemID: id, BookID: bookID, SourceID: src, Title: pluginEpisodeLabel(ep, i), Order: i + 1,
+		})
+	}
+	return dir, nil
+}
+
+func (s *pluginBookSource) Chapter(ctx context.Context, bookID, itemID string) (*fq.ChapterContent, error) {
+	s.mu.Lock()
+	ch := s.last
+	s.last = plugin.ChapterContent{}
+	s.mu.Unlock()
+	if ch.BookID != bookID || ch.ItemID != itemID {
+		var err error
+		if ch, err = s.cr.ReadChapter(ctx, bookID, itemID); err != nil {
+			return nil, err
+		}
+	}
+	return &fq.ChapterContent{
+		BookID: bookID, ItemID: ch.ItemID, SourceID: pluginBookSourceID(s.inst.ID()),
+		Title: ch.Title, Order: ch.Index + 1, PrevItemID: ch.PrevID, NextItemID: ch.NextID,
+		Paragraphs: ch.Paragraphs, Locked: ch.Locked, LockReason: ch.Notice,
+		SourceName: s.inst.Manifest().Label,
+	}, nil
+}
+
+// pluginRegisterBookSource plugs the plugin's current instance into the
+// reader's service.
+func (a *app) pluginRegisterBookSource(f *fqApp, p *pluginApp, cr plugin.ChapterReader) *pluginBookSource {
+	bs := &pluginBookSource{inst: p.inst, cr: cr}
+	f.svc.SetExternalSource(pluginBookSourceID(p.id), bs)
+	return bs
+}
+
+// pluginOpenReaderWork opens card as a book in MyFanqie's reader on the
+// plugin's page, at the plugin's record of it (weread.qq.com's progress from
+// any device) or, where that names the chapter read here last, the finer
+// local position MyFanqie keeps. Chapters are picked inside the reader (目录).
+func (a *app) pluginOpenReaderWork(p *pluginApp, card plugin.CatalogCard) {
+	cr := pluginReaderOf(p)
+	bookID := strings.TrimSpace(card.ID)
+	if cr == nil || bookID == "" {
 		return
 	}
-	card.ID = strings.TrimSpace(card.ID)
-	if card.ID == "" {
+	f := a.ensureFQ()
+	if f == nil || f.svc == nil {
+		a.toast = "阅读器还没准备好，请稍后重试"
 		return
 	}
-	src := pluginReaderOf(p)
-	if src == nil {
-		return
-	}
+	src := pluginBookSourceID(p.id)
+	bs := a.pluginRegisterBookSource(f, p, cr)
+
 	if top := p.top(); top != nil && top.kind == pluginPagePlayer && a.pluginPlayingFor(p) {
 		a.pluginCheckpointFor(p, true)
 		a.pluginStopPlayerFor(p)
 	}
-	pr := &pluginReader{rd: newTextReader(a.trFontSize, a.trLineHeightPc)}
-	pg := &pluginPage{
-		kind:   pluginPageReader,
-		title:  pluginFirstNonEmpty(card.Title, card.ID),
-		reader: pr,
-	}
+	pg := &pluginPage{kind: pluginPageReader, title: pluginFirstNonEmpty(card.Title, bookID), readerOpening: true}
 	if top := p.top(); top != nil && top.kind == pluginPageReader {
-		// Reopening the same surface from inside it (another book) replaces it,
-		// flushing the outgoing chapter's progress first.
-		a.pluginCheckpointReader(p, top)
-		p.stack[len(p.stack)-1] = pg
+		p.stack[len(p.stack)-1] = pg // another book from inside the reader
 	} else {
 		p.push(pg)
 	}
-	a.trOpenBook(pr.rd, src, card, strings.TrimSpace(epID))
-	a.pluginLoadReaderTOC(p, pg, false)
-}
 
-// pluginCheckpointReader flushes the page's reading progress.
-func (a *app) pluginCheckpointReader(p *pluginApp, pg *pluginPage) {
-	if p == nil || pg == nil || pg.reader == nil {
-		return
-	}
-	if src := pluginReaderOf(p); src != nil {
-		a.trCheckpoint(pg.reader.rd, src)
-	}
-}
-
-// pluginLoadReaderTOC fills the reader's table of contents from the plugin's
-// episode list (the book's chapters, as the detail endpoints describe them).
-func (a *app) pluginLoadReaderTOC(p *pluginApp, pg *pluginPage, force bool) {
-	if p == nil || p.inst == nil || pg == nil || pg.reader == nil {
-		return
-	}
-	rd := pg.reader.rd
-	if rd == nil || rd.bookID == "" {
-		return
-	}
-	if rd.tocLoading || (!force && len(rd.toc) > 0) {
-		return
-	}
-	rd.tocLoading = true
-	rd.tocErr = ""
-	rd.tocGen++
-	gen := rd.tocGen
-	bookID := rd.bookID
-	inst := p.inst
+	saved, hasSaved := f.shelfLookup(src, bookID)
+	hasSaved = hasSaved && saved.LastItemID != ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
-		eps, err := inst.AllEpisodes(ctx, bookID)
+		ch, err := cr.ReadChapter(ctx, bookID, "")
 		cancel()
+		if err == nil {
+			bs.mu.Lock()
+			bs.last = ch
+			bs.mu.Unlock()
+		}
 		a.post(func() {
-			if !a.pluginAlive(p) || pg.reader == nil || pg.reader.rd != rd || rd.tocGen != gen {
+			if !a.pluginAlive(p) || p.top() != pg {
 				return
 			}
-			rd.tocLoading = false
-			if err != nil {
-				rd.tocErr = err.Error()
-				return
+			fresh := err == nil && (ch.Index > 0 || ch.Paragraph > 0) // the plugin has a record
+			switch {
+			case hasSaved && (!fresh || saved.LastItemID == ch.ItemID):
+				pg.readerOpening = false
+				a.fqOpenChapter(src, bookID, saved.LastItemID, saved.LastOrder)
+			case err != nil:
+				pg.readerErr = err.Error()
+			default:
+				pg.readerOpening = false
+				a.fqOpenChapterAt(src, bookID, ch.ItemID, ch.Index+1, onOff(ch.Paragraph > 0, ch.Paragraph, -1), false, false)
 			}
-			rd.tocErr = ""
-			out := make([]trTOCEntry, 0, len(eps))
-			for i, ep := range eps {
-				id := strings.TrimSpace(ep.ID)
-				if id == "" {
-					id = strings.TrimSpace(ep.Token)
-				}
-				if id == "" {
-					continue
-				}
-				out = append(out, trTOCEntry{ID: id, Title: pluginEpisodeLabel(ep, i), Index: i})
-			}
-			rd.toc = out
 		})
 	}()
 }
 
-// pluginReaderEnsureTOC keeps the TOC drawer filled while it is open, retrying
-// after the drawer's 重试 reset the error state.
-func (a *app) pluginReaderEnsureTOC(p *pluginApp, pg *pluginPage) {
-	if p == nil || pg == nil || pg.reader == nil {
+// pluginHostsReader: MyFanqie's reader shows this plugin's book.
+func (a *app) pluginHostsReader(p *pluginApp) bool {
+	f := a.fq
+	if p == nil || f == nil {
+		return false
+	}
+	top := f.top()
+	return top != nil && top.kind == fqPageReader && f.reader.sourceID == pluginBookSourceID(p.id)
+}
+
+// fqHosted: the active mode is a reader plugin showing MyFanqie's reader,
+// which then owns the keyboard, edge and focus rules MyFanqie's mode has.
+func (a *app) fqHosted() bool {
+	if !a.mode.isPlugin() {
+		return false
+	}
+	p := a.activePlugin()
+	if p == nil {
+		return false
+	}
+	top := p.top()
+	return top != nil && top.kind == pluginPageReader && !top.readerOpening && a.pluginHostsReader(p)
+}
+
+// pluginReaderView draws the plugin's reader page: MyFanqie's reader, the
+// wait for the resume position, or its failure.
+func (a *app) pluginReaderView(c *ui.Context, p *pluginApp, pg *pluginPage) {
+	if pg.readerOpening {
+		ui.Column(c.Key("pl-" + p.id + "-tr-open")).Fill().Center().Gap(12).Padding(24).Children(func() {
+			if pg.readerErr == "" {
+				ui.Text(c, tl("正在打开…")).FontSize(13.5).TextColor(pal.muted)
+				return
+			}
+			rawText(c, pg.readerErr).FontSize(13).TextColor(pal.text).MaxLines(3)
+			ui.Row(c).Gap(10).Children(func() {
+				if ui.Button(c.Key("pl-"+p.id+"-tr-back"), tl("返回")).Clicked() {
+					a.pluginPopFor(p)
+				}
+				if p.authInfo.SignedIn == false && (pluginQRCapable(p) || p.hasCap(plugin.CapCookieAuth)) {
+					if ui.Button(c.Key("pl-"+p.id+"-tr-login"), tl("登录")).Clicked() {
+						a.pluginOpenAuth(p)
+					}
+				}
+			})
+		})
 		return
 	}
-	rd := pg.reader.rd
-	if rd == nil {
+	if book := pg.readerBook; book != "" && !a.pluginHostsReader(p) {
+		// Back from another mode: reopen the book where it was left.
+		pg.readerBook = ""
+		src := pluginBookSourceID(p.id)
+		f, cr := a.fq, pluginReaderOf(p)
+		if saved, ok := f.shelfLookup(src, book); ok && saved.LastItemID != "" && cr != nil && f.svc != nil {
+			a.pluginRegisterBookSource(f, p, cr)
+			a.fqOpenChapter(src, book, saved.LastItemID, saved.LastOrder)
+		}
+	}
+	if !a.pluginHostsReader(p) {
+		// The reader was closed from inside (its back button): leave with it.
+		a.post(func() {
+			if p.top() == pg {
+				a.pluginPopFor(p)
+			}
+		})
 		return
 	}
-	if len(rd.toc) == 0 && !rd.tocLoading && rd.tocErr == "" {
-		a.pluginLoadReaderTOC(p, pg, false)
+	a.fqReaderView(c)
+}
+
+// pluginCloseReader leaves MyFanqie's reader when the plugin's reader page
+// goes; fqPop saves the position.
+func (a *app) pluginCloseReader(p *pluginApp) {
+	if a.pluginHostsReader(p) {
+		a.fqPop()
 	}
+}
+
+// pluginUploadReadProgress sends the reader's position in a plugin's book to
+// the plugin (weread.qq.com's reading progress), on chapter switch and exit.
+func (a *app) pluginUploadReadProgress(sourceID, bookID, itemID string, paragraph int) {
+	id := strings.TrimPrefix(sourceID, fq.ExternalSourcePrefix)
+	var p *pluginApp
+	if a.plugins != nil {
+		p = a.plugins[id]
+	}
+	cr := pluginReaderOf(p)
+	if cr == nil || bookID == "" || itemID == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := cr.SaveChapterProgress(ctx, plugin.ChapterProgress{BookID: bookID, ItemID: itemID, Paragraph: max(0, paragraph)})
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("%s: reading progress upload: %v", id, err)
+		}
+	}()
 }
 
 // pluginOpenAuth surfaces the mode's sign-in surface: the top-right account
@@ -162,20 +297,4 @@ func (a *app) pluginOpenAuth(p *pluginApp) {
 		return
 	}
 	a.toast = "请在浏览器登录 " + p.displayLabel() + " 后重试"
-}
-
-// pluginReaderView renders the reader page inside the plugin mode.
-func (a *app) pluginReaderView(c *ui.Context, p *pluginApp, pg *pluginPage) {
-	if p == nil || pg == nil || pg.reader == nil {
-		return
-	}
-	src := pluginReaderOf(p)
-	if src == nil {
-		ui.Box(c.Key("pl-"+p.id+"-tr-nosrc")).Grow(1).Center().Children(func() {
-			ui.Text(c, tl("这个插件不提供章节阅读")).FontSize(13).TextColor(pal.muted)
-		})
-		return
-	}
-	a.pluginReaderEnsureTOC(p, pg)
-	a.trView(c, pg.reader.rd, src, "pl-"+p.id, nil, func() { a.pluginOpenAuth(p) })
 }

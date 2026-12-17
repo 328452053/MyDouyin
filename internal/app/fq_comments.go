@@ -385,8 +385,8 @@ func (a *app) fqReaderToggleParaBubbles(showToast bool) {
 
 func (a *app) fqReaderToggleComments() {
 	f := a.fq
-	if f == nil {
-		return
+	if f == nil || fq.IsExternalSource(f.reader.sourceID) {
+		return // a reader plugin's book has no Fanqie comments
 	}
 	rd := &f.reader
 	cs := &rd.comments
@@ -830,6 +830,9 @@ func (a *app) fqToggleLikeComment(f *fqApp, th *fqCommentThread, commentID strin
 // --- Reader Top-Bar Button & Inline Paragraph Bubble ---
 
 func (a *app) fqReaderCommentsBarButton(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqReaderPalette, compact bool) {
+	if fq.IsExternalSource(rd.sourceID) {
+		return
+	}
 	active := rd.comments.open
 	var count int64
 	if fqNormSource(rd.sourceID) == fq.BuiltinSourceID {

@@ -539,7 +539,11 @@ type pluginPage struct {
 	search  *pluginCardList
 	player  *pluginPlayer
 	gallery *pluginGallery
-	reader  *pluginReader
+
+	// A reader page hosts MyFanqie's reader (plugin_reader.go).
+	readerOpening bool   // waiting for the book's resume position
+	readerErr     string // why opening failed
+	readerBook    string // the book to reopen, set while the mode is away
 }
 
 type pluginApp struct {
@@ -935,10 +939,10 @@ func (a *app) pluginSuspend(id string) {
 			p.ai.loading = false
 		}
 		a.pluginCheckpointFor(p, true)
-		for _, pg := range p.stack {
-			if pg != nil && pg.kind == pluginPageReader {
-				a.pluginCheckpointReader(p, pg)
-			}
+		if top := p.top(); top != nil && top.kind == pluginPageReader && a.pluginHostsReader(p) {
+			// MyFanqie's reader is shared: hand it back, and reopen the book on return.
+			top.readerBook = a.fq.reader.bookID
+			a.pluginCloseReader(p)
 		}
 		if pl := p.player; pl != nil {
 			if pl.pl.vp != nil && !pl.finished {
@@ -1009,7 +1013,7 @@ func (a *app) pluginPopFor(p *pluginApp) bool {
 		a.pluginStopPlayerFor(p)
 	}
 	if top.kind == pluginPageReader {
-		a.pluginCheckpointReader(p, top)
+		a.pluginCloseReader(p)
 	}
 	return true
 }
@@ -1032,11 +1036,9 @@ func (a *app) pluginEscape() {
 		a.setFullScreen(false)
 		return
 	}
-	if p != nil {
-		if top := p.top(); top != nil && top.kind == pluginPageReader && top.reader != nil && top.reader.rd != nil && top.reader.rd.tocOpen {
-			top.reader.rd.tocOpen = false
-			return
-		}
+	if a.fqHosted() {
+		a.fqEscape() // its drawers and popovers first, then out of the book
+		return
 	}
 	if a.pluginPlayerEscape(p) {
 		return

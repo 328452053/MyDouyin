@@ -699,6 +699,9 @@ func (a *app) searchKeys(c *ui.Context, textFocused bool) {
 			return // The reader owns actFQFind.
 		}
 	}
+	if !zoomed && a.fqHosted() {
+		return // so does MyFanqie's reader on a reader plugin's page
+	}
 	if !zoomed && mode == modeDouyin {
 		a.commentFindKeys(c, textFocused)
 	}

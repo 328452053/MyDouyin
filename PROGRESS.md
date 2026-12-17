@@ -1,12 +1,22 @@
 # PROGRESS
 
+## MyWXRead 用番茄阅读器读书 + 进度同步微信读书（2026-12-17）
+
+- **桌面阅读复用 MyFanqie 阅读器**：`internal/fq` 新增外部书源（`fq.ExternalSource`，id 前缀 `plugin-`，见 `internal/fq/external.go`），`Service.BookDetail/Directory/Chapter` 把 `plugin-weread` 路由到插件的 `detail/allEpisodes/readChapter`。点开微信读书的书 → `pluginOpenReaderWork`（`internal/app/plugin_reader.go`）注册书源并调用 `fqOpenChapterAt`，番茄阅读器在插件页全屏渲染（`pluginView` → `pluginReaderView` → `fqReaderView`）：整章分页/双页、翻页手势与点击区、五套背景与字体、自动阅读、听书（非番茄官方音色）、书签、书内查找、目录抽屉、本地续读都直接沿用。番茄专属的段评/评论按钮对外部书源隐藏；锁定卡片显示插件给的原因，「登录」走插件的扫码登录；右下角来源显示「微信读书」。
+- 删除泛化阅读器 `internal/app/text_reader.go`（765 行）及测试、设置里的 `trFontSize/trLineHeight`、`i18n_en_weread.go`（仍在用的 8 条并入 `plugin_i18n.go`）。
+- 本地进度存番茄的 shelf store（续读到段落/滚动比例），`Store.ListShelf/ListRecent` 过滤 `plugin-` 书源，不进番茄书架/最近阅读（桌面与 core 两处都生效）；导入的规则书源不能用 `plugin-` 开头的 id。离开插件模式时把阅读器还给番茄（记下书，回来自动重开），插件页的旧「继续观看」行对阅读类插件隐藏，打开书不再用观看记录里的章节（之前会把人带回第 1 章「封面」）。
+- **进度上报改成网页同款**（ego lite 抓 reader chunk 的 `FETCH_READER_BOOK_READ`）：`appId`=wb+UA 前 12 段长度个位数+h+UA 滚动哈希、`b/c`=encodeE、`ci/co/sm/pr/rt/ts/rn`、`sg`=sha256(ts+rn+token)（token 来自 `/web/getConfig`）、`ps/pc`=e(时间戳)、`s`=chapterSign(sortedQS)。`co` 是段落在解密 XHTML 里的字符位置（实测「版权信息」= 384，与网页记录一致）。打开书时读 `/web/book/getProgress`，从任一设备的阅读位置续读；与本机上次读的是同一章时用本机更细的位置。`wr_skey` 约 1.5 小时过期，接口回 -2012 时用 `wr_rt` 调 `/web/login/renewal` 续期后重试一次（含正文碎片）；图片章节（封面）不再当成锁定章节。
+- 触发入口：桌面 MyWXRead 首页/搜索点书 → `pluginOpenCardFor` → `pluginOpenReaderWork`；翻章/退出 → `fqReaderCheckpoint` → `pluginUploadReadProgress`。TV 走同一插件的 `readChapter/saveChapterProgress`，续读与进度上报应同样生效（未在 TV 上实测）。
+- 验证：`TestReaderPluginBookOpensInFanqieReader`（桌面：在番茄阅读器打开、按插件记录续读、观看记录不改变打开位置、退出后上报进度且不进番茄最近阅读、无评论按钮、来源显示微信读书）、`TestWeReadResumeAndProgressUpload`（续读段落、会话续期、上报字段与签名）、`TestWeReadAppIDDigits`（UA 段长个位数与真实账号记录一致）。真实账号：开发版打开《三体全集》进入番茄阅读器并定位到服务端记录的「版权信息」；同一位置上报被接受（updateTime 更新、offset 384、summary「版权信息」），中途一次测试上报曾把位置写成第 7 段，已用修正后的上报写回原位。
+- 已知局限：会话续期按网页逻辑实现，但本机还没等到真实 `wr_skey` 过期验证过；外部书源的目录走 24h 目录缓存，书更新后最多一天才看到新章。
+
 ## MyWXRead 首页仿网页版 + 微信扫码登录（2026-12-17）
 
 - **首页照 weread.qq.com 排版**（接口用 ego lite 从网页版抓的，全部免登录）：居中 Logo 与大搜索框、「最近热搜」chips（`/api/rank/indexPage` 的 hot_search 前 5）、登录后的在读/书架、「大家都在看」（`/api/promo/list`，带推荐语或推荐值）、6 个榜单（飙升/新书/小说/总榜/神作/神作潜力，两列面板、名次、「N 人在读」）。插件契约只加了两种 section type：`chips` 与 `ranking`，桌面通用插件界面按 type 渲染（`internal/app/plugin_reader_home.go`）。任一来源失败只少一块。
 - **微信扫码登录，不再粘贴 Cookie**：照网页版流程，`GET /api/auth/getLoginUid` 拿 uid，二维码内容 `https://weread.qq.com/web/confirm?uid=<uid>`；`/api/auth/getLoginInfo` 是长轮询（未扫码约 55s 回 LOGIN_TIMEOUT），确认后回 `webLoginVid`/`accessToken`，即 `wr_vid`/`wr_skey`。插件实现现有 `qrStart`/`qrPoll` 契约（每次长轮询最多 20s，适配 TV 的 45s 读超时），TV 自动可用；桌面新增 `plugin_qr.go` 原生二维码弹窗，声明 `qr_login` 的插件（微信读书、小红书）点登录直接出二维码，设置页的账号行也改为「登录微信读书 / 退出登录」。
 - 触发入口：桌面切到 MyWXRead → 首页 `pluginHomeView` → `pluginReaderHero`；右上角「登录」或首页「扫码登录」→ `pluginOpenAuth` → `pluginStartQR`（`internal/app/plugin_qr.go`）。
 - 验证：`TestWeReadHomeMirrorsWebIndex`、`TestWeReadQRLogin`（插件）、`TestReaderPluginHomeAndQRSignIn`（桌面界面）；线上实测首页 8 个分区数据齐全；真实微信扫码登录成功（开发版），登录后书架出现、《三体全集》第 15/109 章正文正常解密显示，重启开发版后仍是登录状态（`weread-session.json`）。
-- 已知局限：扫码后若微信要求输入手机上的 4 位验证码（`NEED_OTP`），目前只提示刷新重试，契约里还没有输入通道；本次实测未触发。进度上报 `/web/book/read` 协议仍是错的（阅读页底部一直显示「进度待同步」），见下面两条。
+- 已知局限：扫码后若微信要求输入手机上的 4 位验证码（`NEED_OTP`），目前只提示刷新重试，契约里还没有输入通道；本次实测未触发。（进度上报已在下一条修好。）
 
 ## MyWXRead 只剩插件：删除桌面原生实现（2026-12-17）
 
@@ -19,7 +29,7 @@
   - 未登录时详情/目录/正文返回 -2010「用户不存在」，改为提示先登录；只有搜索免登录。
 - 桌面通用插件界面为阅读类插件（reader 能力）调整：首页标题「我的书架」、未登录时显示登录引导并可直接打开导入；搜索页显示「本相关书籍」；阅读类插件不再被当成电台（原来 read_listen 分组一律按电台渲染）；右上角未登录显示「登录」（有额度的插件仍显示「会话 / 额度」）；插件 Cookie 导入支持粘贴 DevTools 的 Copy as cURL（原来提示可以粘贴 cURL，实际会因为换行被拒绝）。微信读书去掉了没有内容的 catalog 能力。
 - 触发入口：桌面选择 MyWXRead（`internal/app/plugin_ui.go` `pluginHomeView`/搜索页，`plugin_state.go` `pluginImportCookieFor`）。测试：`TestReaderPluginSignedOutShelfImportsCurlCookie`、`TestWeReadImportedCookieSignsIn`、`TestWeReadSearchSendsKeyword`、`TestWeReadCryptoGoldens`、`TestModeLayoutSettings`（旧名迁移）。真实开发版截图确认：书架登录引导、搜索 24 本带封面、未登录打开书显示登录提示。
-- 已知局限：登录后的书架与正文阅读没有在真实账号上验证；进度上报协议问题见下条。
+- 已知局限：（登录后书架与正文已在下一条之前用真实账号验证；进度上报见最上面一条。）
 
 ## MyXHS / MyWXRead 评审修复（2026-12-17，插件 0.1.1）
 
@@ -32,7 +42,7 @@
 - 少发请求：小红书最近一条笔记缓存 5 分钟（详情→播放不再重复请求 `/feed`）；微信读书记住每本书的 epub/txt 格式，翻章不再每章都拉一次书籍信息。
 - 已知局限：
   - 小红书游客会话第二次请求 homefeed（任何分类，包括推荐翻页）就会触发人机验证，详情、联想、评论则不受影响；登录态下未测。这是之前就有的问题，此前线上只测过第 1 页。
-  - 微信读书进度上报 `/web/book/read` 的参数格式不对：网页版实际发 `b/c`（encodeE）、`ci`、`co`、`pr`、`rt`、`sg=sha256(ts+rn+KEY)`、`s=chapterSign(sortedQS)`（公开实现 funnyzak/weread-bot、findmover/wxread），插件（`weread/api.ts` `uploadProgress`）发的是 `bookId/progress/sig:""`。`appId`/`ps`/`pc` 的生成规则需要拿真实账号抓一次包才能确定。
+  - （已修，见最上面一条）微信读书进度上报 `/web/book/read` 的参数格式不对：网页版实际发 `b/c`（encodeE）、`ci`、`co`、`pr`、`rt`、`sg=sha256(ts+rn+KEY)`、`s=chapterSign(sortedQS)`（公开实现 funnyzak/weread-bot、findmover/wxread），插件（`weread/api.ts` `uploadProgress`）发的是 `bookId/progress/sig:""`。`appId`/`ps`/`pc` 的生成规则需要拿真实账号抓一次包才能确定。
   - （已解决，见上条）当时桌面走 Go、TV 走 TS 两份实现。
 
 ## MyWXRead 微信读书插件化：reader 契约 + 加密链 TS 移植（2026-12-17）

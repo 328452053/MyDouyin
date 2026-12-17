@@ -2,9 +2,13 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 
+	"douyin/internal/fq"
 	"douyin/internal/plugin"
 )
 
@@ -100,6 +104,102 @@ func TestPluginCookieFromInput(t *testing.T) {
 	} {
 		if got := pluginCookieFromInput(in); got != want {
 			t.Errorf("pluginCookieFromInput(%.40q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// fakeBookPlugin is a reader plugin with one two-chapter book, last read
+// (on another device) in chapter 2 at paragraph 40.
+type fakeBookPlugin struct {
+	fakeShelfPlugin
+	saved []plugin.ChapterProgress
+}
+
+func (f *fakeBookPlugin) AllEpisodes(context.Context, string) ([]plugin.EpisodeItem, error) {
+	return []plugin.EpisodeItem{{ID: "c1", Number: 1, Title: "第一章"}, {ID: "c2", Number: 2, Title: "第二章"}}, nil
+}
+
+func (f *fakeBookPlugin) ReadChapter(_ context.Context, bookID, itemID string) (plugin.ChapterContent, error) {
+	if itemID == "" {
+		itemID = "c2"
+	}
+	idx := map[string]int{"c1": 0, "c2": 1}[itemID]
+	paras := make([]string, 120)
+	for i := range paras {
+		paras[i] = fmt.Sprintf("%s 第%d段，读书的人读到这里。", itemID, i)
+	}
+	ch := plugin.ChapterContent{BookID: bookID, ItemID: itemID, Title: "第" + strconv.Itoa(idx+1) + "章", Paragraphs: paras, Index: idx, Total: 2}
+	if itemID == "c2" {
+		ch.PrevID, ch.Paragraph = "c1", 40
+	} else {
+		ch.NextID = "c2"
+	}
+	return ch, nil
+}
+
+func (f *fakeBookPlugin) SaveChapterProgress(_ context.Context, p plugin.ChapterProgress) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saved = append(f.saved, p)
+	return nil
+}
+
+// A reader plugin's book opens in MyFanqie's reader on the plugin's page, at
+// the plugin's record; leaving uploads the position to the plugin and keeps
+// it locally, without the book turning up on MyFanqie's own lists.
+func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	fqDir := t.TempDir()
+	env.a.newFQService = func(cfg fq.Config) (*fq.Service, error) {
+		cfg.Dir = fqDir
+		cfg.DisableOHG = true
+		cfg.HTTPClient = &http.Client{Transport: fqOfflineRoundTripper{}}
+		return fq.NewService(cfg)
+	}
+	reg := env.a.ensurePluginRegistry()
+	m, _ := reg.Manifest("weread")
+	fake := &fakeBookPlugin{}
+	reg.RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.a.switchMode(pluginMode("weread"))
+	env.wait(t, "home", func() bool { p := env.a.activePlugin(); return p != nil && p.homeLoaded })
+	p := env.a.activePlugin()
+
+	// Watch history from before (chapter 1) does not decide where a book opens.
+	p.hist.Put(plugin.HistoryEntry{VariantID: "b1", Title: "一本书", EpisodeID: "c1", EpisodeNum: 1})
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书"})
+	env.wait(t, "the book in MyFanqie's reader", func() bool {
+		return env.a.fqHosted() && env.a.fq.reader.chapter != nil && env.a.fq.reader.pendingPara < 0
+	})
+	rd := &env.a.fq.reader
+	if rd.sourceID != "plugin-weread" || rd.itemID != "c2" || rd.order != 2 || rd.currentParagraphIndex() < 35 {
+		t.Fatalf("reader at %s %s order %d paragraph %d; want plugin-weread c2 order 2 near paragraph 40",
+			rd.sourceID, rd.itemID, rd.order, rd.currentParagraphIndex())
+	}
+	if !env.tt.HasText("c2 第40段，读书的人读到这里。") {
+		t.Fatalf("chapter text not shown: %q", env.tt.Texts())
+	}
+	// MyFanqie's own: its comments are not this book's; the badge names the plugin.
+	if env.tt.HasText("评论") || !env.tt.HasText("微信读书") || env.tt.HasText("plugin-weread") {
+		t.Fatalf("reader chrome: %q", env.tt.Texts())
+	}
+
+	env.a.pluginEscape()
+	env.wait(t, "back on the plugin's home", func() bool { return p.top() == nil && !env.a.pluginHostsReader(p) })
+	env.wait(t, "progress uploaded", func() bool { fake.mu.Lock(); defer fake.mu.Unlock(); return len(fake.saved) > 0 })
+	if got := fake.saved[len(fake.saved)-1]; got.BookID != "b1" || got.ItemID != "c2" || got.Paragraph < 35 {
+		t.Fatalf("uploaded %+v", got)
+	}
+	if it, ok := env.a.fq.shelfLookup("plugin-weread", "b1"); !ok || it.LastItemID != "c2" {
+		t.Fatalf("local record %+v %v", it, ok)
+	}
+	for _, it := range env.a.fq.recent {
+		if fq.IsExternalSource(it.SourceID) {
+			t.Fatalf("MyFanqie's recents list the plugin's book: %+v", it)
 		}
 	}
 }

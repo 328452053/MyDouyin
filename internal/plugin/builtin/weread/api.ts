@@ -5,10 +5,12 @@
 import {
   chapterContentParams, decryptFragments, xhtmlParagraphs, splitLines,
 } from "./chapter";
+import { encodeE, sortedQS, chapterSign } from "./crypto";
 
 declare const host: {
   config(): { baseUrl: string; proxyUrl: string; direct: boolean };
   md5Hex(message: string): string;
+  sha256Hex(message: string): string;
   randomHex(numBytes: number): string;
   nowMillis(): number;
   kvGet(key: string): string | undefined;
@@ -112,30 +114,46 @@ function errFor(out: any): ApiError {
   return new ApiError(out.errCode, out.errMsg || ("errCode " + out.errCode));
 }
 
+// wr_skey 只活约 1.5 小时，过期后接口回 -2012。网页版此时用 wr_rt Cookie
+// POST /web/login/renewal {rq, ql} 换新的 wr_skey（Set-Cookie，宿主会存下）。
+// 同一个过期面只续一次，续不上就当未登录。
+const SESSION_EXPIRED = -2012;
+
+async function renewSession(path: string): Promise<boolean> {
+  if (!signedIn()) return false;
+  try {
+    const r = await rawRequest("POST", apiBase() + "/web/login/renewal", { rq: encodeURIComponent(path), ql: true });
+    const out = JSON.parse(r.text || "{}");
+    return !(typeof out.errCode === "number" && out.errCode !== 0);
+  } catch (e) {
+    return false;
+  }
+}
+
+function parseJSON(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new ApiError(-1, "响应不是 JSON: " + text.slice(0, 80));
+  }
+}
+
+async function webCall(method: string, path: string, url: string, body: unknown, timeoutMs?: number): Promise<any> {
+  for (let attempt = 0; ; attempt++) {
+    const out = parseJSON((await rawRequest(method, url, body, undefined, timeoutMs)).text);
+    if (typeof out.errCode !== "number" || out.errCode === 0) return out;
+    if (out.errCode === SESSION_EXPIRED && attempt === 0 && await renewSession(path)) continue;
+    throw errFor(out);
+  }
+}
+
 async function webGet(path: string, params: Record<string, string | number>, timeoutMs?: number): Promise<any> {
   const query = params ? qs(params) : "";
-  const url = apiBase() + path + (query ? "?" + query : "");
-  const r = await rawRequest("GET", url, undefined, undefined, timeoutMs);
-  let out: any;
-  try {
-    out = JSON.parse(r.text);
-  } catch (e) {
-    throw new ApiError(-1, "响应不是 JSON: " + r.text.slice(0, 80));
-  }
-  if (typeof out.errCode === "number" && out.errCode !== 0) throw errFor(out);
-  return out;
+  return webCall("GET", path, apiBase() + path + (query ? "?" + query : ""), undefined, timeoutMs);
 }
 
 async function webPost(path: string, body: unknown): Promise<any> {
-  const r = await rawRequest("POST", apiBase() + path, body);
-  let out: any;
-  try {
-    out = JSON.parse(r.text);
-  } catch (e) {
-    throw new ApiError(-1, "响应不是 JSON: " + r.text.slice(0, 80));
-  }
-  if (typeof out.errCode === "number" && out.errCode !== 0) throw errFor(out);
-  return out;
+  return webCall("POST", path, apiBase() + path, body);
 }
 
 // coverURL：接口给的是小图 s_xxx.jpg（cdn.weread.qq.com / *.myqcloud.com），
@@ -388,7 +406,22 @@ async function fetchOneFragment(
 
 export interface ChapterText {
   paragraphs: string[];
+  // offsets[i]：第 i 段在解密正文（epub 的 XHTML 原文 / txt 纯文本）里的字符位置，
+  // 与网页阅读器进度里的 chapterOffset 同一单位。
+  offsets: number[];
   empty: boolean;
+}
+
+function paragraphOffsets(source: string, paras: string[]): number[] {
+  const out: number[] = [];
+  let from = 0;
+  for (const p of paras) {
+    const probe = p.trim().slice(0, 6);
+    const at = probe ? source.indexOf(probe, from) : -1;
+    if (at >= 0) from = at;
+    out.push(from);
+  }
+  return out;
 }
 
 // readChapterText fetches all fragments of one chapter concurrently and
@@ -397,35 +430,97 @@ export interface ChapterText {
 export async function readChapterText(bookId: string, chapterUid: number, format: string): Promise<ChapterText> {
   const isTxt = format === "txt";
   const eps = isTxt ? ["t_0", "t_1"] : ["e_0", "e_1", "e_2", "e_3"];
-  const jobs = eps.map((ep) => {
-    const st = ep === "e_2" ? 1 : 0;
-    return fetchOneFragment(ep, bookId, chapterUid, st);
-  });
-  const bodies = await Promise.all(jobs);
+  const fetchAll = () => Promise.all(eps.map((ep) => fetchOneFragment(ep, bookId, chapterUid, ep === "e_2" ? 1 : 0)));
+  let bodies = await fetchAll();
+  // 会话过期时碎片回 {"errCode":-2012}，续期后重取一次（否则会被当成未购买的锁定章）。
+  if (bodies.some((b) => /"errCode"\s*:\s*-2012\b/.test(b)) && await renewSession("/web/reader/" + encodeE(bookId))) {
+    bodies = await fetchAll();
+  }
   const keys = isTxt ? ["t0", "t1"] : ["e0", "e1", "e2", "e3"];
   const fragBodies: { [frag: string]: string } = {};
   for (let i = 0; i < keys.length; i++) {
     fragBodies[keys[i]] = bodies[i] || "";
   }
   const plain = decryptFragments(fragBodies, isTxt ? "txt" : "epub");
-  if (isTxt) {
-    return { paragraphs: splitLines(plain.text), empty: plain.empty || !plain.text };
-  }
-  return { paragraphs: xhtmlParagraphs(plain.html), empty: plain.empty || !plain.html };
+  const source = isTxt ? plain.text : plain.html;
+  const paragraphs = isTxt ? splitLines(plain.text) : xhtmlParagraphs(plain.html);
+  return { paragraphs, offsets: paragraphOffsets(source, paragraphs), empty: plain.empty || !source };
 }
 
-// ---------- 进度上报 ----------
+// ---------- 阅读进度 ----------
+//
+// 上报与网页阅读器 FETCH_READER_BOOK_READ 同款（2026-12-17 从 reader chunk 抓取）：
+//   appId = wb + UA 前 12 段长度的个位数 + h + UA 滚动哈希
+//   b/c   = e(bookId) / e(chapterUid)；ci 章序，co 章内字符偏移，sm 当前位置前 20 字，pr 全书百分比
+//   rt    = 自上次上报以来的阅读秒数；ts 毫秒，rn 0..999，sg = sha256(ts + rn + token)
+//   ps/pc = e(时间戳)，s = chapterSign(sortedQS(全部字段))
+// token 来自 /web/getConfig（需登录）。
 
-export async function uploadProgress(
-  bookId: string, chapterUid: number, chapterIdx: number, progress: number,
-): Promise<void> {
-  const now = Math.floor(host.nowMillis() / 1000);
-  await webPost("/web/book/read", {
-    bookId, chapterUid, chapterIdx,
-    readingTime: 0, progress,
-    appId: "web", ct: now, pc: "", ps: "",
-    ts: host.nowMillis(), sig: "", rn: Math.floor(Math.random() * 1000),
-  });
+export function appIdFor(ua: string): string {
+  let digits = "";
+  const parts = ua.split(" ");
+  for (let i = 0; i < Math.min(parts.length, 12); i++) digits += parts[i].length % 10;
+  let h = 0;
+  for (let i = 0; i < ua.length; i++) h = (131 * h + ua.charCodeAt(i)) & 0x7fffffff;
+  return "wb" + digits + "h" + h;
+}
+
+async function readerToken(): Promise<string> {
+  const cached = host.kvGet("reader_token") || "";
+  if (cached) return cached;
+  const out = await webGet("/web/getConfig", {});
+  const token = String((out && (out.token || (out.data && out.data.token))) || "");
+  if (token) host.kvSet("reader_token", token);
+  return token;
+}
+
+export interface ReadPosition {
+  chapterUid: number;
+  chapterIdx: number;
+  offset: number;   // 章内字符偏移
+  summary: string;
+  progress: number; // 全书百分比 0..100
+}
+
+export async function uploadProgress(bookId: string, pos: ReadPosition, readSeconds: number): Promise<void> {
+  const token = await readerToken();
+  const ts = host.nowMillis();
+  const now = Math.floor(ts / 1000);
+  const rn = Math.floor(Math.random() * 1000);
+  const body: Record<string, string | number> = {
+    appId: appIdFor(UA),
+    b: encodeE(bookId),
+    c: encodeE(String(pos.chapterUid)),
+    ci: pos.chapterIdx,
+    co: pos.offset,
+    sm: pos.summary,
+    pr: pos.progress,
+    rt: readSeconds,
+    ts, rn,
+    sg: host.sha256Hex("" + ts + rn + token),
+    ct: now,
+    ps: encodeE(String(now)),
+    pc: encodeE(String(now)),
+  };
+  const strs: Record<string, string> = {};
+  for (const k of Object.keys(body)) strs[k] = String(body[k]);
+  body.s = chapterSign(sortedQS(strs));
+  const out = await webPost("/web/book/read", body);
+  if (!out || !out.succ) throw new ApiError(-1, "阅读进度未被接受");
+}
+
+export interface ServerProgress {
+  chapterUid: number;
+  offset: number;
+  progress: number;
+}
+
+// 服务端上的阅读位置（任一端上报的），没读过返回 null。
+export async function fetchProgress(bookId: string): Promise<ServerProgress | null> {
+  const out = await webGet("/web/book/getProgress", { bookId });
+  const b = out && out.book;
+  if (!b || !b.chapterUid) return null;
+  return { chapterUid: Number(b.chapterUid), offset: Number(b.chapterOffset) || 0, progress: Number(b.progress) || 0 };
 }
 
 // ---------- 登录导入 ----------

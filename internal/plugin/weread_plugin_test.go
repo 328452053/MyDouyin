@@ -6,13 +6,21 @@ package plugin
 import (
 	"context"
 	"crypto/md5"
-	"strconv"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/MoeForge/moejs"
 )
 
 // compileWeRead compiles the embedded mywxread bundle against mux.
@@ -423,5 +431,108 @@ func TestWeReadQRLogin(t *testing.T) {
 	}
 	if a, err := inst.AuthStatus(ctx); err != nil || !a.SignedIn || a.UserID != "88" {
 		t.Fatalf("after QR: %+v, %v", a, err)
+	}
+}
+
+// Opening a book with no chapter picked resumes where weread.qq.com last
+// recorded (any device), and progress goes up as the web reader sends it:
+// signed fields the server checks, renewing an expired wr_skey on the way.
+func TestWeReadResumeAndProgressUpload(t *testing.T) {
+	plain := "<html><body><p>标题一</p><p>第一段正文内容。</p><p>第二段正文内容。</p></body></html>"
+	full := wxrEncryptDT(plain)
+	// Offsets count characters of the decrypted XHTML, as weread.qq.com's do.
+	paraAt := utf8.RuneCountInString(plain[:strings.Index(plain, "第一段")])
+	var (
+		reads   []map[string]any
+		renewed bool
+	)
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/web/book/chapter/e_0":
+			w.Write([]byte(wxrMakeFrag(full)))
+		case "/web/book/info":
+			json.NewEncoder(w).Encode(map[string]any{"bookId": "b1", "format": "epub"})
+		case "/web/book/chapterInfos":
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"bookId": "b1",
+				"updated": []map[string]any{{"chapterUid": 7, "chapterIdx": 1, "title": "第七章"}}}}})
+		case "/web/book/getProgress":
+			json.NewEncoder(w).Encode(map[string]any{"book": map[string]any{"chapterUid": 7, "chapterOffset": paraAt + 2}})
+		case "/web/getConfig":
+			json.NewEncoder(w).Encode(map[string]any{"token": "tok", "timestamp": 1})
+		case "/web/login/renewal":
+			renewed = true
+			http.SetCookie(w, &http.Cookie{Name: "wr_skey", Value: "fresh", Path: "/"})
+			json.NewEncoder(w).Encode(map[string]any{"succ": 1})
+		case "/web/book/read":
+			if !strings.Contains(r.Header.Get("Cookie"), "wr_skey=fresh") {
+				json.NewEncoder(w).Encode(map[string]any{"errCode": -2012, "errMsg": "登录超时"})
+				return
+			}
+			var body map[string]any
+			dec := json.NewDecoder(r.Body)
+			dec.UseNumber()
+			dec.Decode(&body)
+			reads = append(reads, body)
+			json.NewEncoder(w).Encode(map[string]any{"succ": 1, "synckey": 1})
+		default:
+			w.Write([]byte("{}"))
+		}
+	}))
+	if err := inst.ImportCookie("wr_vid=1; wr_skey=stale; wr_rt=rt"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	ch, err := inst.ReadChapter(ctx, "b1", "")
+	if err != nil || ch.ItemID != "7" || ch.Paragraph != 1 {
+		t.Fatalf("resume = item %q paragraph %d, %v; want item 7 at paragraph 1", ch.ItemID, ch.Paragraph, err)
+	}
+	if err := inst.SaveChapterProgress(ctx, ChapterProgress{BookID: "b1", ItemID: "7", Paragraph: 1}); err != nil {
+		t.Fatalf("SaveChapterProgress: %v", err)
+	}
+	if !renewed || len(reads) != 1 {
+		t.Fatalf("renewed %v, accepted reads %d", renewed, len(reads))
+	}
+	got := reads[0]
+	var b, c string
+	callWXR(t, inst, "encodeE", &b, moejs.String("b1"))
+	callWXR(t, inst, "encodeE", &c, moejs.String("7"))
+	sum := sha256.Sum256([]byte(fmt.Sprint(got["ts"], got["rn"], "tok")))
+	want := map[string]string{"b": b, "c": c, "ci": "1", "co": strconv.Itoa(paraAt), "sm": "第一段正文内容。第二段正文内容。", "pr": "50",
+		"sg": hex.EncodeToString(sum[:])}
+	for k, v := range want {
+		if fmt.Sprint(got[k]) != v {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+	if app, _ := got["appId"].(string); !strings.HasPrefix(app, "wb") || !strings.Contains(app, "h") {
+		t.Errorf("appId = %q", got["appId"])
+	}
+	keys := make([]string, 0, len(got))
+	for k := range got {
+		if k != "s" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + "=" + strings.ReplaceAll(url.QueryEscape(fmt.Sprint(got[k])), "+", "%20")
+	}
+	var sig string
+	callWXR(t, inst, "chapterSign", &sig, moejs.String(strings.Join(parts, "&")))
+	if got["s"] != sig {
+		t.Errorf("s = %v, want chapterSign(sortedQS) = %s", got["s"], sig)
+	}
+}
+
+// The web reader's appId for the UA it runs under: the digits are the first
+// 12 UA words' lengths mod 10, as on a real account's recorded progress.
+func TestWeReadAppIDDigits(t *testing.T) {
+	inst := compileWeRead(t, http.NotFoundHandler())
+	var id string
+	ua := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+	callWXR(t, inst, "appIdFor", &id, moejs.String(ua))
+	if !strings.HasPrefix(id, "wb115321887466h") {
+		t.Fatalf("appIdFor = %q, want prefix wb115321887466h", id)
 	}
 }

@@ -73,6 +73,9 @@ type Service struct {
 	sourceClient   *SourceClient
 	now            func() time.Time
 
+	externalMu sync.RWMutex
+	external   map[string]ExternalSource
+
 	commentMu              sync.Mutex
 	commentFallbackProfile *appProfile
 
@@ -724,6 +727,9 @@ func (s *Service) BookDetail(ctx context.Context, sourceID, bookID string) (*Boo
 		}
 		return nil, err
 	}
+	if ext, ok := s.externalSource(sourceID); ok {
+		return ext.BookDetail(ctx, bookID)
+	}
 	src, ok := s.sourceStore.Get(sourceID)
 	if !ok {
 		return nil, ErrNotFound
@@ -762,6 +768,8 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 		if dir == nil {
 			dir, err = s.web.Directory(ctx, bookID)
 		}
+	} else if ext, ok := s.externalSource(srcID); ok {
+		dir, err = ext.Directory(ctx, bookID)
 	} else {
 		src, ok := s.sourceStore.Get(srcID)
 		if !ok {
@@ -817,6 +825,8 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 		if ch == nil {
 			ch, err = s.chapterBuiltin(ctx, bookID, itemID)
 		}
+	} else if ext, ok := s.externalSource(srcID); ok {
+		ch, err = ext.Chapter(ctx, bookID, itemID)
 	} else {
 		src, ok := s.sourceStore.Get(srcID)
 		if !ok {

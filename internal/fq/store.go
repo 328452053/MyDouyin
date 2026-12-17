@@ -1124,7 +1124,7 @@ func (s *Store) ListShelf() []ShelfItem {
 	defer s.mu.RUnlock()
 	out := make([]ShelfItem, 0, len(s.items))
 	for _, it := range s.items {
-		if it.InShelf {
+		if it.InShelf && !IsExternalSource(it.SourceID) {
 			out = append(out, cloneShelfItem(it))
 		}
 	}
@@ -1141,12 +1141,14 @@ func (s *Store) ListShelf() []ShelfItem {
 }
 
 // ListRecent returns recently read books ordered by LastReadAt descending.
+// Neither list holds external sources' books (MyWXRead): they only borrow
+// the store for their reading position and list on their own plugin page.
 func (s *Store) ListRecent(limit int) []ShelfItem {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]ShelfItem, 0, len(s.items))
 	for _, it := range s.items {
-		if !it.LastReadAt.IsZero() {
+		if !it.LastReadAt.IsZero() && !IsExternalSource(it.SourceID) {
 			out = append(out, cloneShelfItem(it))
 		}
 	}

@@ -305,6 +305,16 @@ func init() {
 	enText["扫码登录%s"] = "Sign in to %s with QR code"
 	enText["打开%s App 扫码登录"] = "Open the %s app and scan to sign in"
 	enText["%s账号"] = "%s account"
+	enText["阅读器还没准备好，请稍后重试"] = "The reader isn't ready yet; try again in a moment"
+	// Plugin comments and reader plugins' pages (were MyWXRead's own table).
+	enText["还没有评论，来抢沙发"] = "No comments yet — be the first"
+	enText["赞 %d"] = "%d likes"
+	enText[" 回复 %s"] = " Reply to %s"
+	enText["继续展开回复"] = "Show more replies"
+	enText["发布失败：%s"] = "Post failed: %s"
+	enText["请在浏览器登录 %s 后重试"] = "Sign in to %s in your browser and retry"
+	enText["去登录 / 导入 Cookie"] = "Sign in / import Cookie"
+	enText["书架还是空的，去搜索框找一本书"] = "The shelf is empty — find a book in the search field"
 	enText["书架与阅读"] = "Shelf & reading"
 	enText["首页同步书架，点书直接阅读；字号和行距在阅读页顶部调整"] = "Home syncs your shelf; open a book to read; font size and line height sit atop the reader"
 }
