@@ -51,6 +51,7 @@ func TestBiliAutoNextSettingsSwitch(t *testing.T) {
 	if a.autoNext || a.biliAutoNext {
 		t.Fatalf("after the 抖音 switch: 抖音 %v B 站 %v, want off / off", a.autoNext, a.biliAutoNext)
 	}
+	flushTestSettings(t, a)
 }
 
 // A two-part video goes on to P2 by B 站's 连播 alone, whatever 抖音's is;

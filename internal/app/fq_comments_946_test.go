@@ -134,4 +134,5 @@ func TestFQCommentPicturesAndTextSize(t *testing.T) {
 	if a.fqCommentScalePct != fqCommentScales[0] {
 		t.Fatalf("A− to the end: %d%%, want %d%%", a.fqCommentScalePct, fqCommentScales[0])
 	}
+	flushTestSettings(t, a)
 }

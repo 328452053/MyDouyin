@@ -67,6 +67,7 @@ func TestVolumeBoostSettingsRow(t *testing.T) {
 	if a.maxVolume() != 5 {
 		t.Fatalf("500%% picked: max %v", a.maxVolume())
 	}
+	flushTestSettings(t, a)
 }
 
 // In a player, the keys go past 100% to the ceiling and the player gets the
