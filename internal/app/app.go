@@ -414,6 +414,7 @@ type app struct {
 
 	gridPreview gridPreview    // whether 精选's covers preview at rest, on hover or never (#913)
 	dyPreview   dyCoverPreview // the cover a right click opens large (#917)
+	feedRatio   string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
