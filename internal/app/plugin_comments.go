@@ -28,7 +28,8 @@ type pluginComments struct {
 	replyTo   string // comment id being replied; "" posts a root comment
 	replyName string
 	wantFocus bool
-	composing bool // a note's comment box is open (plugin_note.go)
+	composing bool      // a note's comment box is open (plugin_note.go)
+	auto      autoPager // a note's next page of comments loads as its end shows
 	sending   bool
 	postErr   string
 }

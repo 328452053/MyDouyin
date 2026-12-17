@@ -1,5 +1,9 @@
 # PROGRESS
 
+## MyXHS 评论滚到底自动加载下一页（2026-12-17）
+
+- 笔记页的评论不用再点「展开更多评论」：滚到底部附近会自动加载下一页，和网页一样。用的是瀑布流同一套 `autoPager`（底部进入视口 300ms 后请求，空页连续几次就停）。按钮还保留，加载失败或停下来时可以手动点（`pluginNoteComments`，`pluginComments.auto`）。楼中楼的「展开 N 条回复」还是手动点，网页也是这样。测试 `TestWaterfallNoteCommentsLoadAsTheyScroll`：三页评论只靠滚动就全部加载完；去掉这个改动就失败。
+
 ## MyXHS 再点一次「发现」或当前频道 tab 会刷新（2026-12-17）
 
 - 侧栏的频道（发现、视频、我）已经选中时再点一次，或者顶部已选中的 tab（推荐、穿搭…）再点一次，会从第一页重新加载（推荐流会换一批），并回到顶部（`pluginWaterfallSelect` → `pluginWaterfallRefresh`）。和其他模式的侧栏一样：点已选中的项就是刷新。测试 `TestWaterfallPressedAgainRefreshes`（去掉这个改动就失败）。

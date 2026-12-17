@@ -399,6 +399,9 @@ func (a *app) pluginNoteComments(c *ui.Context, p *pluginApp, cm *pluginComments
 			if b.Clicked() {
 				a.pluginLoadComments(p, cm, false)
 			}
+			// As the site does, the next page comes as the end scrolls into
+			// view; the button stays for a page that failed or stalled.
+			cm.auto.load(c, b, len(cm.items), !cm.loading && cm.err == "", func() { a.pluginLoadComments(p, cm, false) })
 		} else if len(cm.items) > 0 {
 			ui.Text(c, tl("- THE END -")).FontSize(12).TextColor(pal.faint).AlignSelf(ui.Center)
 		}

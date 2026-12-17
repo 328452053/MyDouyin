@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -662,5 +663,58 @@ func TestWaterfallPressedAgainRefreshes(t *testing.T) {
 		if p.wf.scroll.Y != 0 {
 			t.Fatalf("press %d left the feed scrolled to %v", i, p.wf.scroll.Y)
 		}
+	}
+}
+
+// fakeManyCommentsPlugin's note has three pages of comments.
+type fakeManyCommentsPlugin struct {
+	fakeNotePlugin
+	cursors []string
+}
+
+func (f *fakeManyCommentsPlugin) Comments(_ context.Context, _, cursor, _, _ string) (plugin.CommentsPage, error) {
+	f.mu.Lock()
+	f.cursors = append(f.cursors, cursor)
+	f.mu.Unlock()
+	page := len(cursor) // "", "p", "pp"
+	var items []plugin.CommentItem
+	for i := range 12 {
+		items = append(items, plugin.CommentItem{ID: fmt.Sprintf("c%d-%d", page, i), Author: "路人", Text: fmt.Sprintf("第%d页评论%d", page+1, i)})
+	}
+	return plugin.CommentsPage{Comments: items, Cursor: cursor + "p", HasMore: page < 2}, nil
+}
+
+// Scrolled to the end of a note's comments, the next page comes without a
+// press, as on the site.
+func TestWaterfallNoteCommentsLoadAsTheyScroll(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	b, _ := plugin.BuiltinBundle("xhs")
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeManyCommentsPlugin{}
+	env.a.ensurePluginRegistry().RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.tt.SetSize(1600, 1000)
+	env.a.switchMode(pluginMode("xhs"))
+	p := env.a.activePlugin()
+	env.wait(t, "notes", func() bool { return env.tt.HasText("home笔记0") })
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "n1", Title: "不敢细想", ContentKind: plugin.ContentKindGallery})
+	env.wait(t, "first page", func() bool { return env.tt.HasText("第1页评论0") })
+	at, _ := env.tt.Find("第1页评论0")
+	env.wait(t, "all pages as it scrolls", func() bool {
+		env.tt.Scroll(at.X+20, at.Y, 0, 400)
+		env.tt.Advance(400 * time.Millisecond) // the end shown long enough to ask
+		return env.tt.HasText("第3页评论11")
+	})
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if got := fmt.Sprint(fake.cursors); got != "[ p pp]" {
+		t.Fatalf("comment pages asked = %s", got)
 	}
 }
