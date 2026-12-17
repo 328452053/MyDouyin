@@ -29,8 +29,10 @@ var radioCoverPalettes = []radioCoverPalette{
 	{from: ui.Hex("#431407"), to: ui.Hex("#C2410C"), accent: ui.Hex("#FDBA74")},
 }
 
+// isRadioPlugin: the 阅读听书 group's listening plugins; its reading ones
+// (reader capability, like MyWXRead) show books, not stations.
 func isRadioPlugin(p *pluginApp) bool {
-	return p != nil && (p.manifest.EffectiveGroup() == plugin.GroupReadListen || p.id == "radio")
+	return p != nil && (p.manifest.EffectiveGroup() == plugin.GroupReadListen && !p.hasCap(plugin.CapReader) || p.id == "radio")
 }
 
 func isRadioCard(p *pluginApp, card plugin.CatalogCard) bool {
@@ -390,7 +392,8 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 		} else if signedIn {
 			ui.Text(c, tl("已导入会话")).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine()
 		} else {
-			ui.Text(c, tl("会话 / 额度")).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
+			// Quota is a session-bound plugin's (懂片帝), not a sign-in's.
+			ui.Text(c, tl(onOff(p.authInfo.QuotaMax > 0, "会话 / 额度", "登录"))).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
 		}
 	})
 	if btn.Clicked() {
@@ -759,17 +762,22 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 	prefix := "pl-" + p.id
 
 	a.registerBackToTopScroll(&p.homeScroll)
+	reader := p.hasCap(plugin.CapReader)
 	ui.Scroll(c.Key(prefix+"-home-scroll")).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(22).
 		TrackScroll(&p.homeScroll).Children(func() {
 		ui.Row(c.Key(prefix + "-home-head")).AlignItems(ui.Center).Children(func() {
+			title := p.displayLabel() + "推荐"
 			sub := "热播影视精选与你的续看片单"
-			if isRadioPlugin(p) {
+			if reader {
+				title = "我的书架"
+				sub = "在读与书架上的书，点开直接阅读"
+			} else if isRadioPlugin(p) {
 				sub = "全球直播电台精选与最近收听"
 			} else if p.hasCap(plugin.CapShortDrama) {
 				sub = "热播电影、剧集、动漫、短剧与你的续看片单"
 			}
 			ui.Column(c).Gap(2).Grow(1).Children(func() {
-				ui.Text(c, tl(p.displayLabel()+"推荐")).FontSize(20).FontWeight(700).TextColor(pal.strong)
+				ui.Text(c, tl(title)).FontSize(20).FontWeight(700).TextColor(pal.strong)
 				ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)
 			})
 			a.pluginRefreshBtn(c, prefix+"-home-refresh", p.homeLoading, func() { a.pluginLoadHomeFor(p, false) })
@@ -786,11 +794,24 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 
 		if (p.homeLoading || p.hasCap(plugin.CapWebLogin) && p.authLoading) && len(p.homeSections) == 0 {
 			loadMsg := onOff(isRadioPlugin(p), "正在加载推荐电台…", "正在加载推荐片单…")
+			if reader {
+				loadMsg = "正在加载书架…"
+			}
 			ui.Text(c, tl(loadMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 		if p.homeLoaded && len(p.homeSections) == 0 && p.homeErr == "" {
-			ui.Text(c, tl("暂无推荐内容")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
+			if p.hasCap(plugin.CapCookieAuth) && p.authChecked && !p.authLoading && !p.authInfo.SignedIn {
+				// A shelf-style home is empty until sign-in; say so and offer it.
+				ui.Row(c.Key(prefix+"-home-login")).Gap(12).AlignItems(ui.Center).Padding(20, 0).Children(func() {
+					ui.Text(c, tl("登录后这里会显示你的内容；未登录也可以先搜索")).FontSize(13.5).TextColor(pal.muted)
+					if ui.Button(c.Key(prefix+"-home-login-btn"), tl("去登录 / 导入 Cookie")).Clicked() {
+						a.pluginOpenAuth(p)
+					}
+				})
+				return
+			}
+			ui.Text(c, tl(onOff(reader, "书架还是空的，去搜索框找一本书", "暂无推荐内容"))).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 
@@ -1142,6 +1163,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				foundMsg := fmt.Sprintf("共找到 %d 部相关影视", len(l.items))
 				if isRadioPlugin(p) {
 					foundMsg = fmt.Sprintf("共找到 %d 个相关电台", len(l.items))
+				} else if p.hasCap(plugin.CapReader) {
+					foundMsg = fmt.Sprintf("共找到 %d 本相关书籍", len(l.items))
 				}
 				ui.Text(c, tl(foundMsg)).FontSize(12.5).TextColor(pal.muted)
 			}
@@ -1164,6 +1187,9 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 
 		if l.loading && len(l.items) == 0 {
 			searchLoad := onOff(isRadioPlugin(p), "正在搜索电台库…", "正在搜索片库…")
+			if p.hasCap(plugin.CapReader) {
+				searchLoad = "正在搜索书籍…"
+			}
 			ui.Text(c, tl(searchLoad)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
@@ -1171,6 +1197,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			emptyMsg := onOff(hasAI, "没有找到匹配的影视，可点击右上角「改用 AI 智能找片」试试剧情检索", "没有找到匹配的影视")
 			if isRadioPlugin(p) {
 				emptyMsg = "没有找到匹配的电台"
+			} else if p.hasCap(plugin.CapReader) {
+				emptyMsg = "没有找到相关书籍"
 			}
 			ui.Text(c, tl(emptyMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return

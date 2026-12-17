@@ -1,6 +1,5 @@
 // chapter.ts — 微信读书 Web reader 章节内容管线：签名参数组装、碎片解密、
-// XHTML/TXT 段落提取。移植自 internal/weread/webcrypto.go 与 webapi.go
-// （ChapterReadEncrypted / fetchChapterFrag / xhtmlParagraphs / splitLines）。
+// XHTML/TXT 段落提取。
 //
 // 管线总览：
 //   请求:  POST /web/book/chapter/{e_0..e_3,t_0,t_1}，body 为 chapterContentParams

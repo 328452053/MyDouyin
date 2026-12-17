@@ -170,12 +170,11 @@ export interface ShortDramaFeed {
   has_more?: boolean;
 }
 
+// 与 internal/plugin/types.go AuthInfo 的 JSON 键对齐（signed_in）
 export interface AuthInfo {
-  authenticated?: boolean;
+  signed_in: boolean;
   user_id?: string;
   nickname?: string;
-  avatar_url?: string;
-  summary?: string;
 }
 
 // ---------- 常量 ----------
@@ -788,10 +787,9 @@ export async function resolvePlayable(episodeToken: string, providerID: string):
 export async function authStatus(): Promise<AuthInfo> {
   const s = await apiAuthStatus();
   return {
-    authenticated: s.authenticated,
+    signed_in: s.authenticated,
     user_id: s.userId,
     nickname: s.nickname,
-    avatar_url: s.avatar,
   };
 }
 

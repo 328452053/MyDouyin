@@ -2512,12 +2512,6 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			s.row("跨模式底部迷你播放器", "切到番茄小说或其他模式时有声书在底栏继续后台播放，其他模式播放视频时自动暂停", nil)
 		})
 
-	case modeWeread:
-		a.settingsModeCard(s, modeWeread, "微信读书（MyWXRead）", isCurrent, collapsible, func() {
-			a.wrAccountRow(c, s.row)
-			s.row("字号与行距", "阅读界面顶部「字号 −/+」即时调整，设置跟随番茄阅读器同一套区间持久保存", nil)
-		})
-
 	default:
 		if m.isPlugin() {
 			pm, ok := a.lookupPluginManifest(a.resolvePluginID(m))

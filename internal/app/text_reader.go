@@ -25,8 +25,7 @@ const (
 )
 
 // textChapterSource is one mode's way into its chapters, the desktop mirror of
-// core's chapterServer: the native MyWXRead client (wrChapterSource) or the
-// plugin runtime's plugin.ChapterReader.
+// core's chapterServer: a reader plugin's plugin.ChapterReader (MyWXRead).
 type textChapterSource interface {
 	ReadChapter(ctx context.Context, bookID, itemID string) (plugin.ChapterContent, error)
 	SaveChapterProgress(ctx context.Context, p plugin.ChapterProgress) error

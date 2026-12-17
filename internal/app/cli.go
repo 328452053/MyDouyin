@@ -623,9 +623,8 @@ func parseCLIModeWithRegistry(token string, reg *plugin.Registry) (appMode, bool
 		return modeLive, true
 	case "xm", "xmly", "ximalaya", "myximalaya", "喜马拉雅":
 		return modeXimalaya, true
-	case "wr", "weread", "wxread", "mywxread", "myweread", "wechatread", "微信读书":
-		return modeWeread, true
 	}
+	key = legacyModeName(key)
 	if reg != nil {
 		if m, ok := reg.FindByAlias(key); ok {
 			internPluginManifest(m)
@@ -979,13 +978,6 @@ func (a *app) cliRunMode(cmd CLICommand) {
 	case modeXimalaya:
 		if cmd.Query != "" {
 			a.xmSearch(cmd.Query)
-		}
-	case modeWeread:
-		if cmd.Query != "" {
-			if x := a.ensureWR(); x != nil {
-				x.searchQuery = cmd.Query
-				a.wrSearch(x, cmd.Query)
-			}
 		}
 	default:
 		if cmd.Mode.isPlugin() && cmd.Query != "" {

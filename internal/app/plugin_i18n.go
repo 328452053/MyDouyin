@@ -281,4 +281,12 @@ func init() {
 	enText["正在搜索电台库…"] = "Searching radio directory…"
 	enText["没有找到匹配的电台"] = "No matching stations found"
 	enText["FM · LIVE"] = "FM · LIVE"
+
+	// Reader plugins (MyWXRead): a shelf for a home, books for results.
+	enText["在读与书架上的书，点开直接阅读"] = "Books you're reading and on your shelf; open one to read"
+	enText["登录后这里会显示你的内容；未登录也可以先搜索"] = "Sign in to see your content here; you can search without signing in"
+	enText["这段 cURL 里没有 Cookie，请复制一个已登录状态下的请求"] = "This cURL has no Cookie; copy a request made while signed in"
+	enText["共找到 %d 本相关书籍"] = "Found %d matching books"
+	enText["正在搜索书籍…"] = "Searching books…"
+	enText["没有找到相关书籍"] = "No matching books found"
 }

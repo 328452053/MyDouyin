@@ -93,6 +93,15 @@ function qs(params: Record<string, string | number>): string {
   return parts.join("&");
 }
 
+// 未登录时书籍详情/目录/正文都回 -2010「用户不存在」，会话过期回 -2012；
+// 只有搜索免登录。把这两种说成「要先登录」。
+function errFor(out: any): ApiError {
+  if (out.errCode === -2010 || out.errCode === -2012) {
+    return new ApiError(out.errCode, "请先登录微信读书（导入 Cookie）后再看这本书；未登录只能搜索");
+  }
+  return new ApiError(out.errCode, out.errMsg || ("errCode " + out.errCode));
+}
+
 async function webGet(path: string, params: Record<string, string | number>): Promise<any> {
   const url = apiBase() + path + (params ? "?" + qs(params) : "");
   const r = await rawRequest("GET", url);
@@ -102,9 +111,7 @@ async function webGet(path: string, params: Record<string, string | number>): Pr
   } catch (e) {
     throw new ApiError(-1, "响应不是 JSON: " + r.text.slice(0, 80));
   }
-  if (typeof out.errCode === "number" && out.errCode !== 0) {
-    throw new ApiError(out.errCode, out.errMsg || ("errCode " + out.errCode));
-  }
+  if (typeof out.errCode === "number" && out.errCode !== 0) throw errFor(out);
   return out;
 }
 
@@ -116,10 +123,16 @@ async function webPost(path: string, body: unknown): Promise<any> {
   } catch (e) {
     throw new ApiError(-1, "响应不是 JSON: " + r.text.slice(0, 80));
   }
-  if (typeof out.errCode === "number" && out.errCode !== 0) {
-    throw new ApiError(out.errCode, out.errMsg || ("errCode " + out.errCode));
-  }
+  if (typeof out.errCode === "number" && out.errCode !== 0) throw errFor(out);
   return out;
+}
+
+// coverURL：接口给的是小图 s_xxx.jpg（cdn.weread.qq.com / *.myqcloud.com），
+// 同路径 t6_ 是清晰大图；偶尔是协议相对的 //host/…。
+export function coverURL(raw: unknown): string {
+  let u = String(raw || "").trim();
+  if (u.startsWith("//")) u = "https:" + u;
+  return u.replace(/\/s_([^/]+)$/, "/t6_$1");
 }
 
 // ---------- 账号 ----------
@@ -167,7 +180,7 @@ export async function fetchShelf(): Promise<ShelfBook[]> {
   for (const b of out.books || []) {
     books.push({
       bookId: b.bookId, title: b.title || "", author: b.author || "",
-      cover: b.cover || "", format: b.format || "epub",
+      cover: coverURL(b.cover), format: b.format || "epub",
       finished: b.finished || 0, readProgress: prog[b.bookId] || 0,
     });
   }
@@ -186,15 +199,16 @@ export interface SearchBook {
 }
 
 export async function searchBooks(keyword: string, count: number, offset: number): Promise<SearchBook[]> {
+  // 参数名是 keyword；传 query 服务端照样 200，但 books 恒为空（2026-12-17 实测）
   const out = await webGet("/web/search/global", {
-    query: keyword, maxIdx: offset, fragmentSize: 120, count,
+    keyword, maxIdx: offset, fragmentSize: 120, count,
   });
   const books: SearchBook[] = [];
   for (const item of out.books || []) {
     const b = item.bookInfo || item;
     books.push({
       bookId: b.bookId || "", title: b.title || "", author: b.author || "",
-      cover: (b.cover || "").replace("s:", "t6:"), intro: b.intro || "", category: b.category || "",
+      cover: coverURL(b.cover), intro: b.intro || "", category: b.category || "",
     });
   }
   return books;
@@ -219,7 +233,7 @@ export async function fetchBookInfo(bookId: string): Promise<BookInfo> {
   const b = out.bookId ? out : (out.bookInfo || out);
   return {
     bookId: b.bookId || bookId, title: b.title || "", author: b.author || "",
-    cover: (b.cover || "").replace("s:", "t6:"), intro: b.intro || "",
+    cover: coverURL(b.cover), intro: b.intro || "",
     format: b.format || "epub", category: b.category, publisher: b.publisher,
     finished: b.finished,
   };
@@ -307,8 +321,8 @@ export async function uploadProgress(
 // ---------- 登录导入 ----------
 
 export function importCookie(raw: string): void {
-  // weread 的 cookie 全部钉在 weread.qq.com 域
-  host.importCookie(raw, WR + "/");
+  // weread 的 cookie 全部钉在 weread.qq.com 域（测试 mock 时为 mock 的 baseUrl）
+  host.importCookie(raw, apiBase() + "/");
 }
 
 export function logout(): void {

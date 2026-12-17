@@ -38,7 +38,6 @@ import (
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
-	"douyin/internal/weread"
 	"douyin/internal/xm"
 	"douyin/internal/yt"
 )
@@ -777,7 +776,6 @@ type app struct {
 	rr                  *rrApp
 	tv                  *tvApp
 	fq                  *fqApp
-	wr                  *wrApp
 	ml                  *liveApp
 	xm                  *xmApp
 	activePluginID      string
@@ -863,7 +861,6 @@ type app struct {
 	newLiveService       func(livehub.Config, *livehub.Hub) liveService
 	openLiveStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newXMService         func(xm.Config) xm.Service
-	newWRClient          func(opts weread.Options) (*weread.Client, error) // test hook for lazy MyWXRead client creation
 	openXMAudio          func(ctx context.Context, rawURL string, opts media.StreamOptions) (xmAudioPlayer, error)
 	openPluginStream     func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	fqFontSize           int    // default 18 (13..32)
@@ -3607,10 +3604,6 @@ func (a *app) escape() {
 		a.xmEscape()
 		return
 	}
-	if a.mode == modeWeread {
-		a.wrEscape()
-		return
-	}
 	if a.mode.isPlugin() {
 		a.pluginEscape()
 		return
@@ -6276,7 +6269,6 @@ func (a *app) shutdownBeforeDestroy() {
 	a.fqClose()
 	a.liveClose()
 	a.xmClose()
-	a.wrClose()
 	a.pluginsClose()
 	a.stopCompanion()
 	if a.win != nil && shutdownPlayback != nil {
@@ -6518,9 +6510,6 @@ func Run() error {
 		case modeXimalaya:
 			a.ensureXM()
 			a.xmEnsureActiveLoaded()
-		case modeWeread:
-			a.ensureWR()
-			a.wrEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

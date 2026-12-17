@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1575,13 +1576,53 @@ func (a *app) pluginRefreshAuthFor(p *pluginApp) {
 	}()
 }
 
+var (
+	curlCookieHeaderRe = regexp.MustCompile(`(?i)(?:-H|--header)\s+['"]cookie:\s*([^'"]+)['"]`)
+	curlCookieFlagRe   = regexp.MustCompile(`(?i)(?:-b|--cookie)\s+['"]([^'"]+)['"]`)
+)
+
+// pluginCookieFromInput accepts a raw "k=v; …" cookie header or a DevTools
+// Copy as cURL command (bash or cmd, multi-line) and returns just the cookie
+// header value; a cURL without one gives "".
+func pluginCookieFromInput(raw string) string {
+	s := strings.TrimSpace(raw)
+	low := strings.ToLower(s)
+	if !strings.HasPrefix(low, "curl ") && !strings.HasPrefix(low, "curl.exe ") {
+		return s
+	}
+	flat := strings.ReplaceAll(s, "\\\r\n", " ")
+	flat = strings.ReplaceAll(flat, "\\\n", " ")
+	if m := curlCookieFlagRe.FindStringSubmatch(flat); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	if m := curlCookieHeaderRe.FindStringSubmatch(flat); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	for _, line := range strings.Split(s, "\n") {
+		l := strings.TrimSpace(line)
+		if idx := strings.Index(strings.ToLower(l), "cookie:"); idx >= 0 {
+			val := strings.TrimSpace(l[idx+len("cookie:"):])
+			val = strings.TrimRight(val, `\"'^ `)
+			val = strings.TrimLeft(val, `"' `)
+			if val != "" {
+				return val
+			}
+		}
+	}
+	return ""
+}
+
 func (a *app) pluginImportCookieFor(p *pluginApp, raw string) {
 	if p == nil || p.inst == nil || p.importing || !p.hasCap(plugin.CapCookieAuth) {
 		return
 	}
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if strings.TrimSpace(raw) == "" {
 		p.authErr = "请先粘贴 Cookie 或 cURL 命令"
+		return
+	}
+	trimmed := pluginCookieFromInput(raw)
+	if trimmed == "" {
+		p.authErr = "这段 cURL 里没有 Cookie，请复制一个已登录状态下的请求"
 		return
 	}
 	p.importing = true

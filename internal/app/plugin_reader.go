@@ -137,9 +137,9 @@ func (a *app) pluginReaderEnsureTOC(p *pluginApp, pg *pluginPage) {
 	}
 }
 
-// pluginReaderOpenAuth surfaces the mode's sign-in surface for the login
-// guidance on a failed chapter.
-func (a *app) pluginReaderOpenAuth(p *pluginApp) {
+// pluginOpenAuth surfaces the mode's sign-in surface, for the login guidance
+// on a failed chapter or a home that is empty until sign-in.
+func (a *app) pluginOpenAuth(p *pluginApp) {
 	if p == nil {
 		return
 	}
@@ -169,5 +169,5 @@ func (a *app) pluginReaderView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		return
 	}
 	a.pluginReaderEnsureTOC(p, pg)
-	a.trView(c, pg.reader.rd, src, "pl-"+p.id, nil, func() { a.pluginReaderOpenAuth(p) })
+	a.trView(c, pg.reader.rd, src, "pl-"+p.id, nil, func() { a.pluginOpenAuth(p) })
 }

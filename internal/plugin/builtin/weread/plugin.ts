@@ -252,7 +252,7 @@ export async function saveChapterProgress(
 export async function authStatus(): Promise<any> {
   const a = await apiAuthStatus();
   return {
-    authenticated: a.signedIn,
+    signed_in: a.signedIn,
     user_id: a.vid,
     nickname: a.account,
   };
@@ -265,3 +265,8 @@ export function importCookie(raw: string): void {
 export async function logout(): Promise<void> {
   apiLogout();
 }
+
+// ---------- 测试导出（Go golden 测试经 moejs Hook 调用；线上无调用方） ----------
+
+export { encodeE, chapterSign, chkStrip, decryptDT } from "./crypto";
+export { xhtmlParagraphs } from "./chapter";

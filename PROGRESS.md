@@ -1,5 +1,18 @@
 # PROGRESS
 
+## MyWXRead 只剩插件：删除桌面原生实现（2026-12-17）
+
+- 删除 `internal/weread`（Go 客户端与加密链）、`cmd/wrsign`、桌面原生界面 `internal/app/wr_state.go`/`wr_ui.go`/`wr_auth.go`、`modeWeread` 及其 Logo；桌面不再隐藏 weread 插件，微信读书在桌面、TV、手机上都是同一个 `internal/plugin/builtin/weread` 插件。旧设置里保存的模式名 `myweread`（当前模式、排序、隐藏）通过 `legacyModeNames` 映射到插件 `weread`；CLI `wr`、`myweread` 照常可用。
+- golden 向量迁到插件：原来插件的 `TestWeReadCryptoGoldens` 只检查能否编译，golden 全在被删的 Go 包里、测的也是 Go 版。现在 `internal/plugin/weread_crypto_test.go` 直接调用 TS 的 `encodeE`/`chapterSign`/`chkStrip`/`decryptDT`/`xhtmlParagraphs` 对照真实抓包（`internal/plugin/testdata/weread/`，段落基线由 Go 版删除前导出）。实测改坏 chapterSign 种子或 dT 置换各一处，测试都会失败。
+- 顺带修的插件问题（真实渲染/线上实测发现）：
+  - 搜索参数是 `keyword` 不是 `query`：传 `query` 服务端照样 200 但 books 恒为空，原生 Go 版同样有这个错误，此前搜索一直搜不到书。
+  - 封面 `replace("s:", "t6:")` 把 `https:` 改成了 `httpt6:`，所有封面都是坏链；改为路径上的 `s_` → `t6_` 大图。
+  - `authStatus` 返回 `authenticated`，宿主读的是 `signed_in`，所以无论是否登录都显示未登录（MyXHS 同样问题，一并修复）。
+  - 未登录时详情/目录/正文返回 -2010「用户不存在」，改为提示先登录；只有搜索免登录。
+- 桌面通用插件界面为阅读类插件（reader 能力）调整：首页标题「我的书架」、未登录时显示登录引导并可直接打开导入；搜索页显示「本相关书籍」；阅读类插件不再被当成电台（原来 read_listen 分组一律按电台渲染）；右上角未登录显示「登录」（有额度的插件仍显示「会话 / 额度」）；插件 Cookie 导入支持粘贴 DevTools 的 Copy as cURL（原来提示可以粘贴 cURL，实际会因为换行被拒绝）。微信读书去掉了没有内容的 catalog 能力。
+- 触发入口：桌面选择 MyWXRead（`internal/app/plugin_ui.go` `pluginHomeView`/搜索页，`plugin_state.go` `pluginImportCookieFor`）。测试：`TestReaderPluginSignedOutShelfImportsCurlCookie`、`TestWeReadImportedCookieSignsIn`、`TestWeReadSearchSendsKeyword`、`TestWeReadCryptoGoldens`、`TestModeLayoutSettings`（旧名迁移）。真实开发版截图确认：书架登录引导、搜索 24 本带封面、未登录打开书显示登录提示。
+- 已知局限：登录后的书架与正文阅读没有在真实账号上验证；进度上报协议问题见下条。
+
 ## MyXHS / MyWXRead 评审修复（2026-12-17，插件 0.1.1）
 
 - **MyWXRead 书架在 TV 上为空**：`shelf` 频道原为 `kind: grid`，core 把它路由到 `browseCatalog`（空 query 直接返回空），`homeFeed` 从未被调用；改为 `kind: shelves`。没有实现的「榜单」频道已删除。触发：TV 进入微信读书 → 默认/书架 tab（`internal/core/mode_plugin.go:353` → `weread/plugin.ts` `homeFeed`）。回归测试 `TestWeReadShelfChannelServesHomeFeed`。
@@ -11,8 +24,8 @@
 - 少发请求：小红书最近一条笔记缓存 5 分钟（详情→播放不再重复请求 `/feed`）；微信读书记住每本书的 epub/txt 格式，翻章不再每章都拉一次书籍信息。
 - 已知局限：
   - 小红书游客会话第二次请求 homefeed（任何分类，包括推荐翻页）就会触发人机验证，详情、联想、评论则不受影响；登录态下未测。这是之前就有的问题，此前线上只测过第 1 页。
-  - 微信读书进度上报 `/web/book/read` 的参数格式不对：网页版实际发 `b/c`（encodeE）、`ci`、`co`、`pr`、`rt`、`sg=sha256(ts+rn+KEY)`、`s=chapterSign(sortedQS)`（公开实现 funnyzak/weread-bot、findmover/wxread），Go（`internal/weread/webapi.go` `ReadProgressUpload`）和 TS（`weread/api.ts` `uploadProgress`）发的都是 `bookId/progress/sig:""`，且两边已经不一致。`appId`/`ps`/`pc` 的生成规则需要拿真实账号抓一次包才能确定。
-  - 微信读书有两份实现：桌面走 `internal/weread`（Go，生产在用，不只是参考实现），TV 走 `internal/plugin/builtin/weread`（TS）；协议改动要两边同步改。
+  - 微信读书进度上报 `/web/book/read` 的参数格式不对：网页版实际发 `b/c`（encodeE）、`ci`、`co`、`pr`、`rt`、`sg=sha256(ts+rn+KEY)`、`s=chapterSign(sortedQS)`（公开实现 funnyzak/weread-bot、findmover/wxread），插件（`weread/api.ts` `uploadProgress`）发的是 `bookId/progress/sig:""`。`appId`/`ps`/`pc` 的生成规则需要拿真实账号抓一次包才能确定。
+  - （已解决，见上条）当时桌面走 Go、TV 走 TS 两份实现。
 
 ## MyWXRead 微信读书插件化：reader 契约 + 加密链 TS 移植（2026-12-17）
 

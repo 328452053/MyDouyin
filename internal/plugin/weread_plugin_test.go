@@ -104,7 +104,7 @@ func TestWeReadCompilesAndReadsChapter(t *testing.T) {
 // --- wire-level encrypted fixture ---
 
 // wxrEncryptDT is the inverse permutation of the reader's dT scramble, used
-// to build server-side fixtures: identical to internal/weread's test helper.
+// to build server-side fixtures.
 func wxrEncryptDT(plain string) string {
 	b64 := wxrB64Encode([]byte(plain))
 	s := []byte(b64)
@@ -296,5 +296,52 @@ func TestWeReadWireDecryptsEncryptedFragments(t *testing.T) {
 	}
 	if ch.Paragraphs[0] != "标题一" || ch.Paragraphs[1] != "第一段正文内容。" {
 		t.Fatalf("paragraphs = %v", ch.Paragraphs)
+	}
+}
+
+// An imported session reads as signed in: the host decodes authStatus by
+// AuthInfo's JSON keys (signed_in), which the settings row, the shelf's
+// sign-in prompt and TV all show.
+func TestWeReadImportedCookieSignsIn(t *testing.T) {
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/web/user" && r.URL.Query().Get("userVid") == "77" {
+			json.NewEncoder(w).Encode(map[string]any{"userVid": 77, "name": "读者"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"errCode": -2012})
+	}))
+	ctx := context.Background()
+	if a, err := inst.AuthStatus(ctx); err != nil || a.SignedIn {
+		t.Fatalf("before import: %+v, %v", a, err)
+	}
+	if err := inst.ImportCookie("wr_vid=77; wr_skey=abc"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := inst.AuthStatus(ctx)
+	if err != nil || !a.SignedIn || a.Nickname != "读者" || a.UserID != "77" {
+		t.Fatalf("after import: %+v, %v", a, err)
+	}
+}
+
+// Search works signed out and takes its words as keyword: weread answers a
+// query= search 200 with no books, which showed every search as empty.
+func TestWeReadSearchSendsKeyword(t *testing.T) {
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/web/search/global" || r.URL.Query().Get("keyword") != "三体" {
+			json.NewEncoder(w).Encode(map[string]any{"books": []any{}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"books": []any{
+			map[string]any{"bookInfo": map[string]any{"bookId": "695233", "title": "三体全集（全三册）", "author": "刘慈欣",
+				"cover": "https://cdn.weread.qq.com/weread/cover/80/yuewen_695233/s_yuewen_1.jpg"}},
+		}})
+	}))
+	pg, err := inst.BrowseCatalog(context.Background(), BrowseQuery{Query: "三体", Page: 1, Limit: 20})
+	if err != nil || len(pg.Cards) != 1 || pg.Cards[0].ID != "695233" {
+		t.Fatalf("search = %+v, %v", pg, err)
+	}
+	// The API's small s_ cover, as its sharp t6_ size (once broken to httpt6://).
+	if got, want := pg.Cards[0].PosterURL, "https://cdn.weread.qq.com/weread/cover/80/yuewen_695233/t6_yuewen_1.jpg"; got != want {
+		t.Fatalf("cover = %q, want %q", got, want)
 	}
 }
