@@ -383,6 +383,77 @@ func TestWeReadSearchSendsKeyword(t *testing.T) {
 	}
 }
 
+// 我的书架 is its own section, the books in progress first: 继续阅读 is the
+// desktop's, from the books read there.
+func TestWeReadShelfSection(t *testing.T) {
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/web/shelf/sync" {
+			w.Write([]byte("{}"))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"books": []any{
+				map[string]any{"bookId": "s2", "title": "没读的书", "author": "乙"},
+				map[string]any{"bookId": "s1", "title": "在读的书", "author": "甲"},
+			},
+			"bookProgress": []any{map[string]any{"bookId": "s1", "progress": 30, "updateTime": 1000}},
+		})
+	}))
+	if err := inst.ImportCookie("wr_vid=1; wr_skey=k"); err != nil {
+		t.Fatal(err)
+	}
+	hf, err := inst.HomeFeed(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shelf []string
+	for _, s := range hf.Sections {
+		if s.Title == "继续阅读" {
+			t.Fatalf("the plugin sends 继续阅读: %+v", s)
+		}
+		if s.Title == "我的书架" && s.More == "shelf" {
+			for _, c := range s.Cards {
+				shelf = append(shelf, c.Title+"|"+c.Remarks)
+			}
+		}
+	}
+	if want := []string{"在读的书|已读 30%", "没读的书|"}; !slices.Equal(shelf, want) {
+		t.Fatalf("我的书架 = %q, want %q", shelf, want)
+	}
+}
+
+// 书评 come in pages of 20: /web/review/list answers the first maxIdx+count
+// reviews, so a page is what follows the ones already shown.
+func TestWeReadReviewsPage(t *testing.T) {
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/web/review/list" {
+			w.Write([]byte("{}"))
+			return
+		}
+		n := atoiSafe(r.URL.Query().Get("maxIdx")) + atoiSafe(r.URL.Query().Get("count"))
+		var reviews []any
+		for i := 0; i < min(n, 25); i++ {
+			reviews = append(reviews, map[string]any{"reviewId": "r" + itoa(i), "likesCount": 3, "review": map[string]any{
+				"content": "书评" + itoa(i), "newRatingLevel": 1, "createTime": 1796446533,
+				"author": map[string]any{"name": "读者" + itoa(i), "avatar": "https://wx.qlogo.cn/a"},
+			}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"reviews": reviews, "hasMore": 0, "totalCount": 25})
+	}))
+	ctx := context.Background()
+	first, err := inst.Comments(ctx, "b1", "", "", "")
+	if err != nil || len(first.Comments) != 20 || !first.HasMore || first.Cursor != "20" {
+		t.Fatalf("first page = %d comments, more %v, cursor %q, %v", len(first.Comments), first.HasMore, first.Cursor, err)
+	}
+	if c := first.Comments[0]; c.Author != "读者0" || c.Text != "书评0" || c.TimeText != "推荐 · 2026-12-05" || c.LikeCount != 3 {
+		t.Fatalf("review = %+v", c)
+	}
+	rest, err := inst.Comments(ctx, "b1", first.Cursor, "", "")
+	if err != nil || len(rest.Comments) != 5 || rest.Comments[0].Text != "书评20" || rest.HasMore {
+		t.Fatalf("second page = %+v, %v", rest, err)
+	}
+}
+
 // The home reads like weread.qq.com's: hot searches, then (signed in) the
 // shelf, then 大家都在看 and the rankings, each from the public endpoints.
 func TestWeReadHomeMirrorsWebIndex(t *testing.T) {

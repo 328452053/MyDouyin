@@ -793,9 +793,10 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			a.pluginHomeHead(c, p)
 		}
 
-		if p.hist != nil && !reader { // a reader plugin's books resume from the reader's record
-			entries := p.hist.List()
-			if len(entries) > 0 {
+		if entries := p.hist.List(); len(entries) > 0 {
+			if reader {
+				a.pluginTiles(c, p, prefix+"-home-reading", pluginReadingSection(entries), innerW)
+			} else {
 				a.pluginContinueWatchingRail(c, p, entries[:min(cols, len(entries))], cardW)
 			}
 		}

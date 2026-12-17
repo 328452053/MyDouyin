@@ -9,9 +9,9 @@ import {
   fetchChapterInfos, readChapterText, uploadProgress,
   importCookie as apiImportCookie, logout as apiLogout,
   fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL, fetchProgress,
-  fetchCategoryBooks,
+  fetchCategoryBooks, fetchReviews,
 } from "./api";
-import type { ListBook, Category } from "./api";
+import type { ListBook, Category, Review } from "./api";
 
 declare const host: {
   config(): { baseUrl: string; proxyUrl: string; direct: boolean };
@@ -71,7 +71,7 @@ function cardOf(b: { bookId: string; title: string; author: string; cover: strin
 
 // ---------- 首页：照网页版 weread.qq.com 的版式 ----------
 //
-// 最近热搜（chips）→ 继续阅读（tiles，登录后）→ 猜你喜欢（batch，一行加换一批）
+// 最近热搜（chips）→ 我的书架（tiles，登录后；继续阅读是桌面按本机阅读记录画的）→ 猜你喜欢（batch，一行加换一批）
 // → 四个榜单（ranking，各 6 本）→ 分类（tiles）。任一来源失败只少一块，全部失败才报错。
 // 「查看全部」是 section.more，分类卡片是 content_kind "list"，都由 browseCatalog 的 filters.list 打开。
 
@@ -115,7 +115,7 @@ export async function homeFeed(_cursor: string): Promise<any> {
     sections.push({ id: "hot", type: "chips", title: "最近热搜", cards: hot.books.slice(0, HOT_CHIPS).map(listCard) });
   }
   if (shelf.status === "fulfilled" && shelf.value.length) {
-    sections.push({ id: "reading", type: "tiles", title: "继续阅读", more: "shelf", cards: shelfOrder(shelf.value).map(shelfCard) });
+    sections.push({ id: "shelf", type: "tiles", title: "我的书架", more: "shelf", cards: shelfOrder(shelf.value).map(shelfCard) });
   }
   if (promo.status === "fulfilled" && promo.value.length) {
     sections.push({ id: "promo", type: "batch", title: "猜你喜欢", cards: promo.value.map(listCard) });
@@ -157,6 +157,41 @@ async function browseList(list: string, page: number): Promise<any> {
   if (at < 0 || !id || (kind !== "rank" && kind !== "cat")) throw new Error("不认识的书单：" + list);
   const out = await fetchCategoryBooks(id, kind === "rank", (page - 1) * LIST_PAGE);
   return { cards: out.books.map(listCard), page, has_more: out.hasMore };
+}
+
+// ---------- 书评（comments 能力） ----------
+
+const REVIEW_PAGE = 20;
+const RATING_LABEL = ["", "推荐", "一般", "不行"];
+
+// cursor 是已经取到的条数；书评没有楼中楼回复。
+export async function comments(workId: string, cursor: string, _root: string, _replyCursor: string): Promise<any> {
+  const offset = parseInt(cursor || "0", 10) || 0;
+  const page = await fetchReviews(workId, offset, REVIEW_PAGE);
+  return {
+    comments: page.reviews.map(reviewItem),
+    cursor: page.hasMore ? String(offset + REVIEW_PAGE) : "",
+    has_more: page.hasMore,
+  };
+}
+
+function reviewItem(r: Review): any {
+  return {
+    id: r.id,
+    author: r.author,
+    avatar: r.avatar,
+    text: r.content,
+    time_text: [RATING_LABEL[r.rating] || "", dateText(r.createdAt)].filter(Boolean).join(" · "),
+    like_count: r.likes,
+  };
+}
+
+// 北京时间的日期，如 2026-12-05。
+function dateText(sec: number): string {
+  if (!sec) return "";
+  const d = new Date((sec + 8 * 3600) * 1000);
+  const pad = (n: number) => (n < 10 ? "0" : "") + n;
+  return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
 }
 
 // ---------- 搜索 ----------

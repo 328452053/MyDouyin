@@ -2608,7 +2608,7 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 					pl.comments = newPluginComments(pl.card.ID)
 				}
 				ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0, 0, 0)
-				a.pluginCommentsSection(c, p, pl.comments)
+				a.pluginCommentsSection(c, p, pl.comments, "评论")
 			}
 		})
 	})

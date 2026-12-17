@@ -221,6 +221,10 @@ func (f *fakeBookPlugin) ReadChapter(_ context.Context, bookID, itemID string) (
 	return ch, nil
 }
 
+func (f *fakeBookPlugin) Comments(_ context.Context, workID, _, _, _ string) (plugin.CommentsPage, error) {
+	return plugin.CommentsPage{Comments: []plugin.CommentItem{{ID: "r1", Author: "读者", Text: workID + " 写得真好", TimeText: "推荐 · 2026-12-05"}}}, nil
+}
+
 func (f *fakeBookPlugin) SaveChapterProgress(_ context.Context, p plugin.ChapterProgress) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -272,10 +276,19 @@ func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
 	if !env.tt.HasText("c2 第40段，读书的人读到这里。") {
 		t.Fatalf("chapter text not shown: %q", env.tt.Texts())
 	}
-	// MyFanqie's own: its comments are not this book's; the badge names the plugin.
-	if env.tt.HasText("评论") || !env.tt.HasText("微信读书") || env.tt.HasText("plugin-weread") {
+	// The badge names the plugin; 评论 opens the plugin's reviews of the book,
+	// not MyFanqie's comments.
+	if !env.tt.HasText("微信读书") || env.tt.HasText("plugin-weread") {
 		t.Fatalf("reader chrome: %q", env.tt.Texts())
 	}
+	if err := env.tt.Click("评论"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "the book's reviews", func() bool { return env.tt.HasText("b1 写得真好") })
+	if env.tt.HasText("仅内置番茄小说书源支持同步 App 评论") || env.tt.HasText("段评") {
+		t.Fatalf("MyFanqie's comments pane: %q", env.tt.Texts())
+	}
+	env.a.fqReaderToggleComments()
 
 	env.a.pluginEscape()
 	env.wait(t, "back on the plugin's home", func() bool { return p.top() == nil && !env.a.pluginHostsReader(p) })
@@ -317,6 +330,11 @@ func TestReaderPluginBookHistoryOpensInPlugin(t *testing.T) {
 	}
 	if _, ok := env.a.hub.Get(hub.Fanqie, "src:plugin-weread:b1"); ok {
 		t.Fatal("the book is also in MyFanqie's history")
+	}
+	// The plugin's home: 继续阅读 has the book and the chapter it was left at.
+	env.tt.Frame()
+	if !env.tt.HasText("继续阅读") || !env.tt.HasText("某作者 · 读到 第2章") {
+		t.Fatalf("home without 继续阅读: %q", env.tt.Texts())
 	}
 
 	env.a.switchMode(modeFanqie)

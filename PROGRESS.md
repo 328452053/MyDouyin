@@ -1,5 +1,14 @@
 # PROGRESS
 
+## MyWXRead 首页「继续阅读」与「我的书架」分开 + 阅读器书评（2026-12-17）
+
+- **继续阅读**：微信读书没有阅读记录接口（`/web/shelf/sync` 只给书架上的书的进度），没加书架的书只有本机知道。复用插件自带、由宿主持久化的观看历史 `p.hist`（`<id>-history.json`）：读书时记 hub 历史的同一处（`fqRecordHubProgress`，`internal/app/fq_hg_link.go`）同时写一条（书名、封面、作者、读到的章节）；阅读类插件首页用阅读首页的小横卡画成「继续阅读」（`pluginReadingSection`，`internal/app/plugin_reader_home.go`；`pluginHomeView` 原来对阅读类插件隐藏这份历史）。点卡片照常从阅读器自己的记录续读。插件 kv 只在内存里，不能拿来存。
+- **我的书架**：插件首页的书架分区改名「我的书架」（id `shelf`），在读的排前面带「已读 N%」，「查看全部」打开整个书架。
+- **书评**：插件加 `comments` 能力，`/web/review/list`（`listType=3` 按时间倒序；`maxIdx` 是偏移，接口回前 `maxIdx+count` 条，`hasMore` 恒为 0，所以按偏移切页，每页 20 条），评分显示为「推荐/一般/不行 · 日期」。阅读器的「评论」按钮对有评论能力的阅读类插件重新显示，打开的评论窗标题「书评」，内容复用插件评论面板 `pluginCommentsSection`（加了 title 参数，阅读器里不重复标题）。
+- 触发入口：桌面微信读书首页 → `pluginHomeView`（继续阅读 / 我的书架）；阅读器顶栏「评论」→ `fqReaderToggleComments` → `fqReaderCommentsDrawerContent` → `fqReaderPluginComments`。
+- 验证：`TestWeReadShelfSection`、`TestWeReadReviewsPage`（插件）、`TestReaderPluginBookHistoryOpensInPlugin`（读完首页出现继续阅读与章节）、`TestReaderPluginBookOpensInFanqieReader`（评论按钮打开插件书评，不出番茄评论）。真实账号离屏渲染：首页「继续阅读」「我的书架」两栏；《非暴力沟通》书评弹窗显示真实书评。
+- 已知局限：此前（本次之前）读过的书不在「继续阅读」里，重新打开读一次才会出现；TV 端没有这份历史，只有「我的书架」；书评只读，不能发。
+
 ## MyWXRead 历史记到微信读书名下 + 插图显示 + 付费章试读（2026-12-17）
 
 - **历史**：读微信读书的书原来记成番茄的条目（`src:plugin-weread:<id>`，没有书名封面，点开进番茄）。现在 `fqRecordHubProgress`（`internal/app/fq_hg_link.go`）对 `plugin-` 书源改记到插件自己的来源（`weread`），带书名、作者、封面，副标题显示「第 N 章」；点开走 `pluginHubOpen` → `pluginOpenReaderWork`，回到微信读书的阅读器。书名等来自打开时的卡片：`pluginBookSource.remember`（`internal/app/plugin_reader.go`），同时填进章节的 `BookName/Author`，阅读器页眉也有了书名。测试 `TestReaderPluginBookHistoryOpensInPlugin`。

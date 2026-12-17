@@ -29,6 +29,7 @@
     "search",
     "suggest",
     "reader",
+    "comments",
     "cookie_auth",
     "qr_login"
   ],

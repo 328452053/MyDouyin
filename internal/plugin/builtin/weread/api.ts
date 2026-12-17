@@ -554,6 +554,41 @@ export interface ServerProgress {
   progress: number;
 }
 
+// ---------- 书评 ----------
+
+export interface Review {
+  id: string;
+  author: string;
+  avatar: string;
+  content: string;
+  rating: number; // newRatingLevel：1 推荐、2 一般、3 不行，0 没打分
+  createdAt: number; // 秒
+  likes: number;
+}
+
+// /web/review/list 按时间倒序；maxIdx 不是游标而是偏移：回的是前 maxIdx+count 条
+// （hasMore 总是 0），所以取一页要切掉前 offset 条，够不满一页就是到头了。
+export async function fetchReviews(bookId: string, offset: number, count: number): Promise<{ reviews: Review[]; hasMore: boolean }> {
+  const out = await webGet("/web/review/list", { bookId, listType: 3, maxIdx: offset, count, listMode: 2, synckey: 0 });
+  const all: any[] = out.reviews || [];
+  const reviews: Review[] = [];
+  for (const r of all.slice(offset)) {
+    const rv = r.review || {};
+    const content = String(rv.content || "").trim();
+    if (!content) continue;
+    reviews.push({
+      id: String(r.reviewId || rv.reviewId || ""),
+      author: (rv.author && rv.author.name) || "",
+      avatar: (rv.author && rv.author.avatar) || "",
+      content,
+      rating: rv.newRatingLevel || 0,
+      createdAt: rv.createTime || 0,
+      likes: r.likesCount || 0,
+    });
+  }
+  return { reviews, hasMore: all.length >= offset + count };
+}
+
 // 服务端上的阅读位置（任一端上报的），没读过返回 null。
 export async function fetchProgress(bookId: string): Promise<ServerProgress | null> {
   const out = await webGet("/web/book/getProgress", { bookId });

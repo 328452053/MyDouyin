@@ -150,7 +150,7 @@ const (
 )
 
 // pluginTiles is a grid of small cover-and-two-lines cards, four to a row
-// at full width: 继续阅读 (the shelf) and 分类.
+// at full width: 继续阅读, 我的书架 and 分类.
 func (a *app) pluginTiles(c *ui.Context, p *pluginApp, key string, sec plugin.FeedSection, innerW float32) {
 	gap := float32(pluginPosterGap)
 	cols := max(1, min(4, int((innerW+gap)/(pluginTileMinW+gap))))
@@ -161,14 +161,14 @@ func (a *app) pluginTiles(c *ui.Context, p *pluginApp, key string, sec plugin.Fe
 	action := ""
 	switch {
 	case sec.More != "":
-		action = onOff(sec.More == "shelf", "我的书架", "查看全部")
+		action = "查看全部"
 	case len(sec.Cards) > shown:
 		action = onOff(expanded, "收起", fmt.Sprintf("查看全部 · %d 个", len(sec.Cards)))
 	}
 	ui.Column(c.Key(key)).Gap(12).Children(func() {
 		if a.pluginSectionHead(c, key+":head", pluginFirstNonEmpty(sec.Title, sec.ID), action) {
 			if sec.More != "" {
-				a.pluginOpenListFor(p, onOff(sec.More == "shelf", tl("我的书架"), sec.Title), sec.More)
+				a.pluginOpenListFor(p, sec.Title, sec.More)
 			} else {
 				if p.homeExpand == nil {
 					p.homeExpand = map[string]bool{}
@@ -210,6 +210,24 @@ func (a *app) pluginTile(c *ui.Context, p *pluginApp, key string, card plugin.Ca
 	if tile.Clicked() {
 		a.pluginOpenCardFor(p, card)
 	}
+}
+
+// pluginReadingSection is a reader plugin's 继续阅读: the books read here,
+// latest first, each with the chapter it was left at. Opening one resumes
+// from the reader's own record, not the entry's chapter.
+func pluginReadingSection(entries []plugin.HistoryEntry) plugin.FeedSection {
+	sec := plugin.FeedSection{ID: "reading", Type: "tiles", Title: "继续阅读"}
+	for _, e := range entries {
+		card := plugin.CatalogCard{ID: e.VariantID, Title: e.Title, PosterURL: e.PosterURL}
+		if e.Remarks != "" {
+			card.Actors = []string{e.Remarks}
+		}
+		if e.EpisodeTitle != "" {
+			card.Remarks = tl(fmt.Sprintf("读到 %s", e.EpisodeTitle))
+		}
+		sec.Cards = append(sec.Cards, card)
+	}
+	return sec
 }
 
 // pluginCardSubline is a book's author and its note, or a list's note.

@@ -99,7 +99,7 @@ func (a *app) pluginGalleryView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 					g.comments = newPluginComments(g.card.ID)
 				}
 				ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 0, 0, 0)
-				a.pluginCommentsSection(c, p, g.comments)
+				a.pluginCommentsSection(c, p, g.comments, "评论")
 			}
 		})
 	})
