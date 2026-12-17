@@ -6407,7 +6407,7 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 					ui.Text(c, tl(label)).FontSize(12).TextColor(onOff(btn.Hovered(), pal.accent, pal.muted))
 				})
 				if btn.Clicked() {
-					a.setHiddenDMs(d.account, nil)
+					a.restoreDMs(d.account)
 				}
 			}
 			ui.Text(c, tl("查看私信不会标为已读")).FontSize(11).TextColor(pal.faint).Margin(6, 16, 12, 16)

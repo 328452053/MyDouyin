@@ -53,10 +53,7 @@ type dmSnapshot struct {
 
 // Keep the account snapshots in memory across switches too. A background
 // write from the previous login may still be pending when it returns.
-func (a *app) bindDMAccount(w *dmWatch, account string) {
-	if account == "" || w.account == account {
-		return
-	}
+func (a *app) dmSnapshotFor(account string) dmSnapshot {
 	if a.dmHistory == nil {
 		a.dmHistory = make(map[string]dmSnapshot)
 		if a.settingsFile != "" {
@@ -67,13 +64,32 @@ func (a *app) bindDMAccount(w *dmWatch, account string) {
 			}
 		}
 	}
-	w.account = account
 	s := a.dmHistory[account]
 	if s.Baseline.IsZero() || s.Seen == nil || s.Unread == nil {
 		s = dmSnapshot{Seen: make(map[string]dmCursor), Unread: make(map[string]int)}
+		a.dmHistory[account] = s
 	}
+	return s
+}
+
+func (a *app) bindDMAccount(w *dmWatch, account string) {
+	if account == "" || w.account == account {
+		return
+	}
+	w.account = account
+	s := a.dmSnapshotFor(account)
 	w.baseline, w.seen, w.unread = s.Baseline, s.Seen, s.Unread
-	a.syncDMCount(w)
+	// Settings and counts are written separately. A stale count must never
+	// reach the tray, even if the first poll fails or omits the hidden chat.
+	before := len(w.unread)
+	for id := range a.hiddenDMs[account] {
+		delete(w.unread, id)
+	}
+	if len(w.unread) != before {
+		a.saveDMHistory()
+	} else {
+		a.syncDMCount(w)
+	}
 }
 
 func (a *app) syncDMCount(w *dmWatch) {
@@ -87,9 +103,11 @@ func (a *app) syncDMCount(w *dmWatch) {
 	}
 }
 
-func (a *app) saveDMs(w *dmWatch) {
-	a.syncDMCount(w)
-	a.dmHistory[w.account] = dmSnapshot{w.baseline, w.seen, w.unread}
+func (a *app) saveDMHistory() {
+	if w := a.dmWatch; w != nil && w.account != "" {
+		a.dmHistory[w.account] = dmSnapshot{w.baseline, w.seen, w.unread}
+		a.syncDMCount(w)
+	}
 	if a.settingsFile == "" {
 		return
 	}
@@ -275,7 +293,7 @@ func (a *app) receiveDMs(w *dmWatch, chats []dy.Chat, started time.Time) {
 		}
 	}
 	if changed {
-		a.saveDMs(w)
+		a.saveDMHistory()
 	}
 	if count == 0 || !a.dmPrefs.Enabled || a.dmPrefs.quietAt(a.clockNow()) {
 		return
@@ -317,7 +335,7 @@ func (a *app) readDMs(id string) {
 		return
 	}
 	delete(w.unread, id)
-	a.saveDMs(w)
+	a.saveDMHistory()
 }
 
 func (a *app) openDMNotice(id string) bool {
