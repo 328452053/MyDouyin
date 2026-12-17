@@ -475,6 +475,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 Modifier.align(Alignment.TopCenter),
                 autoLandscape = session?.isDouyinShortVideo != true,
                 orientationPref = vm.touchOrientation,
+                onFullScreen = { setClean(true) },
             ) { host.back?.invoke() }
         }
 
