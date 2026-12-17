@@ -719,6 +719,12 @@ var enTextSettings = map[string]string{
 	"左切视频 / 右调音量": "Left switches videos, right changes volume",
 	"左调音量 / 右切视频": "Left changes volume, right switches videos",
 
+	// 竖屏宽屏三栏布局 (#982)
+	"竖屏宽屏三栏布局": "Three columns for portrait videos",
+	"抖音窗口足够宽且播放竖屏视频时，左栏常驻相关推荐或合集、右栏常驻评论区，点头像或按 F 在右栏原位切到 TA的作品；横屏视频、窗口变窄或互动面板在下方时收起左栏": "When the Douyin window is wide enough and a portrait video plays, the left column keeps related videos or the series and the right column keeps the comments; the avatar or F switches the right column to the author's videos in place. A landscape video, a narrow window or comments below the video fold the left column away",
+	"竖屏宽屏三栏布局开关": "Three columns for portrait videos toggle",
+	"左栏宽度分隔条":    "Left column width divider",
+
 	// Ctrl + 鼠标滚轮缩放界面 (#965)
 	"允许 Ctrl + 鼠标滚轮缩放界面": "Ctrl + mouse wheel zooms the interface",
 	"按住 Ctrl（macOS 上 Ctrl 或 ⌘）滚动滚轮放大或缩小界面，右上角短暂显示百分比，Ctrl + 0（macOS ⌘0）恢复 100%；开启后这个组合键不再翻页、切视频、调音量或缩放视频画面": "Hold Ctrl (Ctrl or ⌘ on macOS) and turn the wheel to zoom the interface in or out; the top right corner shows the percentage briefly, and Ctrl + 0 (⌘0 on macOS) goes back to 100%. Turned on, this combination no longer scrolls, switches videos, changes the volume or zooms the video picture",

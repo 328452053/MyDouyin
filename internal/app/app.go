@@ -661,6 +661,15 @@ type app struct {
 	commentsDrag   sideDrag
 	biliDrawerDrag sideDrag
 
+	// threeCol is 竖屏宽屏三栏布局 (#982); threeColLeftW the left column's
+	// width as its edge left it, 0 for sideW's; threeColLeft what it shows,
+	// 相关推荐 or 合集; threeColOn whether the last frame laid out three.
+	threeCol      bool
+	threeColLeftW float32
+	threeColDrag  sideDrag
+	threeColLeft  sheetTab
+	threeColOn    bool
+
 	dockAwayMode         dockAwayMode
 	dockFrameRect        dockFrameMetrics
 	backToTop            backToTopTarget
@@ -2963,7 +2972,7 @@ func (a *app) comments(s *slot) {
 }
 
 func (a *app) toggleVideoSheet(s *slot, tab sheetTab) {
-	if s.v.Live != nil || !a.tabShows(tab, s.v) {
+	if s.v.Live != nil || !a.tabShows(tab, s.v) || a.threeColTab(tab) {
 		return
 	}
 	switch {
@@ -2971,7 +2980,7 @@ func (a *app) toggleVideoSheet(s *slot, tab sheetTab) {
 		a.notes, a.dms = nil, nil
 		a.sheet = a.videoSheet(s)
 		a.showSheetTab(a.sheet, tab)
-	case a.sheet.tab == tab:
+	case a.sheet.tab == tab: // closed, three columns open the comments again (#982)
 		a.sheet = nil
 	default:
 		a.pickSheetTab(a.sheet, tab)
