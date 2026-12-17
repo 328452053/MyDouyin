@@ -1783,16 +1783,13 @@ private fun ShortVideoStage(
             }
         }
         if (pb.boosted) {
-            Text(
-                "▶▶ 2× 倍速中",
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
-                modifier = Modifier.align(Alignment.TopCenter)
+            SpeedBoostBadge(
+                Modifier.align(Alignment.TopCenter)
                     .then(
                         if (isTv) Modifier
                         else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                     )
-                    .padding(top = if (isTv) 40.dp else 64.dp).background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(top = if (isTv) 40.dp else 64.dp),
             )
         }
         pb.error?.let { Text(it, color = TvColors.danger, modifier = Modifier.align(Alignment.Center)) }
@@ -1800,6 +1797,17 @@ private fun ShortVideoStage(
             TvShortProgressBar(tvProgress, Modifier.align(Alignment.BottomCenter))
         }
     }
+}
+
+/** The one hold-for-2× badge every player shows, short feed and long player alike (#985). */
+@Composable
+internal fun SpeedBoostBadge(modifier: Modifier = Modifier) {
+    Text(
+        "▶▶ 2× 倍速中",
+        style = MaterialTheme.typography.labelLarge,
+        color = Color.White,
+        modifier = modifier.background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 6.dp),
+    )
 }
 
 /** Outside any Row or Column, so it takes the plain AnimatedVisibility, not a scoped one. */

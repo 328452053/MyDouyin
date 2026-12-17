@@ -128,6 +128,7 @@ import dev.margbug.mydouyin.tv.player.LiveGridMode
 import dev.margbug.mydouyin.tv.player.LiveTile
 import dev.margbug.mydouyin.tv.player.MultiLivePlayerPool
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.SpeedBoostBadge
 import dev.margbug.mydouyin.tv.player.StageTap
 import dev.margbug.mydouyin.tv.player.SubtitleLayer
 import dev.margbug.mydouyin.tv.player.TouchLock
@@ -501,7 +502,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     }
                     StageStatus(vm, pb, state.live, Modifier.align(Alignment.Center))
                     if (pb.boosted) {
-                        StagePill("2.0x 倍速播放中 ▶▶", Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 56.dp else 44.dp))
+                        SpeedBoostBadge(Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 56.dp else 44.dp))
                     }
                     (scrub ?: barPreviewMs?.let { ms -> ScrubState(position.value, ms, pb.durationMs(), session?.chapters?.let { ch -> ch.getOrNull(ch.activeChapterIndex(ms))?.title }) })?.let {
                         ScrubPill(it, seekPreview, if (fullscreen) 176.dp else 120.dp, Modifier.align(Alignment.Center))
