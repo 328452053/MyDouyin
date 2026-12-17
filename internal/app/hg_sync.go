@@ -573,6 +573,7 @@ func hgApplyCloudProgress(local hg.WatchEntry, cloud hg.CloudProgress) hg.WatchE
 		e.Duration = cloud.Duration
 	}
 	e.SeriesID = cloud.Series.ID
+	e.AlbumID = cmp.Or(local.AlbumID, cloud.Series.AlbumID)
 	e.Title = hgFirstNonEmpty(local.Title, cloud.Series.Title)
 	e.CoverURL = hgFirstNonEmpty(local.CoverURL, cloud.Series.CoverURL)
 	if e.EpisodeCount == 0 {
@@ -737,7 +738,7 @@ func hgMergedFavoritesWithFanqie(h *hgApp, fqFavs []fq.CloudVideoFavorite) []hgT
 		e, _ := hgMergedProgress(h, id)
 		e.SeriesID = id
 		at[id] = len(out)
-		out = append(out, hgTrackEntry{WatchEntry: e})
+		out = append(out, hgTrackEntry{WatchEntry: e, AlbumID: e.AlbumID})
 		return &out[len(out)-1]
 	}
 	if h.auth.signedIn {
@@ -755,6 +756,7 @@ func hgMergedFavoritesWithFanqie(h *hgApp, fqFavs []fq.CloudVideoFavorite) []hgT
 			entry(f.SeriesID).InLocal = true
 		}
 	}
+	h.rollupFavorites(out, at)
 	for _, vf := range fqFavs {
 		id := strings.TrimSpace(vf.SeriesID)
 		if id == "" {
@@ -779,6 +781,55 @@ func hgMergedFavoritesWithFanqie(h *hgApp, fqFavs []fq.CloudVideoFavorite) []hgT
 		}
 	}
 	return out
+}
+
+func (h *hgApp) rollupFavorites(rows []hgTrackEntry, at map[string]int) {
+	h.favoriteOrigins = nil
+	if len(rows) == 0 {
+		return
+	}
+	entries := func(items []hgTrackEntry) []hg.WatchEntry {
+		out := make([]hg.WatchEntry, len(items))
+		for i, row := range items {
+			out[i] = row.WatchEntry
+			out[i].AlbumID = row.AlbumID
+		}
+		return out
+	}
+	resumes := hg.FavoriteResumes(entries(rows), entries(hgMergedHistory(h)), func(id string) []hg.Season {
+		if d := h.detailCache[id]; d != nil {
+			return d.seasons
+		}
+		return nil
+	})
+	h.favoriteOrigins = map[string]string{}
+	for i := range rows {
+		row := &rows[i]
+		id := row.SeriesID
+		latest, ok := resumes[id]
+		if !ok {
+			continue
+		}
+		if latest.SeriesID == id {
+			row.UpdatedAt = latest.UpdatedAt
+			continue
+		}
+		// Explicit favorites remain individually removable in the season drawer.
+		// The first row in a group supplies its collapsed card.
+		if j, exists := at[latest.SeriesID]; exists {
+			if j > i {
+				rows[i], rows[j] = rows[j], rows[i]
+				at[latest.SeriesID], at[id] = i, j
+				rows[i].UpdatedAt = latest.UpdatedAt
+			}
+			continue
+		}
+		h.favoriteOrigins[latest.SeriesID] = id
+		delete(at, id)
+		at[latest.SeriesID] = i
+		row.WatchEntry = latest
+		row.AlbumID = cmp.Or(latest.AlbumID, row.AlbumID)
+	}
 }
 
 // hgFanqieVideoFavorites lazily surfaces synced Fanqie cloud video favorites
@@ -823,7 +874,7 @@ func hgMergeHistory(hist *hg.HistoryStore, cloud []hg.CloudProgress) []hgTrackEn
 	if hist != nil {
 		for _, e := range hist.Recent() {
 			at[e.SeriesID] = len(out)
-			out = append(out, hgTrackEntry{WatchEntry: e, InLocal: true})
+			out = append(out, hgTrackEntry{WatchEntry: e, AlbumID: e.AlbumID, InLocal: true})
 		}
 	}
 	for _, p := range cloud {
@@ -1288,6 +1339,9 @@ func (a *app) hgSyncFavorite(series hg.Series, add bool) {
 	h := a.hg
 	if h == nil || h.auth.api == nil || !h.auth.signedIn || series.ID == "" {
 		return
+	}
+	if origin := h.favoriteOrigins[series.ID]; add && origin != "" {
+		series.ID = origin
 	}
 	au, api, gen := &h.auth, h.auth.api, h.auth.gen
 	before := au.favs
