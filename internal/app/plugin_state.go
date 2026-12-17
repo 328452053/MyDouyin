@@ -541,6 +541,7 @@ type pluginPage struct {
 	search  *pluginCardList
 	player  *pluginPlayer
 	gallery *pluginGallery
+	user    *pluginUserPage // someone's page (plugin_people.go), its notes the search list
 
 	// A reader page hosts MyFanqie's reader (plugin_reader.go).
 	readerOpening bool   // waiting for the book's resume position
@@ -863,6 +864,9 @@ func (p *pluginApp) initImages(a *app) {
 		im.cacheDir = filepath.Join(a.cacheDir, "plugin-covers", p.id)
 	}
 	im.releasePixels = a.win != nil
+	if pluginIsWaterfall(p) {
+		im.keep, im.budget = pluginWaterfallPictureKeep, pluginWaterfallPictureBudget
+	}
 	p.img = im
 }
 

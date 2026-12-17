@@ -300,6 +300,10 @@ type CatalogCard struct {
 	// that keeps each cover's shape; AvatarURL is the author's picture.
 	PosterAspect float64 `json:"poster_aspect,omitempty"`
 	AvatarURL    string  `json:"avatar_url,omitempty"`
+	// AuthorID and AuthorToken open the author's page (Profiler, and the
+	// list UserList).
+	AuthorID    string `json:"author_id,omitempty"`
+	AuthorToken string `json:"author_token,omitempty"`
 	// ReadAt is when the signed-in user last read it, on any device (Unix
 	// milliseconds; 0 when unread or unknown): a reader plugin's 继续阅读.
 	ReadAt int64 `json:"read_at,omitempty"`
@@ -418,6 +422,40 @@ type NoteSocial struct {
 	Liked        bool     `json:"liked,omitempty"`
 	Collected    bool     `json:"collected,omitempty"`
 	Following    bool     `json:"following,omitempty"`
+	AuthorToken  string   `json:"author_token,omitempty"`
+	// AtUsers are the people the text mentions as "@name".
+	AtUsers []NoteUser `json:"at_users,omitempty"`
+}
+
+// NoteUser is someone a note or comment names: its author or an @mention;
+// Token is what opening their page asks for on the site.
+type NoteUser struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Token string `json:"token,omitempty"`
+}
+
+// UserList is the BrowseQuery list filter of u's notes, their page.
+func UserList(u NoteUser) string { return "user:" + u.ID + ":" + u.Token }
+
+// UserProfile heads someone's page: who they are and their counts.
+type UserProfile struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Avatar    string `json:"avatar,omitempty"`
+	RedID     string `json:"red_id,omitempty"`
+	Location  string `json:"location,omitempty"`
+	Desc      string `json:"desc,omitempty"`
+	Follows   int64  `json:"follows,omitempty"`
+	Fans      int64  `json:"fans,omitempty"`
+	Liked     int64  `json:"liked,omitempty"`
+	Following bool   `json:"following,omitempty"`
+}
+
+// Profiler is optionally implemented by plugin runtimes with people's pages
+// (plugin hook userProfile); their notes are BrowseCatalog's UserList.
+type Profiler interface {
+	UserProfile(ctx context.Context, userID string) (UserProfile, error)
 }
 
 // Interaction actions for Interactor.Interact.
@@ -615,6 +653,11 @@ type CommentItem struct {
 	Pinned     bool     `json:"pinned,omitempty"`
 	IsAuthor   bool     `json:"is_author,omitempty"`
 	Images     []string `json:"images,omitempty"`
+	// AuthorID and AuthorToken open the author's page; AtUsers are the
+	// people the text mentions.
+	AuthorID    string     `json:"author_id,omitempty"`
+	AuthorToken string     `json:"author_token,omitempty"`
+	AtUsers     []NoteUser `json:"at_users,omitempty"`
 	// Replies are the first replies the site lists under the comment, as
 	// xiaohongshu.com shows them without a press; ReplyCursor and
 	// ReplyHasMore go on from there (Commenter with this comment's id).

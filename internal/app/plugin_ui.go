@@ -1220,6 +1220,10 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 	if pg == nil || pg.search == nil {
 		return
 	}
+	if pg.user != nil {
+		a.pluginUserView(c, p, pg)
+		return
+	}
 	inset, cols, cardW := a.pluginPosterLayout(c)
 	l := pg.search
 	prefix := "pl-" + p.id

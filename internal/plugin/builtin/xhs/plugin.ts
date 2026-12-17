@@ -48,6 +48,8 @@ export interface CatalogCard {
   playable?: boolean;
   poster_aspect?: number; // 封面宽/高，瀑布流按它排
   avatar_url?: string;    // 作者头像
+  author_id?: string;     // 作者，点开主页用（带 xsec_token 才能看别人的笔记）
+  author_token?: string;
 }
 
 export interface FeedSection {
@@ -107,11 +109,29 @@ export interface WorkDetail {
   social?: NoteSocial;
 }
 
+// NoteUser：@ 到的人或评论作者，token 是打开其主页要带的 xsec_token。
+export interface NoteUser {
+  id: string;
+  name: string;
+  token?: string;
+}
+
+function noteUsers(list: any): NoteUser[] | undefined {
+  const out: NoteUser[] = [];
+  for (const u of Array.isArray(list) ? list : []) {
+    const id = trimStr(u?.user_id || u?.userId), name = trimStr(u?.nickname || u?.nick_name);
+    if (id && name) out.push({ id, name, token: trimStr(u?.xsec_token || u?.xsecToken) || undefined });
+  }
+  return out.length ? out : undefined;
+}
+
 // NoteSocial：笔记页右栏要的作者、时间地点、话题、互动数和自己的互动状态。
 export interface NoteSocial {
   author_id?: string;
   author_name?: string;
   author_avatar?: string;
+  author_token?: string;
+  at_users?: NoteUser[];  // 正文里 @ 的人
   time_text?: string;
   location?: string;
   tags?: string[];
@@ -366,6 +386,8 @@ function noteToCard(idRaw: unknown, item: any): CatalogCard | null {
     playable: true,
     poster_aspect: w > 0 && h > 0 ? Math.round((w / h) * 1000) / 1000 : undefined,
     avatar_url: trimStr(user.avatar || user.image) || undefined,
+    author_id: trimStr(user.user_id || user.userId) || undefined,
+    author_token: trimStr(user.xsec_token || user.xsecToken) || undefined,
   };
   if (!isVideo) card.content_kind = "gallery";
   return card;
@@ -599,9 +621,64 @@ async function videoFeedPage(page: number): Promise<BrowsePage> {
   return { ...pg, cards: pg.cards.filter((c) => c.content_kind !== "gallery") };
 }
 
+// 别人的主页：list 是 user:<id>:<xsec_token>，网页同款 user_posted（xsec_source=pc_note），
+// cursor 按页码存 kv。
+async function userPostedPage(list: string, page: number): Promise<BrowsePage> {
+  const [, uid, token] = list.split(":");
+  if (!uid) return { cards: [], page, has_more: false };
+  const cursorKey = (p: number) => `xhs_user_cursor:${uid}:${p}`;
+  const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
+  if (page > 1 && !cursor) return { cards: [], page, has_more: false };
+  const data = await signedJSON("GET", "/api/sns/web/v1/user_posted", {
+    query: { num: 30, cursor, user_id: uid, image_formats: IMAGE_FORMATS.join(","), xsec_token: token || "", xsec_source: "pc_note" },
+  }).catch((e) => { throw mapErr(e); });
+  const cards = (Array.isArray(data?.notes) ? data.notes : [])
+    .map((n: any) => noteToCard(n.note_id || n.id, n))
+    .filter((c: CatalogCard | null): c is CatalogCard => !!c);
+  const next = trimStr(data?.cursor);
+  if (next) kvSet(cursorKey(page + 1), next);
+  return { cards, page, has_more: !!data?.has_more && !!next };
+}
+
+// userProfile：主页头部，网页同款 user/otherinfo。
+export interface UserProfile {
+  id: string;
+  name: string;
+  avatar?: string;
+  red_id?: string;
+  location?: string;
+  desc?: string;
+  follows?: number;
+  fans?: number;
+  liked?: number;
+  following?: boolean;
+}
+
+export async function userProfile(userID: string): Promise<UserProfile> {
+  const d = await signedJSON("GET", "/api/sns/web/v1/user/otherinfo", { query: { target_user_id: userID } })
+    .catch((e) => { throw mapErr(e); });
+  const b = d?.basic_info || {};
+  const count = (type: string) => parseCount((d?.interactions || []).find((x: any) => x?.type === type)?.count);
+  const fs = trimStr(d?.extra_info?.fstatus); // none | follows | both | fans
+  return {
+    id: userID,
+    name: trimStr(b.nickname) || "小红书用户",
+    avatar: trimStr(b.imageb || b.images) || undefined,
+    red_id: trimStr(b.red_id) || undefined,
+    location: trimStr(b.ip_location) || undefined,
+    desc: trimStr(b.desc) || undefined,
+    follows: count("follows") || undefined,
+    fans: count("fans") || undefined,
+    liked: count("interaction") || undefined,
+    following: fs === "follows" || fs === "both" || undefined,
+  };
+}
+
 export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
   const query = trimStr(q.query);
   const page = Math.max(1, q.page || 1);
+  const list = trimStr(q.filters?.list);
+  if (!query && list.startsWith("user:")) return userPostedPage(list, page);
   if (!query && q.kind === "me") return myNotesPage(trimStr(q.filters?.tab), page);
   if (!query && q.kind === "video") return videoFeedPage(page);
   if (!query) return categoryFeedPage(trimStr(q.filters?.category), page);
@@ -763,6 +840,8 @@ export async function detail(workID: string): Promise<WorkDetail> {
     liked: interact.liked === true || undefined,
     collected: interact.collected === true || undefined,
     following: interact.followed === true || relation === "follows" || relation === "both" || undefined,
+    author_token: trimStr(user.xsec_token || user.xsecToken) || undefined,
+    at_users: noteUsers(nc.at_user_list),
   };
   if (like || cm || fav) {
     const parts = [`${fmtCount(like)} 赞`, `${fmtCount(cm)} 评论`, `${fmtCount(fav)} 收藏`];
@@ -1011,6 +1090,9 @@ export interface CommentItem {
   pinned?: boolean;
   is_author?: boolean;
   images?: string[];
+  author_id?: string;
+  author_token?: string;
+  at_users?: NoteUser[];
   replies?: CommentReplyItem[];   // 一级评论下网页直接显示的前几条回复
   reply_cursor?: string;
   reply_has_more?: boolean;
@@ -1082,6 +1164,9 @@ function mapComment(c: any): CommentItem | null {
     pinned: c.sticky === true || undefined,
     is_author: false,
     images: commentImagesOf(c),
+    author_id: trimStr(ui.user_id) || undefined,
+    author_token: trimStr(ui.xsec_token) || undefined,
+    at_users: noteUsers(c.at_users),
   };
   return out;
 }
@@ -1103,8 +1188,9 @@ export async function interact(workID: string, action: string, on: boolean): Pro
       data = on ? { note_id: noteID } : { note_ids: noteID };
       break;
     case "follow": {
-      const nc = await fetchNoteCard(noteID, xsecToken);
-      const uid = trimStr(nc?.user?.user_id || nc?.user?.userId);
+      // 主页上的关注直接给 user:<id>；笔记页上的关注是关注这篇的作者
+      const uid = workID.startsWith("user:") ? workID.slice(5).split(":")[0]
+        : trimStr((await fetchNoteCard(noteID, xsecToken))?.user?.user_id);
       if (!uid) throw new Error("xhs: 找不到作者");
       api = on ? "/api/sns/web/v1/user/follow" : "/api/sns/web/v1/user/unfollow";
       data = { target_user_id: uid };

@@ -343,3 +343,86 @@ func TestXHSNoteSocialAndInteract(t *testing.T) {
 		t.Fatalf("posts:\n%s\nwant:\n%s", strings.Join(posts, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// People on the site open to their page: a note's author and @mentions, a
+// comment's author and @mentions carry their id and token; a page's head
+// is user/otherinfo, its notes user_posted with that token, paged by cursor;
+// 关注 there follows that user.
+func TestXHSPeoplePages(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		calls []string
+	)
+	inst := openXHSAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/api/sns/web/v2/user/me":
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"user_id":"u42","nickname":"me"}}`))
+		case "/api/sns/web/v1/feed":
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"items":[{"id":"66f000000000000000000001","note_card":{
+				"type":"normal","title":"抽奖","desc":"@小威 送礼物","user":{"user_id":"a1","nickname":"作者","xsec_token":"TA="},
+				"at_user_list":[{"user_id":"w1","nickname":"小威","xsec_token":"TW="}],"interact_info":{}}}]}}`))
+		case "/api/sns/web/v2/comment/page":
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"comments":[{"id":"c1","content":"@点点 蹲后续",
+				"user_info":{"user_id":"c9","nickname":"路人","xsec_token":"TC="},"at_users":[{"user_id":"d1","nickname":"点点","xsec_token":"TD="}]}]}}`))
+		case "/api/sns/web/v1/user/otherinfo":
+			mu.Lock()
+			calls = append(calls, "otherinfo "+q.Get("target_user_id"))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"basic_info":{"nickname":"作者","imageb":"https://sns-avatar-qc.xhscdn.com/b.jpg","red_id":"1410646272","ip_location":"广东","desc":"简介"},
+				"interactions":[{"type":"follows","count":"1590"},{"type":"fans","count":"166"},{"type":"interaction","count":"1396"}],"extra_info":{"fstatus":"both"}}}`))
+		case "/api/sns/web/v1/user_posted":
+			mu.Lock()
+			calls = append(calls, "posted "+q.Get("user_id")+" "+q.Get("xsec_token")+" "+q.Get("xsec_source")+" @"+q.Get("cursor"))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{"cursor":"k2","has_more":true,"notes":[{"note_id":"66f000000000000000000009","type":"normal","display_title":"作者的笔记","user":{"user_id":"a1","nickname":"作者"}}]}}`))
+		case "/api/sns/web/v1/user/follow":
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			calls = append(calls, "follow "+string(b))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{}}`))
+		default:
+			_, _ = w.Write([]byte(`{"code":0,"success":true,"data":{}}`))
+		}
+	}))
+	ctx := context.Background()
+	id := "66f000000000000000000001"
+	d, err := inst.Detail(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := d.Social; s == nil || s.AuthorID != "a1" || s.AuthorToken != "TA=" || len(s.AtUsers) != 1 || s.AtUsers[0] != (NoteUser{ID: "w1", Name: "小威", Token: "TW="}) {
+		t.Fatalf("social = %+v", d.Social)
+	}
+	cp, err := inst.Comments(ctx, id, "", "", "")
+	if err != nil || len(cp.Comments) != 1 {
+		t.Fatalf("comments = %+v, %v", cp, err)
+	}
+	if c := cp.Comments[0]; c.AuthorID != "c9" || c.AuthorToken != "TC=" || len(c.AtUsers) != 1 || c.AtUsers[0].Name != "点点" || c.AtUsers[0].Token != "TD=" {
+		t.Fatalf("comment = %+v", c)
+	}
+	var pr Profiler = inst
+	prof, err := pr.UserProfile(ctx, "a1")
+	if err != nil || prof.Name != "作者" || prof.RedID != "1410646272" || prof.Location != "广东" || prof.Follows != 1590 || prof.Fans != 166 || prof.Liked != 1396 || !prof.Following {
+		t.Fatalf("profile = %+v, %v", prof, err)
+	}
+	list := UserList(NoteUser{ID: "a1", Token: "TA="})
+	for page := 1; page <= 2; page++ {
+		pg, err := inst.BrowseCatalog(ctx, BrowseQuery{Page: page, Filters: map[string]string{"list": list}})
+		if err != nil || len(pg.Cards) != 1 || pg.Cards[0].Title != "作者的笔记" || pg.Cards[0].AuthorID != "a1" || !pg.HasMore {
+			t.Fatalf("page %d = %+v, %v", page, pg, err)
+		}
+	}
+	if err := inst.ImportCookie("a1=abc; web_session=s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inst.Interact(ctx, "user:a1:TA=", InteractFollow, true); err != nil {
+		t.Fatal(err)
+	}
+	want := "otherinfo a1|posted a1 TA= pc_note @|posted a1 TA= pc_note @k2|follow {\"target_user_id\":\"a1\"}"
+	if got := strings.Join(calls, "|"); got != want {
+		t.Fatalf("calls:\n%s\nwant:\n%s", got, want)
+	}
+}

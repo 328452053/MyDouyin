@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -244,8 +243,15 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 				name = pluginFirstNonEmpty(st.social.AuthorName, name)
 				avatar = pluginFirstNonEmpty(st.social.AuthorAvatar, avatar)
 			}
-			a.pluginAvatar(c, p, avatar, name, 40)
-			rawText(c, name).FontSize(16).FontWeight(500).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+			who := plugin.NoteUser{ID: card.AuthorID, Name: name, Token: card.AuthorToken}
+			if st != nil && st.social.AuthorID != "" {
+				who.ID, who.Token = st.social.AuthorID, pluginFirstNonEmpty(st.social.AuthorToken, who.Token)
+			}
+			a.pluginPersonButton(c, p, key+"-who", who, func(hovered bool) {
+				a.pluginAvatar(c, p, avatar, name, 40)
+				rawText(c, name).FontSize(16).FontWeight(500).TextColor(onOff(hovered, pal.strong, pal.text)).SingleLine().Shrink(1).MinWidth(0)
+			})
+			ui.Box(c).Grow(1)
 			if st != nil && p.hasCap(plugin.CapInteract) {
 				following := st.social.Following
 				label := onOff(following, "已关注", "关注")
@@ -271,9 +277,13 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 				title = pluginFirstNonEmpty(detail.Card.Title, title)
 				desc = pluginFirstNonEmpty(detail.Description, detail.Card.Description, desc)
 			}
-			rawText(c, title).FontSize(18).FontWeight(600).LineHeight(1.4).TextColor(pal.strong).Selectable()
+			var at []plugin.NoteUser
+			if st != nil {
+				at = st.social.AtUsers
+			}
+			a.pluginNoteText(c, p, key+"-title", title, noteText{size: 18, weight: 600, at: at, links: true}).LineHeight(1.4).TextColor(pal.strong)
 			if desc != "" && desc != title {
-				a.pluginNoteText(c, p, desc, 15.5).LineHeight(1.6).TextColor(pal.text)
+				a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 15.5, at: at, links: true}).LineHeight(1.6).TextColor(pal.text)
 			}
 			if st != nil {
 				if meta := strings.TrimSpace(st.social.TimeText + " " + st.social.Location); meta != "" {
@@ -297,52 +307,6 @@ var pluginNoteTopicRe = regexp.MustCompile(`#([^#\[\]\n]+)\[话题\]#`)
 
 // pluginNoteEmojiRe matches a name the site may draw as an emoji, "[微笑R]".
 var pluginNoteEmojiRe = regexp.MustCompile(`\[[^\[\]\n]{1,16}\]`)
-
-// pluginNoteText is a note's or a comment's text as the site shows it: its
-// topics as "#旅行" in the link blue, and the emojis the plugin names
-// (Emojier) as their pictures, a little taller than the text. Its label
-// keeps the emojis' names.
-func (a *app) pluginNoteText(c *ui.Context, p *pluginApp, text string, size float32) ui.Element {
-	pics := emojiPics{}
-	var spans []ui.Span
-	var label strings.Builder
-	at := 0 // runes so far, where DrawObjects finds each picture
-	add := func(s string, color ui.Color) {
-		spans = append(spans, ui.Span{Text: s, Color: color})
-		label.WriteString(s)
-		at += utf8.RuneCountInString(s)
-	}
-	plain := func(s string) {
-		last := 0
-		for _, m := range pluginNoteEmojiRe.FindAllStringIndex(s, -1) {
-			url := p.wf.emojis[s[m[0]:m[1]]]
-			if url == "" {
-				continue
-			}
-			if m[0] > last {
-				add(s[last:m[0]], ui.Color{})
-			}
-			if p.img != nil {
-				pics[at] = p.img.getSized(url, emojiEdge)
-			}
-			spans = append(spans, ui.Span{Text: "\uFFFC", ObjectWidth: size * 1.25, ObjectHeight: size * 1.25, ObjectDescent: size * 0.25})
-			label.WriteString(s[m[0]:m[1]])
-			at++
-			last = m[1]
-		}
-		if last < len(s) {
-			add(s[last:], ui.Color{})
-		}
-	}
-	last := 0
-	for _, m := range pluginNoteTopicRe.FindAllStringSubmatchIndex(text, -1) {
-		plain(text[last:m[0]])
-		add("#"+text[m[2]:m[3]]+" ", pluginNoteLinkColor())
-		last = m[1]
-	}
-	plain(text[last:])
-	return ui.RichText(c, spans...).FontSize(size).Label(rawStr(label.String())).DrawObjects(pics.draw).Selectable()
-}
 
 // pluginEnsureEmojis asks the plugin once for its emojis' pictures.
 func (a *app) pluginEnsureEmojis(p *pluginApp) {
@@ -444,7 +408,9 @@ func (a *app) pluginNoteComments(c *ui.Context, p *pluginApp, cm *pluginComments
 func (a *app) pluginNoteCommentRow(c *ui.Context, p *pluginApp, cm *pluginComments, it plugin.CommentItem) {
 	prefix := "pl-" + p.id + "-ncm"
 	ui.Row(c.Key(prefix + ":" + it.ID)).Gap(12).AlignItems(ui.Start).Children(func() {
-		a.pluginAvatar(c, p, it.Avatar, it.Author, 36)
+		a.pluginPersonButton(c, p, prefix+":"+it.ID+"-av", plugin.NoteUser{ID: it.AuthorID, Name: it.Author, Token: it.AuthorToken}, func(bool) {
+			a.pluginAvatar(c, p, it.Avatar, it.Author, 36)
+		})
 		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			a.pluginNoteCommentBody(c, p, cm, prefix+":"+it.ID, it, "", 14.5)
 			if it.ReplyCount > 0 {
@@ -458,7 +424,9 @@ func (a *app) pluginNoteCommentRow(c *ui.Context, p *pluginApp, cm *pluginCommen
 // and place with ♡ and 回复 — the same for a comment and a reply.
 func (a *app) pluginNoteCommentBody(c *ui.Context, p *pluginApp, cm *pluginComments, key string, it plugin.CommentItem, replyTo string, size float32) {
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		rawText(c, it.Author).FontSize(size - 0.5).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
+		a.pluginPersonButton(c, p, key+"-name", plugin.NoteUser{ID: it.AuthorID, Name: it.Author, Token: it.AuthorToken}, func(hovered bool) {
+			rawText(c, it.Author).FontSize(size - 0.5).TextColor(onOff(hovered, pal.text, pal.muted)).SingleLine().Shrink(1).MinWidth(0)
+		})
 		if it.IsAuthor {
 			ui.Box(c).Radius(8).PaddingX(6).Height(16).Center().Background(pal.accent.Alpha(0.12)).Children(func() {
 				ui.Text(c, tl("作者")).FontSize(10.5).FontWeight(600).TextColor(pal.accent)
@@ -469,7 +437,7 @@ func (a *app) pluginNoteCommentBody(c *ui.Context, p *pluginApp, cm *pluginComme
 	if replyTo != "" {
 		text = tl("回复") + " " + replyTo + "：" + text
 	}
-	a.pluginNoteText(c, p, text, size).LineHeight(1.5).TextColor(pal.strong)
+	a.pluginNoteText(c, p, key+"-text", text, noteText{size: size, at: it.AtUsers, links: true}).LineHeight(1.5).TextColor(pal.strong)
 	a.pluginNoteCommentPics(c, p, key, it)
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		if meta := strings.TrimSpace(it.TimeText + " " + it.Location); meta != "" {
@@ -509,7 +477,9 @@ func (a *app) pluginNoteReplies(c *ui.Context, p *pluginApp, cm *pluginComments,
 		if rs != nil {
 			for _, r := range rs.items {
 				ui.Row(c.Key(prefix + "-rr:" + r.ID)).Gap(10).AlignItems(ui.Start).AlignSelf(ui.Stretch).Children(func() {
-					a.pluginAvatar(c, p, r.Avatar, r.Author, 26)
+					a.pluginPersonButton(c, p, prefix+"-rr:"+r.ID+"-av", plugin.NoteUser{ID: r.AuthorID, Name: r.Author, Token: r.AuthorToken}, func(bool) {
+						a.pluginAvatar(c, p, r.Avatar, r.Author, 26)
+					})
 					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						a.pluginNoteCommentBody(c, p, cm, prefix+"-rr:"+r.ID, r.CommentItem, r.ReplyTo, 14)
 					})

@@ -19,6 +19,17 @@ import (
 // likes. A channel's notes come from BrowseCatalog with Kind set to the
 // channel's id and the tab as that filter's value.
 
+// A waterfall keeps more pictures than the other modes' default (keepPictures,
+// pictureBudget, 48 and 12 MiB): a screen of it is some 20 covers of about
+// 480x640, 1.2 MB each, and as many avatars, and an open note adds its
+// picture at up to 1600 (some 8 MB), its comments' avatars and emojis. Under
+// the default a note's page sent the covers away, to load again one after
+// another on the way back, as MyBili's watch page did (#349).
+const (
+	pluginWaterfallPictureKeep   = 240
+	pluginWaterfallPictureBudget = 64 << 20
+)
+
 const (
 	pluginWaterfallMinW   = 250 // 5 columns at a full-width window, as the site has
 	pluginWaterfallMaxCol = 5
@@ -218,6 +229,7 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 		return
 	}
 	inset, innerW := a.pluginWaterfallInner(c, p)
+	a.pluginEnsureEmojis(p) // for the titles
 	prefix := "pl-" + p.id + "-wf"
 	l := p.waterfallList(ch)
 	_, tabs := waterfallTabs(ch)
@@ -361,21 +373,18 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 				})
 			}
 		})
-		rawText(c, title).FontSize(14).FontWeight(500).LineHeight(1.4).MaxLines(2).Padding(0, 4).
+		a.pluginNoteText(c, p, key+":title", title, noteText{size: 14, weight: 500}).LineHeight(1.4).MaxLines(2).Padding(0, 4).
 			TextColor(onOff(hovered, pal.accent, pal.strong))
+		author := ""
+		if len(card.Actors) > 0 {
+			author = strings.TrimSpace(card.Actors[0])
+		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 4).Children(func() {
-			ui.Box(c).Size(20, 20).Radius(10).Clip().Background(pal.well).Children(func() {
-				if p.img != nil && card.AvatarURL != "" {
-					if bmp := p.img.getSized(card.AvatarURL, 64); bmp != nil {
-						ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
-					}
-				}
+			// The author opens their page, as on the site; the rest of the card the note.
+			a.pluginPersonButton(c, p, key+":who", plugin.NoteUser{ID: card.AuthorID, Name: author, Token: card.AuthorToken}, func(over bool) {
+				a.pluginNoteCardAuthor(c, p, card, author, over)
 			})
-			author := ""
-			if len(card.Actors) > 0 {
-				author = strings.TrimSpace(card.Actors[0])
-			}
-			rawText(c, author).FontSize(12.5).TextColor(pal.muted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+			ui.Box(c).Grow(1)
 			ui.Icon(c, iconHeart).Size(14, 14).TextColor(pal.muted)
 			rawText(c, fqFormatCompactCount(int64(card.HeatValue))).FontSize(12.5).TextColor(pal.muted).SingleLine()
 		})
@@ -384,6 +393,21 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 		p.wf.seq = from
 		a.pluginOpenCardFor(p, card)
 	}
+}
+
+// pluginNoteCardAuthor is a card's author: their avatar and name.
+func (a *app) pluginNoteCardAuthor(c *ui.Context, p *pluginApp, card plugin.CatalogCard, author string, hovered bool) {
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+		ui.Box(c).Size(20, 20).Radius(10).Clip().Background(pal.well).Children(func() {
+			if p.img != nil && card.AvatarURL != "" {
+				// the key and size pluginAvatar loads it at, for one copy across the note's page
+				if bmp := p.img.getKeyed("@cmav:"+card.AvatarURL, card.AvatarURL, 96); bmp != nil {
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+				}
+			}
+		})
+		rawText(c, author).FontSize(12.5).TextColor(onOff(hovered, pal.text, pal.muted)).SingleLine().Shrink(1).MinWidth(0)
+	})
 }
 
 // pluginWaterfallInner is the width a waterfall's columns share, and the

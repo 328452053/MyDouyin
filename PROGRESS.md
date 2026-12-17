@@ -1,5 +1,13 @@
 # PROGRESS
 
+## MyXHS 返回不再重新加载封面；标题表情和话题；别人的主页、@、话题可点（2026-12-17）
+
+- **返回时封面重新加载**：插件的图片缓存用的是默认上限（48 张、12MB 解码后像素）。一屏瀑布流就有 20 多张封面（每张约 1.2MB）加 20 多个头像，打开笔记时的大图（最多约 8MB）一进来，封面就全被挤掉，返回后只能一张张重新加载。和 B 站 #349 是同一个问题。现在 waterfall 插件的上限改成 240 张、64MB（`pluginWaterfallPictureKeep/Budget`，`initImages`）。卡片上的头像和笔记页的头像共用一个缓存键（`@cmav:`，96），不再下载两次。测试 `TestWaterfallKeepsCoversAcrossANote`：24 张真实 JPEG 封面，打开笔记再返回，封面一张不少、没有一张被重新下载；改回默认上限时，12 张只剩 3 张。
+- **文字排版**（`pluginNoteText`，`plugin_people.go`）：标题、正文、评论、回复、瀑布流卡片标题都改用它。`[xxR]` 表情显示成图片，`#话题[话题]#` 显示成蓝色 `#话题`，`@昵称` 是蓝色链接。点话题按话题名搜索，点 @ 打开那个人的主页。卡片标题里的话题和 @ 只上色，不能点（点卡片就是打开笔记）。写法照 B 站评论：在 RichText 里内嵌 `ui.Link`。
+- **别人的主页**：笔记页作者（头像和昵称）、评论和回复的作者（头像和昵称）、瀑布流卡片上的作者都可以点，点开的页面压在当前页上面，返回会回到原来的页面。主页头部用插件新钩子 `userProfile`（契约 `plugin.Profiler`），接口是网页同款 `user/otherinfo`：头像、昵称、小红书号、IP 属地、简介、关注、粉丝、获赞与收藏，还有「关注」按钮（`Interact("user:<id>:<token>", follow)`，不是自己时才显示）。下面是 TA 的笔记瀑布流，用 `BrowseCatalog` 的 list `user:<id>:<xsec_token>`，接口是 `user_posted`（`xsec_source=pc_note`），按 cursor 翻页。
+- **契约**：`CatalogCard.AuthorID/AuthorToken`；`NoteSocial.AuthorToken/AtUsers`；`CommentItem.AuthorID/AuthorToken/AtUsers`；`NoteUser`、`UserList()`、`UserProfile`、`Profiler`。`clone.go` 已覆盖这些新字段。xhs 插件从笔记 `at_user_list`、评论 `at_users` 和 `user_info` 里取 `user_id` 和 `xsec_token`（字段名是线上实测的）。
+- **测试**：`TestXHSPeoplePages`（作者、@、评论作者的 id 和 token；otherinfo 的解析；user_posted 带 token 翻两页；从主页关注时请求的是那个用户）、`TestWaterfallPeopleAndLinks`（标题里的表情和话题；点 @、作者、卡片作者都打开对应主页，头部和笔记都对，返回回到笔记；点话题会搜索）。开发版里看到话题显示成蓝色；开发版窗口当时主人在用，所以没有点进主页截图。
+
 ## MyWXRead：分类页里搜索、继续阅读封面和条数（2026-12-17）
 
 - 分类页里搜索返回分类的书：书单页和搜索页是同一种页（`pluginPageSearch`），在书单页搜索时沿用这一页只改了 `query`，`list` 还在，而 `list` 优先。现在书单页上的搜索另开一页，返回键回到分类（`pluginSearchFor`）；扫码登录后重建页面也带上 `list`。
@@ -7,6 +15,7 @@
 - 继续阅读只有几本：插件自己的阅读记录（`weread-history.json`）是 a2d30db7 才开始写的。v0.3.21 读过的书只在 MyFanqie 的进度库里（`fanqie-shelf.json`，外部来源），不进继续阅读。首页加载后每次启动补一遍（`pluginFillReading`）：进度库里有、记录里没有的书补进来，缺书名或封面的从详情补上。
 - 云端：`/web/shelf/sync` 只有书架上的书，这个账号的网页书架本身也只有 1 本；`/web/readdata/*`、`/web/mine/readbook` 是 404，App 接口 `i.weread.qq.com/mine/readbook` 不认网页会话（401 登录超时）。网页版目前拿不到书架以外的阅读记录列表。
 - 验证：`TestReaderPluginHomeAndQRSignIn`（分类页搜索、返回）、`TestReaderPluginReadingTilesComplete`（旧进度补进来、无封面记录补全、无封面卡片打开后记录带封面），这四处逐一改回旧代码都会让测试失败。开发数据副本离屏加载首页：继续阅读从 3 本变成 14 本，全部带书名和封面地址。
+
 
 ## MyXHS 视频笔记的滚轮也切笔记，Alt+滚轮调音量；鼠标侧键返回（2026-12-17）
 

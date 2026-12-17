@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -410,5 +411,207 @@ func TestWaterfallVideoNoteWheelAndMouseBack(t *testing.T) {
 	env.tt.Frame()
 	if len(p.stack) != 0 || !env.tt.HasText("home笔记0") {
 		t.Fatalf("mouse back left the video note open: stack %d", len(p.stack))
+	}
+}
+
+// fakeCoverNotesPlugin is a screen of notes with real covers and avatars.
+type fakeCoverNotesPlugin struct{ fakeNotePlugin }
+
+func (f *fakeCoverNotesPlugin) BrowseCatalog(_ context.Context, q plugin.BrowseQuery) (plugin.BrowsePage, error) {
+	var cards []plugin.CatalogCard
+	for i := range 24 {
+		cards = append(cards, plugin.CatalogCard{
+			ID: fmt.Sprintf("n%d", i), Title: fmt.Sprintf("封面笔记%d", i), Actors: []string{"博主"}, ContentKind: plugin.ContentKindGallery,
+			PosterURL: fmt.Sprintf("https://sns-webpic-qc.xhscdn.com/cover%d.jpg", i), AvatarURL: fmt.Sprintf("https://sns-avatar-qc.xhscdn.com/a%d.jpg", i),
+			PosterAspect: 0.75,
+		})
+	}
+	return plugin.BrowsePage{Cards: cards, Page: q.Page}, nil
+}
+
+// The covers of the notes shown stay loaded while a note is open, so going
+// back shows them at once rather than loading each again.
+func TestWaterfallKeepsCoversAcrossANote(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	b, _ := plugin.BuiltinBundle("xhs")
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeCoverNotesPlugin{}
+	env.a.ensurePluginRegistry().RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.tt.SetSize(1600, 1000)
+	env.a.switchMode(pluginMode("xhs"))
+	p := env.a.activePlugin()
+	cover, avatar, big := makeJPEG(480, 640), makeJPEG(96, 96), makeJPEG(1200, 1600)
+	var mu sync.Mutex
+	fetches := map[string]int{}
+	p.img.fetch = func(u string) ([]byte, error) {
+		mu.Lock()
+		fetches[u]++
+		mu.Unlock()
+		switch {
+		case strings.Contains(u, "/cover"):
+			return cover, nil
+		case strings.Contains(u, "avatar"):
+			return avatar, nil
+		}
+		return big, nil
+	}
+	p.img.cacheDir = ""
+	env.wait(t, "notes", func() bool { return env.tt.HasText("封面笔记0") })
+	shown := func() (n int) {
+		for k, pic := range p.img.m {
+			if strings.Contains(k, "/cover") && pic.bmp != nil {
+				n++
+			}
+		}
+		return n
+	}
+	env.wait(t, "covers", func() bool { return shown() >= 12 })
+	before := shown()
+
+	if err := env.tt.Click("封面笔记0"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "note with its picture", func() bool {
+		pic := p.img.m["@gallery:https://sns-webpic-qc.xhscdn.com/1.jpg"]
+		return env.tt.HasText("好看") && pic != nil && pic.bmp != nil
+	})
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+	if got := shown(); got < before {
+		t.Fatalf("covers loaded %d before the note, %d after", before, got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for u, n := range fetches {
+		if n > 1 {
+			t.Fatalf("%s fetched %d times", u, n)
+		}
+	}
+}
+
+// fakePeoplePlugin is a note whose title has an emoji and a topic, whose
+// text mentions someone, by an author with a page.
+type fakePeoplePlugin struct {
+	fakeNotePlugin
+	lists []string
+}
+
+func (f *fakePeoplePlugin) Detail(context.Context, string) (plugin.WorkDetail, error) {
+	return plugin.WorkDetail{
+		Card:        plugin.CatalogCard{ID: "n1", Title: "只想转行[微笑R]#医学生[话题]#", ContentKind: plugin.ContentKindGallery},
+		Description: "@小威 送礼物 #露营[话题]#",
+		Images:      []plugin.GalleryImage{{URL: "https://sns-webpic-qc.xhscdn.com/1.jpg"}},
+		Social: &plugin.NoteSocial{AuthorID: "a1", AuthorToken: "TA=", AuthorName: "作者小红",
+			AtUsers: []plugin.NoteUser{{ID: "w1", Name: "小威", Token: "TW="}}},
+	}, nil
+}
+
+func (f *fakePeoplePlugin) BrowseCatalog(ctx context.Context, q plugin.BrowseQuery) (plugin.BrowsePage, error) {
+	if l := q.Filters["list"]; l != "" {
+		f.mu.Lock()
+		f.lists = append(f.lists, l)
+		f.mu.Unlock()
+		return plugin.BrowsePage{Cards: []plugin.CatalogCard{{ID: "u-" + l, Title: "主页笔记[微笑R]", Actors: []string{"作者" + l[5:7]}, AuthorID: "z" + l[5:7], ContentKind: plugin.ContentKindGallery}}, Page: q.Page}, nil
+	}
+	return f.fakeNotePlugin.BrowseCatalog(ctx, q)
+}
+
+func (f *fakePeoplePlugin) UserProfile(_ context.Context, id string) (plugin.UserProfile, error) {
+	return plugin.UserProfile{ID: id, Name: "主页" + id, RedID: "R" + id, Location: "广东", Desc: "简介", Follows: 1590, Fans: 166, Liked: 1396}, nil
+}
+
+// A title shows its emoji and topic as the site does; a mention, the
+// author's name and a topic are pressed: the first two open those people's
+// pages, with their head and notes, and 返回 comes back to the note; the
+// topic searches.
+func TestWaterfallPeopleAndLinks(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	b, _ := plugin.BuiltinBundle("xhs")
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakePeoplePlugin{}
+	env.a.ensurePluginRegistry().RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.tt.SetSize(1600, 1000)
+	env.a.switchMode(pluginMode("xhs"))
+	p := env.a.activePlugin()
+	env.wait(t, "notes", func() bool { return env.tt.HasText("home笔记0") })
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "n1", Title: "只想转行", ContentKind: plugin.ContentKindGallery})
+	env.wait(t, "note", func() bool { return env.tt.HasText("作者小红") && env.tt.HasText("@小威") && p.wf.emojis != nil })
+	env.tt.Frame()
+	if !env.tt.HasText("#医学生") || !env.tt.HasText("#露营") {
+		t.Fatalf("topics not shown as links: %q", env.tt.Texts())
+	}
+	if p.img.m["https://picasso-static.xiaohongshu.com/fe-platform/smile.png"] == nil {
+		t.Fatal("the title's emoji was not drawn as its picture")
+	}
+	for _, s := range env.tt.Texts() {
+		if strings.Contains(s, "[话题]") && !strings.Contains(s, "[微笑R]") {
+			t.Fatalf("topic markup shown raw: %q", s)
+		}
+	}
+
+	open := func(what, who, want string) {
+		t.Helper()
+		if err := env.tt.Click(what); err != nil {
+			t.Fatal(err)
+		}
+		env.wait(t, who+"'s page", func() bool {
+			top := p.top()
+			return top != nil && top.user != nil && top.user.who.ID == who && len(top.search.items) > 0 && env.tt.HasText("主页"+who) && env.tt.HasText("R"+who)
+		})
+		for _, s := range []string{"简介", "1590", "166", "1396", "获赞与收藏", "笔记"} {
+			if !env.tt.HasText(s) {
+				t.Fatalf("%s's page misses %q: %q", who, s, env.tt.Texts())
+			}
+		}
+		if p.top().search.items[0].ID != "u-"+want {
+			t.Fatalf("%s's notes = %+v", who, p.top().search.items)
+		}
+		env.tt.Key(0, ui.KeyEscape)
+		env.tt.Frame()
+		if top := p.top(); top == nil || top.gallery == nil {
+			t.Fatalf("返回 from %s's page did not come back to the note", who)
+		}
+	}
+	open("@小威", "w1", "user:w1:TW=")
+	open("作者小红", "a1", "user:a1:TA=")
+
+	// A card's author opens their page, not the note.
+	if err := env.tt.Click("@小威"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "w1's notes", func() bool { return env.tt.HasText("作者w1") })
+	if err := env.tt.Click("作者w1"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "the card author's page", func() bool {
+		top := p.top()
+		return top != nil && top.user != nil && top.user.who.ID == "zw1"
+	})
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+
+	if err := env.tt.Click("#露营"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if top := p.top(); top == nil || top.kind != pluginPageSearch || top.query != "露营" {
+		t.Fatalf("topic did not search: %+v", top)
 	}
 }

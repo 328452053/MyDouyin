@@ -2,6 +2,17 @@ package plugin
 
 import "strings"
 
+func cloneNoteUsers(in []NoteUser) []NoteUser {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]NoteUser, len(in))
+	for i, u := range in {
+		out[i] = NoteUser{ID: strings.Clone(u.ID), Name: strings.Clone(u.Name), Token: strings.Clone(u.Token)}
+	}
+	return out
+}
+
 func cloneStringSlice(in []string) []string {
 	if len(in) == 0 {
 		return nil
@@ -75,7 +86,8 @@ func cloneChannelSpecs(in []ChannelSpec) []ChannelSpec {
 func cloneCatalogCard(c CatalogCard) CatalogCard {
 	out := c
 	for _, s := range []*string{&out.ID, &out.WorkID, &out.Title, &out.ContentKind, &out.Area, &out.Language,
-		&out.PosterURL, &out.BackdropURL, &out.Remarks, &out.Description, &out.Score, &out.AvatarURL} {
+		&out.PosterURL, &out.BackdropURL, &out.Remarks, &out.Description, &out.Score, &out.AvatarURL,
+		&out.AuthorID, &out.AuthorToken} {
 		*s = strings.Clone(*s)
 	}
 	out.Genres = cloneStringSlice(c.Genres)
@@ -227,6 +239,8 @@ func cloneNoteSocial(in *NoteSocial) *NoteSocial {
 		*s = strings.Clone(*s)
 	}
 	out.Tags = cloneStringSlice(in.Tags)
+	out.AuthorToken = strings.Clone(in.AuthorToken)
+	out.AtUsers = cloneNoteUsers(in.AtUsers)
 	return &out
 }
 
