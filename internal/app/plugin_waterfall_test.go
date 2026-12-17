@@ -615,3 +615,52 @@ func TestWaterfallPeopleAndLinks(t *testing.T) {
 		t.Fatalf("topic did not search: %+v", top)
 	}
 }
+
+// 发现 in the dock and the 推荐 tab, pressed again while they show, load the
+// feed afresh from its first page, back at the top.
+func TestWaterfallPressedAgainRefreshes(t *testing.T) {
+	t.Parallel()
+	env := newPluginTestEnv(t)
+	b, _ := plugin.BuiltinBundle("xhs")
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeNotesPlugin{}
+	env.a.ensurePluginRegistry().RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+	env.tt.SetSize(1600, 1000)
+	env.a.switchMode(pluginMode("xhs"))
+	p := env.a.activePlugin()
+	env.wait(t, "notes", func() bool { return env.tt.HasText("home笔记0") })
+	firstPages := func() int {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		n := 0
+		for _, q := range fake.queries {
+			if q == "explore/home/1" {
+				n++
+			}
+		}
+		return n
+	}
+	ch, _ := p.waterfallChannel()
+	for i, press := range []func(){
+		func() { env.a.pluginWaterfallSelect(p, ch.ID) }, // the dock's 发现
+		func() {
+			if err := env.tt.Click("推荐"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		p.wf.scroll.Y = 500
+		press()
+		env.wait(t, "refreshed", func() bool { return firstPages() == i+2 && env.tt.HasText("home笔记0") })
+		if p.wf.scroll.Y != 0 {
+			t.Fatalf("press %d left the feed scrolled to %v", i, p.wf.scroll.Y)
+		}
+	}
+}

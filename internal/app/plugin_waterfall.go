@@ -201,13 +201,28 @@ func (a *app) pluginWaterfallLoad(p *pluginApp, ch plugin.ChannelSpec, more bool
 }
 
 // pluginWaterfallSelect shows a channel, from the sidebar.
+// Pressed again on the channel showing, it is refreshed, as the other modes'
+// docks are.
 func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
+	if len(p.stack) == 0 && p.root == pluginRootWaterfall {
+		if cur, ok := p.waterfallChannel(); ok && cur.ID == id {
+			a.pluginWaterfallRefresh(p, cur)
+			return
+		}
+	}
 	for len(p.stack) > 0 {
 		a.pluginPopFor(p)
 	}
 	p.root = pluginRootWaterfall
 	p.wf.chanID = id
 	a.pluginEnsureLoadedFor(p)
+}
+
+// pluginWaterfallRefresh loads the channel's tab showing afresh from its
+// first page, a new batch on a feed like 推荐, back at the top.
+func (a *app) pluginWaterfallRefresh(p *pluginApp, ch plugin.ChannelSpec) {
+	p.wf.scrollOwner = "" // the view starts its scroll over
+	a.pluginWaterfallLoad(p, ch, false)
 }
 
 // pluginWaterfallDockIcon picks a sidebar icon for a channel by its id.
@@ -255,7 +270,10 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 						rawText(c, label).FontSize(15).FontWeight(onOff(on, 600, 400)).
 							TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
 					})
-					if b.Clicked() && !on {
+					switch {
+					case b.Clicked() && on: // the tab showing, pressed again: refreshed
+						a.pluginWaterfallRefresh(p, ch)
+					case b.Clicked():
 						if p.wf.tab == nil {
 							p.wf.tab = map[string]string{}
 						}

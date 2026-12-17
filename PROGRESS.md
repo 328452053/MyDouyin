@@ -1,5 +1,9 @@
 # PROGRESS
 
+## MyXHS 再点一次「发现」或当前频道 tab 会刷新（2026-12-17）
+
+- 侧栏的频道（发现、视频、我）已经选中时再点一次，或者顶部已选中的 tab（推荐、穿搭…）再点一次，会从第一页重新加载（推荐流会换一批），并回到顶部（`pluginWaterfallSelect` → `pluginWaterfallRefresh`）。和其他模式的侧栏一样：点已选中的项就是刷新。测试 `TestWaterfallPressedAgainRefreshes`（去掉这个改动就失败）。
+
 ## MyXHS 返回不再重新加载封面；标题表情和话题；别人的主页、@、话题可点（2026-12-17）
 
 - **返回时封面重新加载**：插件的图片缓存用的是默认上限（48 张、12MB 解码后像素）。一屏瀑布流就有 20 多张封面（每张约 1.2MB）加 20 多个头像，打开笔记时的大图（最多约 8MB）一进来，封面就全被挤掉，返回后只能一张张重新加载。和 B 站 #349 是同一个问题。现在 waterfall 插件的上限改成 240 张、64MB（`pluginWaterfallPictureKeep/Budget`，`initImages`）。卡片上的头像和笔记页的头像共用一个缓存键（`@cmav:`，96），不再下载两次。测试 `TestWaterfallKeepsCoversAcrossANote`：24 张真实 JPEG 封面，打开笔记再返回，封面一张不少、没有一张被重新下载；改回默认上限时，12 张只剩 3 张。
