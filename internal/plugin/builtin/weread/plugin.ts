@@ -9,8 +9,9 @@ import {
   fetchChapterInfos, readChapterText, uploadProgress,
   importCookie as apiImportCookie, logout as apiLogout,
   fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL, fetchProgress,
+  fetchCategoryBooks,
 } from "./api";
-import type { ListBook } from "./api";
+import type { ListBook, Category } from "./api";
 
 declare const host: {
   config(): { baseUrl: string; proxyUrl: string; direct: boolean };
@@ -44,6 +45,7 @@ interface FeedSection {
   type?: string;
   title: string;
   subtitle?: string;
+  more?: string; // 「查看全部」打开的书单，即 browseCatalog 的 filters.list
   cards: CatalogCard[];
 }
 
@@ -69,22 +71,30 @@ function cardOf(b: { bookId: string; title: string; author: string; cover: strin
 
 // ---------- 首页：照网页版 weread.qq.com 的版式 ----------
 //
-// 最近热搜（type chips，热搜榜前几名）→ 在读/书架（登录后）→ 大家都在看 → 各榜单（type ranking）。
-// 任一来源失败只少一块，全部失败才报错。
+// 最近热搜（chips）→ 继续阅读（tiles，登录后）→ 猜你喜欢（batch，一行加换一批）
+// → 四个榜单（ranking，各 6 本）→ 分类（tiles）。任一来源失败只少一块，全部失败才报错。
+// 「查看全部」是 section.more，分类卡片是 content_kind "list"，都由 browseCatalog 的 filters.list 打开。
 
-const RANK_ORDER: { id: string; title: string; subtitle?: string }[] = [
+const RANK_ORDER: { id: string; title: string; subtitle: string }[] = [
   { id: "rising", title: "飙升榜", subtitle: "微信读书用户近期热读的出版书" },
   { id: "newbook", title: "新书榜", subtitle: "最近 90 天出版的热门书籍" },
-  { id: "general_novel_rising", title: "小说榜" },
-  { id: "all", title: "总榜" },
-  { id: "newrating_publish", title: "神作榜" },
-  { id: "newrating_potential_publish", title: "神作潜力榜" },
+  { id: "all", title: "总榜", subtitle: "微信读书用户最喜爱的出版书" },
+  { id: "newrating_publish", title: "神作榜", subtitle: "超过 500 人点评，推荐值≥ 90% 的出版书" },
 ];
-const HOT_CHIPS = 5;
+const HOT_CHIPS = 4;
 const PROMO_COUNT = 12;
+const RANK_ROWS = 6;
+const LIST_PAGE = 20;
 
 function listCard(b: ListBook): CatalogCard {
   return cardOf(b, b.note);
+}
+
+function categoryCard(c: Category): CatalogCard {
+  return {
+    id: "cat:" + c.id, title: c.title, content_kind: "list", poster_url: c.cover,
+    remarks: c.count ? c.count + " 本书籍" : "",
+  };
 }
 
 // homeFeed 的入参是翻页 cursor；首页是单页，直接忽略。
@@ -99,43 +109,61 @@ export async function homeFeed(_cursor: string): Promise<any> {
     throw promo.reason;
   }
   const sections: FeedSection[] = [];
-  const rankLists = ranks.status === "fulfilled" ? ranks.value : [];
+  const rankLists = ranks.status === "fulfilled" ? ranks.value.lists : [];
   const hot = rankLists.find((r) => r.id === "hot_search");
   if (hot) {
     sections.push({ id: "hot", type: "chips", title: "最近热搜", cards: hot.books.slice(0, HOT_CHIPS).map(listCard) });
   }
-  if (shelf.status === "fulfilled") {
-    const books = shelf.value;
-    const reading = books.filter((b) => b.readProgress > 0 && b.readProgress < 100);
-    const rest = books.filter((b) => !(b.readProgress > 0 && b.readProgress < 100));
-    if (reading.length) {
-      sections.push({
-        id: "reading", title: "在读",
-        cards: reading.map((b) => cardOf(b, "已读 " + b.readProgress + "%")),
-      });
-    }
-    if (rest.length) {
-      sections.push({
-        id: "shelf", title: "书架",
-        cards: rest.map((b) => cardOf(b, b.finished ? "已完结" : "")),
-      });
-    }
+  if (shelf.status === "fulfilled" && shelf.value.length) {
+    sections.push({ id: "reading", type: "tiles", title: "继续阅读", more: "shelf", cards: shelfOrder(shelf.value).map(shelfCard) });
   }
   if (promo.status === "fulfilled" && promo.value.length) {
-    sections.push({ id: "promo", title: "大家都在看", cards: promo.value.map(listCard) });
+    sections.push({ id: "promo", type: "batch", title: "猜你喜欢", cards: promo.value.map(listCard) });
   }
   for (const r of RANK_ORDER) {
     const list = rankLists.find((x) => x.id === r.id);
     if (list) {
-      sections.push({ id: "rank_" + r.id, type: "ranking", title: r.title, subtitle: r.subtitle, cards: list.books.map(listCard) });
+      sections.push({
+        id: "rank_" + r.id, type: "ranking", title: r.title, subtitle: r.subtitle, more: "rank:" + r.id,
+        cards: list.books.slice(0, RANK_ROWS).map(listCard),
+      });
     }
   }
+  const cats = ranks.status === "fulfilled" ? ranks.value.categories : [];
+  if (cats.length) {
+    sections.push({ id: "categories", type: "tiles", title: "分类", cards: cats.map(categoryCard) });
+  }
   return { sections, has_more: false };
+}
+
+// 书架：在读的排前面，卡片副标题写进度。
+function shelfOrder<T extends { readProgress: number }>(books: T[]): T[] {
+  const reading = (b: T) => b.readProgress > 0 && b.readProgress < 100;
+  return books.filter(reading).concat(books.filter((b) => !reading(b)));
+}
+
+function shelfCard(b: { bookId: string; title: string; author: string; cover: string; finished: number; readProgress: number }): CatalogCard {
+  const reading = b.readProgress > 0 && b.readProgress < 100;
+  return cardOf(b, reading ? "已读 " + b.readProgress + "%" : b.finished ? "已完结" : "");
+}
+
+// 「查看全部」与分类的完整书单：shelf → 整个书架；rank:<id> → 榜单；cat:<id> → 分类。
+async function browseList(list: string, page: number): Promise<any> {
+  if (list === "shelf") {
+    return { cards: shelfOrder(await fetchShelf()).map(shelfCard), page: 1, has_more: false };
+  }
+  const at = list.indexOf(":");
+  const kind = list.slice(0, at), id = list.slice(at + 1);
+  if (at < 0 || !id || (kind !== "rank" && kind !== "cat")) throw new Error("不认识的书单：" + list);
+  const out = await fetchCategoryBooks(id, kind === "rank", (page - 1) * LIST_PAGE);
+  return { cards: out.books.map(listCard), page, has_more: out.hasMore };
 }
 
 // ---------- 搜索 ----------
 
 export async function browseCatalog(q: any): Promise<any> {
+  const list = (q && q.filters && q.filters.list) || "";
+  if (list) return browseList(list, (q && q.page) || 1);
   const query = (q && (q.query || (q.filters && q.filters.query))) || "";
   if (!query) return { cards: [], page: 1, has_more: false };
   const page = q.page || 1;

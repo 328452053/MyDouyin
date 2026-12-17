@@ -14,8 +14,6 @@ import (
 // its logo over a centered search field with the hot searches beneath, then
 // the plugin's sections, rankings as numbered panels two to a row.
 
-const pluginRankRows = 10
-
 // pluginReaderHero is the top of a reader plugin's home.
 func (a *app) pluginReaderHero(c *ui.Context, p *pluginApp, innerW float32) {
 	prefix := "pl-" + p.id
@@ -97,64 +95,218 @@ func (a *app) pluginChipRow(c *ui.Context, p *pluginApp, key string, sec plugin.
 	})
 }
 
-// pluginRankRow lays out up to two ranking sections side by side.
+// pluginSectionHead is a home section's title with its action on the right
+// (我的书架, 换一批, 查看全部), as weread.qq.com heads them.
+func (a *app) pluginSectionHead(c *ui.Context, key, title, action string) bool {
+	clicked := false
+	ui.Row(c.Key(key)).AlignItems(ui.Center).Padding(0, 4).Children(func() {
+		rawText(c, title).FontSize(17).FontWeight(700).TextColor(pal.strong).Grow(1)
+		if action == "" {
+			return
+		}
+		b := ui.ButtonBase(c.Key(key + ":act")).Height(28).PaddingX(6).Radius(6).AlignItems(ui.Center).
+			FocusRing(false).Label(tl(action))
+		hovered := b.Hovered()
+		b.Children(func() {
+			ui.Text(c, tl(action)).FontSize(13).TextColor(onOff(hovered, pal.accent, pal.accent.Alpha(0.85))).SingleLine()
+		})
+		clicked = b.Clicked()
+	})
+	return clicked
+}
+
+// pluginOpenListFor opens a full list (a ranking's 查看全部, a category, the
+// whole shelf) as a page of covers, loaded page by page from the plugin.
+func (a *app) pluginOpenListFor(p *pluginApp, title, list string) {
+	if p == nil || strings.TrimSpace(list) == "" {
+		return
+	}
+	pg := &pluginPage{kind: pluginPageSearch, title: pluginFirstNonEmpty(title, list), list: list, search: newPluginCardList()}
+	p.push(pg)
+	a.pluginLoadSearchPage(p, pg, false)
+}
+
+const (
+	pluginTileMinW = 230
+	pluginTileRows = 2 // shelf tiles before 查看全部
+	pluginListRows = 3 // category tiles before 查看全部 · N 个
+)
+
+// pluginTiles is a grid of small cover-and-two-lines cards, four to a row
+// at full width: 继续阅读 (the shelf) and 分类.
+func (a *app) pluginTiles(c *ui.Context, p *pluginApp, key string, sec plugin.FeedSection, innerW float32) {
+	gap := float32(pluginPosterGap)
+	cols := max(1, min(4, int((innerW+gap)/(pluginTileMinW+gap))))
+	tileW := (innerW - gap*float32(cols-1)) / float32(cols)
+	lists := len(sec.Cards) > 0 && sec.Cards[0].ContentKind == plugin.ContentKindList
+	shown := cols * onOff(lists, pluginListRows, pluginTileRows)
+	expanded := p.homeExpand[sec.ID]
+	action := ""
+	switch {
+	case sec.More != "":
+		action = onOff(sec.More == "shelf", "我的书架", "查看全部")
+	case len(sec.Cards) > shown:
+		action = onOff(expanded, "收起", fmt.Sprintf("查看全部 · %d 个", len(sec.Cards)))
+	}
+	ui.Column(c.Key(key)).Gap(12).Children(func() {
+		if a.pluginSectionHead(c, key+":head", pluginFirstNonEmpty(sec.Title, sec.ID), action) {
+			if sec.More != "" {
+				a.pluginOpenListFor(p, onOff(sec.More == "shelf", tl("我的书架"), sec.Title), sec.More)
+			} else {
+				if p.homeExpand == nil {
+					p.homeExpand = map[string]bool{}
+				}
+				p.homeExpand[sec.ID] = !expanded
+			}
+		}
+		cards := sec.Cards
+		if !expanded || sec.More != "" {
+			cards = cards[:min(shown, len(cards))]
+		}
+		for i := 0; i < len(cards); i += cols {
+			ui.Row(c.Key(fmt.Sprintf("%s:row:%d", key, i))).Gap(gap).Children(func() {
+				for j, card := range cards[i:min(len(cards), i+cols)] {
+					a.pluginTile(c, p, fmt.Sprintf("%s:%d:%s", key, i+j, card.ID), card, tileW)
+				}
+			})
+		}
+	})
+}
+
+func (a *app) pluginTile(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, w float32) {
+	title := pluginFirstNonEmpty(card.Title, card.ID)
+	tile := ui.ButtonBase(c.Key(key)).Width(w).Height(92).Padding(0, 16).Gap(14).Radius(12).
+		AlignItems(ui.Center).FocusRing(false).Label(rawStr(title))
+	if card.ContentKind != plugin.ContentKindList {
+		a.coverMenu(tile, p.img, card.PosterURL, p.id, title, card.ID)
+	}
+	hovered := tile.Hovered()
+	tile.Background(onOff(hovered, pal.hover, pal.raised)).Border(1, pal.cardBorder).Children(func() {
+		a.pluginSmallCover(c, p, card.PosterURL, 42, 58)
+		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			rawText(c, title).FontSize(14.5).FontWeight(600).TextColor(onOff(hovered, pal.accent, pal.strong)).SingleLine()
+			if sub := pluginCardSubline(card); sub != "" {
+				rawText(c, sub).FontSize(12.5).TextColor(pal.muted).SingleLine()
+			}
+		})
+	})
+	if tile.Clicked() {
+		a.pluginOpenCardFor(p, card)
+	}
+}
+
+// pluginCardSubline is a book's author and its note, or a list's note.
+func pluginCardSubline(card plugin.CatalogCard) string {
+	var sub []string
+	if len(card.Actors) > 0 && strings.TrimSpace(card.Actors[0]) != "" {
+		sub = append(sub, strings.TrimSpace(card.Actors[0]))
+	}
+	if r := strings.TrimSpace(card.Remarks); r != "" {
+		sub = append(sub, r)
+	}
+	return strings.Join(sub, " · ")
+}
+
+func (a *app) pluginSmallCover(c *ui.Context, p *pluginApp, url string, w, h float32) {
+	ui.Box(c).Width(w).Height(h).Radius(4).Clip().Background(pal.well).Children(func() {
+		if p.img != nil && url != "" {
+			if bmp := p.img.getSized(url, coverEdge); bmp != nil {
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+			}
+		}
+	})
+}
+
+// pluginBatch is one row of the section's covers; 换一批 shows the next.
+func (a *app) pluginBatch(c *ui.Context, p *pluginApp, key string, sec plugin.FeedSection, cols int, cardW float32) {
+	n := len(sec.Cards)
+	if n == 0 {
+		return
+	}
+	start := p.homeBatch[sec.ID] % n
+	ui.Column(c.Key(key)).Gap(12).Children(func() {
+		if a.pluginSectionHead(c, key+":head", pluginFirstNonEmpty(sec.Title, sec.ID), onOff(n > cols, "换一批", "")) {
+			if p.homeBatch == nil {
+				p.homeBatch = map[string]int{}
+			}
+			p.homeBatch[sec.ID] = (start + cols) % n
+		}
+		cards := make([]plugin.CatalogCard, 0, cols)
+		for i := 0; i < min(cols, n); i++ {
+			cards = append(cards, sec.Cards[(start+i)%n])
+		}
+		a.pluginCardGrid(c, p, fmt.Sprintf("%s:grid:%d", key, start), cards, cols, cardW)
+	})
+}
+
+// pluginRankRow lays out the rankings under one 榜单 heading, two panels to a
+// row (one when narrow), each its top books in two columns and 查看全部.
 func (a *app) pluginRankRow(c *ui.Context, p *pluginApp, key string, secs []plugin.FeedSection, innerW float32) {
 	gap := float32(pluginPosterGap)
 	panelW := (innerW - gap) / 2
 	if innerW < 760 {
-		panelW = innerW // too narrow for two: stack them
+		panelW = innerW
 	}
-	ui.Row(c.Key(key)).Wrap().Gap(gap).AlignItems(ui.Start).Children(func() {
-		for i, sec := range secs {
-			a.pluginRankPanel(c, p, fmt.Sprintf("%s:%d:%s", key, i, sec.ID), sec, panelW)
-		}
+	ui.Column(c.Key(key)).Gap(12).Children(func() {
+		a.pluginSectionHead(c, key+":head", tl("榜单"), "")
+		ui.Row(c.Key(key + ":panels")).Wrap().Gap(gap).AlignItems(ui.Start).Children(func() {
+			for i, sec := range secs {
+				a.pluginRankPanel(c, p, fmt.Sprintf("%s:%d:%s", key, i, sec.ID), sec, panelW)
+			}
+		})
 	})
 }
 
 func (a *app) pluginRankPanel(c *ui.Context, p *pluginApp, key string, sec plugin.FeedSection, w float32) {
-	ui.Column(c.Key(key)).Width(w).Padding(18, 16, 12, 16).Gap(4).Radius(14).
+	const padX, colGap = 16, 16
+	cols := onOff(w >= 520, 2, 1)
+	itemW := (w - padX*2 - colGap*float32(cols-1)) / float32(cols)
+	ui.Column(c.Key(key)).Width(w).Padding(18, padX, 10, padX).Gap(2).Radius(14).
 		Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.End).Padding(0, 4, 8, 4).Children(func() {
+		ui.Column(c).Gap(4).Padding(0, 4, 10, 4).Children(func() {
 			rawText(c, pluginFirstNonEmpty(sec.Title, sec.ID)).FontSize(17).FontWeight(700).TextColor(pal.accent)
 			if s := strings.TrimSpace(sec.Subtitle); s != "" {
-				rawText(c, s).FontSize(12).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
+				rawText(c, s).FontSize(12).TextColor(pal.muted).SingleLine()
 			}
 		})
-		for i, card := range sec.Cards[:min(pluginRankRows, len(sec.Cards))] {
-			a.pluginRankItem(c, p, fmt.Sprintf("%s:%d:%s", key, i, card.ID), i+1, card)
+		for i := 0; i < len(sec.Cards); i += cols {
+			ui.Row(c.Key(fmt.Sprintf("%s:row:%d", key, i))).Gap(colGap).Children(func() {
+				for j, card := range sec.Cards[i:min(len(sec.Cards), i+cols)] {
+					a.pluginRankItem(c, p, fmt.Sprintf("%s:%d:%s", key, i+j, card.ID), i+j+1, card, itemW)
+				}
+			})
+		}
+		if sec.More != "" {
+			more := ui.ButtonBase(c.Key(key + ":more")).Height(36).PaddingX(4).Gap(4).Radius(6).AlignItems(ui.Center).
+				FocusRing(false).Label(tl("查看全部"))
+			hovered := more.Hovered()
+			more.Children(func() {
+				ui.Text(c, tl("查看全部")).FontSize(13).TextColor(onOff(hovered, pal.accent, pal.muted))
+				rawText(c, "›").FontSize(14).TextColor(onOff(hovered, pal.accent, pal.muted))
+			})
+			if more.Clicked() {
+				a.pluginOpenListFor(p, sec.Title, sec.More)
+			}
 		}
 	})
 }
 
-func (a *app) pluginRankItem(c *ui.Context, p *pluginApp, key string, rank int, card plugin.CatalogCard) {
+func (a *app) pluginRankItem(c *ui.Context, p *pluginApp, key string, rank int, card plugin.CatalogCard, w float32) {
 	title := pluginFirstNonEmpty(card.Title, card.ID)
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Height(76).Padding(0, 6).Gap(12).Radius(10).
+	row := ui.ButtonBase(c.Key(key)).Width(w).Height(96).Padding(0, 6).Gap(12).Radius(10).
 		AlignItems(ui.Center).FocusRing(false).Label(rawStr(title))
-	if p != nil {
-		a.coverMenu(row, p.img, card.PosterURL, p.id, title, card.ID)
-	}
+	a.coverMenu(row, p.img, card.PosterURL, p.id, title, card.ID)
 	hovered := row.Hovered()
 	row.Background(onOff(hovered, pal.hover, ui.Transparent)).Children(func() {
-		rawText(c, strconv.Itoa(rank)).Width(26).FontSize(onOff(rank <= 3, float32(19), 16)).FontWeight(800).
-			TextColor(onOff(rank <= 3, pal.accent, pal.muted)).TextAlign(ui.Center)
-		ui.Box(c).Width(44).Height(62).Radius(4).Clip().Background(pal.well).Children(func() {
-			if p != nil && p.img != nil && card.PosterURL != "" {
-				if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
-				}
-			}
-		})
-		ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			rawText(c, title).FontSize(14).FontWeight(600).TextColor(onOff(hovered, pal.accent, pal.strong)).SingleLine()
-			var sub []string
+		a.pluginSmallCover(c, p, card.PosterURL, 52, 74)
+		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			rawText(c, strconv.Itoa(rank)+"  "+title).FontSize(14).FontWeight(600).
+				TextColor(onOff(hovered, pal.accent, pal.strong)).SingleLine()
 			if len(card.Actors) > 0 && strings.TrimSpace(card.Actors[0]) != "" {
-				sub = append(sub, strings.TrimSpace(card.Actors[0]))
+				rawText(c, card.Actors[0]).FontSize(12).TextColor(pal.muted).SingleLine()
 			}
 			if r := strings.TrimSpace(card.Remarks); r != "" {
-				sub = append(sub, r)
-			}
-			if len(sub) > 0 {
-				rawText(c, strings.Join(sub, " · ")).FontSize(12).TextColor(pal.muted).SingleLine()
+				rawText(c, r).FontSize(12).TextColor(pal.muted).SingleLine()
 			}
 		})
 	})

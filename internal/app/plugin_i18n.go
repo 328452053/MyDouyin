@@ -315,6 +315,8 @@ func init() {
 	enText["请在浏览器登录 %s 后重试"] = "Sign in to %s in your browser and retry"
 	enText["去登录 / 导入 Cookie"] = "Sign in / import Cookie"
 	enText["书架还是空的，去搜索框找一本书"] = "The shelf is empty — find a book in the search field"
+	enText["查看全部"] = "See all"
+	enText["查看全部 · %d 个"] = "See all · %d"
 	enText["书架与阅读"] = "Shelf & reading"
 	enText["首页同步书架，点书直接阅读；字号和行距在阅读页顶部调整"] = "Home syncs your shelf; open a book to read; font size and line height sit atop the reader"
 }

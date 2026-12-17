@@ -19,17 +19,31 @@ type fakeShelfPlugin struct {
 	mu       sync.Mutex
 	polls    int
 	signedIn bool
+	lists    []string // the full lists asked for
+}
+
+func (f *fakeShelfPlugin) BrowseCatalog(_ context.Context, q plugin.BrowseQuery) (plugin.BrowsePage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists = append(f.lists, q.Filters["list"])
+	return plugin.BrowsePage{Cards: []plugin.CatalogCard{{ID: "70", Title: "书单里的书 " + q.Filters["list"]}}, Page: 1}, nil
 }
 
 func (f *fakeShelfPlugin) HomeFeed(context.Context, string) (plugin.HomeFeed, error) {
 	book := func(id, title string) plugin.CatalogCard {
 		return plugin.CatalogCard{ID: id, Title: title, Actors: []string{"作者"}, Remarks: "322 人在读"}
 	}
+	var promo, cats []plugin.CatalogCard
+	for i := range 20 {
+		promo = append(promo, book(fmt.Sprint(100+i), fmt.Sprintf("猜你喜欢第%d本", i)))
+		cats = append(cats, plugin.CatalogCard{ID: fmt.Sprintf("cat:%d", i), Title: fmt.Sprintf("分类%d", i), ContentKind: plugin.ContentKindList, Remarks: "100 本书籍"})
+	}
 	return plugin.HomeFeed{Sections: []plugin.FeedSection{
 		{ID: "hot", Type: "chips", Title: "最近热搜", Cards: []plugin.CatalogCard{book("9", "瘸腿的先进去")}},
-		{ID: "promo", Title: "大家都在看", Cards: []plugin.CatalogCard{book("1", "明朝那些事儿")}},
-		{ID: "rank_rising", Type: "ranking", Title: "飙升榜", Subtitle: "微信读书用户近期热读的出版书", Cards: []plugin.CatalogCard{book("2", "这就是人性")}},
-		{ID: "rank_newbook", Type: "ranking", Title: "新书榜", Cards: []plugin.CatalogCard{book("3", "农民自杀研究")}},
+		{ID: "promo", Type: "batch", Title: "猜你喜欢", Cards: promo},
+		{ID: "rank_rising", Type: "ranking", Title: "飙升榜", Subtitle: "微信读书用户近期热读的出版书", More: "rank:rising", Cards: []plugin.CatalogCard{book("2", "这就是人性")}},
+		{ID: "rank_newbook", Type: "ranking", Title: "新书榜", More: "rank:newbook", Cards: []plugin.CatalogCard{book("3", "农民自杀研究")}},
+		{ID: "categories", Type: "tiles", Title: "分类", Cards: cats},
 	}}, nil
 }
 
@@ -75,7 +89,7 @@ func TestReaderPluginHomeAndQRSignIn(t *testing.T) {
 		p := env.a.activePlugin()
 		return p != nil && p.id == "weread" && p.homeLoaded && p.authChecked && !p.authLoading
 	})
-	for _, text := range []string{"瘸腿的先进去", "大家都在看", "明朝那些事儿", "飙升榜", "新书榜", "1", "扫码登录"} {
+	for _, text := range []string{"瘸腿的先进去", "猜你喜欢", "猜你喜欢第0本", "榜单", "飙升榜", "新书榜", "1  这就是人性", "分类0", "查看全部 · 20 个", "扫码登录"} {
 		if !env.tt.HasText(text) {
 			t.Fatalf("home misses %q: %q", text, env.tt.Texts())
 		}
@@ -92,6 +106,52 @@ func TestReaderPluginHomeAndQRSignIn(t *testing.T) {
 	if env.tt.HasText("扫码登录") {
 		t.Fatalf("signed-in home still offers 扫码登录: %q", env.tt.Texts())
 	}
+
+	env.wait(t, "home reloaded signed in", func() bool { return p.homeLoaded && !p.homeLoading })
+	env.tt.SetSize(1400, 2400) // the whole home in view
+	env.tt.Frame()
+
+	// One row of 猜你喜欢 at a time, as the page is short: 换一批 brings the next.
+	cols := 0
+	for env.tt.HasText(fmt.Sprintf("猜你喜欢第%d本", cols)) {
+		cols++
+	}
+	if cols < 3 || cols > 7 {
+		t.Fatalf("猜你喜欢 shows %d covers, want one row: %q", cols, env.tt.Texts())
+	}
+	if err := env.tt.Click("换一批"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if env.tt.HasText("猜你喜欢第0本") || !env.tt.HasText(fmt.Sprintf("猜你喜欢第%d本", cols)) {
+		t.Fatalf("换一批: %q", env.tt.Texts())
+	}
+	// 分类 shows three rows, the rest on 查看全部.
+	if env.tt.HasText("分类19") {
+		t.Fatalf("分类 shows all 20 before 查看全部: %q", env.tt.Texts())
+	}
+	if err := env.tt.Click("查看全部 · 20 个"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if !env.tt.HasText("分类19") {
+		t.Fatalf("查看全部 left 分类 short: %q", env.tt.Texts())
+	}
+
+	// A ranking's 查看全部 and a category open their full lists.
+	if err := env.tt.Click("查看全部"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "ranking list", func() bool { return env.tt.HasText("书单里的书 rank:rising") })
+	if !env.tt.HasText("飙升榜") {
+		t.Fatalf("list page title: %q", env.tt.Texts())
+	}
+	env.a.pluginEscape()
+	env.wait(t, "home again", func() bool { return p.top() == nil })
+	if err := env.tt.Click("分类3"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "category list", func() bool { return env.tt.HasText("书单里的书 cat:3") })
 }
 
 // A plugin's Cookie import takes DevTools "Copy as cURL" as well as a header.
@@ -112,7 +172,8 @@ func TestPluginCookieFromInput(t *testing.T) {
 // (on another device) in chapter 2 at paragraph 40.
 type fakeBookPlugin struct {
 	fakeShelfPlugin
-	saved []plugin.ChapterProgress
+	saved  []plugin.ChapterProgress
+	locked bool // every chapter a short preview behind a paywall
 }
 
 func (f *fakeBookPlugin) AllEpisodes(context.Context, string) ([]plugin.EpisodeItem, error) {
@@ -129,8 +190,14 @@ func (f *fakeBookPlugin) ReadChapter(_ context.Context, bookID, itemID string) (
 		paras[i] = fmt.Sprintf("%s 第%d段，读书的人读到这里。", itemID, i)
 	}
 	ch := plugin.ChapterContent{BookID: bookID, ItemID: itemID, Title: "第" + strconv.Itoa(idx+1) + "章", Paragraphs: paras, Index: idx, Total: 2}
+	if f.locked {
+		ch.Paragraphs, ch.Locked, ch.Notice, ch.Paragraph = paras[:3], true, "这一章需要在微信读书里购买或开通会员后才能读", 0
+	}
 	if itemID == "c2" {
-		ch.PrevID, ch.Paragraph = "c1", 40
+		ch.PrevID = "c1"
+		if !f.locked {
+			ch.Paragraph = 40
+		}
 	} else {
 		ch.NextID = "c2"
 	}
@@ -147,8 +214,8 @@ func (f *fakeBookPlugin) SaveChapterProgress(_ context.Context, p plugin.Chapter
 // A reader plugin's book opens in MyFanqie's reader on the plugin's page, at
 // the plugin's record; leaving uploads the position to the plugin and keeps
 // it locally, without the book turning up on MyFanqie's own lists.
-func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
-	t.Parallel()
+func newBookPluginEnv(t *testing.T, fake *fakeBookPlugin) (*pluginTestEnv, *pluginApp) {
+	t.Helper()
 	env := newPluginTestEnv(t)
 	fqDir := t.TempDir()
 	env.a.newFQService = func(cfg fq.Config) (*fq.Service, error) {
@@ -159,7 +226,6 @@ func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
 	}
 	reg := env.a.ensurePluginRegistry()
 	m, _ := reg.Manifest("weread")
-	fake := &fakeBookPlugin{}
 	reg.RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
 		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
 		return fake, nil
@@ -167,7 +233,13 @@ func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
 	internPluginManifest(m)
 	env.a.switchMode(pluginMode("weread"))
 	env.wait(t, "home", func() bool { p := env.a.activePlugin(); return p != nil && p.homeLoaded })
-	p := env.a.activePlugin()
+	return env, env.a.activePlugin()
+}
+
+func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
+	t.Parallel()
+	fake := &fakeBookPlugin{}
+	env, p := newBookPluginEnv(t, fake)
 
 	// Watch history from before (chapter 1) does not decide where a book opens.
 	p.hist.Put(plugin.HistoryEntry{VariantID: "b1", Title: "一本书", EpisodeID: "c1", EpisodeNum: 1})
@@ -202,4 +274,29 @@ func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
 			t.Fatalf("MyFanqie's recents list the plugin's book: %+v", it)
 		}
 	}
+}
+
+// A locked chapter in the two-page spread: its card says the plugin's reason
+// and signs in to the plugin, and 重新加载 on the left page, which replaces
+// the chapter while the spread is drawn, does not take the window down.
+func TestReaderPluginLockedChapterInDualSpread(t *testing.T) {
+	t.Parallel()
+	env, p := newBookPluginEnv(t, &fakeBookPlugin{locked: true})
+	env.tt.SetSize(1400, 900)
+	env.a.fqPageMode = fqPageModeDouble
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书"})
+	env.wait(t, "the locked chapter", func() bool {
+		return env.a.fqHosted() && env.a.fq.reader.chapter != nil && env.tt.HasText("重新加载")
+	})
+	env.tt.Frame()
+	if !env.tt.HasText("这一章需要在微信读书里购买或开通会员后才能读") || env.tt.HasText("登录网页账号") || env.tt.HasText("配置外部解析 / 书源") {
+		t.Fatalf("locked card: %q", env.tt.Texts())
+	}
+	if !env.tt.HasText("本章完") {
+		t.Fatalf("want the spread's right page (本章完) drawn after the card: %q", env.tt.Texts())
+	}
+	if err := env.tt.Click("重新加载"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "reloaded", func() bool { return env.a.fq.reader.chapter != nil && env.tt.HasText("重新加载") })
 }

@@ -112,6 +112,7 @@ func cloneHomeFeed(hf HomeFeed) HomeFeed {
 				Type:     strings.Clone(s.Type),
 				Title:    strings.Clone(s.Title),
 				Subtitle: strings.Clone(s.Subtitle),
+				More:     strings.Clone(s.More),
 				Cards:    cloneCatalogCards(s.Cards),
 			}
 		}

@@ -1067,6 +1067,10 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 	if p == nil {
 		return
 	}
+	if card.ContentKind == plugin.ContentKindList {
+		a.pluginOpenListFor(p, card.Title, card.ID)
+		return
+	}
 	if p.hist != nil && strings.TrimSpace(card.ID) != "" {
 		if saved, ok := p.hist.Get(strings.TrimSpace(card.ID)); ok {
 			if card.Title == "" {

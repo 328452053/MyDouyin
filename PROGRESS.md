@@ -1,5 +1,13 @@
 # PROGRESS
 
+## MyWXRead 首页收紧成网页版版式 + 分类；修双页阅读点「重新加载」崩溃（2026-12-17）
+
+- **首页对齐 weread.qq.com**（ego lite 对照网页截图）：最近热搜 4 个 → 继续阅读（书架，小横卡 4 列 2 行，右上「我的书架」看全部）→ 猜你喜欢（一行封面 +「换一批」）→ 榜单（只留网页的 4 个：飙升/新书/总榜/神作，每个 6 本两列，底部「查看全部」）→ **分类**（22 个，小横卡显示封面和「N 本书籍」，先显示 3 行，「查看全部 · 22 个」展开）。原来 12 张大封面 + 6 个榜单各 10 行，页面约 5 屏，现在约 2 屏。
+- 契约只加两样：`FeedSection.More`（查看全部对应的书单 id）和卡片 `content_kind: "list"`（分类卡片），都由 `browseCatalog` 的 `filters.list` 打开：`shelf`、`rank:<id>`（`/web/bookListInCategory/<id>?rank=1&maxIndex=`）、`cat:<id>`（同接口不带 rank），每页 20 本可继续加载。分类数据来自 `/api/rank/indexPage`（与榜单同一个请求）。桌面新增 section 类型 `tiles`、`batch`（`internal/app/plugin_reader_home.go`）；TV 端过滤掉 list 卡片（TV 没有书单页）。
+- 触发入口：桌面 MyWXRead 首页 → `pluginHomeView`；点分类卡片或「查看全部」→ `pluginOpenListFor` → 书单页（复用搜索结果页，标题是榜单/分类名）。
+- **崩溃修复**：用户 13:55 的 crash.log 是 `fqReaderDualLeaf` 空指针（`fq_dual_page.go:882`）。双页模式下左页的按钮（锁定卡片的「重新加载」、章末「下一章」）在绘制中途同步换章，右页随后读到 nil 章节。`fqReaderDualBody` 画完左页后发现章节变了就停止本帧绘制。番茄自己的书同样会触发，是番茄阅读器的老问题。双页锁定卡片也改成和单页共用 `fqLockedCopy`/`fqLockedActions`：微信读书的书显示插件给的原因，「登录」走微信读书扫码，不再出现番茄的「登录网页账号 / 配置外部解析」。
+- 验证：`TestWeReadHomeMirrorsWebIndex`（分区顺序、分类解析、分类书单第 2 页请求 maxIndex=20）、`TestReaderPluginHomeAndQRSignIn`（猜你喜欢一行、换一批、分类展开、查看全部与分类打开书单）、`TestReaderPluginLockedChapterInDualSpread`（去掉守卫时复现同一个 `fq_dual_page.go:882` 崩溃，加上后通过）。开发版实测首页、「精品小说」分类书单、飙升榜全部书单都正常。
+
 ## MyWXRead 用番茄阅读器读书 + 进度同步微信读书（2026-12-17）
 
 - **桌面阅读复用 MyFanqie 阅读器**：`internal/fq` 新增外部书源（`fq.ExternalSource`，id 前缀 `plugin-`，见 `internal/fq/external.go`），`Service.BookDetail/Directory/Chapter` 把 `plugin-weread` 路由到插件的 `detail/allEpisodes/readChapter`。点开微信读书的书 → `pluginOpenReaderWork`（`internal/app/plugin_reader.go`）注册书源并调用 `fqOpenChapterAt`，番茄阅读器在插件页全屏渲染（`pluginView` → `pluginReaderView` → `fqReaderView`）：整章分页/双页、翻页手势与点击区、五套背景与字体、自动阅读、听书（非番茄官方音色）、书签、书内查找、目录抽屉、本地续读都直接沿用。番茄专属的段评/评论按钮对外部书源隐藏；锁定卡片显示插件给的原因，「登录」走插件的扫码登录；右下角来源显示「微信读书」。

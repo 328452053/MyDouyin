@@ -289,12 +289,19 @@ type CatalogCard struct {
 }
 
 type FeedSection struct {
-	ID       string        `json:"id"`
-	Type     string        `json:"type,omitempty"`
-	Title    string        `json:"title"`
-	Subtitle string        `json:"subtitle,omitempty"`
-	Cards    []CatalogCard `json:"cards"`
+	ID       string `json:"id"`
+	Type     string `json:"type,omitempty"`
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle,omitempty"`
+	// More names the full list behind the section's 查看全部, opened through
+	// BrowseCatalog with Filters["list"]; cards of ContentKind "list" open the
+	// list named by their ID the same way.
+	More  string        `json:"more,omitempty"`
+	Cards []CatalogCard `json:"cards"`
 }
+
+// ContentKindList marks a card that opens a list of works (a category), not a work.
+const ContentKindList = "list"
 
 type HomeFeed struct {
 	Sections   []FeedSection `json:"sections"`
@@ -563,19 +570,19 @@ type CommentReplyItem struct {
 // previews. ReplyCursor/ReplyHasMore continue expansion of the root comment
 // named by RootID.
 type CommentsPage struct {
-	Comments     []CommentItem       `json:"comments"`
-	Cursor       string              `json:"cursor,omitempty"`
-	HasMore      bool                `json:"has_more,omitempty"`
-	RootID       string              `json:"root_id,omitempty"`
-	Replies      []CommentReplyItem  `json:"replies,omitempty"`
-	ReplyCursor  string              `json:"reply_cursor,omitempty"`
-	ReplyHasMore bool                `json:"reply_has_more,omitempty"`
+	Comments     []CommentItem      `json:"comments"`
+	Cursor       string             `json:"cursor,omitempty"`
+	HasMore      bool               `json:"has_more,omitempty"`
+	RootID       string             `json:"root_id,omitempty"`
+	Replies      []CommentReplyItem `json:"replies,omitempty"`
+	ReplyCursor  string             `json:"reply_cursor,omitempty"`
+	ReplyHasMore bool               `json:"reply_has_more,omitempty"`
 }
 
 // CommentPostInput is one comment or reply submitted to the plugin.
 type CommentPostInput struct {
-	WorkID       string `json:"work_id"`
-	Text         string `json:"text"`
+	WorkID          string `json:"work_id"`
+	Text            string `json:"text"`
 	TargetCommentID string `json:"target_comment_id,omitempty"`
 }
 

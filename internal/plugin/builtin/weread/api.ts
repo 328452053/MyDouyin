@@ -269,23 +269,55 @@ export interface RankList {
   books: ListBook[];
 }
 
-export async function fetchRanks(): Promise<RankList[]> {
+export interface Category {
+  id: string;
+  title: string;
+  count: number;
+  cover: string;
+}
+
+// 榜单与分类里的一本书：推荐值优先（网页榜单就这么写），没有评分时写在读人数。
+function rankedBook(x: any): ListBook {
+  const b = x.bookInfo || x;
+  const r = Number(b.newRating) || 0;
+  const n = Number(x.readingCount) || 0;
+  const note = r ? "推荐值 " + (r / 10).toFixed(1) + "%"
+    : n ? (n >= 10000 ? (n / 10000).toFixed(1) + " 万人在读" : n + " 人在读") : "";
+  return { bookId: String(b.bookId || ""), title: b.title || "", author: b.author || "", cover: coverURL(b.cover), note };
+}
+
+// /api/rank/indexPage 一次给齐首页的榜单（带 lectureBooks 的一组）和分类：
+// 分类是另一组里 rank=0 的项，外加单独成组的男生/女生小说，共 22 个，与网页「查看全部 · 22 个」一致。
+export async function fetchRanks(): Promise<{ lists: RankList[]; categories: Category[] }> {
   const out = await webGet("/api/rank/indexPage", {});
   const lists: RankList[] = [];
+  const categories: Category[] = [];
   for (const group of out.data || []) {
-    for (const c of group.categories || []) {
-      const books: ListBook[] = (c.lectureBooks || []).map((x: any) => {
-        const b = x.bookInfo || x;
-        const n = Number(x.readingCount) || 0;
-        return {
-          bookId: String(b.bookId || ""), title: b.title || "", author: b.author || "",
-          cover: coverURL(b.cover), note: n ? (n >= 10000 ? (n / 10000).toFixed(1) + " 万人在读" : n + " 人在读") : "",
-        };
-      }).filter((b: ListBook) => b.bookId);
-      if (c.CategoryId && books.length) lists.push({ id: String(c.CategoryId), title: c.title || "", books });
+    for (const c of group.categories || [group]) {
+      if (!c || !c.CategoryId) continue;
+      if (c.lectureBooks) {
+        const books = c.lectureBooks.map(rankedBook).filter((b: ListBook) => b.bookId);
+        if (books.length) lists.push({ id: String(c.CategoryId), title: c.title || "", books });
+      } else if (!Number(c.rank) && c.title) {
+        categories.push({
+          id: String(c.CategoryId), title: c.title, count: Number(c.totalCount) || 0,
+          cover: coverURL((c.covers || [])[0]),
+        });
+      }
     }
   }
-  return lists;
+  return { lists, categories };
+}
+
+// 榜单（rank=1）或分类的完整书单，每页 20 本，offset 即网页的 maxIndex。
+export async function fetchCategoryBooks(id: string, rank: boolean, offset: number): Promise<{ books: ListBook[]; hasMore: boolean }> {
+  const params: Record<string, string | number> = { maxIndex: offset };
+  if (rank) params.rank = 1;
+  const out = await webGet("/web/bookListInCategory/" + encodeURIComponent(id), params);
+  return {
+    books: (out.books || []).map(rankedBook).filter((b: ListBook) => b.bookId),
+    hasMore: !!out.hasMore,
+  };
 }
 
 // ---------- 书架 ----------

@@ -833,6 +833,9 @@ func (a *app) fqReaderDualBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fq
 			rightIdx := leftIdx + 1
 
 			a.fqReaderDualLeaf(c, f, rd, rp, nb, layout, leftIdx, totalPages, false, fontSize, lineH)
+			if rd.chapter != ch || rd.bookLayout != layout {
+				return // a button on the left page (重新加载, 下一章) replaced the chapter; the next frame draws it
+			}
 			a.fqReaderDualSpine(c, rp, layout.spineGap)
 			if rightIdx < totalPages {
 				a.fqReaderDualLeaf(c, f, rd, rp, nb, layout, rightIdx, totalPages, true, fontSize, lineH)
@@ -1094,16 +1097,7 @@ func (a *app) fqReaderDualHeader(c *ui.Context, rd *fqReaderState, rp fqReaderPa
 }
 
 func (a *app) fqReaderDualLockedCard(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, ch *fq.ChapterContent) {
-	isPaid := ch.LockReason == fq.LockReasonPaid || ch.PaidPublication || ch.PaidStory
-	title := "试读结束"
-	if len(rd.trimmedParas) == 0 {
-		title = "受限章节"
-	}
-	body := "默认阅读通道暂不可用，当前已回退网页试读；可点击重新加载，或登录 SVIP 网页账号 / 配置外部解析"
-	if isPaid {
-		title = "付费章节"
-		body = "当前为付费章节，仅支持阅读已授权内容"
-	}
+	title, body, isPaid := a.fqLockedCopy(rd, ch)
 	ui.Column(c.Key("fq-rd-locked")).Padding(14, 16).Gap(9).Radius(12).AlignItems(ui.Center).
 		Background(rp.chrome).Border(1, rp.accent.Alpha(0.28)).Children(func() {
 		ui.Box(c).Size(32, 32).Radius(16).Center().Background(rp.accent.Alpha(0.12)).Children(func() {
@@ -1112,17 +1106,7 @@ func (a *app) fqReaderDualLockedCard(c *ui.Context, rd *fqReaderState, rp fqRead
 		ui.Text(c, tl(title)).FontSize(14).FontWeight(700).TextColor(rp.strong)
 		ui.Text(c, tl(body)).FontSize(12).LineHeight(1.48).TextColor(rp.muted).TextAlign(ui.Center).MaxWidth(420)
 		ui.Row(c).Gap(8).Justify(ui.Center).AlignItems(ui.Center).Wrap().Children(func() {
-			if fqReaderPrimaryBtn(c.Key("fq-rd-lock-login"), rp, iconUser, "登录网页账号").HandleInput(fqShieldPointer).Clicked() {
-				a.fqOpenAuthDialog()
-			}
-			if !isPaid {
-				if fqReaderOutlineBtn(c.Key("fq-rd-lock-src"), rp, iconLayers, "配置外部解析 / 书源").HandleInput(fqShieldPointer).Clicked() {
-					a.fqOpenSourcesDialog()
-				}
-			}
-			if fqReaderOutlineBtn(c.Key("fq-rd-lock-reload"), rp, nil, "重新加载").HandleInput(fqShieldPointer).Clicked() {
-				a.fqOpenChapterAt(rd.sourceID, rd.bookID, rd.itemID, rd.order, -1, false, true)
-			}
+			a.fqLockedActions(c, rd, rp, isPaid)
 		})
 	})
 }

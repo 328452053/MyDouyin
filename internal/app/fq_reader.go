@@ -2634,23 +2634,48 @@ func (a *app) fqReaderFontBanner(c *ui.Context, f *fqApp, rd *fqReaderState, rp 
 	})
 }
 
-func (a *app) fqReaderLockedCard(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, ch *fq.ChapterContent) {
-	isPaid := ch.LockReason == fq.LockReasonPaid || ch.PaidPublication || ch.PaidStory
-	title := "试读结束"
+// fqLockedCopy is a locked chapter's heading and explanation; a reader
+// plugin's book (MyWXRead) gives its own reason.
+func (a *app) fqLockedCopy(rd *fqReaderState, ch *fq.ChapterContent) (title, body string, isPaid bool) {
+	isPaid = ch.LockReason == fq.LockReasonPaid || ch.PaidPublication || ch.PaidStory
+	title = "试读结束"
 	if len(rd.trimmedParas) == 0 {
 		title = "受限章节"
 	}
-	body := "默认阅读通道暂不可用，当前已回退网页试读；可点击重新加载，或登录 SVIP 网页账号 / 配置外部解析"
+	body = "默认阅读通道暂不可用，当前已回退网页试读；可点击重新加载，或登录 SVIP 网页账号 / 配置外部解析"
 	if isPaid {
 		title = "付费章节"
 		body = "当前为付费章节，仅支持阅读已授权内容"
 	}
-	// A reader plugin's book: its own reason, and its own sign-in.
-	plugin := a.pluginOfSource(rd.sourceID)
-	if plugin != nil && strings.TrimSpace(ch.LockReason) != "" {
+	if a.pluginOfSource(rd.sourceID) != nil && strings.TrimSpace(ch.LockReason) != "" {
 		body = ch.LockReason
 	}
+	return title, body, isPaid
+}
 
+// fqLockedActions are a locked chapter's buttons: sign in (to Fanqie, or to
+// the reader plugin the book comes from), sources, reload.
+func (a *app) fqLockedActions(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, isPaid bool) {
+	plugin := a.pluginOfSource(rd.sourceID)
+	if plugin != nil {
+		if !plugin.authInfo.SignedIn && fqReaderPrimaryBtn(c.Key("fq-rd-lock-plogin"), rp, iconUser, "登录").HandleInput(fqShieldPointer).Clicked() {
+			a.pluginOpenAuth(plugin)
+		}
+	} else if fqReaderPrimaryBtn(c.Key("fq-rd-lock-login"), rp, iconUser, "登录网页账号").HandleInput(fqShieldPointer).Clicked() {
+		a.fqOpenAuthDialog()
+	}
+	if !isPaid && plugin == nil {
+		if fqReaderOutlineBtn(c.Key("fq-rd-lock-src"), rp, iconLayers, "配置外部解析 / 书源").HandleInput(fqShieldPointer).Clicked() {
+			a.fqOpenSourcesDialog()
+		}
+	}
+	if fqReaderOutlineBtn(c.Key("fq-rd-lock-reload"), rp, nil, "重新加载").HandleInput(fqShieldPointer).Clicked() {
+		a.fqOpenChapterAt(rd.sourceID, rd.bookID, rd.itemID, rd.order, -1, false, true)
+	}
+}
+
+func (a *app) fqReaderLockedCard(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, ch *fq.ChapterContent) {
+	title, body, isPaid := a.fqLockedCopy(rd, ch)
 	ui.Column(c.Key("fq-rd-locked")).Margin(6, 0, 20, 0).AlignItems(ui.Stretch).Children(func() {
 		if len(rd.trimmedParas) > 0 {
 			ui.Box(c).Height(32).Margin(-32, 0, 0, 0).
@@ -2664,21 +2689,7 @@ func (a *app) fqReaderLockedCard(c *ui.Context, rd *fqReaderState, rp fqReaderPa
 			ui.Text(c, tl(title)).FontSize(15).FontWeight(700).TextColor(rp.strong)
 			ui.Text(c, tl(body)).FontSize(13).LineHeight(1.55).TextColor(rp.muted).TextAlign(ui.Center).MaxWidth(440)
 			ui.Row(c).Margin(4, 0, 0, 0).Gap(10).Justify(ui.Center).AlignItems(ui.Center).Wrap().Children(func() {
-				if plugin != nil {
-					if !plugin.authInfo.SignedIn && fqReaderPrimaryBtn(c.Key("fq-rd-lock-plogin"), rp, iconUser, "登录").HandleInput(fqShieldPointer).Clicked() {
-						a.pluginOpenAuth(plugin)
-					}
-				} else if fqReaderPrimaryBtn(c.Key("fq-rd-lock-login"), rp, iconUser, "登录网页账号").HandleInput(fqShieldPointer).Clicked() {
-					a.fqOpenAuthDialog()
-				}
-				if !isPaid && plugin == nil {
-					if fqReaderOutlineBtn(c.Key("fq-rd-lock-src"), rp, iconLayers, "配置外部解析 / 书源").HandleInput(fqShieldPointer).Clicked() {
-						a.fqOpenSourcesDialog()
-					}
-				}
-				if fqReaderOutlineBtn(c.Key("fq-rd-lock-reload"), rp, nil, "重新加载").HandleInput(fqShieldPointer).Clicked() {
-					a.fqOpenChapterAt(rd.sourceID, rd.bookID, rd.itemID, rd.order, -1, false, true)
-				}
+				a.fqLockedActions(c, rd, rp, isPaid)
 			})
 		})
 	})

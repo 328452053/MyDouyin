@@ -536,6 +536,7 @@ type pluginPage struct {
 	kind    pluginPageKind
 	title   string
 	query   string
+	list    string // a full list (查看全部, a category) instead of a search
 	search  *pluginCardList
 	player  *pluginPlayer
 	gallery *pluginGallery
@@ -559,6 +560,8 @@ type pluginApp struct {
 
 	homeSections []plugin.FeedSection
 	homeSeenSec  map[string]bool
+	homeBatch    map[string]int  // a "batch" section's first card shown (换一批)
+	homeExpand   map[string]bool // a "tiles" section shows all its cards
 	homeCursor   string
 	homeHasMore  bool
 	homeLoaded   bool
@@ -1408,15 +1411,15 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 	l.loading = true
 	l.err = ""
 	gen := l.gen
-	query := pg.query
+	query, list := pg.query, pg.list
 	inst := p.inst
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
-		res, err := inst.BrowseCatalog(ctx, plugin.BrowseQuery{
-			Query: query,
-			Page:  reqPage,
-			Limit: pluginCatalogPageLimit,
-		})
+		bq := plugin.BrowseQuery{Query: query, Page: reqPage, Limit: pluginCatalogPageLimit}
+		if list != "" {
+			bq = plugin.BrowseQuery{Page: reqPage, Limit: pluginCatalogPageLimit, Filters: map[string]string{"list": list}}
+		}
+		res, err := inst.BrowseCatalog(ctx, bq)
 		cancel()
 		a.post(func() {
 			if !a.pluginAlive(p) || l.gen != gen {

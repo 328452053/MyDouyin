@@ -379,6 +379,8 @@ func (p *pluginMode) homeFeed(ctx context.Context, cursor string) (FeedPage, err
 	}
 	var out FeedPage
 	for _, sec := range hf.Sections {
+		// TV opens works only; a list card (a reader plugin's category) has no page there.
+		sec.Cards = slices.DeleteFunc(slices.Clone(sec.Cards), func(c plugin.CatalogCard) bool { return c.ContentKind == plugin.ContentKindList })
 		if len(sec.Cards) == 0 {
 			continue
 		}

@@ -361,13 +361,26 @@ func TestWeReadHomeMirrorsWebIndex(t *testing.T) {
 		return map[string]any{"bookInfo": map[string]any{"bookId": id, "title": title, "author": "作者",
 			"cover": "https://cdn.weread.qq.com/weread/cover/1/x/s_" + id + ".jpg"}, "readingCount": n}
 	}
+	var lists []string
 	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/rank/indexPage":
-			json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"categories": []any{
-				map[string]any{"CategoryId": "rising", "title": "飙升·出版", "lectureBooks": []any{book("1", "飙升一", 23000)}},
-				map[string]any{"CategoryId": "hot_search", "title": "热搜榜", "lectureBooks": []any{book("9", "热搜一", 0), book("8", "热搜二", 0)}},
-			}}}})
+			json.NewEncoder(w).Encode(map[string]any{"data": []any{
+				map[string]any{"categories": []any{
+					map[string]any{"CategoryId": "rising", "title": "飙升·出版", "lectureBooks": []any{book("1", "飙升一", 23000)}},
+					map[string]any{"CategoryId": "hot_search", "title": "热搜榜", "lectureBooks": []any{book("9", "热搜一", 0), book("8", "热搜二", 0)}},
+				}},
+				map[string]any{"categories": []any{
+					map[string]any{"CategoryId": "100000", "title": "精品小说", "rank": 0, "totalCount": 43235, "covers": []any{"https://cdn.weread.qq.com/x/s_c.jpg"}},
+					map[string]any{"CategoryId": "6100", "title": "签约讲书榜", "rank": 1, "totalCount": 500},
+				}},
+				map[string]any{"CategoryId": "1900000", "title": "男生小说", "rank": 0, "totalCount": 350295},
+			}})
+		case "/web/bookListInCategory/100000":
+			lists = append(lists, r.URL.RawQuery)
+			b := book("31", "剑来", 0)
+			b["bookInfo"].(map[string]any)["newRating"] = 861
+			json.NewEncoder(w).Encode(map[string]any{"books": []any{b}, "hasMore": 1})
 		case "/api/promo/list":
 			json.NewEncoder(w).Encode(map[string]any{"books": []any{map[string]any{"bookId": "5", "title": "在看一", "author": "甲", "lPushName": "一本书让你爱上历史。"}}})
 		default:
@@ -382,15 +395,27 @@ func TestWeReadHomeMirrorsWebIndex(t *testing.T) {
 	for _, s := range hf.Sections {
 		got = append(got, s.ID+"/"+s.Type)
 	}
-	if want := "hot/chips promo/ rank_rising/ranking"; strings.Join(got, " ") != want {
+	if want := "hot/chips promo/batch rank_rising/ranking categories/tiles"; strings.Join(got, " ") != want {
 		t.Fatalf("sections = %q, want %q", got, want)
 	}
 	rising := hf.Sections[2]
-	if rising.Title != "飙升榜" || rising.Cards[0].Remarks != "2.3 万人在读" || !strings.Contains(rising.Cards[0].PosterURL, "/t6_1.jpg") {
+	if rising.Title != "飙升榜" || rising.More != "rank:rising" || rising.Cards[0].Remarks != "2.3 万人在读" || !strings.Contains(rising.Cards[0].PosterURL, "/t6_1.jpg") {
 		t.Fatalf("rising = %+v", rising)
 	}
 	if hf.Sections[0].Cards[1].Title != "热搜二" || hf.Sections[1].Cards[0].Remarks != "一本书让你爱上历史。" {
 		t.Fatalf("hot/promo = %+v", hf.Sections[:2])
+	}
+	// 分类: the index's categories (not its rank-type lists), each opening its books.
+	cats := hf.Sections[3].Cards
+	if len(cats) != 2 || cats[0].Title != "精品小说" || cats[0].Remarks != "43235 本书籍" || cats[0].ContentKind != ContentKindList || cats[1].Title != "男生小说" {
+		t.Fatalf("categories = %+v", cats)
+	}
+	page, err := inst.BrowseCatalog(context.Background(), BrowseQuery{Page: 2, Filters: map[string]string{"list": cats[0].ID}})
+	if err != nil || len(page.Cards) != 1 || page.Cards[0].Title != "剑来" || page.Cards[0].Remarks != "推荐值 86.1%" || !page.HasMore {
+		t.Fatalf("category page = %+v, %v", page, err)
+	}
+	if len(lists) != 1 || lists[0] != "maxIndex=20" {
+		t.Fatalf("category requests = %q, want page 2 from maxIndex=20", lists)
 	}
 }
 

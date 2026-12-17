@@ -825,13 +825,17 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 					a.pluginChipRow(c, p, key, sec)
 				}
 			case "ranking":
-				// Rankings sit two to a row, as on weread.qq.com.
-				pair := []plugin.FeedSection{sec}
-				if idx+1 < len(secs) && secs[idx+1].Type == "ranking" {
-					pair = append(pair, secs[idx+1])
-					idx++
+				// The run of rankings, two to a row under one 榜单 heading, as on weread.qq.com.
+				end := idx + 1
+				for end < len(secs) && secs[end].Type == "ranking" {
+					end++
 				}
-				a.pluginRankRow(c, p, key, pair, innerW)
+				a.pluginRankRow(c, p, key, secs[idx:end], innerW)
+				idx = end - 1
+			case "tiles":
+				a.pluginTiles(c, p, key, sec, innerW)
+			case "batch":
+				a.pluginBatch(c, p, key, sec, cols, cardW)
 			default:
 				ui.Column(c.Key(key)).Gap(12).Children(func() {
 					ui.Column(c).Gap(2).Children(func() {
@@ -1197,11 +1201,11 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 	hasAI := p.hasCap(plugin.CapAISearch)
 
 	a.registerBackToTopScroll(&l.scroll)
-	ui.Scroll(c.Key(prefix+"-search-scroll:"+pg.query)).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(16).
+	ui.Scroll(c.Key(prefix+"-search-scroll:"+pg.query+pg.list)).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(16).
 		TrackScroll(&l.scroll).Children(func() {
 		ui.Row(c.Key(prefix + "-search-head")).AlignItems(ui.Center).Gap(10).Children(func() {
-			rawText(c, pg.query).FontSize(18.5).FontWeight(700).TextColor(pal.strong).SingleLine().Shrink(1).MinWidth(0)
-			if l.loaded {
+			rawText(c, onOff(pg.list != "", pg.title, pg.query)).FontSize(18.5).FontWeight(700).TextColor(pal.strong).SingleLine().Shrink(1).MinWidth(0)
+			if l.loaded && pg.list == "" {
 				foundMsg := fmt.Sprintf("共找到 %d 部相关影视", len(l.items))
 				if isRadioPlugin(p) {
 					foundMsg = fmt.Sprintf("共找到 %d 个相关电台", len(l.items))
