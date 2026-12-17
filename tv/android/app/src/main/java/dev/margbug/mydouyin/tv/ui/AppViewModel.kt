@@ -872,6 +872,9 @@ data class PairUi(val peer: CompanionPeer, val code: String = "", val busy: Bool
 
 data class ToastUi(val message: String, val level: ToastLevel, val id: Long)
 
+/** 3 s, longer for a message with steps to follow (#221's WebView guide), up to 10 s. */
+internal fun toastDurationMs(message: String): Long = (message.length * 100L).coerceIn(3_000L, 10_000L)
+
 data class DiskUi(val sourceId: String, val sourceName: String, val path: List<String> = listOf("/"), val entries: Load<List<DiskEntry>> = Load.Loading)
 
 /** A phone can open the remote's QR code only when it names the TV's LAN address, not loopback (#306). */
@@ -1703,7 +1706,7 @@ class AppViewModel internal constructor(
         val t = ToastUi(message, level, SystemClock.uptimeMillis())
         toast = t
         viewModelScope.launch {
-            delay(3_000)
+            delay(toastDurationMs(message))
             if (toast?.id == t.id) toast = null
         }
     }

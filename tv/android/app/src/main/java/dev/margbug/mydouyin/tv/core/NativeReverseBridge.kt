@@ -236,13 +236,7 @@ class NativeReverseBridge(
      * YouTube play waited out the 45s signing timeout with nothing to tell (#221).
      */
     private val oldWebView: String? by lazy {
-        val chrome = chromeMajor(systemUserAgent)
-        if (chrome == null || chrome >= MIN_WEBVIEW_CHROME) {
-            null
-        } else {
-            "这台电视的 WebView 是 Chrome $chrome，太旧，跑不了网页签名：请在电脑上打开 MyDouyin 的「客厅伴侣服务」并配对，" +
-                "或把 Android System WebView 升级到 Chrome $MIN_WEBVIEW_CHROME 以上"
-        }
+        oldWebViewMessage(chromeMajor(systemUserAgent) ?: webViewPackageChromeMajor(context))
     }
 
     private class PageReloadedException : IllegalStateException("页面正在跳转刷新")
@@ -474,6 +468,28 @@ class NativeReverseBridge(
 
         /** The Chrome major version in a WebView's default user agent, or null when it names none. */
         fun chromeMajor(userAgent: String): Int? = Regex("""\bChrome/(\d+)\.""").find(userAgent)?.groupValues?.get(1)?.toIntOrNull()
+
+        /**
+         * The Chrome major version of the WebView provider package, for a ROM whose user agent names no
+         * Chrome (#221). Before Android 8 there is no getCurrentWebViewPackage, so it is the first
+         * provider installed: the Google or AOSP WebView, or Chrome, which provides it on Android 7.
+         */
+        internal fun webViewPackageChromeMajor(context: Context): Int? {
+            val version = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()
+            } else {
+                val providers = listOf("com.google.android.webview", "com.android.webview") +
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) listOf("com.android.chrome") else emptyList()
+                providers.firstNotNullOfOrNull { runCatching { context.packageManager.getPackageInfo(it, 0).versionName }.getOrNull() }
+            }
+            return version?.substringBefore('.')?.toIntOrNull()
+        }
+
+        /** What to tell a user whose WebView is Chrome [chrome]; null when it is new enough or unknown. */
+        internal fun oldWebViewMessage(chrome: Int?): String? =
+            if (chrome == null || chrome >= MIN_WEBVIEW_CHROME) null
+            else "当前设备系统 WebView 版本过低（Chrome $chrome，需要 $MIN_WEBVIEW_CHROME 以上），无法播放 YouTube 等需要网页签名的内容：" +
+                "建议升级 Android System WebView，或在电脑上打开 MyDouyin 的「客厅伴侣服务」并配对后播放"
 
         /**
          * Settles [js], an expression whose value may be a Promise, and reports it to [JS_CALLBACK] under
