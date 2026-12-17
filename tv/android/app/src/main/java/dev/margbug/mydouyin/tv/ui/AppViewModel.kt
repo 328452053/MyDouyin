@@ -5210,16 +5210,20 @@ class AppViewModel internal constructor(
                     ),
                 )
             }.onSuccess { res ->
-                showToast("已添加 ${res.name.ifEmpty { cleanUrl }}")
+                showToast(res.name.takeIf { it.isNotBlank() && !it.contains("://") }?.let { "已添加 $it" } ?: "已添加片源")
                 refreshSources()
                 invalidateMode(Mode.TVBOX)
                 if (kind == "sub") loadChannels(Mode.TVBOX)
                 if (kind == "live") refreshLiveGroups()
                 onDone()
             }.onFailure { err ->
-                val detail = errorOf(err)
-                onError(detail.message)
-                showToast(detail.message, ToastLevel.ERROR)
+                val message = errorOf(err).message
+                // Older cores may include the entire subscription URL in a network error.
+                onError(when {
+                    message.contains("x509:") -> "订阅站点的 HTTPS 证书异常。请检查地址或更换可信的镜像。"
+                    message.contains("://") || message.contains("token=", ignoreCase = true) -> "无法添加片源。请检查地址和网络设置后重试。"
+                    else -> message
+                })
             }
         }
     }
