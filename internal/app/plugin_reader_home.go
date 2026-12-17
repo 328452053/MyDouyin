@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/fq"
 	"douyin/internal/plugin"
 )
 
@@ -250,6 +252,71 @@ func pluginReadingSection(entries []plugin.HistoryEntry, home []plugin.FeedSecti
 		sec.Cards = append(sec.Cards, r.card)
 	}
 	return sec
+}
+
+// pluginReadingEntry is MyFanqie's record of a reader plugin's book as the
+// plugin's 继续阅读 keeps it.
+func pluginReadingEntry(it fq.ShelfItem) plugin.HistoryEntry {
+	return plugin.HistoryEntry{
+		VariantID:    strings.TrimSpace(it.BookID),
+		Title:        strings.TrimSpace(it.Title),
+		PosterURL:    strings.TrimSpace(it.CoverURL),
+		Remarks:      strings.TrimSpace(it.Author),
+		EpisodeID:    it.LastItemID,
+		EpisodeNum:   max(0, it.LastOrder),
+		EpisodeTitle: strings.TrimSpace(it.LastTitle),
+		UpdatedAt:    fqFirstNonZeroTime(it.LastReadAt, it.UpdatedAt),
+	}
+}
+
+// pluginFillReading completes a reader plugin's 继续阅读 once a session.
+// Books read before the app kept that list (v0.3.21 saved only the
+// reader's place, in MyFanqie's store) join it, and records without a
+// title or cover, written from a card that had none, get the plugin's.
+func (a *app) pluginFillReading(p *pluginApp) {
+	if p == nil || p.inst == nil || p.readingFilled || !p.hasCap(plugin.CapReader) {
+		return
+	}
+	p.readingFilled = true
+	if f := a.ensureFQ(); f != nil && f.svc != nil {
+		for _, it := range f.svc.ListReadOf(pluginBookSourceID(p.id)) {
+			if _, ok := p.hist.Get(it.BookID); !ok {
+				p.hist.Put(pluginReadingEntry(it))
+			}
+		}
+	}
+	var bare []string
+	for _, e := range p.hist.List() {
+		if e.Title == "" || e.PosterURL == "" {
+			bare = append(bare, e.VariantID)
+		}
+	}
+	if len(bare) == 0 {
+		return
+	}
+	inst := p.inst
+	go func() {
+		for _, id := range bare {
+			ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
+			d, err := inst.Detail(ctx, id)
+			cancel()
+			if err != nil {
+				continue
+			}
+			a.post(func() {
+				e, ok := p.hist.Get(id)
+				if !a.pluginAlive(p) || !ok {
+					return
+				}
+				e.Title = pluginFirstNonEmpty(e.Title, d.Card.Title)
+				e.PosterURL = pluginFirstNonEmpty(e.PosterURL, d.Card.PosterURL)
+				if e.Remarks == "" && len(d.Card.Actors) > 0 {
+					e.Remarks = d.Card.Actors[0]
+				}
+				p.hist.Put(e)
+			})
+		}
+	}()
 }
 
 // pluginCardSubline is a book's author and its note, or a list's note.

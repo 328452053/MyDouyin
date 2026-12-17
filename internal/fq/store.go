@@ -1140,6 +1140,21 @@ func (s *Store) ListShelf() []ShelfItem {
 	return out
 }
 
+// ListReadOf returns one source's books with a reading position, in no
+// order: an external source's (MyWXRead) records, which ListRecent leaves out.
+func (s *Store) ListReadOf(sourceID string) []ShelfItem {
+	src := normalizeSourceID(sourceID)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []ShelfItem
+	for _, it := range s.items {
+		if normalizeSourceID(it.SourceID) == src && it.LastItemID != "" {
+			out = append(out, cloneShelfItem(it))
+		}
+	}
+	return out
+}
+
 // ListRecent returns recently read books ordered by LastReadAt descending.
 // Neither list holds external sources' books (MyWXRead): they only borrow
 // the store for their reading position and list on their own plugin page.

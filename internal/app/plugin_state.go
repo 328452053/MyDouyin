@@ -563,18 +563,19 @@ type pluginApp struct {
 
 	wf pluginWaterfall
 
-	homeSections []plugin.FeedSection
-	homeSeenSec  map[string]bool
-	homeBatch    map[string]int  // a "batch" section's first card shown (换一批)
-	homeExpand   map[string]bool // a "tiles" section shows all its cards
-	homeCursor   string
-	homeHasMore  bool
-	homeLoaded   bool
-	homeLoading  bool
-	homeErr      string
-	homeGen      int
-	homeScroll   ui.ScrollState
-	homeAuto     autoPager
+	homeSections  []plugin.FeedSection
+	homeSeenSec   map[string]bool
+	homeBatch     map[string]int  // a "batch" section's first card shown (换一批)
+	homeExpand    map[string]bool // a "tiles" section shows all its cards
+	readingFilled bool            // pluginFillReading ran this session
+	homeCursor    string
+	homeHasMore   bool
+	homeLoaded    bool
+	homeLoading   bool
+	homeErr       string
+	homeGen       int
+	homeScroll    ui.ScrollState
+	homeAuto      autoPager
 
 	catFilters map[string]string
 	catalog    *pluginCardList
@@ -1196,6 +1197,7 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 			}
 			p.homeCursor = strings.TrimSpace(feed.NextCursor)
 			p.homeHasMore = feed.HasMore && p.homeCursor != ""
+			a.pluginFillReading(p)
 		})
 	}()
 }
@@ -1385,7 +1387,9 @@ func (a *app) pluginSearchFor(p *pluginApp, raw string) {
 	if top := p.top(); top != nil && (top.kind == pluginPagePlayer || top.kind == pluginPageGallery || top.kind == pluginPageReader) {
 		a.pluginPopFor(p)
 	}
-	if top := p.top(); top != nil && top.kind == pluginPageSearch {
+	// A full list (category, ranking, shelf) is a search page too, but its
+	// list wins over a query: a search typed there gets a page of its own.
+	if top := p.top(); top != nil && top.kind == pluginPageSearch && top.list == "" {
 		top.query = q
 		top.title = q
 		if top.search == nil {

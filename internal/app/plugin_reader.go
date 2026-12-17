@@ -213,6 +213,13 @@ func (a *app) pluginOpenReaderWork(p *pluginApp, card plugin.CatalogCard) {
 	saved, hasSaved := f.shelfLookup(src, bookID)
 	hasSaved = hasSaved && saved.LastItemID != ""
 	go func() {
+		if card.Title == "" || card.PosterURL == "" {
+			// The reading record takes the book's title and cover from here:
+			// a card without them (a record that never had one) is completed.
+			ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
+			_, _ = bs.BookDetail(ctx, bookID)
+			cancel()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
 		ch, err := cr.ReadChapter(ctx, bookID, "")
 		cancel()

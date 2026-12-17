@@ -1,5 +1,13 @@
 # PROGRESS
 
+## MyWXRead：分类页里搜索、继续阅读封面和条数（2026-12-17）
+
+- 分类页里搜索返回分类的书：书单页和搜索页是同一种页（`pluginPageSearch`），在书单页搜索时沿用这一页只改了 `query`，`list` 还在，而 `list` 优先。现在书单页上的搜索另开一页，返回键回到分类（`pluginSearchFor`）；扫码登录后重建页面也带上 `list`。
+- 继续阅读没封面：记录的书名、封面取自打开它的卡片，没封面的记录点开后写出的新记录还是没封面，一直循环。现在卡片缺书名或封面时，打开前先取一次书籍详情（`pluginOpenReaderWork`）。
+- 继续阅读只有几本：插件自己的阅读记录（`weread-history.json`）是 a2d30db7 才开始写的。v0.3.21 读过的书只在 MyFanqie 的进度库里（`fanqie-shelf.json`，外部来源），不进继续阅读。首页加载后每次启动补一遍（`pluginFillReading`）：进度库里有、记录里没有的书补进来，缺书名或封面的从详情补上。
+- 云端：`/web/shelf/sync` 只有书架上的书，这个账号的网页书架本身也只有 1 本；`/web/readdata/*`、`/web/mine/readbook` 是 404，App 接口 `i.weread.qq.com/mine/readbook` 不认网页会话（401 登录超时）。网页版目前拿不到书架以外的阅读记录列表。
+- 验证：`TestReaderPluginHomeAndQRSignIn`（分类页搜索、返回）、`TestReaderPluginReadingTilesComplete`（旧进度补进来、无封面记录补全、无封面卡片打开后记录带封面），这四处逐一改回旧代码都会让测试失败。开发数据副本离屏加载首页：继续阅读从 3 本变成 14 本，全部带书名和封面地址。
+
 ## MyXHS 视频笔记的滚轮也切笔记，Alt+滚轮调音量；鼠标侧键返回（2026-12-17）
 
 - **大图显示不出来**：桌面端解码图片有上限，16M 像素（`maxPicturePixels`，`internal/app/images.go:218`）。小红书原图可以到 4080×4400（约 1800 万像素），超了就显示「图片没载入」。插件统一用 `ciImageURL` 拼 ci 链接，加上 `imageView2/2/w/2560/h/2560`，长边最多 2560，小图不放大；实测《巴菲特遗嘱里还免除了牌友的债务》这张从 1.1MB 降到 0.54MB，能正常解码。笔记图和评论图都走这里。

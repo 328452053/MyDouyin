@@ -13,7 +13,6 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
-	"douyin/internal/plugin"
 )
 
 const fqHubCustomPrefix = "src:"
@@ -62,16 +61,7 @@ func (a *app) fqRecordHubProgress(entry fq.ShelfItem) {
 				WatchedAt: at,
 			})
 			// The plugin's own record: its home's 继续阅读 (pluginReadingSection).
-			p.hist.Put(plugin.HistoryEntry{
-				VariantID:    strings.TrimSpace(entry.BookID),
-				Title:        strings.TrimSpace(entry.Title),
-				PosterURL:    strings.TrimSpace(entry.CoverURL),
-				Remarks:      strings.TrimSpace(entry.Author),
-				EpisodeID:    entry.LastItemID,
-				EpisodeNum:   max(0, entry.LastOrder),
-				EpisodeTitle: strings.TrimSpace(entry.LastTitle),
-				UpdatedAt:    at,
-			})
+			p.hist.Put(pluginReadingEntry(entry))
 		}
 		return
 	}

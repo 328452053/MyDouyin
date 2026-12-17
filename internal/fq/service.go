@@ -1016,6 +1016,10 @@ func (s *Service) ListShelf() []ShelfItem {
 	return items
 }
 
+func (s *Service) ListReadOf(sourceID string) []ShelfItem {
+	return s.store.ListReadOf(sourceID)
+}
+
 func (s *Service) ListRecent(limit int) []ShelfItem {
 	items := s.store.ListRecent(limit)
 	s.fillShelfScoresFromCache(items)
