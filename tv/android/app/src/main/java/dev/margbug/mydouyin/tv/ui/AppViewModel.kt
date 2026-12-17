@@ -315,6 +315,11 @@ const val READER_TOUCH_FONT_MIN = 14
 const val READER_TOUCH_FONT_MAX = 36
 const val READER_TOUCH_FONT_DEFAULT = 18
 
+internal enum class HongguoStart(val channel: String, val label: String) {
+    SWIPE("recommend", "刷剧"), DISCOVER("discover", "推荐"), RANK("rank", "榜单"), RECENT("track", "最近观看"),
+}
+
+private const val PREF_HONGGUO_START = "hongguoStart"
 private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
@@ -1037,6 +1042,17 @@ class AppViewModel internal constructor(
 
     var hongguoList by mutableStateOf(modePreferences.getBoolean(PREF_HONGGUO_LIST, false))
         private set
+
+    // Until a page is chosen, follow the core's first channel (刷剧 on current cores).
+    private var preferredHongguoStart by mutableStateOf(
+        modePreferences.getString(PREF_HONGGUO_START, null)?.let { id -> HongguoStart.entries.find { it.channel == id } },
+    )
+    internal val hongguoStart: HongguoStart get() = preferredHongguoStart ?: HongguoStart.SWIPE
+
+    internal fun chooseHongguoStart(start: HongguoStart) {
+        preferredHongguoStart = start
+        modePreferences.edit().putString(PREF_HONGGUO_START, start.channel).apply()
+    }
 
     fun toggleHongguoLayout() {
         hongguoList = !hongguoList
@@ -1790,7 +1806,16 @@ class AppViewModel internal constructor(
             ensureActive()
             channels = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
             val list = channels.valueOrNull.orEmpty()
-            if (channelId == null || list.none { it.id == channelId }) list.firstOrNull()?.let { selectChannel(it, showFeed = false) }
+            if (list.none { it.id == channelId }) {
+                val start = preferredHongguoStart.takeIf { m == Mode.HONGGUO }
+                val tab = list.find { it.id == start?.channel } ?: list.firstOrNull() ?: return@launch
+                if (start == HongguoStart.RECENT && tab.id == start.channel) {
+                    channelId = tab.id
+                    loadFeed(m, tab.id, mapOf("track" to "recent"))
+                } else {
+                    selectChannel(tab, showFeed = false)
+                }
+            }
         }
     }
 
@@ -2996,6 +3021,7 @@ class AppViewModel internal constructor(
             }
             return
         }
+        if (touchRouting && inShortFeed && s.source == Mode.HONGGUO && !settings.autoplayNext) return
         when (val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)) {
             EndOfPlaybackAction.None -> Unit
             is EndOfPlaybackAction.Episode -> playEpisode(action.index)

@@ -411,45 +411,47 @@ internal fun HeartBurstView(burst: HeartBurst, onDone: () -> Unit) {
     }
 }
 
-/** Hongguo's translucent bar under the caption: 选集 · 全N集 | 详情 ›. */
+/** The swipe feed opens the drama, the standalone player opens its episodes. */
 @Composable
-internal fun DramaBar(total: Int, onEpisodes: () -> Unit, onDetail: () -> Unit, modifier: Modifier = Modifier) {
+internal fun DramaBar(
+    session: PlaySession,
+    embedded: Boolean,
+    onEpisodes: () -> Unit,
+    onOptions: () -> Unit,
+    onDetail: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val total = session.episodes.size
     Row(
         modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x21FFFFFF))
             .border(0.5.dp, Color(0x1FFFFFFF), RoundedCornerShape(10.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.weight(1f).height(36.dp).clickable(role = Role.Button, onClick = onEpisodes).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PhoneIcon(PhoneIcons.ListIcon, null, Modifier.size(15.dp), tint = Color.White)
-            PhoneText(if (total > 0) "选集 · 全${total}集" else "选集", style = PhoneTypography.label.copy(fontSize = 13.sp), color = Color.White, maxLines = 1)
+        val style = PhoneTypography.label.copy(fontSize = 13.sp)
+        if (embedded || total > 1) {
+            val label = when {
+                !embedded -> "第 ${session.currentEpisodeIndex + 1} / $total 集"
+                total > 0 -> "选集 · 全${total}集"
+                else -> "看剧"
+            }
+            PhoneText(
+                label,
+                Modifier.weight(1f).clickable(role = Role.Button, onClick = onEpisodes).padding(horizontal = 8.dp, vertical = 8.dp),
+                style = style, color = Color.White, maxLines = 1,
+            )
+            Box(Modifier.width(0.5.dp).height(16.dp).background(Color(0x29FFFFFF)))
         }
+        PhoneText(
+            if (session.qualities.isEmpty()) "倍速" else "画质倍速",
+            Modifier.clickable(role = Role.Button, onClick = onOptions).padding(8.dp),
+            style = style, color = Color.White, maxLines = 1,
+        )
         Box(Modifier.width(0.5.dp).height(16.dp).background(Color(0x29FFFFFF)))
         PhoneText(
             "详情 ›",
-            Modifier.clickable(role = Role.Button, onClick = onDetail).padding(horizontal = 14.dp, vertical = 9.dp),
-            style = PhoneTypography.label.copy(fontSize = 13.sp),
-            color = Color.White,
+            Modifier.clickable(role = Role.Button, onClick = onDetail).padding(8.dp),
+            style = style, color = Color.White, maxLines = 1,
         )
-    }
-}
-
-/** The binge player's episode under the drama's title: 第 X / Y 集 ⌄, opening the episode sheet. */
-@Composable
-internal fun EpisodeTag(episode: Int, total: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.clip(CircleShape).background(Color(0x33FFFFFF))
-            .semantics { contentDescription = "选集" }
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        PhoneText("第 $episode / $total 集", style = onVideo(PhoneTypography.label.copy(fontSize = 13.sp, fontFeatureSettings = "tnum")), maxLines = 1)
-        PhoneIcon(PhoneIcons.ChevronDown, null, Modifier.size(12.dp), tint = Color.White)
     }
 }
 
@@ -496,6 +498,8 @@ internal class ShortMoreActions(
     val onSpeed: (Float) -> Unit,
     val onScale: (VideoScaleMode) -> Unit,
     val onToggleClean: () -> Unit,
+    val autoplayNext: Boolean?,
+    val onAutoplayNext: (Boolean) -> Unit,
     val onDownload: (() -> Unit)?,
     val onDownloadCover: (() -> Unit)?,
     val onShare: () -> Unit,
@@ -558,6 +562,9 @@ internal fun PhoneShortMoreSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PlaybackController.SPEEDS.forEach { s -> PhoneChip("${s}×", s == speed, { sheet.dismiss { actions.onSpeed(s) } }) }
                 }
+            }
+            actions.autoplayNext?.let { enabled ->
+                PhoneChip("自动连播下一集", enabled, { sheet.dismiss { actions.onAutoplayNext(!enabled) } })
             }
             SheetSection("画面缩放")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
