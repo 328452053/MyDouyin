@@ -66,8 +66,10 @@ type settings struct {
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
 	VolumeStepPercent     int           `json:"volumeStepPercent,omitempty"`
-	SpeedStep             float64       `json:"speedStep,omitempty"` // 调速步进 of the speed keys
-	BoostRate             float64       `json:"boostRate,omitempty"` // 长按前进倍速 while → is held (#518)
+	VolumeBoost           bool          `json:"volumeBoost,omitempty"` // 超 100% 音量增益 (#922)
+	VolumeMax             int           `json:"volumeMax,omitempty"`   // its ceiling in percent, one of volumeMaxSteps
+	SpeedStep             float64       `json:"speedStep,omitempty"`   // 调速步进 of the speed keys
+	BoostRate             float64       `json:"boostRate,omitempty"`   // 长按前进倍速 while → is held (#518)
 	Muted                 bool          `json:"muted"`
 	AutoUpdate            bool          `json:"autoUpdate"`
 	Theme                 string        `json:"theme,omitempty"` // "", "light", or "dark"
@@ -288,6 +290,8 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
+		s.VolumeBoost == other.VolumeBoost &&
+		normalizeVolumeMax(s.VolumeMax) == normalizeVolumeMax(other.VolumeMax) &&
 		s.SpeedStep == other.SpeedStep &&
 		normalizeBoostRate(s.BoostRate) == normalizeBoostRate(other.BoostRate) &&
 		s.Muted == other.Muted &&
@@ -721,6 +725,7 @@ func (a *app) loadSettings(file string) {
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
+	a.volumeBoost, a.volumeMaxPct = s.VolumeBoost, normalizeVolumeMax(s.VolumeMax)
 	a.setVolume(s.Volume, s.Muted)
 	a.pluginSpeeds = nil
 	for i := range modeCount {
@@ -978,6 +983,8 @@ func (a *app) current() settings {
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
 		ModeSpeeds:            a.modeSpeeds(),
 		VolumeStepPercent:     a.volumeStep(),
+		VolumeBoost:           a.volumeBoost,
+		VolumeMax:             a.volumeMaxPct,
 		SpeedStep:             a.playSpeedStep(),
 		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
 		Muted:                 a.muted,
@@ -2601,6 +2608,24 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		a.extPlayerRow(c, s.row)
 		s.disclosure("ext-adv", "外部播放器高级选项（4K 超分 / 插帧）", "MyTV 默认外部打开、mpv 超分 / 画面增强 / 60·90·120 补帧与启动参数", "", false, &a.settingsExtAdvOpen, func() {
 			a.extPlayerAdvRows(c, s.row, s.seg)
+		})
+		s.row("超 100% 音量增益", "所有播放器的音量可调到上限，超出 100% 的部分经软限幅防爆音；部分音源受系统播放器限制仍为 100%", func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				if a.volumeBoost {
+					labels := make([]string, len(volumeMaxSteps))
+					for i, pct := range volumeMaxSteps {
+						labels[i] = fmt.Sprintf("%d%%", pct)
+					}
+					cur := fmt.Sprintf("%d%%", normalizeVolumeMax(a.volumeMaxPct))
+					s.seg("volumeMax", "音量上限选择", cur, labels, func(v string) {
+						a.setVolumeBoost(true, volumeMaxSteps[slices.Index(labels, v)])
+					})
+				}
+				on := a.volumeBoost
+				if ui.Switch(c.Key("volumeBoost"), &on).Label(tl("超 100% 音量增益开关")).Changed() {
+					a.setVolumeBoost(on, a.volumeMaxPct)
+				}
+			})
 		})
 	})
 

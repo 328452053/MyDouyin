@@ -4467,12 +4467,32 @@ func (a *app) volumeButton(c *ui.Context) {
 		a.volumeRect, a.volumeHeld = ui.Rect{}, false
 	}
 	barMenuRect(c, "volume-menu", b, &a.volumeOpen, 48, func() {
-		v := a.loudness()
-		ui.Text(c, tl(fmt.Sprint(int(math.Round(v*100))))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		if volumeSlider(c.Key("volume-slider"), &v, 1, 0.01, "音量大小", &a.volumeHeld) {
+		if v, ok := a.volumeControl(c, "volume", "音量大小", a.loudness(), &a.volumeHeld); ok {
 			a.setVolume(v, false)
 		}
 	}, &a.volumeRect)
+}
+
+// volumeControl is a volume menu's reading, its slider up to maxVolume and,
+// away from 100%, a button back to it (#922). loud is the sound playing, 0
+// while muted. It returns the volume the user set, to set unmuted, and
+// whether they set one.
+func (a *app) volumeControl(c *ui.Context, key, label string, loud float64, held *bool) (float64, bool) {
+	pct := int(math.Round(loud * 100))
+	ui.Text(c, tl(fmt.Sprint(pct))).FontSize(12).TextColor(onOff(pct > 100, vid.accent, vid.text)).AlignSelf(ui.Center).Margin(4, 0)
+	v := loud
+	set := volumeSlider(c.Key(key+"-slider"), &v, a.maxVolume(), 0.01, label, held)
+	if pct != 100 {
+		reset := ui.ButtonBase(c.Key(key+"-reset")).AlignSelf(ui.Center).PaddingX(4).Height(20).Radius(6).Margin(4, 0, 0, 0).FocusRing(false).Label(tl("重置为 100%"))
+		if reset.Hovered() {
+			reset.Background(ui.RGBA(255, 255, 255, 0.12))
+		}
+		reset.Children(func() { ui.Text(c, "100%").FontSize(11).TextColor(vid.text) })
+		if reset.Clicked() {
+			return 1, true
+		}
+	}
+	return v, set
 }
 
 // Bridge the gap between speaker and panel, and keep a drag alive outside it.
@@ -4500,6 +4520,9 @@ func volumeSlider(c *ui.Context, value *float64, maxVolume, step float64, label 
 		y := foot - (foot-top)*float32(v/maxVolume)
 		p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
 		p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, vid.accent, track/2)
+		if maxVolume > 1 { // where 100% is, on a slider that goes past it
+			p.Fill(ui.Rect{X: x - 4, Y: foot - (foot-top)*float32(1/maxVolume) - 0.5, W: track + 8, H: 1}, ui.RGBA(255, 255, 255, 0.6), 0)
+		}
 		p.Fill(ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
 	})
 	return sl.Changed()

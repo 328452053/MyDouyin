@@ -690,4 +690,10 @@ var enTextSettings = map[string]string{
 	// B 站连播 (#949)
 	"B 站":     "Bilibili",
 	"B 站连播开关": "Bilibili autoplay toggle",
+
+	// 超 100% 音量增益 (#922)
+	"超 100% 音量增益":   "Volume over 100%",
+	"超 100% 音量增益开关": "Volume over 100% toggle",
+	"音量上限选择":        "Maximum volume",
+	"所有播放器的音量可调到上限，超出 100% 的部分经软限幅防爆音；部分音源受系统播放器限制仍为 100%": "Every player's volume goes up to the maximum; a soft limiter keeps the part over 100% from clipping. Some sources stay at 100% where the system player allows no more",
 }

@@ -488,6 +488,8 @@ type app struct {
 	pluginSpeeds   map[string]float64 // per-plugin speeds keyed by plugin ID
 	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
 	volumeStepPct  int                // 音量步进 in percent; 0 defaults to 10
+	volumeBoost    bool               // 超 100% 音量增益: the volume goes up to volumeMaxPct (#922)
+	volumeMaxPct   int                // that ceiling, one of volumeMaxSteps
 	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
 	keyOverrides   map[string]string
 	keyRec         *keyRecording      // 快捷键 waiting for a key, nil otherwise
@@ -2074,9 +2076,46 @@ func (a *app) loudness() float64 {
 	return a.volume
 }
 
-// setVolume sets the sound of every video, muted or at v from 0 to 1.
+// volumeMaxSteps are the ceilings 超 100% 音量增益 offers, in percent (#922).
+var volumeMaxSteps = []int{150, 200, 300, 400, 500}
+
+const defaultVolumeMax = 300
+
+// normalizeVolumeMax is pct, or the default for one settings.json should not hold.
+func normalizeVolumeMax(pct int) int {
+	if slices.Contains(volumeMaxSteps, pct) {
+		return pct
+	}
+	return defaultVolumeMax
+}
+
+// maxVolume is the most the volume goes to: 1, or more once 超 100% 音量增益
+// is on. The players boost over 1 in software under a limiter (media.softBoost).
+func (a *app) maxVolume() float64 {
+	if !a.volumeBoost {
+		return 1
+	}
+	return float64(normalizeVolumeMax(a.volumeMaxPct)) / 100
+}
+
+// setVolumeBoost turns 超 100% 音量增益 on or off at a ceiling of pct, and
+// brings every volume over the new ceiling down to it.
+func (a *app) setVolumeBoost(on bool, pct int) {
+	a.volumeBoost, a.volumeMaxPct = on, normalizeVolumeMax(pct)
+	if a.split.sideVolumeSet {
+		a.split.sideVolume = min(a.split.sideVolume, a.maxVolume())
+	}
+	if a.bili != nil {
+		for _, bw := range a.bili.windows {
+			bw.setVolume(bw.volume, bw.muted)
+		}
+	}
+	a.setVolume(a.volume, a.muted)
+}
+
+// setVolume sets the sound of every video, muted or at v from 0 to maxVolume.
 func (a *app) setVolume(v float64, muted bool) {
-	a.volume, a.muted = max(0, min(1, v)), muted
+	a.volume, a.muted = max(0, min(a.maxVolume(), v)), muted
 	a.refreshTrayMenu()
 	g := a.loudness()
 	volumeNow.Store(g)
