@@ -1285,6 +1285,7 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 	svc := y.svc
 	wantTrans := !a.subTranslateOff && !isChineseSubtitleLang(tr.Lang)
 	targetLang := a.subtitleTranslateTarget()
+	custom, useCustom := a.customTranslation()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -1303,11 +1304,17 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 		if err != nil || !wantTrans || len(cues) == 0 {
 			return
 		}
-		tctx, tcancel := context.WithTimeout(context.Background(), 45*time.Second)
-		translated, terr := svc.TranslateSubtitles(tctx, cues, targetLang)
-		tcancel()
-		if terr != nil {
-			return
+		var translated []yt.SubtitleCue
+		if useCustom {
+			translated = ytCustomTranslate(svc, custom, cues, targetLang)
+		} else {
+			tctx, tcancel := context.WithTimeout(context.Background(), 45*time.Second)
+			var terr error
+			translated, terr = svc.TranslateSubtitles(tctx, cues, targetLang)
+			tcancel()
+			if terr != nil {
+				return
+			}
 		}
 		a.post(func() {
 			if a.yt != y || y.player != yp || yp.subGen != gen {
@@ -1316,6 +1323,44 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 			yp.subCues = translated
 		})
 	}()
+}
+
+// ytCustomTranslate translates cues with the custom AI or local translator.
+// Cues it couldn't translate go to the free chain, so a failing endpoint still
+// leaves translated subtitles.
+func ytCustomTranslate(svc yt.Service, cfg aisub.Config, cues []yt.SubtitleCue, target string) []yt.SubtitleCue {
+	lines := make([]string, len(cues))
+	for i, cue := range cues {
+		lines[i] = cue.Text
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	values, err := aisub.TranslateLines(ctx, cfg, target, lines)
+	cancel()
+	out := slices.Clone(cues)
+	for i, v := range values {
+		out[i].Translated = v
+	}
+	if err == nil {
+		return out
+	}
+	log.Printf("youtube: custom subtitle translation failed, using built-in translation: %v", err)
+	var missing []int
+	var rest []yt.SubtitleCue
+	for i, cue := range out {
+		if cue.Translated == "" {
+			missing = append(missing, i)
+			rest = append(rest, cue)
+		}
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 45*time.Second)
+	free, ferr := svc.TranslateSubtitles(ctx, rest, target)
+	cancel()
+	if ferr == nil && len(free) == len(rest) {
+		for k, i := range missing {
+			out[i] = free[k]
+		}
+	}
+	return out
 }
 
 func (a *app) ytLoadComments(yp *ytPlayer, reset bool) {
