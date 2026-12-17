@@ -3653,8 +3653,9 @@ func (a *app) redraw() {
 // vertical drama can take a window as narrow as itself (#12).
 const (
 	minWinW, minWinH         = 960, 620
-	fqMinWinW                = 500      // MyFanqie reading/browsing shrinks narrower than video modes (#433)
-	theaterMinW, theaterMinH = 400, 200 // a side panel, 360, floats in it
+	launchWinW, launchWinH   = 1280, 820 // a first launch's, before window-state.json has one
+	fqMinWinW                = 500       // MyFanqie reading/browsing shrinks narrower than video modes (#433)
+	theaterMinW, theaterMinH = 400, 200  // a side panel, 360, floats in it
 )
 
 // theaterSide is a panel w wide in 网页全屏, the comments or the episodes: beside
