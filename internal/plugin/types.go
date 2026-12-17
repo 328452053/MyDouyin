@@ -106,6 +106,7 @@ type Manifest struct {
 	Group       string   `json:"group,omitempty"`
 	AccentColor string   `json:"accentColor,omitempty"`
 	IsVertical  bool     `json:"isVertical,omitempty"`
+	HomePreload bool     `json:"homePreload,omitempty"`
 	// Layout "waterfall" (LayoutWaterfall): the desktop shows the plugin's
 	// channels in its sidebar and their notes as a masonry of covers, as
 	// xiaohongshu.com does.

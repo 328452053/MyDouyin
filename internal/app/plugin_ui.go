@@ -694,7 +694,9 @@ func (a *app) pluginLoadMoreBtn(c *ui.Context, key string, auto *autoPager, rows
 			onMore()
 		}
 	})
-	auto.load(c, foot, rows, hasMore && !loading && err == "", onMore)
+	if auto != nil {
+		auto.load(c, foot, rows, hasMore && !loading && err == "", onMore)
+	}
 }
 
 func (a *app) pluginCardGrid(c *ui.Context, p *pluginApp, keyPrefix string, cards []plugin.CatalogCard, cols int, cardW float32) {
@@ -825,7 +827,9 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			a.pluginContinueWatchingRail(c, p, entries[:min(cols, len(entries))], cardW)
 		}
 
-		a.pluginErrorBanner(c, prefix+":home", p.homeErr, func() { a.pluginLoadHomeFor(p, false) })
+		if !p.manifest.HomePreload {
+			a.pluginErrorBanner(c, prefix+":home", p.homeErr, func() { a.pluginLoadHomeFor(p, false) })
+		}
 
 		if (p.homeLoading || p.hasCap(plugin.CapWebLogin) && p.authLoading) && len(p.homeSections) == 0 {
 			loadMsg := onOff(isRadioPlugin(p), "正在加载推荐电台…", "正在加载推荐片单…")
@@ -837,7 +841,9 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 		}
 		if p.homeLoaded && len(p.homeSections) == 0 && p.homeErr == "" {
 			ui.Text(c, tl(onOff(reader, "书架还是空的，去搜索框找一本书", "暂无推荐内容"))).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
-			return
+			if !p.manifest.HomePreload || !p.homeHasMore {
+				return
+			}
 		}
 
 		secs := p.homeSections
@@ -874,7 +880,21 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			}
 		}
 
-		a.pluginLoadMoreBtn(c, prefix+":home", &p.homeAuto, len(p.homeSections), p.homeLoading, p.homeHasMore, p.homeErr, func() { a.pluginLoadHomeFor(p, true) })
+		auto, rows := &p.homeAuto, len(p.homeSections)
+		if p.manifest.HomePreload {
+			// Keep errors below the loaded cards so a retry doesn't shift the viewport.
+			a.pluginErrorBanner(c, prefix+":home", p.homeErr, func() { a.pluginLoadHomeFor(p, p.homeHasMore) })
+			rows = len(p.homePreload.seen)
+			s := &p.homeScroll
+			down := s.Y > p.homePreload.lastY
+			p.homePreload.lastY = s.Y
+			if p.homePreload.stalled {
+				auto = nil // Only a manual request can resume a stalled feed.
+			} else if down && p.homeHasMore && !p.homeLoading && p.homeErr == "" && s.MaxY-s.Y <= s.Bounds(c).H {
+				a.pluginLoadHomeFor(p, true)
+			}
+		}
+		a.pluginLoadMoreBtn(c, prefix+":home", auto, rows, p.homeLoading, p.homeHasMore, p.homeErr, func() { a.pluginLoadHomeFor(p, true) })
 	})
 }
 
