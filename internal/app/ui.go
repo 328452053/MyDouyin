@@ -5806,7 +5806,11 @@ func (a *app) jumpWorks(sh *sheet, f *sheetFeed) {
 		older, err := olderNext()
 		if err != nil || workIndex(older, id) < 0 {
 			a.post(func() {
-				f.busy, f.seeking, f.seekPages = false, false, 0
+				f.busy = false
+				if !f.seeking {
+					return
+				}
+				f.seeking, f.seekPages = false, 0
 				if err != nil {
 					a.toast = err.Error()
 				} else {
@@ -5843,7 +5847,11 @@ func (a *app) jumpWorks(sh *sheet, f *sheetFeed) {
 		}
 		combined := mergeNewerWorks(newer, older)
 		a.post(func() {
-			f.busy, f.seeking, f.seekPages = false, false, 0
+			f.busy = false
+			if !f.seeking {
+				return
+			}
+			f.seeking, f.seekPages = false, 0
 			f.gen++
 			// A page playing the old list keeps it and its own pager.
 			f.page, f.items, f.next, f.done, f.msg = nil, combined, olderNext, false, ""

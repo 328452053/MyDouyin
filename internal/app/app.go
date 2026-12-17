@@ -2873,12 +2873,14 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 	} else if f := sh.feed(t); f != nil && len(f.items) == 0 && f.page == nil {
 		a.moreFeed(sh, t)
 	}
-	// TA的作品 shown beside the video finds it there at once, as 正在播放
-	// would, so the player's up and down go through the author's videos
-	// rather than the feed, as on Douyin's own apps (#738). A list the user
-	// sorted by 最热 keeps its order.
-	if f := sh.author; t == sheetTabAuthor && !f.located && !f.seeking && !f.order.hot() {
-		f.seeking, f.seekPages = true, 0
+	if f := sh.author; t == sheetTabAuthor {
+		if !a.isTikTok() {
+			// Reopening a cached grid must not resume a previous 正在播放
+			// request. A selected cover already plays on its own page (#955).
+			f.located, f.seeking, f.seekPages = false, false, 0
+		} else if !f.located && !f.seeking && !f.order.hot() {
+			f.seeking, f.seekPages = true, 0
+		}
 	}
 }
 
