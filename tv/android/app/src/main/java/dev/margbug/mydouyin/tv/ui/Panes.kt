@@ -1103,6 +1103,11 @@ private fun LazyListScope.platformAccountSettingsItems(
     picksExpanded: Boolean,
     togglePicks: () -> Unit,
 ) {
+    item {
+        var marketOpen by rememberSaveable { mutableStateOf(false) }
+        SettingRow("插件市场", "安装与管理插件") { marketOpen = true }
+        if (marketOpen) TvPluginMarketDialog(vm) { marketOpen = false }
+    }
     val vis = platformSettingsVisibility(hidden, vm.modes)
     if (vis.showShortVideoQuality || vis.showShortVideoSkipLive || vis.showDouyinOptions || vis.showTikTokRegion) {
         item { SettingsHeader(shortVideoSettingsHeader(hidden)) }
