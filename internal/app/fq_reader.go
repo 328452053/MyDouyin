@@ -2479,6 +2479,21 @@ func (a *app) fqReaderBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRead
 				monotonic = false
 			}
 			if p == "" {
+				if im, ok := ch.Images[i]; ok {
+					textW := bodyW - 2*sidePad + extraRight - bubbleGutter
+					w, h := fqReaderImageSize(im, textW, max(rd.viewportH*0.85, 240))
+					// Paged: a picture a little too tall for the rest of its page
+					// shrinks to fit there rather than run onto the next one.
+					// Its place is last frame's, which its own height never moves.
+					if step := rd.pageStep; paged && step > 0 && i < len(rd.paraY) && rd.paraY[i] > 0 {
+						top := rd.paraY[i] - float32(math.Floor(float64(rd.paraY[i]/step)))*step
+						if left := rd.viewportH - top - paraGap; h > left && left >= h*0.6 {
+							w, h = fqReaderImageSize(im, textW, left)
+						}
+					}
+					row.Children(func() { a.fqReaderImage(c, f, rp, im, w, h) })
+					continue
+				}
 				row.Height(fontSize * 0.5)
 				continue
 			}
@@ -3851,4 +3866,34 @@ func (f *fqApp) fqReaderInputFocused(c *ui.Context) bool {
 	}
 	return (f.reader.searchOpen && c.Focused(f.reader.searchBox)) ||
 		(f.reader.bookmarksOpen && c.Focused(f.reader.bmNoteBox))
+}
+
+// fqReaderImageSize is the box a chapter picture takes: the text width, or
+// narrower so it is no taller than maxH. A picture whose shape the source
+// does not say is laid out 4:3.
+func fqReaderImageSize(im fq.ChapterImage, textW, maxH float32) (w, h float32) {
+	ratio := float32(im.Ratio)
+	if ratio <= 0 {
+		ratio = 0.75
+	}
+	w = max(1, textW)
+	h = w * ratio
+	if maxH > 0 && h > maxH {
+		h = maxH
+		w = h / ratio
+	}
+	return w, h
+}
+
+// fqReaderImage draws a chapter picture, centred in its paragraph.
+func (a *app) fqReaderImage(c *ui.Context, f *fqApp, rp fqReaderPalette, im fq.ChapterImage, w, h float32) {
+	ui.Row(c).Justify(ui.Center).Children(func() {
+		box := ui.Box(c).Width(w).Height(h).Radius(4).Clip()
+		bmp := f.img.getSized(im.URL, photoEdge)
+		if bmp == nil {
+			box.Background(rp.hairline)
+			return
+		}
+		box.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Contain) })
+	})
 }

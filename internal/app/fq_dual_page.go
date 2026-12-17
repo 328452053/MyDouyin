@@ -70,6 +70,7 @@ type fqBookBlock struct {
 	wordCount    int
 	lastLineEndX float32
 	lastLineMidY float32
+	imageH       float32 // the picture's height, for a picture's empty paragraph
 }
 
 type fqBookPage struct {
@@ -337,6 +338,17 @@ func buildFQBookLayout(rd *fqReaderState, nb fqNeighborInfo, geom fqDualGeometry
 	for i, p := range rd.trimmedParas {
 		if p == "" {
 			emptyH := fontSize * 0.5
+			var imgH float32
+			if im, ok := ch.Images[i]; ok {
+				_, imgH = fqReaderImageSize(im, textW, colH-paraGap)
+				// A picture a little too tall for what is left of the page
+				// shrinks to fit (a cover under its chapter title) rather
+				// than leave the page empty.
+				if left := remH - paraGap; imgH > left && left >= imgH*0.6 {
+					_, imgH = fqReaderImageSize(im, textW, left)
+				}
+				emptyH = imgH + paraGap
+			}
 			if remH < emptyH && len(curBlocks) > 0 {
 				flushProsePage()
 			}
@@ -349,6 +361,7 @@ func buildFQBookLayout(rd *fqReaderState, nb fqNeighborInfo, geom fqDualGeometry
 				paraIdx:    i,
 				firstSlice: true,
 				lastSlice:  true,
+				imageH:     imgH,
 			})
 			remH -= emptyH
 			continue
@@ -936,6 +949,11 @@ func (a *app) fqReaderDualLeaf(c *ui.Context, f *fqApp, rd *fqReaderState, rp fq
 						row := ui.Box(c.Key(fmt.Sprintf("ps:%d:%d:%d", b.paraIdx, b.byteStart, bi))).
 							Padding(0, bubbleGutter, bottomPad, 0)
 						if p == "" {
+							if im, ok := ch.Images[b.paraIdx]; ok && b.imageH > 0 {
+								w, h := fqReaderImageSize(im, layout.textW, b.imageH)
+								row.Children(func() { a.fqReaderImage(c, f, rp, im, w, h) })
+								continue
+							}
 							row.Height(fontSize * 0.5)
 							continue
 						}

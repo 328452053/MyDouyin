@@ -95,13 +95,28 @@ func TestWeReadCryptoGoldens(t *testing.T) {
 	if html != wantHTML {
 		t.Fatalf("decryptDT mismatch:\n got  %.120q\nwant %.120q", html, wantHTML)
 	}
-	var paras, wantParas []string
-	callWXR(t, inst, "xhtmlParagraphs", &paras, moejs.String(html))
+	var content struct {
+		Paragraphs []string `json:"paragraphs"`
+		Images     []struct {
+			Index int     `json:"index"`
+			URL   string  `json:"url"`
+			Ratio float64 `json:"ratio"`
+		} `json:"images"`
+	}
+	callWXR(t, inst, "xhtmlContent", &content, moejs.String(html))
+	var wantParas []string
 	if err := json.Unmarshal([]byte(readGolden(t, "chapter5_paragraphs.json")), &wantParas); err != nil {
 		t.Fatal(err)
 	}
-	if len(paras) != len(wantParas) {
-		t.Fatalf("xhtmlParagraphs = %d paragraphs, want %d", len(paras), len(wantParas))
+	// The chapter ends with one illustration (<div class="bodyPic"><img … data-ratio="1.441">):
+	// an empty paragraph of its own after the text.
+	paras := content.Paragraphs
+	if len(paras) != len(wantParas)+1 || paras[len(wantParas)] != "" {
+		t.Fatalf("xhtmlContent = %d paragraphs, want %d and the picture's empty one", len(paras), len(wantParas))
+	}
+	if len(content.Images) != 1 || content.Images[0].Index != len(wantParas) ||
+		content.Images[0].URL != "https://res.weread.qq.com/wrepub/epub_25802407_3" || content.Images[0].Ratio != 1.441 {
+		t.Fatalf("images %+v", content.Images)
 	}
 	for i := range wantParas {
 		if paras[i] != wantParas[i] {

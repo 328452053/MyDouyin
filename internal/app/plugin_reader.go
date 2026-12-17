@@ -48,8 +48,42 @@ type pluginBookSource struct {
 	inst plugin.Instance
 	cr   plugin.ChapterReader
 
-	mu   sync.Mutex
-	last plugin.ChapterContent // the chapter just resolved on open, served once to the reader
+	mu    sync.Mutex
+	last  plugin.ChapterContent     // the chapter just resolved on open, served once to the reader
+	books map[string]fq.BookSummary // title, author and cover of the books opened, by book id
+}
+
+// remember keeps what a card says about a book: the reader opens straight
+// into a chapter, so no detail page is there to name the book for the
+// chapter header, the shelf record and the history.
+func (s *pluginBookSource) remember(card plugin.CatalogCard) {
+	id := strings.TrimSpace(card.ID)
+	if id == "" {
+		return
+	}
+	author := ""
+	if len(card.Actors) > 0 {
+		author = card.Actors[0]
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.books == nil {
+		s.books = map[string]fq.BookSummary{}
+	}
+	old := s.books[id]
+	s.books[id] = fq.BookSummary{
+		BookID: id, SourceID: pluginBookSourceID(s.inst.ID()),
+		Title:    pluginFirstNonEmpty(card.Title, old.Title),
+		Author:   pluginFirstNonEmpty(author, old.Author),
+		CoverURL: pluginFirstNonEmpty(card.PosterURL, old.CoverURL),
+	}
+}
+
+func (s *pluginBookSource) summary(bookID string) (fq.BookSummary, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.books[bookID]
+	return b, ok
 }
 
 func (s *pluginBookSource) BookDetail(ctx context.Context, bookID string) (*fq.BookDetail, error) {
@@ -57,14 +91,12 @@ func (s *pluginBookSource) BookDetail(ctx context.Context, bookID string) (*fq.B
 	if err != nil {
 		return nil, err
 	}
-	author := ""
-	if len(d.Card.Actors) > 0 {
-		author = d.Card.Actors[0]
-	}
-	return &fq.BookDetail{BookSummary: fq.BookSummary{
-		BookID: bookID, SourceID: pluginBookSourceID(s.inst.ID()),
-		Title: d.Card.Title, Author: author, Abstract: d.Description, CoverURL: d.Card.PosterURL,
-	}}, nil
+	card := d.Card
+	card.ID = bookID
+	s.remember(card)
+	b, _ := s.summary(bookID)
+	b.Abstract = d.Description
+	return &fq.BookDetail{BookSummary: b}, nil
 }
 
 func (s *pluginBookSource) Directory(ctx context.Context, bookID string) (*fq.Directory, error) {
@@ -98,20 +130,45 @@ func (s *pluginBookSource) Chapter(ctx context.Context, bookID, itemID string) (
 			return nil, err
 		}
 	}
+	book, _ := s.summary(bookID)
+	var images map[int]fq.ChapterImage
+	for _, im := range ch.Images {
+		if im.Index < 0 || im.Index >= len(ch.Paragraphs) || im.URL == "" {
+			continue
+		}
+		if images == nil {
+			images = map[int]fq.ChapterImage{}
+		}
+		images[im.Index] = fq.ChapterImage{URL: im.URL, Ratio: im.Ratio}
+	}
 	return &fq.ChapterContent{
 		BookID: bookID, ItemID: ch.ItemID, SourceID: pluginBookSourceID(s.inst.ID()),
-		Title: ch.Title, Order: ch.Index + 1, PrevItemID: ch.PrevID, NextItemID: ch.NextID,
-		Paragraphs: ch.Paragraphs, Locked: ch.Locked, LockReason: ch.Notice,
+		Title: ch.Title, BookName: book.Title, Author: book.Author,
+		Order: ch.Index + 1, PrevItemID: ch.PrevID, NextItemID: ch.NextID,
+		Paragraphs: ch.Paragraphs, Images: images, Locked: ch.Locked, LockReason: ch.Notice,
 		SourceName: s.inst.Manifest().Label,
 	}, nil
 }
 
 // pluginRegisterBookSource plugs the plugin's current instance into the
-// reader's service.
+// reader's service, keeping the books it already knows while the instance
+// stays the same.
 func (a *app) pluginRegisterBookSource(f *fqApp, p *pluginApp, cr plugin.ChapterReader) *pluginBookSource {
-	bs := &pluginBookSource{inst: p.inst, cr: cr}
-	f.svc.SetExternalSource(pluginBookSourceID(p.id), bs)
-	return bs
+	if p.bookSource == nil || p.bookSource.inst != p.inst {
+		p.bookSource = &pluginBookSource{inst: p.inst, cr: cr}
+	}
+	f.svc.SetExternalSource(pluginBookSourceID(p.id), p.bookSource)
+	return p.bookSource
+}
+
+// pluginBookSummary is what the reader plugin behind sourceID knows of a book
+// it opened.
+func (a *app) pluginBookSummary(sourceID, bookID string) (fq.BookSummary, bool) {
+	p := a.pluginOfSource(sourceID)
+	if p == nil || p.bookSource == nil {
+		return fq.BookSummary{}, false
+	}
+	return p.bookSource.summary(bookID)
 }
 
 // pluginOpenReaderWork opens card as a book in MyFanqie's reader on the
@@ -131,6 +188,7 @@ func (a *app) pluginOpenReaderWork(p *pluginApp, card plugin.CatalogCard) {
 	}
 	src := pluginBookSourceID(p.id)
 	bs := a.pluginRegisterBookSource(f, p, cr)
+	bs.remember(card)
 
 	if top := p.top(); top != nil && top.kind == pluginPagePlayer && a.pluginPlayingFor(p) {
 		a.pluginCheckpointFor(p, true)

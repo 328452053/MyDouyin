@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -265,7 +266,48 @@ func md5sum(b []byte) [16]byte {
 // TestWeReadWireDecryptsEncryptedFragments serves real-shaped encrypted
 // fragments and requires the sandboxed plugin to decrypt them into text.
 func TestWeReadWireDecryptsEncryptedFragments(t *testing.T) {
-	plain := "<html><body><h1>标题一</h1><p>第一段正文内容。</p><p>第二段正文内容。</p></body></html>"
+	// The chapter-head page is drawn on a basemap: its white-on-clear texture is
+	// decoration, its titles are text. Inline footnote marks are not pictures.
+	inst := weReadChapterServer(t, `<html><body class="copyright-basemap"><p class="bleed-pic">`+
+		`<img src="https://res.weread.qq.com/wrepub/icon1.png" data-w="720px" data-ratio="0.606"/></p>`+
+		`<h1 class="thirdTitle">标题一</h1></body></html>`+
+		`<html><body><p>第一段正文内容。<img class="qqreader-footnote" alt="注" src="../Images/note.png"/></p>`+
+		`<div class="bodyPic"><img src="https://res.weread.qq.com/wrepub/p1" data-w="800px" data-ratio="0.5"/></div>`+
+		"<p>第二段正文内容。</p></body></html>")
+	ch, err := inst.ReadChapter(context.Background(), "b1", "7")
+	if err != nil {
+		t.Fatalf("readChapter: %v", err)
+	}
+	if ch.Locked {
+		t.Fatalf("chapter locked unexpectedly: %+v", ch)
+	}
+	if want := []string{"标题一", "第一段正文内容。", "", "第二段正文内容。"}; !slices.Equal(ch.Paragraphs, want) {
+		t.Fatalf("paragraphs = %q, want %q", ch.Paragraphs, want)
+	}
+	if want := []ChapterImage{{Index: 2, URL: "https://res.weread.qq.com/wrepub/p1", Ratio: 0.5}}; !slices.Equal(ch.Images, want) {
+		t.Fatalf("images = %+v", ch.Images)
+	}
+}
+
+// An unbought chapter of an epub book comes back as a short plain-text trial
+// (no tags, ending in "..."): the trial is shown, then the buy notice.
+func TestWeReadTrialChapterShowsTrialThenLocks(t *testing.T) {
+	inst := weReadChapterServer(t, "你们不要论断人，免得你们被论断。\n《圣经·马太福音7:1》\n道德评判是其中的一种...")
+	ch, err := inst.ReadChapter(context.Background(), "b1", "7")
+	if err != nil {
+		t.Fatalf("readChapter: %v", err)
+	}
+	if want := []string{"你们不要论断人，免得你们被论断。", "《圣经·马太福音7:1》", "道德评判是其中的一种..."}; !slices.Equal(ch.Paragraphs, want) {
+		t.Fatalf("paragraphs = %q, want %q", ch.Paragraphs, want)
+	}
+	if !ch.Locked || ch.Notice == "" {
+		t.Fatalf("trial chapter not locked: %+v", ch)
+	}
+}
+
+// weReadChapterServer serves one epub book "b1" whose chapter 7 decrypts to plain.
+func weReadChapterServer(t *testing.T, plain string) *scriptInstance {
+	t.Helper()
 	full := wxrEncryptDT(plain)
 	half := len(full) / 2
 	frag := func(s string) string { return wxrMakeFrag(s) }
@@ -291,20 +333,7 @@ func TestWeReadWireDecryptsEncryptedFragments(t *testing.T) {
 			w.Write([]byte("{}"))
 		}
 	})
-	inst := compileWeRead(t, mux)
-	ch, err := inst.ReadChapter(context.Background(), "b1", "7")
-	if err != nil {
-		t.Fatalf("readChapter: %v", err)
-	}
-	if ch.Locked {
-		t.Fatalf("chapter locked unexpectedly: %+v", ch)
-	}
-	if len(ch.Paragraphs) != 3 {
-		t.Fatalf("paragraphs = %v", ch.Paragraphs)
-	}
-	if ch.Paragraphs[0] != "标题一" || ch.Paragraphs[1] != "第一段正文内容。" {
-		t.Fatalf("paragraphs = %v", ch.Paragraphs)
-	}
+	return compileWeRead(t, mux)
 }
 
 // An imported session reads as signed in: the host decodes authStatus by

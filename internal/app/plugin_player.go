@@ -1124,6 +1124,9 @@ func (a *app) pluginHubOpen(id string, it hub.Item) {
 		ContentKind: it.ContentKind,
 		Remarks:     it.Author,
 	}
+	if pluginReaderOf(p) != nil && it.Author != "" {
+		card.Actors = []string{it.Author} // a book's history entry keeps its author there
+	}
 	epID := ""
 	epTok := ""
 	epNum := it.Episode

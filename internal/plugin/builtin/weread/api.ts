@@ -3,7 +3,7 @@
 // 算法实现见 crypto.ts / chapter.ts。
 
 import {
-  chapterContentParams, decryptFragments, xhtmlParagraphs, splitLines,
+  chapterContentParams, decryptFragments, xhtmlContent, splitLines, ChapterImage,
 } from "./chapter";
 import { encodeE, sortedQS, chapterSign } from "./crypto";
 
@@ -441,13 +441,17 @@ export interface ChapterText {
   // offsets[i]：第 i 段在解密正文（epub 的 XHTML 原文 / txt 纯文本）里的字符位置，
   // 与网页阅读器进度里的 chapterOffset 同一单位。
   offsets: number[];
+  images: ChapterImage[];
   empty: boolean;
+  // preview：没买的付费章节，epub 也只回约 200 字的试读纯文本（没有标签，结尾「...」）。
+  preview: boolean;
 }
 
-function paragraphOffsets(source: string, paras: string[]): number[] {
+// probes[i] 是第 i 段在正文里找得到的开头（插图段用图片地址）。
+function paragraphOffsets(source: string, probes: string[]): number[] {
   const out: number[] = [];
   let from = 0;
-  for (const p of paras) {
+  for (const p of probes) {
     const probe = p.trim().slice(0, 6);
     const at = probe ? source.indexOf(probe, from) : -1;
     if (at >= 0) from = at;
@@ -475,8 +479,11 @@ export async function readChapterText(bookId: string, chapterUid: number, format
   }
   const plain = decryptFragments(fragBodies, isTxt ? "txt" : "epub");
   const source = isTxt ? plain.text : plain.html;
-  const paragraphs = isTxt ? splitLines(plain.text) : xhtmlParagraphs(plain.html);
-  return { paragraphs, offsets: paragraphOffsets(source, paragraphs), empty: plain.empty || !source };
+  const preview = !isTxt && !!plain.html && plain.html.indexOf("<") < 0;
+  const { paragraphs, images } = isTxt || preview ? { paragraphs: splitLines(source), images: [] } : xhtmlContent(plain.html);
+  const probes = paragraphs.slice();
+  for (const im of images) probes[im.index] = im.url;
+  return { paragraphs, images, offsets: paragraphOffsets(source, probes), empty: plain.empty || !source, preview };
 }
 
 // ---------- 阅读进度 ----------

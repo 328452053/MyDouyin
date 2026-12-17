@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"douyin/internal/fq"
+	"douyin/internal/hub"
 	"douyin/internal/plugin"
 )
 
@@ -183,8 +184,9 @@ func TestPluginCookieFromInput(t *testing.T) {
 // (on another device) in chapter 2 at paragraph 40.
 type fakeBookPlugin struct {
 	fakeShelfPlugin
-	saved  []plugin.ChapterProgress
-	locked bool // every chapter a short preview behind a paywall
+	saved   []plugin.ChapterProgress
+	locked  bool // every chapter a short preview behind a paywall
+	picture bool // chapter 2 opens with a tall picture, then one line of text
 }
 
 func (f *fakeBookPlugin) AllEpisodes(context.Context, string) ([]plugin.EpisodeItem, error) {
@@ -208,6 +210,10 @@ func (f *fakeBookPlugin) ReadChapter(_ context.Context, bookID, itemID string) (
 		ch.PrevID = "c1"
 		if !f.locked {
 			ch.Paragraph = 40
+		}
+		if f.picture {
+			ch.Paragraphs, ch.Paragraph = []string{"", "图后的文字"}, 0
+			ch.Images = []plugin.ChapterImage{{Index: 0, URL: "https://img.example/p.jpg", Ratio: 1.441}}
 		}
 	} else {
 		ch.NextID = "c2"
@@ -284,6 +290,72 @@ func TestReaderPluginBookOpensInFanqieReader(t *testing.T) {
 		if fq.IsExternalSource(it.SourceID) {
 			t.Fatalf("MyFanqie's recents list the plugin's book: %+v", it)
 		}
+	}
+}
+
+// Reading a plugin's book leaves a history entry of the plugin's own, named
+// and with its cover, and opening that entry from the history panel goes back
+// to the plugin's reader, not MyFanqie's.
+func TestReaderPluginBookHistoryOpensInPlugin(t *testing.T) {
+	t.Parallel()
+	env, p := newBookPluginEnv(t, &fakeBookPlugin{})
+	env.a.hub, _ = hub.OpenLog("")
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书", Actors: []string{"某作者"}, PosterURL: "https://img.example/b1.jpg"})
+	env.wait(t, "the book in the reader", func() bool { return env.a.fqHosted() && env.a.fq.reader.chapter != nil })
+	if !env.tt.HasText("一本书") {
+		t.Fatalf("the book's name is not in the reader's header: %q", env.tt.Texts())
+	}
+	env.a.pluginEscape()
+	env.wait(t, "back on the plugin's home", func() bool { return p.top() == nil })
+
+	it, ok := env.a.hub.Get(hub.Weread, "b1")
+	if !ok || it.Title != "一本书" || it.Author != "某作者" || it.Cover != "https://img.example/b1.jpg" || it.Episode != 2 {
+		t.Fatalf("history entry %+v %v", it, ok)
+	}
+	if hubItemSub(it) != "某作者 · 第 2 章" {
+		t.Fatalf("history line %q", hubItemSub(it))
+	}
+	if _, ok := env.a.hub.Get(hub.Fanqie, "src:plugin-weread:b1"); ok {
+		t.Fatal("the book is also in MyFanqie's history")
+	}
+
+	env.a.switchMode(modeFanqie)
+	env.a.hubOpenItem(it)
+	env.wait(t, "reopened in the plugin's reader", func() bool {
+		return env.a.mode == pluginMode("weread") && env.a.fqHosted() && env.a.fq.reader.bookID == "b1"
+	})
+}
+
+// A chapter's picture takes its place in the page, in the single page and
+// the two-page spread: the text after it starts a picture's height lower.
+func TestReaderPluginChapterPicture(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{fqPageModePaged, fqPageModeDouble} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			env, p := newBookPluginEnv(t, &fakeBookPlugin{picture: true})
+			env.tt.SetSize(1400, 900)
+			env.a.fqPageMode = mode
+			env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书"})
+			env.wait(t, "the chapter", func() bool { return env.a.fqHosted() && env.tt.HasText("图后的文字") })
+			env.tt.Frame()
+			rd := &env.a.fq.reader
+			if mode == fqPageModeDouble {
+				var imgH float32
+				for _, b := range rd.bookLayout.pages[0].blocks {
+					if b.kind == fqBookBlockParaSlice && b.paraIdx == 0 {
+						imgH = b.imageH
+					}
+				}
+				if imgH < 300 {
+					t.Fatalf("picture laid out %.0f tall on the first page", imgH)
+				}
+				return
+			}
+			if gap := rd.paraY[1] - rd.paraY[0]; gap < 300 {
+				t.Fatalf("text after the picture is %.0f below it", gap)
+			}
+		})
 	}
 }
 

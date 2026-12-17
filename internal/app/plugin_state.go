@@ -555,6 +555,8 @@ type pluginApp struct {
 	proxyURL string
 	img      *images
 
+	bookSource *pluginBookSource // a reader plugin's books in MyFanqie's reader
+
 	root  pluginRootKind
 	stack []*pluginPage
 

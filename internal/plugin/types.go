@@ -638,6 +638,16 @@ type ChapterContent struct {
 	// Paragraph is the plugin's resume position for this chapter (0 for none),
 	// mirroring core.ReadChapter.Paragraph so the desktop reader can restore it.
 	Paragraph int `json:"paragraph,omitempty"`
+	// Images are the chapter's pictures, each standing in an empty paragraph.
+	Images []ChapterImage `json:"images,omitempty"`
+}
+
+// ChapterImage is a picture in a chapter: Paragraphs[Index] is the empty
+// paragraph it takes, Ratio its height over its width (0 when unknown).
+type ChapterImage struct {
+	Index int     `json:"index"`
+	URL   string  `json:"url"`
+	Ratio float64 `json:"ratio,omitempty"`
 }
 
 // ChapterProgress is a reading position upload for one chapter.

@@ -1,5 +1,13 @@
 # PROGRESS
 
+## MyWXRead 历史记到微信读书名下 + 插图显示 + 付费章试读（2026-12-17）
+
+- **历史**：读微信读书的书原来记成番茄的条目（`src:plugin-weread:<id>`，没有书名封面，点开进番茄）。现在 `fqRecordHubProgress`（`internal/app/fq_hg_link.go`）对 `plugin-` 书源改记到插件自己的来源（`weread`），带书名、作者、封面，副标题显示「第 N 章」；点开走 `pluginHubOpen` → `pluginOpenReaderWork`，回到微信读书的阅读器。书名等来自打开时的卡片：`pluginBookSource.remember`（`internal/app/plugin_reader.go`），同时填进章节的 `BookName/Author`，阅读器页眉也有了书名。测试 `TestReaderPluginBookHistoryOpensInPlugin`。
+- **插图**：插件把 XHTML 里的 `<img>` 解析成 `images`（`chapter.ts` `xhtmlContent`，每张占一个空段，`data-ratio` 定高宽比）；契约加 `plugin.ChapterImage`、`fq.ChapterContent.Images`（段落下标 → 图）。番茄阅读器单页（`fq_reader.go` `fqReaderBody`）和双页（`fq_dual_page.go` `buildFQBookLayout`）都给图片排版：宽度撑满正文、高度不超过一页；剩余空间够六成时缩小放在本页，不跨页。跳过：脚注角标（class 含 note、相对路径）、宽不到 60px 的行内图、`basemap` 底图页上的装饰纹理（透明底白花纹，放在纸色上只是空白）。测试 `TestWeReadCryptoGoldens`、`TestWeReadWireDecryptsEncryptedFragments`、`TestReaderPluginChapterPicture`。
+- **付费章节**：原来的「（本章只有图片）」多数其实是没买的章节——epub 书没买时回约 200 字的试读纯文本（无标签、结尾「...」），XHTML 解析不出段落。现在显示试读正文，下面接「试读结束」的购买提示（锁定卡片）。测试 `TestWeReadTrialChapterShowsTrialThenLocks`。
+- 验证：真实账号（开发数据副本，进度上报替换为空操作，没有写回微信读书）离屏渲染《非暴力沟通》：封面章双页/单页都完整显示封面；第一章不再有章首空白；第二章显示试读 + 购买提示；读完后历史条目为 weread 来源、书名封面正确、第 9 章。
+- 已知局限：TV 端不画图片，图片位置是空段；开发数据里此前记下的 11 条 `src:plugin-weread:*` 番茄历史条目不迁移（功能未发布，只存在于开发数据）。
+
 ## MyWXRead 首页收紧成网页版版式 + 分类；修双页阅读点「重新加载」崩溃（2026-12-17）
 
 - **首页对齐 weread.qq.com**（ego lite 对照网页截图）：最近热搜 4 个 → 继续阅读（书架，小横卡 4 列 2 行，右上「我的书架」看全部）→ 猜你喜欢（一行封面 +「换一批」）→ 榜单（只留网页的 4 个：飙升/新书/总榜/神作，每个 6 本两列，底部「查看全部」）→ **分类**（22 个，小横卡显示封面和「N 本书籍」，先显示 3 行，「查看全部 · 22 个」展开）。原来 12 张大封面 + 6 个榜单各 10 行，页面约 5 屏，现在约 2 屏。
