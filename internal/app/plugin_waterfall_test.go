@@ -45,7 +45,7 @@ func (f *fakeNotesPlugin) BrowseCatalog(_ context.Context, q plugin.BrowseQuery)
 	defer f.mu.Unlock()
 	tab := q.Filters["category"] + q.Filters["tab"]
 	f.queries = append(f.queries, fmt.Sprintf("%s/%s/%d", q.Kind, tab, q.Page))
-	if q.Page > 1 && !f.signedIn {
+	if (q.Page > 1 || q.Filters["category"] == "gaming") && !f.signedIn {
 		return plugin.BrowsePage{}, errors.New("xhs: 触发人机验证，请在浏览器或手机 App 完成验证后重试")
 	}
 	var cards []plugin.CatalogCard
@@ -103,6 +103,15 @@ func TestWaterfallPluginSidebarTabsAndNotes(t *testing.T) {
 	env.wait(t, "page 2 refused", func() bool { return env.tt.HasText("登录后继续浏览更多笔记") })
 	if env.tt.HasText("xhs: 触发人机验证，请在浏览器或手机 App 完成验证后重试") {
 		t.Fatalf("guest sees the captcha error: %q", env.tt.Texts())
+	}
+
+	// So does a first page refused.
+	if err := env.tt.Click("游戏"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "游戏 refused", func() bool { return env.tt.HasText("登录后继续浏览更多笔记") })
+	if env.tt.HasText("xhs: 触发人机验证，请在浏览器或手机 App 完成验证后重试") {
+		t.Fatalf("guest sees the captcha error on a first page: %q", env.tt.Texts())
 	}
 
 	if err := env.tt.Click("美食"); err != nil {

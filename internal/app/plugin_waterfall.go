@@ -246,6 +246,10 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 		}
 
 		if len(l.items) == 0 {
+			if pluginGuestRefused(p, l) {
+				a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, nil)
+				return
+			}
 			a.pluginErrorBanner(c, prefix+":"+owner, l.err, func() { a.pluginWaterfallLoad(p, ch, false) })
 			switch {
 			case l.loading || !l.loaded && l.err == "":
@@ -264,7 +268,7 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 // page the site refuses to a guest (its captcha after the first page) asks
 // to sign in instead of showing the error.
 func (a *app) pluginWaterfallFoot(c *ui.Context, p *pluginApp, key string, l *pluginCardList, onMore func()) {
-	if l.err != "" && !p.authInfo.SignedIn && (pluginQRCapable(p) || p.hasCap(plugin.CapCookieAuth)) {
+	if pluginGuestRefused(p, l) {
 		ui.Row(c.Key(key+":login")).Justify(ui.Center).Gap(12).AlignItems(ui.Center).Padding(12, 0).Children(func() {
 			ui.Text(c, tl("登录后继续浏览更多笔记")).FontSize(13).TextColor(pal.muted)
 			if ui.Button(c.Key(key+":login-btn"), tl("登录")).Clicked() {
@@ -275,6 +279,12 @@ func (a *app) pluginWaterfallFoot(c *ui.Context, p *pluginApp, key string, l *pl
 	}
 	a.pluginErrorBanner(c, key+":more", l.err, onMore)
 	a.pluginLoadMoreBtn(c, key, &l.auto, len(l.items), l.loading, l.hasMore, l.err, onMore)
+}
+
+// pluginGuestRefused: the list failed for a guest of a plugin one can sign
+// in to, which on xiaohongshu.com is its captcha; signing in is the way on.
+func pluginGuestRefused(p *pluginApp, l *pluginCardList) bool {
+	return l.err != "" && !p.authInfo.SignedIn && (pluginQRCapable(p) || p.hasCap(plugin.CapCookieAuth))
 }
 
 // pluginWaterfallAspect is a cover's width over height as the waterfall
