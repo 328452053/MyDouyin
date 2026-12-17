@@ -50,21 +50,38 @@ func (a *app) pluginReaderHero(c *ui.Context, p *pluginApp, innerW float32) {
 		})
 
 		if chips != nil && len(chips.Cards) > 0 {
-			ui.Row(c.Key(prefix + "-hero-chips")).Wrap().Justify(ui.Center).Gap(10).AlignItems(ui.Center).MaxWidth(min(760, innerW)).Children(func() {
+			// One line under the search field, as on weread.qq.com: the hot
+			// searches that fit, each cut short, the rest left out.
+			rowW := min(760, innerW)
+			ui.Row(c.Key(prefix + "-hero-chips")).Justify(ui.Center).Gap(pluginChipGap).AlignItems(ui.Center).MaxWidth(rowW).Children(func() {
 				rawText(c, chips.Title).FontSize(13).TextColor(pal.muted)
-				a.pluginChips(c, p, prefix+"-hero-chip", chips.Cards)
-			})
-		}
-
-		if p.authChecked && !p.authLoading && !p.authInfo.SignedIn && (pluginQRCapable(p) || p.hasCap(plugin.CapCookieAuth)) {
-			ui.Row(c.Key(prefix + "-hero-login")).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tl("登录后同步你的书架和阅读进度")).FontSize(12.5).TextColor(pal.muted)
-				if ui.Button(c.Key(prefix+"-home-login-btn"), tl(onOff(pluginQRCapable(p), "扫码登录", "去登录 / 导入 Cookie"))).Clicked() {
-					a.pluginOpenAuth(p)
-				}
+				a.pluginChips(c, p, prefix+"-hero-chip", pluginChipsThatFit(chips.Cards, rowW-pluginChipGap-60))
 			})
 		}
 	})
+}
+
+const (
+	pluginChipGap     = 10
+	pluginChipTextMax = 150 // a chip's title is cut past this width
+)
+
+// pluginChipsThatFit keeps the leading cards whose chips fit in w, measured
+// as the chip draws them (13 px type, a CJK character as wide as it is tall).
+func pluginChipsThatFit(cards []plugin.CatalogCard, w float32) []plugin.CatalogCard {
+	used := float32(0)
+	for i, card := range cards {
+		textW := float32(0)
+		for _, r := range strings.TrimSpace(card.Title) {
+			textW += onOff(r < 0x2E80, float32(7.5), 13)
+		}
+		chipW := min(textW, pluginChipTextMax) + 28 + pluginChipGap
+		if used+chipW > w {
+			return cards[:i]
+		}
+		used += chipW
+	}
+	return cards
 }
 
 // pluginChips are search shortcuts: each searches its card's title.
@@ -78,7 +95,7 @@ func (a *app) pluginChips(c *ui.Context, p *pluginApp, key string, cards []plugi
 			AlignItems(ui.Center).FocusRing(false).Label(rawStr(title))
 		hovered := chip.Hovered()
 		chip.Background(onOff(hovered, pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder).Children(func() {
-			rawText(c, title).FontSize(13).TextColor(onOff(hovered, pal.accent, pal.text)).SingleLine().MaxWidth(220)
+			rawText(c, title).FontSize(13).TextColor(onOff(hovered, pal.accent, pal.text)).SingleLine().MaxWidth(pluginChipTextMax)
 		})
 		if chip.Clicked() {
 			p.heroQuery = title

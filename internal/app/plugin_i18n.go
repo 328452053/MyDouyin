@@ -288,7 +288,6 @@ func init() {
 	enText["共找到 %d 本相关书籍"] = "Found %d matching books"
 	enText["正在搜索书籍…"] = "Searching books…"
 	enText["没有找到相关书籍"] = "No matching books found"
-	enText["登录后同步你的书架和阅读进度"] = "Sign in to sync your shelf and reading progress"
 
 	// 扫码登录 for qr_login plugins (plugin_qr.go) and their poll messages.
 	enText["正在生成…"] = "Generating…"
@@ -313,7 +312,6 @@ func init() {
 	enText["继续展开回复"] = "Show more replies"
 	enText["发布失败：%s"] = "Post failed: %s"
 	enText["请在浏览器登录 %s 后重试"] = "Sign in to %s in your browser and retry"
-	enText["去登录 / 导入 Cookie"] = "Sign in / import Cookie"
 	enText["书架还是空的，去搜索框找一本书"] = "The shelf is empty — find a book in the search field"
 	enText["查看全部"] = "See all"
 	enText["查看全部 · %d 个"] = "See all · %d"

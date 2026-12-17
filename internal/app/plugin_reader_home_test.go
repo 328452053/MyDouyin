@@ -39,7 +39,10 @@ func (f *fakeShelfPlugin) HomeFeed(context.Context, string) (plugin.HomeFeed, er
 		cats = append(cats, plugin.CatalogCard{ID: fmt.Sprintf("cat:%d", i), Title: fmt.Sprintf("分类%d", i), ContentKind: plugin.ContentKindList, Remarks: "100 本书籍"})
 	}
 	return plugin.HomeFeed{Sections: []plugin.FeedSection{
-		{ID: "hot", Type: "chips", Title: "最近热搜", Cards: []plugin.CatalogCard{book("9", "瘸腿的先进去")}},
+		{ID: "hot", Type: "chips", Title: "最近热搜", Cards: []plugin.CatalogCard{
+			book("9", "瘸腿的先进去"), book("8", "悲惨世界（插图珍藏版）（全5册）"), book("7", "我以为这辈子完蛋了"),
+			book("6", "农民自杀研究"), book("5", "有钱人和你想的不一样"), book("4", "这就是人性：胜者成事的人性规矩"),
+		}},
 		{ID: "promo", Type: "batch", Title: "猜你喜欢", Cards: promo},
 		{ID: "rank_rising", Type: "ranking", Title: "飙升榜", Subtitle: "微信读书用户近期热读的出版书", More: "rank:rising", Cards: []plugin.CatalogCard{book("2", "这就是人性")}},
 		{ID: "rank_newbook", Type: "ranking", Title: "新书榜", More: "rank:newbook", Cards: []plugin.CatalogCard{book("3", "农民自杀研究")}},
@@ -89,13 +92,24 @@ func TestReaderPluginHomeAndQRSignIn(t *testing.T) {
 		p := env.a.activePlugin()
 		return p != nil && p.id == "weread" && p.homeLoaded && p.authChecked && !p.authLoading
 	})
-	for _, text := range []string{"瘸腿的先进去", "猜你喜欢", "猜你喜欢第0本", "榜单", "飙升榜", "新书榜", "1  这就是人性", "分类0", "查看全部 · 20 个", "扫码登录"} {
+	for _, text := range []string{"瘸腿的先进去", "猜你喜欢", "猜你喜欢第0本", "榜单", "飙升榜", "新书榜", "1  这就是人性", "分类0", "查看全部 · 20 个"} {
 		if !env.tt.HasText(text) {
 			t.Fatalf("home misses %q: %q", text, env.tt.Texts())
 		}
 	}
+	// The hot searches keep to one line under the search field.
+	first, _ := env.tt.Find("瘸腿的先进去")
+	for _, title := range []string{"悲惨世界（插图珍藏版）（全5册）", "我以为这辈子完蛋了", "农民自杀研究", "有钱人和你想的不一样", "这就是人性：胜者成事的人性规矩"} {
+		if r, ok := env.tt.Find(title); ok && r.Y != first.Y {
+			t.Fatalf("hot search %q wrapped to another line: %+v vs %+v", title, r, first)
+		}
+	}
+	// Signing in is the top bar's 登录, not a prompt on the home.
+	if env.tt.HasText("扫码登录") || env.tt.HasText("登录后同步你的书架和阅读进度") {
+		t.Fatalf("home carries a sign-in prompt: %q", env.tt.Texts())
+	}
 	p := env.a.activePlugin()
-	if err := env.tt.Click("扫码登录"); err != nil {
+	if err := env.tt.Click("登录"); err != nil {
 		t.Fatal(err)
 	}
 	env.wait(t, "QR shown", func() bool { return p.qr.bmp != nil })
@@ -103,9 +117,6 @@ func TestReaderPluginHomeAndQRSignIn(t *testing.T) {
 		t.Fatalf("QR dialog: %q", env.tt.Texts())
 	}
 	env.wait(t, "signed in by QR", func() bool { return !p.authOpen && p.authInfo.SignedIn })
-	if env.tt.HasText("扫码登录") {
-		t.Fatalf("signed-in home still offers 扫码登录: %q", env.tt.Texts())
-	}
 
 	env.wait(t, "home reloaded signed in", func() bool { return p.homeLoaded && !p.homeLoading })
 	env.tt.SetSize(1400, 2400) // the whole home in view
