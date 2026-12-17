@@ -415,11 +415,12 @@ func TestDMUnreadRows(t *testing.T) {
 	tt.Move(r.X, r.Y)
 	tt.Frame()
 	badge, ok := tt.Find("99+")
-	hide, visible := tt.Access("隐藏此会话")
-	if !ok || !visible || badge.X+badge.W > hide.Bounds.X {
-		t.Fatalf("hover: badge %+v, hide %+v", badge, hide.Bounds)
+	hide, visible := tt.Find("隐藏此会话")
+	summary, found := tt.Find(long + "摘要")
+	if !ok || !visible || !found || badge != r || summary.X+summary.W > hide.X || hide.X+hide.W > badge.X {
+		t.Fatalf("hover: summary %+v, badge %+v, hide %+v", summary, badge, hide)
 	}
-	click(t, tt, long)
+	click(t, tt, "99+")
 	click(t, tt, "返回私信列表")
 	if tt.HasText("99+") || a.dmUnread() != 2 {
 		t.Fatalf("after reading one chat: %d unread, %q", a.dmUnread(), tt.Texts())

@@ -473,6 +473,7 @@ type app struct {
 	dmFetching      bool
 	dmPrefs         dmNotificationSettings
 	dmWatch         *dmWatch
+	dmHistory       map[string]dmSnapshot // by Douyin sec_uid
 	dmLaunch        string
 	dmNotify        func(mygo.NotificationOptions)
 	trayDMCount     int
@@ -988,7 +989,6 @@ func (a *app) saveDMDraft(d *dms) {
 }
 
 func (a *app) closeChat(d *dms) {
-	a.readDMs("")
 	a.saveDMDraft(d)
 	clear(d.pictures)
 	d.open, d.draft, d.sendError = -1, "", ""

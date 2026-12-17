@@ -6373,6 +6373,12 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 								btn := iconButton(c.Key("hide"), iconEyeOff, 15, pal.muted, "隐藏此会话").Tooltip(tl("隐藏此会话"))
 								hide = hide || btn.Clicked()
 							}
+							if w := a.dmWatch; w != nil && w.account == d.account && w.unread[ch.ID] > 0 {
+								n := w.unread[ch.ID]
+								ui.Box(c).MinWidth(18).Height(18).PaddingX(5).Radius(9).Background(pal.accent).Center().Children(func() {
+									ui.Text(c, tl(onOff(n > 99, "99+", fmt.Sprint(n)))).FontSize(11).FontWeight(700).TextColor(white)
+								})
+							}
 						})
 						if hide {
 							a.hideDM(d.account, ch)
