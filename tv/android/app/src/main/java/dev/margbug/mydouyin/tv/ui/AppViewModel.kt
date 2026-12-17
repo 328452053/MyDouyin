@@ -2101,9 +2101,20 @@ class AppViewModel internal constructor(
     private val inEmbeddedFeed: Boolean
         get() = embeddedFeedKey != null && playbackQueue?.feedKey == embeddedFeedKey
 
+    /**
+     * TV's 红果 → 刷剧 (#935): a drama opened from the swipe channel's posters plays in `TvShortFeed`
+     * where ↑/↓ step dramas, as the phone's embedded feed does; → still opens its episodes.
+     */
+    private val inTvDramaFeed: Boolean
+        get() {
+            val key = playbackQueue?.feedKey ?: return false
+            return !touchRouting && mode == Mode.HONGGUO &&
+                channels.valueOrNull.orEmpty().any { it.kind == ChannelKind.SHORT_FEED && feedKey(Mode.HONGGUO, it.id) == key }
+        }
+
     /** A multi-episode title opened on its own (iOS `.dramaBinge`): swipes step its episodes, not the queue. */
     internal val swipeStepsEpisodes: Boolean
-        get() = !inEmbeddedFeed && (playback.session?.episodes?.size ?: 0) > 1
+        get() = !inEmbeddedFeed && !inTvDramaFeed && (playback.session?.episodes?.size ?: 0) > 1
 
     /** A touch tap (iOS `AppRouter.openCard`): anything playable plays at once; the detail page comes from collections or the long-press 「查看详情」. */
     internal fun openCardForPhone(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {

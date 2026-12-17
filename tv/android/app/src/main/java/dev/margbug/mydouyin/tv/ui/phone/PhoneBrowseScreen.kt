@@ -104,7 +104,11 @@ import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.valueOrNull
 import kotlin.math.abs
 
-/** Swipe channels (Douyin 推荐, TikTok For You, Hongguo 刷剧) play full screen; every other channel is editorial (iOS `isImmersiveSwipe`). */
+/**
+ * Swipe channels (Douyin 推荐, TikTok For You, Hongguo 刷剧) play full screen; every other channel is editorial
+ * (iOS `isImmersiveSwipe`). The core lists Hongguo's 刷剧 as `recommend`, short_feed (#935); before that it
+ * was a grid the phone swiped all the same (#896).
+ */
 internal fun ChannelTab.isImmersiveSwipe(mode: Mode): Boolean =
     kind == ChannelKind.SHORT_FEED || (mode == Mode.HONGGUO && id == "recommend")
 
