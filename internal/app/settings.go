@@ -175,7 +175,8 @@ type settings struct {
 
 	// 番茄小说 (#293): reader defaults, bounded offline cache (pointer so explicit 0 disables cache), and optional external chapter sidecar.
 	FQFontSize           int    `json:"fqFontSize,omitempty"`
-	FQLineHeight         int    `json:"fqLineHeight,omitempty"` // line-height percent 130..240 (1.30..2.40); 0 for default 175
+	FQCommentScale       int    `json:"fqCommentScale,omitempty"` // 评论字号 in percent (#946); 0 is 100
+	FQLineHeight         int    `json:"fqLineHeight,omitempty"`   // line-height percent 130..240 (1.30..2.40); 0 for default 175
 	FQPageWidth          int    `json:"fqPageWidth,omitempty"`
 	FQPaperTheme         string `json:"fqPaperTheme,omitempty"` // "", "follow", "paper", "sepia", "green", "night"
 	FQReaderFont         string `json:"fqReaderFont,omitempty"`
@@ -380,6 +381,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliSponsorServer == other.BiliSponsorServer &&
 		maps.Equal(s.BiliSponsorPolicy, other.BiliSponsorPolicy) &&
 		clampFQFontSize(s.FQFontSize) == clampFQFontSize(other.FQFontSize) &&
+		normalizeFQCommentScale(s.FQCommentScale) == normalizeFQCommentScale(other.FQCommentScale) &&
 		clampFQLineHeightPct(s.FQLineHeight) == clampFQLineHeightPct(other.FQLineHeight) &&
 		clampFQPageWidth(s.FQPageWidth) == clampFQPageWidth(other.FQPageWidth) &&
 		normalizeFQPaperTheme(s.FQPaperTheme) == normalizeFQPaperTheme(other.FQPaperTheme) &&
@@ -843,6 +845,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
 	a.fqFontSize = clampFQFontSize(s.FQFontSize)
+	a.fqCommentScalePct = normalizeFQCommentScale(s.FQCommentScale)
 	a.fqLineHeightPct = clampFQLineHeightPct(s.FQLineHeight)
 	a.fqPageWidth = clampFQPageWidth(s.FQPageWidth)
 	a.fqPaperTheme = normalizeFQPaperTheme(s.FQPaperTheme)
@@ -1086,6 +1089,7 @@ func (a *app) current() settings {
 		BiliSponsorPolicy: cloneSponsorPolicy(a.sponsor.policy),
 
 		FQFontSize:           onOff(fqFont == fqDefaultFontSize, 0, fqFont),
+		FQCommentScale:       onOff(normalizeFQCommentScale(a.fqCommentScalePct) == 100, 0, normalizeFQCommentScale(a.fqCommentScalePct)),
 		FQLineHeight:         onOff(fqLine == fqDefaultLineHeightPct, 0, fqLine),
 		FQPageWidth:          onOff(fqWidth == fqDefaultPageWidth, 0, fqWidth),
 		FQPaperTheme:         onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
