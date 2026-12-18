@@ -3058,8 +3058,24 @@ class AppViewModel internal constructor(
             livePreferredQualityBySource[r.source] = id
             resetLiveRecoveryState()
         }
+        if (r.source == Mode.DOUYIN) rememberDouyinQuality(id, isLive)
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(quality = id), resumeSec)
+    }
+
+    /**
+     * A quality picked in a Douyin player becomes the default for later videos or live rooms, as on
+     * the desktop (#835). Automatic step-downs (#763, #930, #1030, live recovery) do not come here,
+     * so they never overwrite the preference.
+     */
+    private fun rememberDouyinQuality(id: String, live: Boolean) {
+        val pref = if (id == "智能") "" else id
+        when {
+            live && pref in DOUYIN_LIVE_QUALITIES && pref != settings.douyinLiveQuality ->
+                updateSettings { it.copy(douyinLiveQuality = pref) }
+            !live && pref in PREFERRED_QUALITIES && pref != settings.preferredQuality ->
+                updateSettings { it.copy(preferredQuality = pref) }
+        }
     }
 
     /** 重试 on the phone audio player's error: asks the core again for the same episode, where it stopped. */
@@ -3394,10 +3410,14 @@ class AppViewModel internal constructor(
         playQueuedCard(startAtSec = (back.positionMs / 1000).toInt())
     }
 
-    /** A quality picked while playing a queue carries to the next card from the same source. */
+    /**
+     * A quality picked while playing a queue carries to the next card from the same source. Douyin's
+     * picks are its saved preferences, which the core applies to a request naming none (#835), so a
+     * change in 设置 reaches the next video too.
+     */
     private fun queuedRequestFor(card: MediaCard): PlayRequest {
         val now = playback.request
-        val carried = now?.quality?.takeIf { now.source == card.source }.orEmpty()
+        val carried = now?.quality?.takeIf { now.source == card.source && card.source != Mode.DOUYIN }.orEmpty()
         val request = requestFor(card).copy(quality = carried)
         return if (card.isLive) request else request.withDecodableQuality()
     }
@@ -4711,6 +4731,11 @@ class AppViewModel internal constructor(
 
     private fun applySavedSettings(prev: TvSettings, saved: TvSettings) {
         settings = saved
+        // The next video was resolved at the quality the core preferred then (#835).
+        if (prev.preferredQuality != saved.preferredQuality || prev.douyinLiveQuality != saved.douyinLiveQuality) {
+            clearPrefetched()
+            if (inShortFeed && !playback.switching) prefetchNext()
+        }
         if (prev.tvboxLocalT3 != saved.tvboxLocalT3) {
             bridge?.setLocalT3(saved.tvboxLocalT3)
             invalidateMode(Mode.TVBOX)

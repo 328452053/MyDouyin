@@ -104,6 +104,9 @@ import dev.margbug.mydouyin.tv.ui.shortVideoSettingsHeader
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.tvboxProxySummary
 import dev.margbug.mydouyin.tv.ui.youtubeQualityLabel
+import dev.margbug.mydouyin.tv.ui.DOUYIN_LIVE_QUALITIES
+import dev.margbug.mydouyin.tv.ui.PREFERRED_QUALITIES
+import dev.margbug.mydouyin.tv.ui.douyinQualityLabel
 import java.net.URI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -129,7 +132,6 @@ internal class SettingsPicker(
     val onSelect: (String) -> Unit,
 )
 
-private val PREFERRED_QUALITIES = listOf("", "4K", "2K", "1080P", "720P", "540P")
 private val HONGGUO_RESOLUTIONS = listOf(0, 1080, 720, 540, 480, 360)
 private val TIKTOK_REGIONS = listOf(
     "US" to "美国", "JP" to "日本", "GB" to "英国", "SG" to "新加坡", "TW" to "中国台湾", "KR" to "韩国", "DE" to "德国",
@@ -313,12 +315,30 @@ internal fun danmakuLinesPicker(vm: AppViewModel): SettingsPicker = SettingsPick
 
 internal fun preferredQualityPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "短视频偏好分辨率",
-    message = "优先请求目标档位的码率，没有时自动降一档",
+    message = "抖音与 TikTok 视频起播的清晰度，与播放页「画质」同步；没有该档时取不超过它的最高档",
     options = PREFERRED_QUALITIES.map { q ->
-        if (q.isEmpty()) PickerOption("", "自动", "按网络与画面自动选择") else PickerOption(q, q)
+        when (q) {
+            "" -> PickerOption("", douyinQualityLabel(q), "抖音自己挑选，省流量")
+            "最高画质" -> PickerOption(q, q, "视频有的最高档")
+            else -> PickerOption(q, q)
+        }
     },
     selected = vm.settings.preferredQuality,
     onSelect = { q -> vm.updateSettings { it.copy(preferredQuality = q) } },
+)
+
+internal fun douyinLiveQualityPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "抖音直播清晰度",
+    message = "进入抖音直播间时的清晰度，与播放页「画质」同步；直播间没有该档时取不超过它的最高档",
+    options = DOUYIN_LIVE_QUALITIES.map { q ->
+        when (q) {
+            "" -> PickerOption("", douyinQualityLabel(q), "按设备与网络自动选择")
+            "最高画质" -> PickerOption(q, q, "直播间有的最高档")
+            else -> PickerOption(q, q)
+        }
+    },
+    selected = vm.settings.douyinLiveQuality,
+    onSelect = { q -> vm.updateSettings { it.copy(douyinLiveQuality = q) } },
 )
 
 internal fun tiktokRegionPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
@@ -841,8 +861,13 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
         item(key = "prefs") {
             val rows = buildList<@Composable () -> Unit> {
                 if (vis.showShortVideoQuality) add {
-                    SettingsValueRow(PhoneIcons.Play, "短视频偏好分辨率", s.preferredQuality.ifEmpty { "自动" }, subtitle = shortVideoSettingsHeader(hidden)) {
+                    SettingsValueRow(PhoneIcons.Play, "短视频偏好分辨率", douyinQualityLabel(s.preferredQuality), subtitle = shortVideoSettingsHeader(hidden)) {
                         openPicker(preferredQualityPicker(vm))
+                    }
+                }
+                if (vis.showDouyinOptions) add {
+                    SettingsValueRow(PhoneIcons.Play, "抖音直播清晰度", douyinQualityLabel(s.douyinLiveQuality)) {
+                        openPicker(douyinLiveQualityPicker(vm))
                     }
                 }
                 if (vis.showShortVideoSkipLive) add {
