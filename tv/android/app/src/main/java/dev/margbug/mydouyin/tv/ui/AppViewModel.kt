@@ -326,6 +326,7 @@ private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
 private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
 private const val PREF_COMMENT_SWIPE_GESTURES = "commentSwipeGestures"
+private const val PREF_DOUYIN_RECOMMEND_HIDES_LIVE = "douyinRecommendHidesLive"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -1111,6 +1112,19 @@ class AppViewModel internal constructor(
         commentSwipeGestures = on
         modePreferences.edit().putBoolean(PREF_COMMENT_SWIPE_GESTURES, on).apply()
     }
+
+    /** 推荐过滤直播 (#989): Douyin 推荐 leaves its live rooms out, swipe feed and grid alike. Off by default. */
+    var douyinRecommendHidesLive by mutableStateOf(modePreferences.getBoolean(PREF_DOUYIN_RECOMMEND_HIDES_LIVE, false))
+        private set
+
+    fun updateDouyinRecommendHidesLive(on: Boolean) {
+        douyinRecommendHidesLive = on
+        modePreferences.edit().putBoolean(PREF_DOUYIN_RECOMMEND_HIDES_LIVE, on).apply()
+    }
+
+    /** What feed [key] shows of [cards]: Douyin 推荐 without its live rooms while 推荐过滤直播 is on (#989). */
+    internal fun shownCards(key: String?, cards: List<MediaCard>): List<MediaCard> =
+        if (douyinRecommendHidesLive && key == feedKey(Mode.DOUYIN, "recommend")) cards.filterNot { it.isLive } else cards
 
     /** True when [channelId] of the current mode is Douyin 推荐 shown as a grid (#936). */
     internal fun showsDouyinRecommendGrid(channelId: String?): Boolean =
@@ -2021,7 +2035,13 @@ class AppViewModel internal constructor(
                 hasMore = next.hasMore,
             )
             feeds[key] = st.copy(load = Load.Ready(merged))
-            playbackQueue?.let { q -> if (q.feedKey == key && additions.isNotEmpty()) playbackQueue = q.append(additions) }
+            val shown = shownCards(key, additions)
+            playbackQueue?.let { q ->
+                if (q.feedKey != key) return@let
+                if (shown.isNotEmpty()) playbackQueue = q.append(shown)
+                // A page of live rooms only, all filtered out, brings nothing to swipe to: fetch on (#989).
+                else if (additions.isNotEmpty()) loadMoreNearEnd(q)
+            }
         }
     }
 
@@ -3535,7 +3555,7 @@ class AppViewModel internal constructor(
             ensureActive()
             if (remote !is RemoteState.ShortFeed) return@launch
             val visible = if (pendingDislikes.isEmpty()) page else page.copy(items = page.items.filterNot { it.id in pendingDislikes })
-            val cards = visible.items.filter { openActionFor(it) == OpenAction.SHORT_FEED }
+            val cards = shownCards(key, visible.items).filter { openActionFor(it) == OpenAction.SHORT_FEED }
             val first = cards.firstOrNull() ?: return@launch showToast("暂无新推荐")
             // Keep the current player and queue until both the page and its first stream are ready.
             resolve(queuedRequestFor(first)) {

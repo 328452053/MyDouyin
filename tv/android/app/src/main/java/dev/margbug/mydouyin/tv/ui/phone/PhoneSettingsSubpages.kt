@@ -874,6 +874,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                     }
                     add {
                         SettingsSwitchRow(
+                            PhoneIcons.EyeOff,
+                            "推荐过滤直播",
+                            vm.douyinRecommendHidesLive,
+                            subtitle = "「推荐」只留视频和图文，「直播」栏目照常显示直播间",
+                        ) { on -> vm.updateDouyinRecommendHidesLive(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
                             PhoneIcons.Comment,
                             "评论区左右滑手势",
                             vm.commentSwipeGestures,

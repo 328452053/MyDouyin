@@ -333,8 +333,8 @@ private fun ChannelBody(
         tab.kind == ChannelKind.DISK -> PhoneDiskBrowser(vm)
         tab.kind == ChannelKind.LIVE && vm.mode == Mode.TVBOX -> PhoneTvboxLive(vm)
         immersive && embeddedShortFeed != null -> {
-            val items = vm.feeds[vm.feedKey(vm.mode, tab.id)]?.load?.valueOrNull?.items.orEmpty()
-            embeddedShortFeed(vm.mode, items)
+            val key = vm.feedKey(vm.mode, tab.id)
+            embeddedShortFeed(vm.mode, vm.shownCards(key, vm.feeds[key]?.load?.valueOrNull?.items.orEmpty()))
         }
         else -> EditorialFeed(vm, tab)
     }
@@ -356,7 +356,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
         is Load.Failed -> return ErrorPane(vm, load.error) { vm.reloadFeed() }
         is Load.Ready -> Unit
     }
-    val page = load.value
+    val page = load.value.let { it.copy(items = vm.shownCards(key, it.items)) }
     if (firstPageCount == 0) firstPageCount = page.items.size
     val mode = vm.mode
     val sections = remember(page, firstPageCount, vm.hongguoList, mode, tab) {
