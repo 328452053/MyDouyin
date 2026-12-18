@@ -358,6 +358,8 @@ type ytPlayer struct {
 
 	// Local hub timeline reporting (throttled on per-frame ticks)
 	lastHubWall time.Time
+
+	sponsor biliSponsor // YouTube's 空降助手, by video ID (yt_sponsor.go)
 }
 
 func (yp *ytPlayer) isLive() bool {
@@ -508,6 +510,7 @@ func (yp *ytPlayer) pauseMedia() {
 
 // jump is a seek the user asked for: the stage shows when it waits for data.
 func (yp *ytPlayer) jump(t time.Duration) {
+	yp.sponsor.seekedTo(t)
 	yp.seekMedia(t)
 	yp.seekWait.start()
 }
@@ -684,6 +687,9 @@ func (a *app) ytUpdatePlayback(yp *ytPlayer, at, dur time.Duration) {
 	}
 	yp.lastAt = at
 	yp.resume = at
+	if a.ytSponsorTick(yp, at) {
+		return
+	}
 	if yp.ended(at, dur) {
 		yp.finished = true
 		yp.paused = true
@@ -1785,6 +1791,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			a.miniProgress(c, "yt-mini-progress", yp.at, dur, !yp.paused, alpha, pal.accent)
 		}
 		yp.hud.overlayHovered = a.ytStagePopovers(c, yp)
+		if !a.clear {
+			a.ytSponsorOverlay(c, yp, at, alpha > 0.05)
+		}
 		a.boostBadge(c)
 		a.stageIndicator(c)
 	})
@@ -1831,9 +1840,11 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			}
 			return false
 		})
+		marks := a.ytSponsorMarks(yp, dur)
 		bar.Children(func() {
 			ui.Box(c).Absolute().Left(0).Right(0).Top(5).Height(4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.25))
 			if w > 0 {
+				ytDrawSponsorMarks(c, marks, w, 5, 4)
 				fillW := w * frac
 				ui.Box(c).Absolute().Left(0).Top(5).Width(fillW).Height(4).Radius(2).Background(pal.accent)
 				// Chapter divider ticks.
@@ -1856,6 +1867,9 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				}
 				hoverAt := time.Duration(float64(dur) * float64(pointer))
 				text := formatClock(hoverAt)
+				if name := sponsorMarkAt(marks, pointer, w); name != "" {
+					text += " · " + tl(name)
+				}
 				if ch := ytCurrentChapter(yp.detail.Chapters, int(hoverAt.Seconds())); ch != "" {
 					text += " · " + ch
 				}

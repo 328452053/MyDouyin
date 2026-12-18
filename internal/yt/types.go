@@ -29,6 +29,9 @@ type Config struct {
 	// page ("" without one). Watch asks for it only when YouTube wants a
 	// sign-in, as its bot check of a flagged proxy exit or an age check.
 	WebCookies func() string
+	// SponsorBlockURL is the SponsorBlock server SkipSegments asks, ""
+	// for DefaultSponsorBlockURL.
+	SponsorBlockURL string
 }
 
 // TopicChannel defines a built-in YouTube topic channel that works reliably

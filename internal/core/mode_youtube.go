@@ -690,6 +690,10 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	}
 	d := ws.Detail
 	m.noteComments(id, d.CommentsToken)
+	var segments func() []SkipSegment
+	if !ws.IsLive {
+		segments = m.skipSegments(id)
+	}
 	signed := m.svc.HasSession()
 	s := PlaySession{
 		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
@@ -755,7 +759,49 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	}
 	s.AudioTracks = ytAudioTracks(ws.Formats, af)
 	s.Subtitles = m.subtitles(scope, ws.Subtitles)
+	if segments != nil {
+		s.SkipSegments = segments()
+	}
 	return s, nil
+}
+
+// ytSegmenter is SponsorBlock's segments of a video, as *yt.Client asks.
+type ytSegmenter interface {
+	SkipSegments(ctx context.Context, videoID string) ([]yt.Segment, error)
+}
+
+// ytSegmentsWait is how long Play waits for SponsorBlock past its own
+// work, which the query runs beside.
+var ytSegmentsWait = 2 * time.Second
+
+// skipSegments asks SponsorBlock for id's segments while Play goes on, and
+// gives what came of it: none when it failed or came too late.
+func (m *ytMode) skipSegments(id string) func() []SkipSegment {
+	sg, ok := m.svc.(ytSegmenter)
+	if !ok {
+		return func() []SkipSegment { return nil }
+	}
+	got := make(chan []SkipSegment, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), ytTimeout)
+		defer cancel()
+		segs, _ := sg.SkipSegments(ctx, id)
+		var out []SkipSegment
+		for _, g := range segs {
+			out = append(out, SkipSegment{
+				ID: g.UUID, Category: g.Category, Action: g.Action, StartSec: g.Start.Seconds(), EndSec: g.End.Seconds(),
+			})
+		}
+		got <- out
+	}()
+	return func() []SkipSegment {
+		select {
+		case out := <-got:
+			return out
+		case <-time.After(ytSegmentsWait):
+			return nil
+		}
+	}
 }
 
 // SeekPreview is id's storyboard frames, their sheets through the image

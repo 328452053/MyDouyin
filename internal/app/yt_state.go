@@ -244,19 +244,25 @@ const ytPrefsFile = "youtube-prefs.json"
 // beside its session.
 type ytPrefs struct {
 	HideShorts bool `json:"hideShorts,omitempty"` // 订阅 without Shorts
+	Sponsor    bool `json:"sponsor,omitempty"`    // 空降助手 on YouTube videos (SponsorBlock)
 }
 
-func (y *ytApp) loadPrefs() {
-	if y.cfg.ProfileDir == "" {
-		return
+// readYTPrefs are the choices kept in profile dir, none without them.
+func readYTPrefs(dir string) ytPrefs {
+	var p ytPrefs
+	if dir == "" {
+		return p
 	}
-	raw, err := os.ReadFile(filepath.Join(y.cfg.ProfileDir, ytPrefsFile))
+	raw, err := os.ReadFile(filepath.Join(dir, ytPrefsFile))
 	if err == nil {
-		if err := json.Unmarshal(raw, &y.prefs); err != nil {
+		if err := json.Unmarshal(raw, &p); err != nil {
 			log.Printf("youtube: read %s: %v", ytPrefsFile, err)
 		}
 	}
+	return p
 }
+
+func (y *ytApp) loadPrefs() { y.prefs = readYTPrefs(y.cfg.ProfileDir) }
 
 // ytSetPrefs keeps p as YouTube's choices.
 func (a *app) ytSetPrefs(p ytPrefs) {

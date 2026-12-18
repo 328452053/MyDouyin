@@ -174,4 +174,8 @@ var enTextYouTube = map[string]string{
 	"全部频道":      "All channels",
 	// yt_state.go
 	"无法保存 YouTube 设置：%s": "Couldn't save the YouTube settings: %s",
+	// settings.go, yt_sponsor.go
+	"YouTube 空降助手": "YouTube SponsorBlock",
+	"按 SponsorBlock 社区标注跳过赞助、片头片尾，各类别的处理与 B 站空降助手共用": "Skip sponsors, intros and outros as the SponsorBlock community marks them. Each category is handled as in Bilibili's SponsorBlock",
+	"YouTube 空降助手开关": "YouTube SponsorBlock switch",
 }

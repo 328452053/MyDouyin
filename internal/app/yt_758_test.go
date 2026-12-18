@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"douyin/internal/yt"
 )
@@ -166,5 +167,64 @@ func TestYTHideShortsLastsAcrossRuns(t *testing.T) {
 	a.ytSetPrefs(ytPrefs{HideShorts: true})
 	if again := newYTApp(yt.Config{ProfileDir: dir}); !again.prefs.HideShorts {
 		t.Fatal("隐藏 Shorts was not kept for the next run")
+	}
+}
+
+// stubYTSponsor answers SponsorBlock as *yt.Client does.
+type stubYTSponsor struct {
+	*stubYTService
+	segs []yt.Segment
+}
+
+func (s *stubYTSponsor) SkipSegments(context.Context, string) ([]yt.Segment, error) {
+	return s.segs, nil
+}
+
+func TestYTSponsorSkipsUndoesAndOffers(t *testing.T) {
+	svc := &stubYTSponsor{stubYTService: &stubYTService{}, segs: []yt.Segment{
+		{UUID: "intro", Category: "intro", Action: "skip", Start: 0, End: 5 * time.Second},
+		{UUID: "ad", Category: "sponsor", Action: "skip", Start: 30 * time.Second, End: 61 * time.Second},
+	}}
+	a := &app{posted: make(chan func(), 16), yt: newYTApp(yt.Config{})}
+	a.yt.svc = svc
+	yp := &ytPlayer{video: yt.Video{ID: "dQw4w9WgXcQ", DurationSec: 300}}
+	a.yt.player = yp
+
+	if a.ytSponsorTick(yp, 31*time.Second) || yp.sponsor.bvid != "" {
+		t.Fatal("空降助手 asked SponsorBlock while turned off")
+	}
+	a.yt.prefs.Sponsor = true
+	a.ytSponsorTick(yp, 31*time.Second) // asks
+	deadline := time.Now().Add(2 * time.Second)
+	for len(yp.sponsor.segs) == 0 && time.Now().Before(deadline) {
+		select {
+		case fn := <-a.posted:
+			fn()
+		default:
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(yp.sponsor.segs) != 2 {
+		t.Fatalf("segments = %+v", yp.sponsor.segs)
+	}
+
+	// 赞助广告 is skipped as it comes, by default.
+	if !a.ytSponsorTick(yp, 31*time.Second) || yp.seekTo != 61*time.Second || yp.sponsor.undo.name != "赞助广告" {
+		t.Fatalf("no skip: seekTo %v undo %+v", yp.seekTo, yp.sponsor.undo)
+	}
+	marks := a.ytSponsorMarks(yp, 300*time.Second)
+	if len(marks) != 2 || sponsorMarkAt(marks, 0.15, 600) != "赞助广告" {
+		t.Fatalf("progress bar marks = %+v", marks)
+	}
+
+	// 撤销 goes back, and the segment is left to play.
+	a.ytSponsorUndo(yp)
+	if yp.seekTo != 31*time.Second || a.ytSponsorTick(yp, 32*time.Second) {
+		t.Fatalf("after 撤销: seekTo %v", yp.seekTo)
+	}
+
+	// 片头 is only offered, by default.
+	if a.ytSponsorTick(yp, 2*time.Second) || yp.sponsor.offer != "intro" {
+		t.Fatalf("片头 offer = %q", yp.sponsor.offer)
 	}
 }
