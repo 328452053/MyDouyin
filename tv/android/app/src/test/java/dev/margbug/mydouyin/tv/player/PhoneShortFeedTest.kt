@@ -2,7 +2,9 @@ package dev.margbug.mydouyin.tv.player
 
 import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -300,6 +302,88 @@ class PhoneShortFeedTest {
         assertTrue(interacts.toString(), interacts.isEmpty())
     }
 
+    /** A Douyin video by 作者甲 playing full screen, pushed from a page without top tabs; its player is returned. */
+    private fun playPushedDouyin(vm: AppViewModel): FakePlayer {
+        val player = FakePlayer(playWhenReady = true)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        compose.runOnIdle {
+            vm.intent(UiIntent.PlayShort)
+            attach(vm.playback, player.proxy)
+            vm.playback.applyOpenedState(session("dy-1").copy(authorId = "sec-author"), PlayRequest(Mode.DOUYIN, "dy-1"))
+            vm.playback.onFirstFrameRendered()
+        }
+        compose.waitForIdle()
+        return player
+    }
+
+    /** A sideways swipe across the stage at [y], a fraction of its height. */
+    private fun sideways(y: Float, leftward: Boolean) = compose.onRoot().performTouchInput {
+        val (from, to) = if (leftward) 0.7f to 0.2f else 0.2f to 0.7f
+        swipe(Offset(width * from, height * y), Offset(width * to, height * y), durationMillis = 200)
+    }
+
+    @Test fun sidewaysZonesSplitTheStageByQuarters() {
+        for (y in listOf(0f, 10f, 24.9f)) assertEquals(SidewaysZone.TOP, sidewaysZone(y, 100f))
+        for (y in listOf(25f, 50f, 75f)) assertEquals(SidewaysZone.MIDDLE, sidewaysZone(y, 100f))
+        for (y in listOf(75.1f, 90f, 100f)) assertEquals(SidewaysZone.BOTTOM, sidewaysZone(y, 100f))
+    }
+
+    @Test fun leftSwipeInTheMiddleOpensTheAuthorAndSeeksNothing() {
+        val vm = readyVm()
+        val player = playPushedDouyin(vm)
+        sideways(0.5f, leftward = true)
+        waitFor { vm.creator != null }
+        assertEquals("sec-author", vm.creator?.authorId)
+        assertTrue("the middle never seeks: ${player.seeks}", player.seeks.isEmpty())
+    }
+
+    @Test fun rightSwipeInTheMiddleNeitherSeeksNorOpensTheAuthor() {
+        val vm = readyVm()
+        val player = playPushedDouyin(vm)
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.2f, height * 0.5f))
+            moveBy(Offset(width / 4f, 0f))
+        }
+        compose.onNodeWithText("01:00 / 03:00 (+15s)").assertDoesNotExist()
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        ShadowLooper.idleMainLooper()
+        assertTrue(player.seeks.toString(), player.seeks.isEmpty())
+        assertNull(vm.creator)
+        assertTrue(vm.remote is RemoteState.ShortFeed)
+    }
+
+    @Test fun leftSwipeInTheTopQuarterWithoutTopTabsOpensTheAuthor() {
+        val vm = readyVm()
+        val player = playPushedDouyin(vm)
+        sideways(0.18f, leftward = true)
+        waitFor { vm.creator != null }
+        assertEquals("sec-author", vm.creator?.authorId)
+        assertTrue(player.seeks.toString(), player.seeks.isEmpty())
+    }
+
+    @Test fun sidewaysDragInTheBottomQuarterSeeksWithItsPreviewAndOpensNothing() {
+        val vm = readyVm()
+        val player = playPushedDouyin(vm)
+        val stage = compose.onRoot()
+        stage.performTouchInput {
+            down(Offset(width * 0.3f, height * 0.8f))
+            moveBy(Offset(width / 4f, 0f))
+        }
+        compose.onNodeWithText("01:00 / 03:00 (+15s)").assertExists()
+        stage.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(60_000L), player.seeks.toList())
+        stage.performTouchInput {
+            down(Offset(width * 0.6f, height * 0.8f))
+            moveBy(Offset(-width / 4f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60_000L, 30_000L), player.seeks.toList())
+        assertNull(vm.creator)
+    }
+
     private fun poll(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000
         while (!condition()) {
@@ -349,10 +433,12 @@ class PhoneShortFeedTest {
         var volume = 1f
         var prepared = false
         var released = false
+        val seeks = CopyOnWriteArrayList<Long>()
 
         val proxy: ExoPlayer = Proxy.newProxyInstance(ExoPlayer::class.java.classLoader, arrayOf(ExoPlayer::class.java)) { _, method, args ->
             when (method.name) {
                 "setVolume" -> { volume = args!![0] as Float; Unit }
+                "seekTo" -> { (args?.lastOrNull() as? Long)?.let(seeks::add); Unit }
                 "getVolume" -> volume
                 "prepare" -> { prepared = true; Unit }
                 "release" -> { released = true; Unit }

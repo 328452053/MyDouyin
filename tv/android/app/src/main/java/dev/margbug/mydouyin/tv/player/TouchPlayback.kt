@@ -634,6 +634,18 @@ internal fun stageSeekTarget(startMs: Long, durationMs: Long, width: Int, dx: Fl
 
 private data class SeekPreview(val startMs: Long, val targetMs: Long, val durationMs: Long)
 
+/** Which quarter of the phone feed's stage a sideways drag starts in decides what it does (#987). */
+internal enum class SidewaysZone { TOP, MIDDLE, BOTTOM }
+
+internal fun sidewaysZone(y: Float, height: Float): SidewaysZone = when {
+    y < height * 0.25f -> SidewaysZone.TOP
+    y > height * 0.75f -> SidewaysZone.BOTTOM
+    else -> SidewaysZone.MIDDLE
+}
+
+/** How far a sideways swipe above the bottom quarter must travel before it counts. */
+private val SidewaysSwipe = 56.dp
+
 /** What a tap or a double tap on a phone player's picture does (#868). */
 internal enum class StageTap { PLAY_PAUSE, TOGGLE_CONTROLS, LIKE, SEEK, NONE }
 
@@ -677,9 +689,16 @@ internal fun TouchStageGestures(
     stepsFrom: (Offset) -> Boolean = { true },
     /** The vertical feed's stage, moved by a vertical drag (#792). */
     slide: ShortSlide? = null,
+    /**
+     * The phone feed's sideways swipes (#987): a horizontal drag from the bottom quarter still seeks, one from
+     * above it gets this on release past [SidewaysSwipe] with its zone and whether it went leftward. Null seeks
+     * from anywhere.
+     */
+    onSideways: ((zone: SidewaysZone, leftward: Boolean) -> Unit)? = null,
     content: @Composable () -> Unit = {},
 ) {
     val sessionId = pb.session?.sessionId
+    val sideways by rememberUpdatedState(onSideways)
     val tap by rememberUpdatedState(onTap)
     val accepts by rememberUpdatedState(acceptsDown)
     val stepsAt by rememberUpdatedState(stepsFrom)
@@ -705,6 +724,17 @@ internal fun TouchStageGestures(
                 }
                 val dir = if (released) swipeStep(dy, 40.dp.toPx()) else null
                 if (slide != null) slide.release(dir, step) else dir?.let(step)
+                return@awaitEachGesture
+            }
+            val swipe = sideways
+            val zone = sidewaysZone(down.position.y, size.height.toFloat())
+            if (swipe != null && zone != SidewaysZone.BOTTOM) {
+                var dx = delta.x
+                val released = drag(first.id) {
+                    dx = it.position.x - down.position.x
+                    it.consume()
+                }
+                if (released && abs(dx) >= SidewaysSwipe.toPx()) swipe(zone, dx < 0)
                 return@awaitEachGesture
             }
             if (live || pb.switching || pb.session?.isLive != false) return@awaitEachGesture

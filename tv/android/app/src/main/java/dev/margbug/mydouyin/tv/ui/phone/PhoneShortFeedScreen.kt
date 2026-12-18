@@ -98,6 +98,7 @@ import dev.margbug.mydouyin.tv.player.PhoneFeedPlayerPool
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.SHORT_SLIDE_NEIGHBOR_TAG
 import dev.margbug.mydouyin.tv.player.ShortSlide
+import dev.margbug.mydouyin.tv.player.SidewaysZone
 import dev.margbug.mydouyin.tv.player.TouchPlayerHeader
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
 import dev.margbug.mydouyin.tv.player.StageTap
@@ -165,6 +166,8 @@ internal class ShortFeedHost(
     val closeSheet: () -> Unit,
     val step: (Int) -> Unit,
     val back: (() -> Unit)?,
+    /** Steps the top tabs over the feed, +1 next and -1 previous; null where the feed has none (#987). */
+    val swipeTab: ((Int) -> Unit)? = null,
 )
 
 /**
@@ -239,6 +242,7 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
                 if (delta < 0 && vm.playbackQueue?.index == 0) vm.refreshEmbeddedShortFeed(feedKey) else vm.stepShortFeed(delta)
             },
             back = null,
+            swipeTab = { vm.stepChannel(it) },
         )
         ShortFeedContent(vm, host, embeddedStageSlots(vm))
         if (refreshing) {
@@ -384,6 +388,16 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         val hearts = remember { mutableStateListOf<HeartBurst>() }
         var userPaused by remember(session?.sessionId) { mutableStateOf(false) }
         LaunchedEffect(pb.isPlaying) { if (pb.isPlaying) userPaused = false }
+        // Douyin's sideways swipes (#987): the top quarter steps the top tabs, or opens the author where there are
+        // none; the middle opens the author on a leftward swipe, as the avatar does; the bottom quarter seeks.
+        val openCreator = if (canOpenCreatorPage(session, card)) vm::openCurrentPlayerCreator else null
+        val sideways = if (session?.source != Mode.DOUYIN) null else { zone: SidewaysZone, leftward: Boolean ->
+            val swipeTab = host.swipeTab
+            when {
+                zone == SidewaysZone.TOP && swipeTab != null -> swipeTab(if (leftward) 1 else -1)
+                leftward -> openCreator?.invoke()
+            }
+        }
         if (gestures) {
             StageGestures(
                 vm, live,
@@ -398,6 +412,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onStep = host.step,
                 stepsFrom = { at -> at.y >= stepBandPx },
                 slide = slide,
+                onSideways = sideways,
                 modifier = Modifier.matchParentSize(),
             )
         }
@@ -569,7 +584,8 @@ private fun rememberShortProgress(pb: PlaybackController, sessionId: String?, re
 /**
  * Taps follow [shortFeedTap] (a single tap waits out the double-tap window, as iOS's 280ms debounce); a like
  * puts a heart where the finger was, a hold plays at 2× until release. Vertical swipes step the feed and a
- * horizontal drag seeks, both in [TouchStageGestures], which claims the first axis past slop.
+ * horizontal drag seeks, or goes to [onSideways] above the bottom quarter, all in [TouchStageGestures], which
+ * claims the first axis past slop.
  */
 @Composable
 private fun StageGestures(
@@ -582,6 +598,7 @@ private fun StageGestures(
     onStep: (Int) -> Unit,
     stepsFrom: (Offset) -> Boolean,
     slide: ShortSlide,
+    onSideways: ((SidewaysZone, Boolean) -> Unit)?,
     modifier: Modifier,
 ) {
     val pb = vm.playback
@@ -631,7 +648,7 @@ private fun StageGestures(
     ) {
         TouchStageGestures(
             pb, shortFeed = true, live = live, tapToPause = vm.settings.tapToPause,
-            onStep = onStep, onSeek = onSeek, stepsFrom = stepsFrom, slide = slide,
+            onStep = onStep, onSeek = onSeek, stepsFrom = stepsFrom, slide = slide, onSideways = onSideways,
         )
     }
 }

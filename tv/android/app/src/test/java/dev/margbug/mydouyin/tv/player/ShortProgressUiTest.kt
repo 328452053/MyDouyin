@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -324,8 +325,10 @@ class ShortProgressUiTest {
             vm.playback.applyOpenedState(session, PlayRequest(session.source, session.id))
         }
         val stage = composeRule.onRoot()
+        // Douyin's feed seeks from the bottom quarter of the stage; above it a sideways swipe is the author's (#987).
+        val from: TouchInjectionScope.() -> Offset = { if (short) Offset(centerX, height * 0.8f) else center }
         stage.performTouchInput {
-            down(center)
+            down(from())
             moveBy(Offset(width / 4f, 0f))
         }
         // The long player scrubs the whole of a video of 3 minutes or less across the screen (iOS).
@@ -337,7 +340,7 @@ class ShortProgressUiTest {
         preview.assertDoesNotExist()
         assertTrue(player.seeks.isEmpty())
         stage.performTouchInput {
-            down(center)
+            down(from())
             moveBy(Offset(-width / 8f, 0f))
             moveBy(Offset(-width / 8f, -height / 3f))
             up()
@@ -414,8 +417,9 @@ class ShortProgressUiTest {
             CompositionLocalProvider(LocalIsTv provides tv.value) { AppRoot(vm) }
         }
         val stage = composeRule.onRoot()
+        // The phone layout's Douyin feed seeks from the bottom quarter (#987); the TV tree below seeks anywhere.
         stage.performTouchInput {
-            down(center)
+            down(Offset(centerX, height * 0.8f))
             moveBy(Offset(width / 4f, 0f))
             up()
         }
