@@ -21,6 +21,10 @@ type commentFind struct {
 	current            int
 	jump, shortcutDown bool
 	pageStart          int // first new top-level index requested by the find bar, or -1
+
+	moreBtn, autoBtn ui.Handle        // 加载更多评论继续查找 and 自动加载更多评论 (#1048)
+	auto             *commentAutoLoad // the run of 自动加载更多评论, nil while none
+	notice           string           // why the last run stopped by itself
 }
 
 type findRow struct{ id, author, text string }
@@ -300,6 +304,9 @@ func (a *app) commentFindBar(c *ui.Context, sh *sheet, f *commentFind) {
 				}
 			}).
 			OnTextKey(func(k ui.TextKey) bool {
+				if a.findTab(c, sh, f, k) {
+					return true
+				}
 				if k.Key != ui.KeyEnter || k.Mods != 0 && k.Mods != ui.Shift {
 					return false
 				}
@@ -307,6 +314,7 @@ func (a *app) commentFindBar(c *ui.Context, sh *sheet, f *commentFind) {
 				return true
 			})
 		f.update(sh)
+		a.stepAutoLoad(c, sh, f)
 		if f.query != "" {
 			ui.Text(c, fmt.Sprintf("%d/%d", min(f.current+1, len(f.hits)), len(f.hits))).FontSize(12).TextColor(pal.muted)
 		}
@@ -322,11 +330,5 @@ func (a *app) commentFindBar(c *ui.Context, sh *sheet, f *commentFind) {
 			closeBar()
 		}
 	})
-	if f.query != "" && f.current+1 >= len(f.hits) && sh.next != nil && !sh.done && !sh.fetching && !sh.verifying {
-		if ui.Button(c.Key("find-more"), tl("加载更多评论继续查找")).Height(26).Clicked() {
-			f.pageStart = len(sh.items)
-			a.moreComments(sh)
-			f.box.Focus(c)
-		}
-	}
+	a.findActionRow(c, sh, f)
 }

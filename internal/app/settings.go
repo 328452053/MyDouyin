@@ -168,6 +168,9 @@ type settings struct {
 
 	IsolatedSearch map[hub.Source]bool `json:"isolatedSearch,omitempty"`
 
+	// CommentFind is 评论区查找's 加载更多 and 自动加载更多评论 (#1048).
+	CommentFind commentFindPrefs `json:"commentFind,omitzero"`
+
 	// DanmakuByMode is each mode's own 弹 by appMode.String; a mode left out
 	// keeps Danmaku, the one 弹 all modes shared before (#771).
 	DanmakuByMode map[string]bool `json:"danmakuByMode,omitempty"`
@@ -377,6 +380,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveChatHidden == other.LiveChatHidden &&
 		s.TurnToastsOff == other.TurnToastsOff &&
 		s.WorksStepOff == other.WorksStepOff &&
+		s.CommentFind.normal() == other.CommentFind.normal() &&
 		s.KeyHintsOff == other.KeyHintsOff &&
 		s.KeyHintKey == other.KeyHintKey &&
 		s.CommentsBelow == other.CommentsBelow &&
@@ -856,6 +860,7 @@ func (a *app) loadSettings(file string) {
 	a.setLiveChatHidden(s.LiveChatHidden)
 	a.turnToastsOff = s.TurnToastsOff
 	a.worksStepOff = s.WorksStepOff
+	a.commentFindPrefs = s.CommentFind
 	a.keyHintsOff, a.keyHintTrigger = s.KeyHintsOff, parseKeyHintTrigger(s.KeyHintKey)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.threeCol, a.threeColLeftW = s.ThreeCol, max(0, s.ThreeColLeftWidth)
@@ -1112,6 +1117,7 @@ func (a *app) current() settings {
 		LiveChatHidden:        a.liveChatHidden,
 		TurnToastsOff:         a.turnToastsOff,
 		WorksStepOff:          a.worksStepOff,
+		CommentFind:           a.commentFindPrefs,
 		KeyHintsOff:           a.keyHintsOff,
 		KeyHintKey:            keyHintTriggerIDs[a.keyHintTrigger],
 		CommentsBelow:         a.commentsBelow,
@@ -2302,6 +2308,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				}
 			})
 			a.dyFilterSettings(s)
+			a.commentFindSettings(s)
 			qualityRow := func(key, title, label, cur string, choices []string, set func(string)) {
 				s.row(title, "所选档位不可用时优先选择较低档位，播放栏显示实际档位", func() {
 					if cur == "" {
