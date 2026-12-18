@@ -175,6 +175,7 @@ func (c *Client) postInnerTube(ctx context.Context, path string, body map[string
 	req.Header.Set("Origin", defaultBaseURL)
 	req.Header.Set("Referer", defaultBaseURL+"/")
 	req.Header.Set("X-YouTube-Client-Name", "1")
+	req.Header.Set("Cookie", consentCookie)
 	c.mu.RLock()
 	req.Header.Set("X-YouTube-Client-Version", c.clientVersion)
 	c.mu.RUnlock()
