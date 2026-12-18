@@ -124,6 +124,7 @@ import dev.margbug.mydouyin.tv.remote.Transition
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
 import dev.margbug.mydouyin.tv.DeepLink
+import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
 import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
 import dev.margbug.mydouyin.tv.ui.phone.PhoneRoute
@@ -325,6 +326,7 @@ private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
 private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
+private const val PREF_DOUYIN_GRID_ASPECT = "douyinGridAspect"
 private const val PREF_COMMENT_SWIPE_GESTURES = "commentSwipeGestures"
 private const val PREF_DOUYIN_RECOMMEND_HIDES_LIVE = "douyinRecommendHidesLive"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
@@ -1102,6 +1104,15 @@ class AppViewModel internal constructor(
     fun toggleDouyinRecommendGrid() {
         douyinRecommendGrid = !douyinRecommendGrid
         modePreferences.edit().putBoolean(PREF_DOUYIN_RECOMMEND_GRID, douyinRecommendGrid).apply()
+    }
+
+    /** The card shape of Douyin 推荐's grid (#990): upright 3:4 by default, or wide 16:9 / 4:3. */
+    internal var douyinGridAspect by mutableStateOf(DouyinGridAspect.of(modePreferences.getString(PREF_DOUYIN_GRID_ASPECT, null)))
+        private set
+
+    internal fun updateDouyinGridAspect(aspect: DouyinGridAspect) {
+        douyinGridAspect = aspect
+        modePreferences.edit().putString(PREF_DOUYIN_GRID_ASPECT, aspect.key).apply()
     }
 
     /** Sideways swipes over Douyin's comments: right closes them, left opens the author (#983). On by default. */

@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -119,6 +120,30 @@ internal fun phoneGridColumns(style: PhoneCardStyle, width: Dp): Int =
     if (width < CompactTouchWidth) style.phoneColumns
     else maxOf(style.phoneColumns, tabletColumns(width, style.minTabletWidth, style.gutter))
 
+/**
+ * The shape of Douyin 推荐's grid cards (#990, the desktop's #964): upright 3:4 as before, or wide
+ * 16:9 / 4:3 with the cover cropped from the middle. Wider cards need a wider minimum on tablets.
+ */
+internal enum class DouyinGridAspect(val key: String, val label: String, val ratio: Float, val minTabletWidth: Dp) {
+    PORTRAIT("3:4", "竖屏 3:4", 3f / 4f, PhoneCardStyle.SHORT_VIDEO.minTabletWidth),
+    WIDE("16:9", "横屏 16:9", 16f / 9f, PhoneCardStyle.LANDSCAPE.minTabletWidth),
+    STANDARD("4:3", "横屏 4:3", 4f / 3f, 200.dp),
+    ;
+
+    val next: DouyinGridAspect get() = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun of(key: String?): DouyinGridAspect = entries.firstOrNull { it.key == key } ?: PORTRAIT
+    }
+}
+
+/** Douyin 推荐's grid: two columns on a phone so title, author and likes stay legible (#936); tablets fit by [aspect]. */
+internal fun douyinGridColumns(aspect: DouyinGridAspect, width: Dp): Int =
+    if (width < CompactTouchWidth) 2
+    else maxOf(2, tabletColumns(width, aspect.minTabletWidth, PhoneCardStyle.SHORT_VIDEO.gutter))
+
+internal const val SHORT_CARD_COVER_TAG = "shortCardCover"
+
 internal fun MediaCard.extraText(key: String): String =
     extra[key]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }.orEmpty()
 
@@ -150,6 +175,7 @@ internal fun PhoneEditorialCard(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    shortCoverRatio: Float = DouyinGridAspect.PORTRAIT.ratio,
     list: List<MediaCard> = listOf(card),
 ) {
     val haptics = rememberPhoneHaptics()
@@ -157,7 +183,7 @@ internal fun PhoneEditorialCard(
     val cover = LocalCoverUrl.current(card)
     val avatar = card.authorAvatarUrl.takeIf { it.isNotBlank() }?.let { vm.imageUrl(it, card.source) }.orEmpty()
     when (style) {
-        PhoneCardStyle.SHORT_VIDEO -> ShortVideoCard(card, cover, avatar, modifier.then(clicks))
+        PhoneCardStyle.SHORT_VIDEO -> ShortVideoCard(card, cover, avatar, modifier.then(clicks), shortCoverRatio)
         PhoneCardStyle.DRAMA_POSTER -> DramaPosterCard(card, cover, modifier.then(clicks))
         PhoneCardStyle.HONGGUO_ROW -> HongguoCompactRow(card, cover, modifier.then(clicks))
         PhoneCardStyle.LANDSCAPE -> LandscapeVideoCard(vm, card, cover, avatar, modifier.then(clicks))
@@ -186,6 +212,7 @@ internal fun LazyListScope.phoneCardRows(
     items: List<MediaCard>,
     columns: Int,
     onClick: (MediaCard) -> Unit,
+    shortCoverRatio: Float = DouyinGridAspect.PORTRAIT.ratio,
     onLongClick: ((MediaCard) -> Unit)?,
 ) {
     val rows = items.chunked(columns.coerceAtLeast(1))
@@ -198,6 +225,7 @@ internal fun LazyListScope.phoneCardRows(
                     onLongClick = onLongClick?.let { { it(card) } },
                     modifier = Modifier.weight(1f),
                     list = items,
+                    shortCoverRatio = shortCoverRatio,
                 )
             }
             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -215,16 +243,22 @@ private fun TitleText(text: String, lines: Int, modifier: Modifier = Modifier) {
     PhoneText(text, modifier, style = PhoneTypography.cardTitleCompact, maxLines = lines)
 }
 
-/** Douyin / TikTok non-swipe: 3:4 cover with duration, two-line title, avatar, author and likes. */
+/** Douyin / TikTok non-swipe: 3:4 cover (or [coverRatio]) with duration, two-line title, avatar, author and likes. */
 @Composable
-internal fun ShortVideoCard(card: MediaCard, cover: String, avatar: String, modifier: Modifier = Modifier) {
+internal fun ShortVideoCard(
+    card: MediaCard,
+    cover: String,
+    avatar: String,
+    modifier: Modifier = Modifier,
+    coverRatio: Float = DouyinGridAspect.PORTRAIT.ratio,
+) {
     val tokens = MyDouyinColors.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         MediaArtworkView(
             url = cover,
             seed = "${card.source.id}/${card.id}",
             title = card.title,
-            modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f),
+            modifier = Modifier.fillMaxWidth().aspectRatio(coverRatio).testTag(SHORT_CARD_COVER_TAG),
             topStart = card.badge.takeIf { it.isNotEmpty() }?.let { { ArtworkBadge(it) } },
             bottomEnd = card.durationSec.takeIf { it > 0 }?.let { { ArtworkBadge(formatTime(it.toLong())) } },
         )

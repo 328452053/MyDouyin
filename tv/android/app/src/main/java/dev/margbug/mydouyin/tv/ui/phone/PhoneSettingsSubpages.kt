@@ -291,6 +291,14 @@ internal fun youtubeQualityPicker(vm: AppViewModel): SettingsPicker = SettingsPi
     onSelect = { key -> key.toIntOrNull()?.let { q -> vm.updateSettings { it.copy(youtubeQuality = q) } } },
 )
 
+internal fun douyinGridAspectPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "推荐网格卡片比例",
+    message = "抖音「推荐」多视频网格的卡片形状",
+    options = DouyinGridAspect.entries.map { PickerOption(it.key, it.label) },
+    selected = vm.douyinGridAspect.key,
+    onSelect = { key -> vm.updateDouyinGridAspect(DouyinGridAspect.of(key)) },
+)
+
 internal fun danmakuLinesPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "最多行数",
     message = "限制画面上同时显示的最大弹幕行数",
@@ -871,6 +879,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             vm.douyinRecommendGrid,
                             subtitle = "关闭时为单视频沉浸流",
                         ) { on -> if (on != vm.douyinRecommendGrid) vm.toggleDouyinRecommendGrid() }
+                    }
+                    add {
+                        SettingsValueRow(
+                            PhoneIcons.Maximize,
+                            "推荐网格卡片比例",
+                            vm.douyinGridAspect.label,
+                            subtitle = "横屏时封面居中裁切，不拉伸",
+                        ) { openPicker(douyinGridAspectPicker(vm)) }
                     }
                     add {
                         SettingsSwitchRow(

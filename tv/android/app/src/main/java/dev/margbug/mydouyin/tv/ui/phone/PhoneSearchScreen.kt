@@ -760,9 +760,9 @@ private fun LazyListScope.phoneSearchResultItems(
                     }
                 }
             }
-            preview -> phoneCardRows(vm, "phone-sec-preview:$secKey", style, section.items.take(3), 1, open, longPress)
+            preview -> phoneCardRows(vm, "phone-sec-preview:$secKey", style, section.items.take(3), 1, open, onLongClick = longPress)
             section.phoneRenderAsGrid(singleMode) -> {
-                phoneCardRows(vm, "phone-sec-grid:$secKey", style, section.items, phoneGridColumns(style, contentWidth), open, longPress)
+                phoneCardRows(vm, "phone-sec-grid:$secKey", style, section.items, phoneGridColumns(style, contentWidth), open, onLongClick = longPress)
                 if (section.error.isEmpty() && (section.nextCursor.isNotEmpty() || loadingMore)) item(key = "phone-sec-more:$secKey") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                         if (loadingMore) {
