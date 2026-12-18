@@ -395,7 +395,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
             val heroFirst = sections.firstOrNull() is PhoneBrowseSection.Hero
             val filters: () -> Unit = {
                 if (page.filters.isNotEmpty()) item(key = "filters") {
-                    FilterChipBar(page.filters, state.filter, filtersExpanded, { filtersExpanded = !filtersExpanded }, onSelect = vm::setFilter)
+                    FilterChipBar(page.filters, state.filter, filtersExpanded, { filtersExpanded = !filtersExpanded }, collapsible = mode != Mode.YOUTUBE, onSelect = vm::setFilter)
                 }
             }
             if (!heroFirst) filters()

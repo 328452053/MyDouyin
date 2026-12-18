@@ -328,6 +328,7 @@ internal enum class HongguoStart(val channel: String, val label: String) {
 private const val PREF_HONGGUO_START = "hongguoStart"
 private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
+private const val PREF_YOUTUBE_HIDE_SHORTS = "youtubeHideShorts"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
 private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
 private const val PREF_DOUYIN_GRID_ASPECT = "douyinGridAspect"
@@ -338,6 +339,9 @@ private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
 internal const val YOUTUBE_WATCH_LATER = "VLWL"
+
+/** YouTube's 订阅 tab, whose filters are shorts=hide and channel=<ID> (#758). */
+internal const val YOUTUBE_SUBS = "subs"
 internal const val PREF_THEME_MODE = "themeMode"
 internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
@@ -1962,9 +1966,14 @@ class AppViewModel internal constructor(
         val key = feedKey(m, channel)
         val st = feeds[key]
         if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
-            loadFeed(m, channel, st?.filter ?: emptyMap())
+            loadFeed(m, channel, st?.filter ?: savedFilter(m, channel))
         }
     }
+
+    /** A feed's filter kept from run to run: YouTube 订阅's 隐藏 Shorts (#758), as the desktop keeps it. */
+    private fun savedFilter(m: Mode, channel: String): Map<String, String> =
+        if (m == Mode.YOUTUBE && channel == YOUTUBE_SUBS && modePreferences.getBoolean(PREF_YOUTUBE_HIDE_SHORTS, false)) mapOf("shorts" to "hide")
+        else emptyMap()
 
     fun reloadFeed() {
         val ch = channelId ?: return
@@ -2013,6 +2022,9 @@ class AppViewModel internal constructor(
             // Each category advertises different years, regions, styles and sort IDs.
             emptyMap()
         } else old
+        if (mode == Mode.YOUTUBE && ch == YOUTUBE_SUBS && key == "shorts") {
+            modePreferences.edit().putBoolean(PREF_YOUTUBE_HIDE_SHORTS, value == "hide").apply()
+        }
         loadFeed(mode, ch, base + (key to value))
     }
 

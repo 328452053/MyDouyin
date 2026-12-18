@@ -83,16 +83,22 @@ class YouTube758WiringTest {
         server.start()
         val app = compose.activity.application
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
-        vm = AppViewModel(app)
-        await { vm.core != CoreUi.Starting }
+        vm = newViewModel()
+    }
+
+    /** An app start against the stub Core; preferences carry over from the one before. */
+    private fun newViewModel(): AppViewModel {
+        val m = AppViewModel(compose.activity.application)
+        await { m.core != CoreUi.Starting }
         AppViewModel::class.java.getDeclaredField("client").apply {
             isAccessible = true
-            set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))
+            set(m, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))
         }
         AppViewModel::class.java.getDeclaredMethod("setCore", CoreUi::class.java).apply {
             isAccessible = true
-            invoke(vm, CoreUi.Ready)
+            invoke(m, CoreUi.Ready)
         }
+        return m
     }
 
     @After fun tearDown() {
@@ -238,4 +244,68 @@ class YouTube758WiringTest {
 
     @Config(qualifiers = TV)
     @Test fun tvSearchNarrowsByYouTubesFilters() = assertSearchFilters(tv = true)
+
+    // --- 订阅: 隐藏 Shorts and a channel, as Core offers them in the first page's filters (8986ed20, 918365b6)
+
+    private val subs = ChannelTab(YOUTUBE_SUBS, "订阅", ChannelKind.GRID)
+    private val subsFilters = listOf(
+        FilterGroup("shorts", "Shorts", listOf(FilterOption("", "显示 Shorts"), FilterOption("hide", "隐藏 Shorts"))),
+        FilterGroup("channel", "频道", listOf(FilterOption("", "全部频道"), FilterOption("UC1", "TechLab"), FilterOption("UC2", "慢读书房"))),
+    )
+
+    private fun subsFeed(@Suppress("UNUSED_PARAMETER") cursor: String, filter: String): FeedPage {
+        val f = filter.split('&').filter { it.isNotEmpty() }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        val items = buildList {
+            if (f["channel"] != "UC2") add(ytCard("long1", "TechLab 的长视频"))
+            if (f["channel"] != "UC1") add(ytCard("long2", "慢读书房的长视频", "慢读书房", "UC2"))
+            if (f["shorts"] != "hide" && f["channel"] != "UC2") add(ytCard("short1", "TechLab 的 Shorts").copy(aspect = Aspect.VERTICAL))
+        }
+        return FeedPage(items = items, filters = subsFilters)
+    }
+
+    private fun subsFilterSent() = sent("GET /api/v1/modes/youtube/feed").last().url.queryParameter("filter").orEmpty()
+
+    private fun assertSubsFilters(tv: Boolean) {
+        openYouTube(subs, tv, ::subsFeed)
+        compose.onNodeWithText("TechLab 的 Shorts").assertExists()
+        // Both rows show at once: 隐藏 Shorts and the channels.
+        compose.onNodeWithText("隐藏 Shorts").assertIsDisplayed()
+        compose.onNodeWithText("慢读书房").assertIsDisplayed()
+
+        clickPill("隐藏 Shorts", tv)
+        await { subsFilterSent() == "shorts=hide" && vm.feeds[vm.feedKey(Mode.YOUTUBE, YOUTUBE_SUBS)]?.load is Load.Ready }
+        compose.onNodeWithText("TechLab 的 Shorts").assertDoesNotExist()
+        if (!tv) compose.onNode(hasText("隐藏 Shorts") and hasClickAction()).assertIsSelected()
+
+        clickPill("慢读书房", tv)
+        await { subsFilterSent() == "shorts=hide&channel=UC2" && vm.feeds[vm.feedKey(Mode.YOUTUBE, YOUTUBE_SUBS)]?.load is Load.Ready }
+        compose.onNodeWithText("TechLab 的长视频").assertDoesNotExist()
+        compose.onNodeWithText("慢读书房的长视频").assertExists()
+        if (!tv) compose.onNode(hasText("慢读书房") and hasClickAction()).assertIsSelected()
+    }
+
+    @Test fun phoneSubsHideShortsAndPickAChannel() = assertSubsFilters(tv = false)
+
+    @Config(qualifiers = TV)
+    @Test fun tvSubsHideShortsAndPickAChannel() = assertSubsFilters(tv = true)
+
+    @Test fun hiddenShortsLastFromRunToRunAndShowingThemAgainToo() {
+        openYouTube(subs, tv = false, ::subsFeed)
+        assertEquals("", subsFilterSent())
+        clickPill("隐藏 Shorts", tv = false)
+        await { subsFilterSent() == "shorts=hide" }
+
+        fun nextRun(): String {
+            requests.clear()
+            compose.runOnIdle { vm.playback.close() }
+            vm = newViewModel()
+            compose.runOnIdle { vm.selectMode(Mode.YOUTUBE) }
+            await { sent("GET /api/v1/modes/youtube/feed").isNotEmpty() }
+            return subsFilterSent()
+        }
+        assertEquals("the next run opens 订阅 with Shorts hidden", "shorts=hide", nextRun())
+        compose.runOnIdle { vm.setFilter("shorts", "") }
+        await { subsFilterSent() == "" }
+        assertEquals("", nextRun())
+    }
 }
