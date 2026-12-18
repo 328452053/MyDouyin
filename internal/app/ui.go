@@ -456,7 +456,7 @@ func (a *app) view(c *ui.Context) {
 		if a.mode.isPlugin() {
 			a.mainVideo.off = !a.pluginPlaying() || a.settingsOpen || a.upd.dialogOpen || a.pluginModalOpen() || a.picViewer.open
 		} else {
-			a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.dyPreview.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
+			a.mainVideo.off = giftOpen || a.group.open || a.cmShare != nil || a.picViewer.open || a.dyPreview.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 		}
 	}
 	if a.fq != nil && a.fq.reader.autoRead.active && a.mode != modeFanqie && !a.fqBeside() && !a.fqHosted() {
@@ -499,7 +499,7 @@ func (a *app) view(c *ui.Context) {
 	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
+	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
@@ -884,6 +884,7 @@ func (a *app) view(c *ui.Context) {
 	a.downloadsDialog(c) // 抖音, TikTok and 红果's (#315)
 	if a.isShortVideo() {
 		a.commentGroupDialog(c)
+		a.commentShareDialog(c)
 		a.relationsDialog(c)
 		a.localDialogs(c)
 		if a.liveChat != nil && a.liveChat.gifts.open && p.idx < len(p.list) {
@@ -5607,6 +5608,18 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 					replyID = cm.ID
 				}
 				a.setReplyTarget(sh, rootID, replyID, cm.Author)
+			}
+		}
+		if rootID != "" && !a.isTikTok() && sh.v.ID != "" && sh.v.Live == nil {
+			shb := ui.ButtonBase(c.Key("share:" + cm.ID)).Row().Gap(3).PaddingX(6).Height(26).Radius(6).AlignItems(ui.Center).FocusRing(false).
+				Label(tl("分享" + cm.Author + "的评论"))
+			color := onOff(shb.Hovered(), pal.text, pal.faint)
+			shb.Children(func() {
+				ui.Icon(c, iconShare).Size(13, 13).TextColor(color)
+				ui.Text(c, tl("分享")).FontSize(cmSmall).TextColor(color)
+			})
+			if shb.Clicked() {
+				a.openCommentShare(sh.v, cm)
 			}
 		}
 		b := ui.ButtonBase(c.Key("like:" + cm.ID)).Row().Gap(4).PaddingX(6).Height(26).Radius(6).AlignItems(ui.Center).FocusRing(false).

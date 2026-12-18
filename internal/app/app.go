@@ -728,7 +728,8 @@ type app struct {
 	friendsToShare func() ([]dy.Sharee, error)
 	prepareShare   func(v dy.Video) error
 	sendShare      func(v dy.Video, u dy.Sharee) error
-	outbox         dyOutbox // shares and direct messages, sent in turn (#950)
+	outbox         dyOutbox      // shares and direct messages, sent in turn (#950)
+	cmShare        *commentShare // the panel a comment's 分享 opened, nil when closed (#1016)
 
 	markNotInterested func(id string) error
 	setRecommended    func(id string, on bool) error
@@ -3628,6 +3629,10 @@ func (a *app) escape() {
 	}
 	if a.upd.dialogOpen {
 		a.upd.dialogOpen = false
+		return
+	}
+	if a.cmShare != nil {
+		a.cmShare = nil
 		return
 	}
 	if a.settingsOpen {

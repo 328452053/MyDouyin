@@ -874,7 +874,7 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 	a.ttWeb.layout = false
 	a.shareOpen, a.moreOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.dmSettingsOpen = false, false, false, false, false, false
 	a.orbit.hotOpen = false
-	a.group.open = false
+	a.group.open, a.cmShare = false, nil
 	a.picViewer.open = false
 	if a.liveChat != nil {
 		a.liveChat.gifts.open = false
