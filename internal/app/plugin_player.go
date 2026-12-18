@@ -2379,7 +2379,7 @@ func (a *app) pluginPlayerView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		return
 	}
 	inset := pluginPageInset(winW)
-	hasFooterBar := len(pl.lines) > 0 || p.hasCap(plugin.CapDanmaku) || !pl.drawerOpen
+	hasFooterBar := len(pl.lines) > 0 || pluginHasDanmaku(p, pl) || !pl.drawerOpen
 	watchMain := func() {
 		ui.Column(c.Key(prefix + "-watch-main")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			a.pluginWatchHeader(c, p, pl)
@@ -2463,7 +2463,7 @@ func (a *app) pluginWatchHeader(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 
 func (a *app) pluginLineAndDanmakuBar(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 	prefix := "pl-" + p.id
-	hasDM := p.hasCap(plugin.CapDanmaku)
+	hasDM := pluginHasDanmaku(p, pl)
 	ui.Column(c.Key(prefix+"-line-dm-bar")).Radius(0, 0, 8, 8).Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		if len(pl.lines) > 0 {
 			linesRow := func() {
@@ -2839,7 +2839,8 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 		dur := pl.duration()
 		a.pluginTick(p, pl, at, dur)
 
-		if !a.clear && p.hasCap(plugin.CapDanmaku) && !a.dmHidden(p.mode()) {
+		if !a.clear && pluginHasDanmaku(p, pl) && !a.dmHidden(p.mode()) {
+			a.pluginFeedCommentDanmaku(p, pl, dur)
 			top, height := a.danmakuBand(pl.pl.vp, bounds)
 			ui.Box(c.Key(prefix + "-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, prefix+"-danmaku-layer", !pl.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
@@ -3112,7 +3113,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 	canSkip := !isLive && !pl.isAudioStage()
 	hasNav := pl.canPrev() || pl.canNext()
 	hasLines := len(pl.lines) > 0
-	hasDM := p.hasCap(plugin.CapDanmaku)
+	hasDM := pluginHasDanmaku(p, pl)
 	winW, _ := a.roomSize(c)
 	fit := a.fitFor(c, pl.pl.vp, w, pluginPlayerBarBase, a.drawerPanel(&pl.drawerOpen, sideW(winW)))
 	show := fitBar(w-fit.width(), pluginPlayerBarBase, []float32{

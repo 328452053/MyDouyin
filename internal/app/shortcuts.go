@@ -227,6 +227,10 @@ var keyActions = [actCount]keyAction{
 		a.toast = onOff(a.autoNext, "已开启连播", "已关闭连播")
 	}},
 	actDanmaku: {"danmaku", scopeDouyin, "开启/关闭弹幕", key1(ui.KeyB), func(a *app, s *slot) {
+		if s == nil { // a plugin's player (pluginDanmakuKeyActive)
+			a.pluginToggleDanmakuKey()
+			return
+		}
 		if s.v.IsAlbum() {
 			a.indicate("图文不支持弹幕", "")
 			return
@@ -1262,6 +1266,8 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 			active = a.canMarkNotInterested(s)
 		case actRecommend:
 			active = a.canRecommend(s)
+		case actDanmaku:
+			active = active || s == nil && a.pluginDanmakuKeyActive()
 		case actRotateVideo, actResetRotation, actMirrorH, actMirrorV:
 			active = a.videoRotation.player != nil
 		case actLocalCategory, actLocalTrash:
