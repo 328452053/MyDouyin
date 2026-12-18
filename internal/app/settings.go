@@ -74,6 +74,7 @@ type settings struct {
 	BoostRate             float64       `json:"boostRate,omitempty"`          // 长按前进倍速 while → is held (#518)
 	Muted                 bool          `json:"muted"`
 	AutoUpdate            bool          `json:"autoUpdate"`
+	AutoDownloadUpdate    bool          `json:"autoDownloadUpdate,omitempty"`
 	Theme                 string        `json:"theme,omitempty"` // "", "light", or "dark"
 	Mode                  string        `json:"mode,omitempty"`
 	StartPage             string        `json:"startPage,omitempty"`   // 抖音's launch page: "" for 引力场, "picks" or "feed" (#257)
@@ -319,6 +320,7 @@ func (s settings) equal(other settings) bool {
 		normalizeBoostRate(s.BoostRate) == normalizeBoostRate(other.BoostRate) &&
 		s.Muted == other.Muted &&
 		s.AutoUpdate == other.AutoUpdate &&
+		s.AutoDownloadUpdate == other.AutoDownloadUpdate &&
 		s.Theme == other.Theme &&
 		s.Mode == other.Mode &&
 		s.StartPage == other.StartPage &&
@@ -675,6 +677,7 @@ func (a *app) loadSettings(file string) {
 		hgDirect = *s.HGDirect
 	}
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
+	a.upd.autoDownload = s.AutoDownloadUpdate
 	a.biliAutoNext = s.biliAutoNext()
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
@@ -1046,6 +1049,7 @@ func (a *app) current() settings {
 		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
 		Muted:                 a.muted,
 		AutoUpdate:            a.upd.auto,
+		AutoDownloadUpdate:    a.upd.autoDownload,
 		Theme:                 a.orbit.theme,
 		Mode:                  a.mode.String(),
 		StartPage:             a.launchPage,
@@ -3694,6 +3698,15 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 	})
 	row("自动检查更新", "启动时及每 6 小时", func() {
 		ui.Switch(c.Key("autoUpdate"), &u.auto).Label(tl("自动检查更新"))
+	})
+	dlNote := "发现新版本就在后台下载好，只需点「重启更新」"
+	if !u.auto {
+		dlNote = "自动检查已关，只在手动检查到新版本时下载"
+	}
+	row("自动下载更新", dlNote, func() {
+		if ui.Switch(c.Key("autoDownloadUpdate"), &u.autoDownload).Label(tl("自动下载更新开关")).Changed() {
+			a.autoDownloadUpdate() // a version already found starts now
+		}
 	})
 	a.changelogSettingsRow(c, row)
 	diag()
