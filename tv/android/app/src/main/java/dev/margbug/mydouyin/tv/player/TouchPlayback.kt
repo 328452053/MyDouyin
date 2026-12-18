@@ -52,12 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -82,6 +84,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.Chapter
 import dev.margbug.mydouyin.tv.core.TapToPause
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
@@ -291,6 +294,7 @@ internal fun TouchPlayerHeader(
     autoLandscape: Boolean = true,
     orientationPref: TouchScreenOrientation = TouchScreenOrientation.AUTO,
     onFullScreen: (() -> Unit)? = null,
+    onPip: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -299,7 +303,7 @@ internal fun TouchPlayerHeader(
     TouchPlayerOrientation(pb, autoLandscape, orientationPref)
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     if (!visible) {
-        if (shouldShowTouchStatusBarScrim(landscape)) {
+        if (shouldShowTouchStatusBarScrim(landscape) && LocalPipController.current?.inPip != true) {
             Box(
                 modifier.fillMaxWidth()
                     .testTag(TOUCH_STATUS_BAR_SCRIM_TAG)
@@ -331,6 +335,7 @@ internal fun TouchPlayerHeader(
                 color = Color.White, maxLines = 1, modifier = Modifier.testTag(PLAYER_STATUS_TAG),
             )
         }
+        if (onPip != null && !multiWindow) PipButton(onPip)
         if (multiWindow) {
             // A floating window cannot turn: 全屏 fills it with the picture instead (#969).
             onFullScreen?.let { HeaderChip("全屏", it) }
@@ -343,6 +348,21 @@ internal fun TouchPlayerHeader(
 }
 
 internal const val PLAYER_STATUS_TAG = "player_status"
+
+/** A rounded window with a smaller one in its corner, the platform's picture-in-picture glyph. */
+@Composable
+internal fun PipButton(onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "画中画" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(20.dp)) {
+            val stroke = 1.8.dp.toPx()
+            drawRoundRect(Color.White, topLeft = Offset(stroke / 2, size.height * 0.15f), size = Size(size.width - stroke, size.height * 0.7f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
+            drawRoundRect(Color.White, topLeft = Offset(size.width * 0.5f, size.height * 0.48f), size = Size(size.width * 0.36f, size.height * 0.26f), cornerRadius = CornerRadius(1.5.dp.toPx()))
+        }
+    }
+}
 
 /** "21:05 · 电量 85%", or 充电中 while charging; the clock alone when the battery is unknown. */
 internal fun playerStatusText(s: DeviceStatus): String = buildString {

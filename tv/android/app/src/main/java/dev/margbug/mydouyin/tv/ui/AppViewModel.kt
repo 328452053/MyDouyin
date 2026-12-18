@@ -1695,7 +1695,8 @@ class AppViewModel internal constructor(
                 // `episode` here is the 0-based index (internal/companion Handoff); the card's is 1-based.
                 val req = PlayRequest(event.card.source, event.card.id, episodeIndex = event.episode, extra = event.card.extra)
                 playOrigin = event.card
-                play(req, live = event.card.isLive || event.card.source == Mode.LIVE, startAtSec = event.positionSec)
+                if (event.card.isLive || event.card.source == Mode.LIVE) play(req, live = true, startAtSec = event.positionSec)
+                else playCardEpisode(event.card, req, event.positionSec)
             }
             is CoreEvent.CompanionChanged -> {
                 companion = companion.copy(paired = event.paired, online = event.online, peerName = event.peerName)
@@ -2547,6 +2548,12 @@ class AppViewModel internal constructor(
     /** Opens the detail sheet for the item currently playing in ShortFeed or LongPlayer (#466). */
     fun openCurrentPlayerDetail() {
         val card = currentPlayerCard() ?: return
+        // A player opened from this title's detail page goes back to it rather than stacking a second copy (#1009).
+        val shown = detail?.card
+        val fromDetail = (remote as? RemoteState.ShortFeed)?.returnTo ?: (remote as? RemoteState.LongPlayer)?.returnTo
+        if (touchRouting && fromDetail == RemoteState.DetailSheet && shown?.source == card.source && shown.id == card.id) {
+            return intent(UiIntent.ClosePlayer)
+        }
         openDetail(card)
     }
 
@@ -2716,7 +2723,21 @@ class AppViewModel internal constructor(
             card.source == Mode.HONGGUO -> null
             else -> det.resumePositionSec
         }
-        play(req, live = card.isLive, startAtSec = start)
+        playCardEpisode(card, req, start)
+    }
+
+    /**
+     * Plays [request], an episode of [card] named by a detail page or a handoff. A touch Hongguo drama plays in
+     * the vertical player it opens in from the tabs, its episodes a swipe apart (#1009); anything else in the long player.
+     */
+    internal fun playCardEpisode(card: MediaCard, request: PlayRequest, startAtSec: Int?) {
+        if (touchRouting && card.source == Mode.HONGGUO) {
+            parkBackgroundAudio(card.source)
+            playbackQueue = PlaybackQueue(listOf(card), 0, null)
+            intent(UiIntent.PlayShort)
+            return playQueuedCard(startAtSec, request.withDecodableQuality())
+        }
+        play(request, live = card.isLive, startAtSec = startAtSec)
     }
 
     fun toggleDetailAction(action: InteractAction) {
@@ -3130,12 +3151,13 @@ class AppViewModel internal constructor(
 
     // --- vertical feed ---
 
-    private fun playQueuedCard(startAtSec: Int? = null) {
+    /** [request] names an episode the queue's card does not, as a detail page's 选集 does. */
+    private fun playQueuedCard(startAtSec: Int? = null, request: PlayRequest? = null) {
         val q = playbackQueue ?: return
         playOrigin = q.current
         if (q.feedKey != null && q.feedKey == embeddedFeedKey) embeddedIndex[q.feedKey] = q.index
         playback.prepareSwitch(q.current)
-        resolve(queuedRequestFor(q.current), startAtSec)
+        resolve(request ?: queuedRequestFor(q.current), startAtSec)
     }
 
     /** A swipe on the phone feed, modal or embedded: the embedded feed steps cards, a drama opened alone its episodes. */

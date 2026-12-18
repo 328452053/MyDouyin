@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
+import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.DanmakuItem
 import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.InteractAction
@@ -331,7 +332,10 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
 
     val pool = rememberWarmPool(vm, queue?.cards, queue?.index, stepsEpisodes = vm.swipeStepsEpisodes)
     val haptics = LocalHapticFeedback.current
-    val gestures = host.interactive && session != null && !listening
+    // The full-screen feed floats into picture-in-picture as the long player does: the window shows the picture alone.
+    val pip = LocalPipController.current.takeUnless { host.embedded }
+    val inPip = pip?.inPip == true
+    val gestures = host.interactive && session != null && !listening && !inPip
     val slideScope = rememberCoroutineScope()
     val slide = remember(vm) {
         ShortSlide(slideScope, { vm.playbackQueue }) { dir ->
@@ -432,15 +436,15 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         hearts.toList().forEach { burst -> key(burst.id) { HeartBurstView(burst) { hearts.remove(burst) } } }
 
-        if (userPaused && !listening) {
+        if (userPaused && !listening && !inPip) {
             PhoneIcon(PhoneIcons.Play, "已暂停", Modifier.align(Alignment.Center).size(64.dp), tint = Color(0xCCFFFFFF))
         }
         scrubMs?.let { target ->
             ScrubClockPill(scrubClockText(target, durationMs, scrubStartMs), Modifier.align(Alignment.Center))
         }
 
-        val chrome = !clean && !hidden && !drawer && !options && !listening
-        if (clean && !listening) {
+        val chrome = !clean && !hidden && !drawer && !options && !listening && !inPip
+        if (clean && !listening && !inPip) {
             // Landscape keeps the whole picture: the controls' tap or a pinch leaves clean screen (#882).
             if (portrait) {
                 ExitCleanPill(
@@ -497,11 +501,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
 
         if (!host.embedded) {
             TouchPlayerHeader(
-                pb, "", (chrome || session == null || listening),
+                pb, "", (chrome || session == null || listening) && !inPip,
                 Modifier.align(Alignment.TopCenter),
                 autoLandscape = session?.isDouyinShortVideo != true,
                 orientationPref = vm.touchOrientation,
                 onFullScreen = { setClean(true) },
+                onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
             ) { host.back?.invoke() }
         }
 
