@@ -1639,7 +1639,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	// 精选's first video spans span columns and two rows; the next ones take
 	// the rest of those two rows, side to a row.
 	span, side, bigH := 0, 0, float32(0)
-	if p == a.picks && a.pickHero(cols) && len(p.list) > 0 {
+	if a.picksLayout(p) && a.pickHero(cols) && len(p.list) > 0 {
 		bigH = 2*(colW/p.covers.ratio()+63) + 26
 		span = bigSpan(cols, colW, bigH)
 		side = cols - span
@@ -1844,13 +1844,13 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 	return b
 }
 
-// bigCard is 精选's first video, width by height, playing silent once
-// loaded, its cover until then, with its author and text over it. A card
-// wider than 4:3 takes the 16:9 cover 精选 has for most videos: its 4:3
-// one would be stretched across it more than twice.
+// bigCard is 精选's first video, and 推荐's 与精选一致, width by height,
+// 精选's playing silent once loaded, its cover until then, with its author
+// and text over it. A card wider than 4:3 takes the 16:9 cover 精选 has for
+// most videos: its 4:3 one would be stretched across it more than twice.
 func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, viewport ui.Element) {
 	v := s.v
-	cover := v.Cover
+	cover := a.cardCover(p, v)
 	if v.WideCover != "" && width/height > 4.0/3 {
 		cover = v.WideCover
 	}

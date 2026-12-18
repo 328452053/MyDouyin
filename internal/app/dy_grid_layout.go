@@ -189,13 +189,28 @@ func (a *app) setFeedGrid(on bool) {
 }
 
 // feedCardRatios are 推荐网格卡片比例 (#964): 推荐's covers upright, as #907
-// showed them, or wide, cropped from the middle; by the value settings.json
-// keeps.
+// showed them, or wide, cropped from the middle, or laid out as 精选's
+// (#1036); by the value settings.json keeps.
 var feedCardRatios = []struct {
 	value string
 	shape coverShape
 	label string
-}{{"", portraitCovers, "竖屏 3:4"}, {"16:9", liveCovers, "横屏 16:9"}, {"4:3", landscapeCovers, "横屏 4:3"}}
+}{
+	{"", portraitCovers, "竖屏 3:4"},
+	{"16:9", liveCovers, "横屏 16:9"},
+	{"4:3", landscapeCovers, "横屏 4:3"},
+	{feedRatioPicks, landscapeCovers, "与精选一致"},
+}
+
+// feedRatioPicks is 与精选一致: 推荐's grid with 精选's cards, columns, gaps
+// and first card, as 精选首卡布局 has it.
+const feedRatioPicks = "picks"
+
+// picksLayout reports whether p's grid is laid out as 精选's: 精选, and
+// 推荐 与精选一致.
+func (a *app) picksLayout(p *page) bool {
+	return p == a.picks || p == a.feed && a.feedRatio == feedRatioPicks
+}
 
 func feedCardShape(value string) coverShape {
 	for _, r := range feedCardRatios {
@@ -263,20 +278,12 @@ func (a *app) cardCover(p *page, v dy.Video) string {
 }
 
 // feedViewToggle is 推荐's view in the top bar, beside its refresh: the
-// grid's icon, lit while 推荐 shows covers, and their 卡片比例 then.
+// grid's icon, lit while 推荐 shows covers. 卡片比例 is in settings only (#1036).
 func (a *app) feedViewToggle(c *ui.Context) {
 	grid := a.feedGrid()
 	label := onOff(grid, "切换为单视频沉浸流", "切换为多视频网格")
 	if iconButton(c.Key("feed-view"), iconGrid, 16, onOff(grid, pal.accent, pal.muted), label).Tooltip(tl(label)).Clicked() {
 		a.setFeedGrid(!grid)
-	}
-	if !a.feedGrid() || a.feed.playing {
-		return
-	}
-	cur := feedCardRatioLabel(a.feedRatio)
-	if trSelect(c.Key("feed-ratio"), &cur, feedCardRatioLabels()).Width(104).
-		Label(tl("推荐网格卡片比例")).Tooltip(tl("推荐网格卡片比例")).Changed() {
-		a.setFeedCardRatio(feedCardRatioOf(cur))
 	}
 }
 
@@ -308,7 +315,7 @@ func (a *app) gridLayoutRows(s *settingsUI) {
 			a.setFeedGrid(v == feedGridLabel)
 		})
 	})
-	s.row("推荐网格卡片比例", "多视频网格里封面卡片的形状；横屏时封面居中裁切、不拉伸，每行卡片更少。网格顶栏也可切换", func() {
+	s.row("推荐网格卡片比例", "多视频网格里封面卡片的形状；横屏时封面居中裁切、不拉伸，每行卡片更少；与精选一致：卡片比例、列宽、间距和首卡布局都与精选页相同", func() {
 		s.seg("feedRatio", "推荐网格卡片比例选择", feedCardRatioLabel(a.feedRatio), feedCardRatioLabels(), func(v string) {
 			a.setFeedCardRatio(feedCardRatioOf(v))
 		})

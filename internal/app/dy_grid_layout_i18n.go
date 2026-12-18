@@ -20,5 +20,6 @@ func init() {
 	enText["竖屏 3:4"] = "Portrait 3:4"
 	enText["横屏 16:9"] = "Landscape 16:9"
 	enText["横屏 4:3"] = "Landscape 4:3"
-	enText["多视频网格里封面卡片的形状；横屏时封面居中裁切、不拉伸，每行卡片更少。网格顶栏也可切换"] = "The shape of the video grid's cover cards. Landscape crops covers from the middle without stretching and fits fewer cards per row. The grid's top bar can switch it too"
+	enText["与精选一致"] = "Same as Featured"
+	enText["多视频网格里封面卡片的形状；横屏时封面居中裁切、不拉伸，每行卡片更少；与精选一致：卡片比例、列宽、间距和首卡布局都与精选页相同"] = "The shape of the video grid's cover cards. Landscape crops covers from the middle without stretching and fits fewer cards per row. Same as Featured matches the Featured page's card shape, column width, spacing and first card layout"
 }
