@@ -898,6 +898,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                     }
                     add {
                         SettingsSwitchRow(
+                            PhoneIcons.Maximize,
+                            "横屏视频自动横屏播放",
+                            vm.douyinAutoLandscape,
+                            subtitle = "刷到横屏视频时转为横屏，刷回竖屏视频时恢复；屏幕方向为「自动」时生效，小窗不转屏",
+                        ) { on -> vm.updateDouyinAutoLandscape(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
                             PhoneIcons.Comment,
                             "评论区左右滑手势",
                             vm.commentSwipeGestures,

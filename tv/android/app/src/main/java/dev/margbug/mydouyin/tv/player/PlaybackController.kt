@@ -154,6 +154,21 @@ class PlaybackController(
         private set
     val videoAspect: Float get() = measuredAspect ?: placeholderAspect
     internal var manualLandscape by mutableStateOf<Boolean?>(null)
+    /** 锁定横屏 (#1021): a turn to landscape by hand outlives the swipe to the next video, until 竖屏 or the player closes. */
+    internal var landscapeLocked by mutableStateOf(false)
+        private set
+
+    /** Turns the touch player by hand; leaving landscape also lifts [landscapeLocked]. */
+    internal fun turnLandscape(on: Boolean) {
+        manualLandscape = on
+        if (!on) landscapeLocked = false
+    }
+
+    /** Holds landscape across videos, or lets the next one choose again. */
+    internal fun lockLandscape(on: Boolean) {
+        landscapeLocked = on
+        if (on) manualLandscape = true
+    }
     var cues: CueTrack? by mutableStateOf(null)
         private set
     var subtitleId: String? by mutableStateOf(null)
@@ -262,7 +277,7 @@ class PlaybackController(
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
         // A queued card can repeat the same video ID. Restore orientation before it resolves.
-        if (targetCard != null && session?.isDouyinShortVideo == true) manualLandscape = null
+        if (targetCard != null && session?.isDouyinShortVideo == true && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         player?.let { p ->
             p.playWhenReady = false
@@ -366,7 +381,7 @@ class PlaybackController(
             boosted = false
         }
         val sameHongguoDrama = sameItem && session.source == Mode.HONGGUO
-        if (!sameEpisode && !sameHongguoDrama) manualLandscape = null
+        if (!sameEpisode && !sameHongguoDrama && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         this.session = session.keepingWatchedFrom(previous)
         this.request = request
@@ -405,6 +420,7 @@ class PlaybackController(
         session = null
         measuredAspect = null
         manualLandscape = null
+        landscapeLocked = false
         request = null
         origin = null
         switching = false
