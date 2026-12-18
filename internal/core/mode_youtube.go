@@ -782,7 +782,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	}
 	s.setVolumeGain(ws.Loudness)
 	opts := media.StreamOptions{Headers: m.svc.MediaHeaders(), Client: m.svc.MediaClient(), Loudness: ws.Loudness}
-	if ws.IsLive && ws.HLSManifestURL != "" {
+	if ws.PlaysHLS() {
 		u, err := m.stream(scope, ctx, ws.HLSManifestURL, opts, false)
 		if err != nil {
 			return PlaySession{}, m.err(err)
