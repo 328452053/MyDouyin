@@ -477,6 +477,18 @@ class PlaybackController(
         return true
     }
 
+    /**
+     * The decoder took a stream at a size it does not declare and garbles it rather than failing,
+     * as a 1080×1920 Douyin video on a Sony BRAVIA's MTK AVC decoder (#1030): step down at once, as
+     * for a stream beyond every decoder, to the finest quality below it.
+     */
+    internal fun onDecoderSizeUnsupported(decoderName: String, format: Format) {
+        val s = session ?: return
+        if (switching) return
+        diagnostics.record("decoder_size_unsupported $decoderName ${format.width}×${format.height}")
+        onVodCodecOrFreezeError(s, "DECODER_SIZE_UNSUPPORTED", format, beyondDevice = true)
+    }
+
     /** Releases the player and its codecs and starts [s] again where it stopped. */
     private fun rebuildPlayer(s: PlaySession, event: String, play: Boolean? = null): Boolean {
         val p = player ?: return false
@@ -891,6 +903,7 @@ class PlaybackController(
             .also {
                 it.addListener(listener)
                 diagnostics.attach(it)
+                it.addAnalyticsListener(DecoderSizeWatch(::onDecoderSizeUnsupported))
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
             }
