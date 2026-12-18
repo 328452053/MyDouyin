@@ -3794,11 +3794,39 @@ func (a *app) modeMinSize() (int, int) {
 // regular layout returns. Out of 网页全屏 by hand while that small, or with
 // the video gone, the window takes back the size the regular layout last had.
 func (a *app) syncMinSize(c *ui.Context) {
+	var win sizedWindow
+	if a.win != nil {
+		win = a.win
+	}
+	w, h := c.Size()
+	a.syncWindowSize(win, w, h, c.Zoom())
+}
+
+// sizedWindow is what syncWindowSize does with a window: *mygo.Window.
+type sizedWindow interface {
+	IsMaximized() bool
+	IsFullScreen() bool
+	IsMinimized() bool
+	SetMinimumSize(width, height int)
+	SetSize(width, height int)
+}
+
+// syncWindowSize is syncMinSize for win, nil without a window, whose view
+// is w by h, zoomed by z. Only a normal window has a size of the layout's:
+// a maximized, full-screen or minimized one has the system's, which is
+// neither kept as the regular size nor sized (#1007). Kept, a maximized
+// frame came back as the bounds of a normal window too small for the
+// layout, out of 网页全屏, its edges past the screen where no drag could
+// reach them; sized, a maximized window lost its maximized state.
+func (a *app) syncWindowSize(win sizedWindow, w, h, z float32) {
 	player := a.showsPlayer()
 	minW, minH := a.modeMinSize()
 	minGrew := a.lastMinW > 0 && minW > a.lastMinW
 	a.lastMinW = minW
-	w, h := c.Size()
+	normal := !a.winFS
+	if win != nil {
+		normal = !win.IsMaximized() && !win.IsFullScreen() && !win.IsMinimized()
+	}
 	small := w < float32(minW) || h < float32(minH)
 	switch {
 	case a.autoTheater && !a.theater: // left by hand
@@ -3810,14 +3838,13 @@ func (a *app) syncMinSize(c *ui.Context) {
 	}
 	a.wasSmall = small
 	videoOnly := a.theater && player
-	if !videoOnly && !small {
+	if !videoOnly && !small && normal {
 		a.regularSize = [2]int{int(w), int(h)}
 	}
-	if a.win == nil {
+	if win == nil {
 		return
 	}
 	// The window's sizes are in its own units, z times the view's.
-	z := c.Zoom()
 	zoomed := func(w, h int) [2]int {
 		return [2]int{int(math.Ceil(float64(float32(w) * z))), int(math.Ceil(float64(float32(h) * z)))}
 	}
@@ -3827,11 +3854,11 @@ func (a *app) syncMinSize(c *ui.Context) {
 	}
 	if least != a.minSize {
 		a.minSize = least
-		a.win.SetMinimumSize(least[0], least[1])
+		win.SetMinimumSize(least[0], least[1])
 	}
-	if !videoOnly && small {
+	if !videoOnly && small && normal {
 		size := zoomed(max(a.regularSize[0], minW), max(a.regularSize[1], minH))
-		a.win.SetSize(size[0], size[1])
+		win.SetSize(size[0], size[1])
 	}
 }
 
