@@ -1109,11 +1109,11 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 				bw.applyRate()
 			case bp != nil && bp.pl.vp != nil && !bp.finished:
 				paused := bp.paused
-				a.biliSeek(bp, bp.currentPos()+5*time.Second)
+				a.biliSeek(bp, bp.currentPos()+a.seekStep())
 				if paused {
 					a.biliTogglePlayFor(bp)
 				}
-				bw.indicate("快进", "+5秒")
+				bw.indicate("快进", a.seekLabel(1))
 			}
 			bw.fwd.held = false
 			bw.fwd.downAt = time.Time{}
@@ -1234,8 +1234,8 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 		back := func() {
 			if now := time.Now(); !c.ShortcutRepeated() || now.Sub(bw.fwd.backAt) >= backEvery {
 				bw.fwd.backAt = now
-				a.biliSeek(bp, bp.currentPos()-5*time.Second)
-				bw.indicate("快退", "-5秒")
+				a.biliSeek(bp, bp.currentPos()-a.seekStep())
+				bw.indicate("快退", a.seekLabel(-1))
 			}
 		}
 		for _, k := range a.bound(actSeekBack).combos {

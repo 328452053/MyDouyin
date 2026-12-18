@@ -151,8 +151,8 @@ func biliDefaultBackKeys() []keyCombo {
 
 var keyActions = [actCount]keyAction{
 	actPlayPause:   {"playPause", scopePlayer, "播放/暂停", key1(ui.KeySpace), nil},
-	actSeekBack:    {"seekBack", scopePlayer, "后退 5 秒，按住连续后退", []keyCombo{{0, ui.KeyLeft}, {0, ui.KeyA}}, nil},
-	actSeekForward: {"seekForward", scopePlayer, "前进 5 秒，按住 2 倍速播放", []keyCombo{{0, ui.KeyRight}, {0, ui.KeyD}}, nil},
+	actSeekBack:    {"seekBack", scopePlayer, "快退一个步进，按住连续快退", []keyCombo{{0, ui.KeyLeft}, {0, ui.KeyA}}, nil},
+	actSeekForward: {"seekForward", scopePlayer, "快进一个步进，按住临时倍速播放", []keyCombo{{0, ui.KeyRight}, {0, ui.KeyD}}, nil},
 	actSeekStart:   {"seekStart", scopePlayer, "回到开头", key1(ui.Key0), nil},
 	// stepKeys takes them: each mode steps its own way (#973).
 	actPrev: {"prev", scopePlayer, "上一个视频 / 上一集", []keyCombo{{0, ui.KeyUp}, {0, ui.KeyW}}, nil},
@@ -947,7 +947,7 @@ func (a *app) setBoostRate(r float64) {
 const boostHoldDelay = 300 * time.Millisecond
 
 // forward is a key of 前进 (→ or D by default) held: let go of before
-// boostHoldDelay, the video goes on 5 s; held past it, it plays at the
+// boostHoldDelay, the video goes on a seek step; held past it, it plays at the
 // configured boost rate until let go of, as Douyin's.
 type forward struct {
 	held, boosted bool
@@ -1148,11 +1148,11 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 				a.redraw()
 			case seek != nil && !finished:
 				// Seek while paused so a tap near the end won't trigger auto-next.
-				seek(5 * time.Second)
+				seek(a.seekStep())
 				if resume != nil {
 					resume()
 				}
-				a.indicate("快进", "+5秒")
+				a.indicate("快进", a.seekLabel(1))
 			}
 			a.fwd.held = false
 			a.fwd.downAt = time.Time{}
@@ -1249,8 +1249,8 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	back := func() {
 		if now := time.Now(); !c.ShortcutRepeated() || now.Sub(a.fwd.backAt) >= backEvery {
 			a.fwd.backAt = now
-			seek(-5 * time.Second)
-			a.indicate("快退", "-5秒")
+			seek(-a.seekStep())
+			a.indicate("快退", a.seekLabel(-1))
 		}
 	}
 	for _, k := range a.bound(actSeekBack).combos {
@@ -1395,6 +1395,34 @@ func (a *app) volumeStep() int { return volumeStepOf(a.volumeStepPct) }
 func (a *app) wheelVolumeStep() int { return volumeStepOf(a.wheelStepPct) }
 
 func (a *app) volumeKeyDelta() float64 { return float64(a.volumeStep()) / 100 }
+
+// 快进 / 快退步进 (#1046): how many seconds the seek keys jump, 5 unless set.
+const (
+	defaultSeekStep = 5
+	maxSeekStep     = 60
+)
+
+// seekStepOf is a saved 快进 / 快退步进 within 1–60 s; 0 is the default 5.
+func seekStepOf(sec int) int {
+	if sec == 0 {
+		return defaultSeekStep
+	}
+	return min(maxSeekStep, max(1, sec))
+}
+
+// seekStep is how far a press of the seek keys jumps.
+func (a *app) seekStep() time.Duration {
+	return time.Duration(seekStepOf(a.seekStepSec)) * time.Second
+}
+
+// seekLabel is the indicator's value for a step forward (sign 1) or back
+// (-1), as "+5秒".
+func (a *app) seekLabel(sign int) string {
+	if sign < 0 {
+		return fmt.Sprintf("-%d秒", seekStepOf(a.seekStepSec))
+	}
+	return fmt.Sprintf("+%d秒", seekStepOf(a.seekStepSec))
+}
 
 // Detached players also use ↑/↓. In the grid and PiP the arrows navigate.
 func (a *app) volumeKeys(c *ui.Context, arrows bool, nudge func(float64)) {

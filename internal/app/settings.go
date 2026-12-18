@@ -68,6 +68,7 @@ type settings struct {
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
 	VolumeStepPercent     int           `json:"volumeStepPercent,omitempty"`
 	WheelVolumeStepPct    int           `json:"wheelVolumeStepPct,omitempty"` // 滚轮音量步进 (#1000)
+	SeekStepSec           int           `json:"seekStepSec,omitempty"`        // 快进 / 快退步进 (#1046)
 	VolumeBoost           bool          `json:"volumeBoost,omitempty"`        // 超 100% 音量增益 (#922)
 	VolumeMax             int           `json:"volumeMax,omitempty"`          // its ceiling in percent, one of volumeMaxSteps
 	SpeedStep             float64       `json:"speedStep,omitempty"`          // 调速步进 of the speed keys
@@ -317,6 +318,7 @@ func (s settings) equal(other settings) bool {
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
+		s.SeekStepSec == other.SeekStepSec &&
 		s.VolumeBoost == other.VolumeBoost &&
 		normalizeVolumeMax(s.VolumeMax) == normalizeVolumeMax(other.VolumeMax) &&
 		s.SpeedStep == other.SpeedStep &&
@@ -832,6 +834,7 @@ func (a *app) loadSettings(file string) {
 	a.applyRate()
 	a.volumeStepPct = s.VolumeStepPercent
 	a.wheelStepPct = s.WheelVolumeStepPct
+	a.seekStepSec = s.SeekStepSec
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
 	a.videoMutes.load(s.MutedVideos)
@@ -1048,6 +1051,7 @@ func (a *app) current() settings {
 		ModeSpeeds:            a.modeSpeeds(),
 		VolumeStepPercent:     a.volumeStep(),
 		WheelVolumeStepPct:    a.wheelVolumeStep(),
+		SeekStepSec:           seekStepOf(a.seekStepSec),
 		VolumeBoost:           a.volumeBoost,
 		VolumeMax:             a.volumeMaxPct,
 		SpeedStep:             a.playSpeedStep(),
@@ -2738,6 +2742,15 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			cur := fmt.Sprintf("%gx", a.playSpeedStep())
 			s.seg("speedStep", "调速步进选择", cur, labels, func(v string) {
 				a.speedStep = speedSteps[slices.Index(labels, v)]
+			})
+		})
+		s.row("快进 / 快退步进", "每次按快进、快退快捷键跳转的秒数，按住快退时每步同样秒数", func() {
+			step := float64(seekStepOf(a.seekStepSec))
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				if ui.Slider(c.Key("seekStep"), &step, 1, maxSeekStep).Step(1).Width(150).Label(tl("快进快退快捷键步进")).Changed() {
+					a.seekStepSec = int(step)
+				}
+				ui.Text(c, tl(fmt.Sprintf("%d 秒", seekStepOf(a.seekStepSec)))).FontSize(13).TextColor(pal.muted).Width(44)
 			})
 		})
 		s.row("长按前进倍速", "按住 → 时的临时倍速", func() {
