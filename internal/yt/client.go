@@ -369,10 +369,30 @@ func (c *Client) authBrowseFeed(ctx context.Context, browseID, continuation stri
 		dropRankedShelves(doc)
 	}
 	items, cont := collectVideosAndContinuation(doc)
+	page := FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}
 	if browseID == BrowseSubs {
-		items = slices.DeleteFunc(items, func(v Video) bool { return v.PlaylistID != "" })
+		page.Items = slices.DeleteFunc(items, func(v Video) bool { return v.PlaylistID != "" })
+		page.Channels = parseSubChannels(doc)
 	}
-	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+	return page, nil
+}
+
+var reChannelID = regexp.MustCompile(`UC[A-Za-z0-9_-]{22}`)
+
+// parseSubChannels reads the TV subscriptions page's tabs after 全部, one a
+// channel, whose browse params hold its ID in a protobuf.
+func parseSubChannels(doc map[string]any) []SubChannel {
+	var out []SubChannel
+	for _, tab := range findAll(doc, "tabRenderer") {
+		raw, _ := url.QueryUnescape(asString(getPath(tab, "endpoint", "browseEndpoint", "params")))
+		b, err := decodeBase64Flexible(raw)
+		id := reChannelID.FindString(string(b))
+		if err != nil || id == "" {
+			continue
+		}
+		out = append(out, SubChannel{ID: id, Name: textOf(tab["title"]), Avatar: bestThumbnail(tab["thumbnail"])})
+	}
+	return out
 }
 
 // dropRankedShelves takes the TV subscriptions page's 最相关 shelf out of

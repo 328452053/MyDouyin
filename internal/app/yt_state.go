@@ -135,6 +135,7 @@ type ytApp struct {
 	exploreIdx  int
 	exploreList map[int]*ytVideoList
 	subs        *ytVideoList
+	subsFilter  ytSubsFilter
 	live        *ytVideoList
 	mineTab     int                     // an index into mineTabs
 	mineLists   map[string]*ytVideoList // by browse ID
@@ -222,6 +223,14 @@ func (y *ytApp) exploreFeed(idx int) *ytVideoList {
 		y.exploreList[idx] = l
 	}
 	return l
+}
+
+// ytSubsFilter is what 订阅 shows: Shorts or not, and every channel or one
+// of those the subscriptions' first page names.
+type ytSubsFilter struct {
+	hideShorts bool
+	channel    string // its ID, "" for every channel
+	channels   []yt.SubChannel
 }
 
 // ytOwnPlaylists lists the account's own playlists, as *yt.Client does.
@@ -521,8 +530,25 @@ func (a *app) ytLoadSubs(reset bool) {
 	if y == nil || y.svc == nil {
 		return
 	}
-	svc := y.svc
-	a.ytLoadFeed(y.subs, reset, svc.Subscriptions)
+	svc, hide, channel := y.svc, y.subsFilter.hideShorts, y.subsFilter.channel
+	fetch := svc.Subscriptions
+	if channel != "" {
+		fetch = func(ctx context.Context, cont string) (yt.FeedPage, error) {
+			ch, err := svc.Channel(ctx, channel, cont)
+			return yt.FeedPage{Items: ch.Videos, Continuation: ch.Continuation, HasMore: ch.Continuation != ""}, err
+		}
+	}
+	a.ytLoadFeed(y.subs, reset, func(ctx context.Context, cont string) (yt.FeedPage, error) {
+		p, err := yt.FilterFeed(ctx, cont, fetch, func(v yt.Video) bool { return !hide || !v.IsShort })
+		if chs := p.Channels; len(chs) > 0 {
+			a.post(func() {
+				if a.yt == y {
+					y.subsFilter.channels = chs
+				}
+			})
+		}
+		return p, err
+	})
 }
 
 func (a *app) ytLoadLive(reset bool) {
@@ -789,6 +815,7 @@ func (a *app) ytLogout() {
 			y.account = yt.Account{}
 			y.accountOpen = false
 			y.subs.reset()
+			y.subsFilter = ytSubsFilter{}
 			for _, ml := range y.mineLists {
 				ml.reset()
 			}

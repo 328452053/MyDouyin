@@ -249,6 +249,13 @@ type FeedPage struct {
 	Continuation string
 	VisitorData  string
 	HasMore      bool
+	// Channels are the subscribed channels, on the first page of Subscriptions.
+	Channels []SubChannel
+}
+
+// SubChannel is a subscribed channel as the subscriptions page lists it.
+type SubChannel struct {
+	ID, Name, Avatar string
 }
 
 // CommentPage is one paginated batch of comments or replies.
@@ -604,4 +611,30 @@ func PickFormatsWithAudio(formats []Format, wantHeight int, wantAudioTrackID str
 		audio = &cp
 	}
 	return video, audio
+}
+
+// FilterFeed is the page of fetch at cont with only the videos keep keeps.
+// A page that keeps none goes on to the next, up to three, so that a feed
+// with its Shorts hidden does not end at a page of Shorts alone.
+func FilterFeed(ctx context.Context, cont string, fetch func(context.Context, string) (FeedPage, error), keep func(Video) bool) (FeedPage, error) {
+	var out FeedPage
+	for range 3 {
+		p, err := fetch(ctx, cont)
+		if err != nil {
+			return FeedPage{}, err
+		}
+		if out.Channels == nil {
+			out.Channels = p.Channels
+		}
+		for _, v := range p.Items {
+			if keep(v) {
+				out.Items = append(out.Items, v)
+			}
+		}
+		if cont = p.Continuation; len(out.Items) > 0 || cont == "" {
+			break
+		}
+	}
+	out.Continuation, out.HasMore = cont, cont != ""
+	return out, nil
 }

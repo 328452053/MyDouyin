@@ -119,3 +119,42 @@ func TestYTMineListsOwnPlaylists(t *testing.T) {
 		t.Fatalf("browsed %q, want the playlist's first page and then its next", browsed)
 	}
 }
+
+func TestYTSubsHideShortsAndPickAChannel(t *testing.T) {
+	t.Parallel()
+	svc := &stubYTService{
+		hasSession: true,
+		subsFn: func(_ context.Context, cont string) (yt.FeedPage, error) {
+			if cont == "" {
+				return yt.FeedPage{
+					Items:        []yt.Video{{ID: "shortshort1", Title: "A Short", IsShort: true}},
+					Continuation: "older", HasMore: true,
+					Channels: []yt.SubChannel{{ID: "UCNs0aV5i7TRwQzOyUseS_ww", Name: "KyleX"}},
+				}, nil
+			}
+			return yt.FeedPage{Items: []yt.Video{{ID: "longlong001", Title: "A long one"}}}, nil
+		},
+		channelFn: func(_ context.Context, id, _ string) (yt.ChannelInfo, error) {
+			return yt.ChannelInfo{ID: id, Videos: []yt.Video{{ID: "kylexvideo1", Title: "Kyle's upload"}}}, nil
+		},
+	}
+	a := newYT758App(t, svc)
+	tt := newTester(a)
+	a.switchMode(modeYouTube)
+	a.ytSelectRoot(ytRootSubs)
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("A Short") && tt.HasText("KyleX") })
+	if err := tt.Click("隐藏 Shorts"); err != nil {
+		t.Fatal(err)
+	}
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("A long one") })
+	if tt.HasText("A Short") {
+		t.Fatal("a Short shows with Shorts hidden")
+	}
+	if err := tt.Click("KyleX"); err != nil {
+		t.Fatal(err)
+	}
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("Kyle's upload") })
+	if tt.HasText("A long one") {
+		t.Fatal("another channel's video shows with KyleX picked")
+	}
+}

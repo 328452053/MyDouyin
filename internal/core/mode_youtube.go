@@ -60,6 +60,9 @@ type ytMode struct {
 	devCodes map[string]string // QR session → device code
 	comments map[string]string // video → its comments' first token
 	replies  map[string]string // comment ID → its replies' first token
+	channels []yt.SubChannel   // the subscribed channels, 订阅's channel filter
+
+	frames *adaptCache[*SeekPreview] // a played video's seek preview, by ID
 }
 
 func newYTMode(e *env) (adapter, error) {
@@ -75,6 +78,7 @@ func newYTMode(e *env) (adapter, error) {
 		e: e, svc: svc, sign: newYTSigner(e, svc), stream: (*PlayScope).Stream,
 		allowAV1: av1, preferH264: !av1,
 		devCodes: map[string]string{}, comments: map[string]string{}, replies: map[string]string{},
+		frames: newAdaptCache[*SeekPreview](8),
 	}, nil
 }
 
@@ -160,7 +164,7 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		if !m.svc.HasSession() {
 			return FeedPage{}, ErrNeedLogin("登录 YouTube 后查看订阅")
 		}
-		fetch = m.svc.Subscriptions
+		return m.subscriptions(ctx, q)
 	case "library":
 		return m.library(ctx, q.Cursor)
 	default:
@@ -178,6 +182,53 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		return FeedPage{}, m.err(err)
 	}
 	return FeedPage{Items: m.cards(p.Items), NextCursor: p.Continuation, HasMore: p.Continuation != ""}, nil
+}
+
+// subscriptions is 订阅: the newest uploads of every channel subscribed,
+// or with the filter's channel=<ID> of that one, and with shorts=hide no
+// Shorts. Its first page offers both as filters.
+func (m *ytMode) subscriptions(ctx context.Context, q FeedQuery) (FeedPage, error) {
+	channel, hide := q.Filter.Get("channel"), q.Filter.Get("shorts") == "hide"
+	fetch := m.svc.Subscriptions
+	if channel != "" {
+		fetch = func(ctx context.Context, cont string) (yt.FeedPage, error) {
+			ch, err := m.svc.Channel(ctx, channel, cont)
+			return yt.FeedPage{Items: ch.Videos, Continuation: ch.Continuation}, err
+		}
+	}
+	p, err := yt.FilterFeed(ctx, q.Cursor, fetch, func(v yt.Video) bool { return !hide || !v.IsShort })
+	if err != nil {
+		return FeedPage{}, m.err(err)
+	}
+	if len(p.Channels) > 0 {
+		m.mu.Lock()
+		m.channels = p.Channels
+		m.mu.Unlock()
+	}
+	out := FeedPage{Items: m.cards(p.Items), NextCursor: p.Continuation, HasMore: p.HasMore}
+	if q.Cursor == "" {
+		out.Filters = m.subsFilters()
+	}
+	return out, nil
+}
+
+// subsFilters are 订阅's: Shorts shown or hidden, and the channels once the
+// subscriptions' first page has named them.
+func (m *ytMode) subsFilters() []FilterGroup {
+	out := []FilterGroup{{Key: "shorts", Label: "Shorts", Options: []FilterOption{
+		{Value: "", Label: "显示 Shorts"}, {Value: "hide", Label: "隐藏 Shorts"},
+	}}}
+	m.mu.Lock()
+	channels := m.channels
+	m.mu.Unlock()
+	if len(channels) == 0 {
+		return out
+	}
+	g := FilterGroup{Key: "channel", Label: "频道", Options: []FilterOption{{Value: "", Label: "全部频道"}}}
+	for _, ch := range channels {
+		g.Options = append(g.Options, FilterOption{Value: ch.ID, Label: ch.Name})
+	}
+	return append(out, g)
 }
 
 // authorFeed is a channel's videos, with the channel as the first page's hero.
@@ -662,6 +713,10 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 			}
 			s.Chapters = append(s.Chapters, Chapter{Title: ch.Title, StartSec: ch.StartSec, EndSec: end})
 		}
+		if p := seekPreviewOf(ws.Frames, m.imageURL); p != nil {
+			m.frames.put(id, p)
+			s.SeekPreviewEndpoint = "/api/v1/seek-preview?" + url.Values{"source": {string(ModeYouTube)}, "id": {id}}.Encode()
+		}
 	}
 	s.setVolumeGain(ws.Loudness)
 	opts := media.StreamOptions{Headers: m.svc.MediaHeaders(), Client: m.svc.MediaClient(), Loudness: ws.Loudness}
@@ -701,6 +756,26 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	s.AudioTracks = ytAudioTracks(ws.Formats, af)
 	s.Subtitles = m.subtitles(scope, ws.Subtitles)
 	return s, nil
+}
+
+// SeekPreview is id's storyboard frames, their sheets through the image
+// proxy: as Play found them, or anew once they have gone stale; nil for a
+// video with none.
+func (m *ytMode) SeekPreview(ctx context.Context, id string, _ int) (*SeekPreview, error) {
+	if p, ok := m.frames.get(id); ok {
+		return p, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	ws, err := m.svc.Watch(ctx, id)
+	if err != nil {
+		return nil, m.err(err)
+	}
+	p := seekPreviewOf(ws.Frames, m.imageURL)
+	if p != nil {
+		m.frames.put(id, p)
+	}
+	return p, nil
 }
 
 // ytWantHeight is the height to play: the one picked in the player, else
@@ -1098,4 +1173,5 @@ func (m *ytMode) Trim() {
 	m.mu.Lock()
 	clear(m.comments)
 	m.mu.Unlock()
+	m.frames.clear()
 }

@@ -169,4 +169,7 @@ var enTextYouTube = map[string]string{
 	"本月":   "This month",
 	"相关性":  "Relevance",
 	"播放量":  "View count",
+	// yt_ui.go, 订阅's filters
+	"隐藏 Shorts": "Hide Shorts",
+	"全部频道":      "All channels",
 }

@@ -326,10 +326,37 @@ func (a *app) ytSubsView(c *ui.Context, y *ytApp) {
 			a.ytLoadSubs(true)
 		})
 	})
+	a.ytSubsFilterBar(c, y, inset)
 	a.ytVideoGrid(c, y, "subs", y.subs, "暂无订阅动态", func() {
 		a.ytLoadSubs(false)
 	}, func() {
 		a.ytLoadSubs(len(y.subs.items) == 0)
+	})
+}
+
+// ytSubsFilterBar is 订阅's filters: 隐藏 Shorts, and the channels to show
+// one of. A pill picked loads 订阅 anew.
+func (a *app) ytSubsFilterBar(c *ui.Context, y *ytApp, inset float32) {
+	f := &y.subsFilter
+	ui.ScrollHorizontal(c.Key("yt-subs-filters")).Height(40).Padding(0, inset+barGutter, 6, inset).Gap(8).AlignItems(ui.Center).Children(func() {
+		if a.biliPill(c, "ytsubs:shorts", "隐藏 Shorts", f.hideShorts) {
+			f.hideShorts = !f.hideShorts
+			a.ytLoadSubs(true)
+		}
+		if len(f.channels) == 0 {
+			return
+		}
+		ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
+		if a.biliPill(c, "ytsubs:ch:", "全部频道", f.channel == "") && f.channel != "" {
+			f.channel = ""
+			a.ytLoadSubs(true)
+		}
+		for _, ch := range f.channels {
+			if a.biliPill(c, "ytsubs:ch:"+ch.ID, ch.Name, f.channel == ch.ID) && f.channel != ch.ID {
+				f.channel = ch.ID
+				a.ytLoadSubs(true)
+			}
+		}
 	})
 }
 
