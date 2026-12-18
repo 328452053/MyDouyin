@@ -357,6 +357,19 @@ export async function fetchShelf(): Promise<ShelfBook[]> {
   return books;
 }
 
+// 网页首页的「继续阅读」。reason「最近阅读」是登录的人最近读过、不在书架上的书，手机上读的也算；
+// 「书架」的书架上有；没有 reason 的是凑满格子的推荐（2026-12-18 实测）。
+export async function fetchRecentReads(): Promise<ListBook[]> {
+  const out = await webGet("/api/storyfeed/getRecentBooks", { count: 50 });
+  const books: ListBook[] = [];
+  for (const it of out.items || []) {
+    const b = it.book || {};
+    if (it.reason !== "最近阅读" || !b.bookId) continue;
+    books.push({ bookId: String(b.bookId), title: b.title || "", author: b.author || "", cover: coverURL(b.cover), note: "" });
+  }
+  return books;
+}
+
 // ---------- 搜索 ----------
 
 export interface SearchBook {
@@ -562,7 +575,7 @@ export async function uploadProgress(bookId: string, pos: ReadPosition, readSeco
 export interface ServerProgress {
   chapterUid: number;
   offset: number;
-  progress: number;
+  progress: number; // 全书百分比；txt 书没有，为 0
   updatedAt: number; // 毫秒：任一端最后一次上报的时间
 }
 

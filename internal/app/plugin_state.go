@@ -591,6 +591,7 @@ type pluginApp struct {
 	homeBatch     map[string]int  // a "batch" section's first card shown (换一批)
 	homeExpand    map[string]bool // a "tiles" section shows all its cards
 	readingFilled bool            // pluginFillReading ran this session
+	readSync      pluginReadSync  // a reader plugin's reading on other devices
 	homeCursor    string
 	homeHasMore   bool
 	homeLoaded    bool
@@ -1055,6 +1056,7 @@ func (a *app) pluginPopFor(p *pluginApp) bool {
 	}
 	if top.kind == pluginPageReader {
 		a.pluginCloseReader(p)
+		a.pluginSyncReading(p, false)
 	}
 	return true
 }
@@ -1109,7 +1111,9 @@ func (a *app) pluginEnsureActiveLoaded() {
 	if !a.mode.isPlugin() {
 		return
 	}
-	a.pluginEnsureLoadedFor(a.ensureActivePlugin())
+	p := a.ensureActivePlugin()
+	a.pluginEnsureLoadedFor(p)
+	a.pluginCameBack(p)
 }
 
 func (a *app) pluginEnsureLoadedFor(p *pluginApp) {
@@ -1190,6 +1194,7 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 		p.homeScroll = ui.ScrollState{}
 		p.homeAuto = autoPager{}
 		p.homePreload = pluginHomePreload{}
+		p.readSync = pluginReadSync{} // another account's, perhaps, after signing in or out
 	}
 	p.homeLoading = true
 	p.homeErr = ""
@@ -1248,6 +1253,9 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 			p.homePreload.stalled = p.manifest.HomePreload && more &&
 				(p.homeCursor == cursor || len(p.homePreload.seen) == before)
 			a.pluginFillReading(p)
+			if !more {
+				a.pluginSyncReading(p, true)
+			}
 		})
 	}()
 }

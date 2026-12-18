@@ -602,6 +602,8 @@ func (a *app) view(c *ui.Context) {
 		refresh = a.refreshKey
 	case modeYouTube:
 		refresh = a.ytRefreshKey
+	default:
+		refresh = a.pluginReadingRefreshKey()
 	}
 	if refresh != nil && !modalOpen && !textFocused {
 		key := func() {

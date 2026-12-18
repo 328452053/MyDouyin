@@ -9,7 +9,7 @@ import {
   fetchChapterInfos, readChapterText, uploadProgress,
   importCookie as apiImportCookie, logout as apiLogout,
   fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL, fetchProgress,
-  fetchCategoryBooks, fetchReviews,
+  fetchCategoryBooks, fetchReviews, fetchRecentReads,
 } from "./api";
 import type { ListBook, Category, Review, ShelfBook } from "./api";
 
@@ -151,6 +151,40 @@ function shelfCard(b: ShelfBook): CatalogCard {
   return card;
 }
 
+// 「继续阅读」的云端记录（list "reading"，桌面回到前台时要）：书架上在读的书、网页标「最近阅读」的书
+// （手机上读、不在书架上的），以及 books（桌面读过的书，逗号分隔）在任一端的最新进度。
+// read_at 是任一端最后读它的时间，桌面拿它和本机记录比谁新。
+const READING_CHECKS = 10;
+
+async function readingList(books: string): Promise<any> {
+  const [shelf, recent] = await Promise.allSettled([fetchShelf(), fetchRecentReads()]);
+  if (shelf.status === "rejected" && recent.status === "rejected") throw shelf.reason;
+  const cards: CatalogCard[] = [];
+  const onShelf = new Set<string>();
+  for (const b of shelf.status === "fulfilled" ? shelf.value : []) {
+    onShelf.add(b.bookId);
+    const card = shelfCard(b);
+    if (card.read_at) cards.push(card);
+  }
+  const check = new Map<string, ListBook | null>();
+  for (const b of recent.status === "fulfilled" ? recent.value : []) check.set(b.bookId, b);
+  for (const id of books.split(",")) {
+    if (id && !check.has(id)) check.set(id, null);
+  }
+  const ids = [...check.keys()].filter((id) => !onShelf.has(id)).slice(0, READING_CHECKS);
+  const progress = await Promise.allSettled(ids.map((id) => fetchProgress(id)));
+  ids.forEach((id, i) => {
+    const r = progress[i];
+    const sp = r.status === "fulfilled" ? r.value : null;
+    if (!sp || !sp.updatedAt) return;
+    const b = check.get(id) || { bookId: id, title: "", author: "", cover: "" };
+    const card = cardOf(b, sp.progress > 0 ? "已读 " + sp.progress + "%" : "");
+    card.read_at = sp.updatedAt;
+    cards.push(card);
+  });
+  return { cards, page: 1, has_more: false };
+}
+
 // 「查看全部」与分类的完整书单：shelf → 整个书架；rank:<id> → 榜单；cat:<id> → 分类。
 async function browseList(list: string, page: number): Promise<any> {
   if (list === "shelf") {
@@ -202,6 +236,7 @@ function dateText(sec: number): string {
 
 export async function browseCatalog(q: any): Promise<any> {
   const list = (q && q.filters && q.filters.list) || "";
+  if (list === "reading") return readingList(q.filters.books || "");
   if (list) return browseList(list, (q && q.page) || 1);
   const query = (q && (q.query || (q.filters && q.filters.query))) || "";
   if (!query) return { cards: [], page: 1, has_more: false };

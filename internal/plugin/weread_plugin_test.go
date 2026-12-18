@@ -427,6 +427,52 @@ func TestWeReadShelfSection(t *testing.T) {
 	}
 }
 
+// The "reading" list is the reading on any device: the shelf's books in
+// progress, the book the web's 继续阅读 says was read lately (a phone's,
+// off the shelf), and the books read here, each at its latest progress.
+// The web's filler recommendations stay out.
+func TestWeReadReadingList(t *testing.T) {
+	inst := compileWeRead(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/web/shelf/sync":
+			json.NewEncoder(w).Encode(map[string]any{
+				"books":        []any{map[string]any{"bookId": "s1", "title": "书架上的书", "author": "甲"}},
+				"bookProgress": []any{map[string]any{"bookId": "s1", "progress": 30, "updateTime": 1000}},
+			})
+		case "/api/storyfeed/getRecentBooks":
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{
+				map[string]any{"reason": "最近阅读", "book": map[string]any{"bookId": "p1", "title": "手机读的", "author": "乙"}},
+				map[string]any{"reason": "书架", "book": map[string]any{"bookId": "s1", "title": "书架上的书"}},
+				map[string]any{"reason": "", "book": map[string]any{"bookId": "x1", "title": "推荐的书"}},
+			}})
+		case "/web/book/getProgress":
+			id := r.URL.Query().Get("bookId")
+			if id == "x1" || id == "s1" {
+				t.Errorf("progress asked for %s", id)
+			}
+			pr := map[string]int{"p1": 12, "h1": 50}[id]
+			json.NewEncoder(w).Encode(map[string]any{"book": map[string]any{"chapterUid": 3, "progress": pr, "updateTime": 2000}})
+		default:
+			w.Write([]byte("{}"))
+		}
+	}))
+	if err := inst.ImportCookie("wr_vid=1; wr_skey=k"); err != nil {
+		t.Fatal(err)
+	}
+	pg, err := inst.BrowseCatalog(context.Background(), BrowseQuery{Page: 1, Filters: map[string]string{"list": "reading", "books": "h1,s1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range pg.Cards {
+		got = append(got, fmt.Sprintf("%s|%s|%s|%d", c.ID, c.Title, c.Remarks, c.ReadAt))
+	}
+	want := []string{"s1|书架上的书|已读 30%|1000000", "p1|手机读的|已读 12%|2000000", "h1||已读 50%|2000000"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("reading = %q, want %q", got, want)
+	}
+}
+
 // 书评 come in pages of 20: /web/review/list answers the first maxIdx+count
 // reviews, so a page is what follows the ones already shown.
 func TestWeReadReviewsPage(t *testing.T) {
