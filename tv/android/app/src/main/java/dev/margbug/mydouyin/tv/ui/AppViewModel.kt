@@ -130,6 +130,8 @@ import dev.margbug.mydouyin.tv.remote.openActionFor
 import dev.margbug.mydouyin.tv.DeepLink
 import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
+import dev.margbug.mydouyin.tv.ui.phone.EpisodeSwitchCue
+import dev.margbug.mydouyin.tv.ui.phone.pendingEpisode
 import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
 import dev.margbug.mydouyin.tv.ui.phone.PhoneRoute
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
@@ -2328,6 +2330,9 @@ class AppViewModel internal constructor(
     internal val swipeStepsEpisodes: Boolean
         get() = !inEmbeddedFeed && !inTvDramaFeed && (playback.session?.episodes?.size ?: 0) > 1
 
+    /** The episode switch under way, which the phone binge slides to at once, and 切集触感反馈 (#1069). */
+    internal val episodeSwitch = EpisodeSwitchCue(modePreferences)
+
     /** A touch tap (iOS `AppRouter.openCard`): anything playable plays at once; the detail page comes from collections or the long-press 「查看详情」. */
     internal fun openCardForPhone(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
         if (card.reservationOnly()) {
@@ -2973,6 +2978,7 @@ class AppViewModel internal constructor(
 
     private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
         val c = client ?: return
+        episodeSwitch.resolving(request)
         stopReaderAudio()
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
@@ -3093,6 +3099,7 @@ class AppViewModel internal constructor(
         val s = playback.session ?: return
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
+        episodeSwitch.begin(s.id, ep.index)
         val req = r.copy(episodeIndex = ep.index, episodeId = ep.id)
         val start = if (s.source == Mode.HONGGUO) null else 0
         val cached = prefetched.remove(prefetchKey(req))
@@ -3111,7 +3118,9 @@ class AppViewModel internal constructor(
 
     private fun episodeStep(delta: Int) {
         val s = playback.session ?: return
-        val pos = s.episodes.indexOfFirst { it.index == s.currentEpisodeIndex }
+        // A swipe while an episode still loads steps on from that one, the page on screen.
+        val from = pendingEpisode(s, episodeSwitch.hop, playback.switching)?.index ?: s.currentEpisodeIndex
+        val pos = s.episodes.indexOfFirst { it.index == from }
         val next = s.episodes.getOrNull(pos + delta)
         if (next == null) {
             showToast(if (delta > 0) "已经是最后一集" else "已经是第一集")

@@ -356,12 +356,14 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val inPip = pip?.inPip == true
     val gestures = host.interactive && session != null && !listening && !inPip
     val slideScope = rememberCoroutineScope()
+    // A drama opened on its own slides through its episodes as a feed through its cards (#1069).
     val slide = remember(vm) {
-        ShortSlide(slideScope, { vm.playbackQueue }) { dir ->
-            !vm.swipeStepsEpisodes && vm.playbackQueue?.let { it.cards.getOrNull(it.index + dir) } != null
+        ShortSlide(slideScope, { shortSlidePage(vm) }) { dir ->
+            shortSlidePage(vm)?.let { it.keyAt(it.index + dir) } != null
         }
     }
-    LaunchedEffect(vm.playbackQueue?.index, card) { slide.follow() }
+    val page = shortSlidePage(vm)
+    LaunchedEffect(page?.index, page?.key) { slide.follow() }
 
     // The pushed feed follows a swipe back (iOS: 44pt edge, or anywhere the page leaves the drag),
     // except in clean screen, while scrubbing, under its drawer or options, or from the scrubber zone.
@@ -402,22 +404,31 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
         }
-        if (slide.moving) {
+        if (slide.moving && page != null) {
+            val episodes = session?.takeIf { vm.swipeStepsEpisodes }?.episodes
             val q = vm.playbackQueue
             for (side in listOf(-1, 1)) {
-                val neighbor = q?.cards?.getOrNull(q.index + side) ?: continue
+                val at = page.index + side
+                val neighbor = if (episodes != null) episodes.getOrNull(at) else q?.cards?.getOrNull(at)
+                if (neighbor == null) continue
                 Box(
                     Modifier.matchParentSize()
                         .offset { IntOffset(0, (slide.offset + side * slide.height).roundToInt()) }
                         .testTag(SHORT_SLIDE_NEIGHBOR_TAG)
                         .background(Color.Black),
                 ) {
-                    Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = layout.coverScale)
+                    if (neighbor is MediaCard) {
+                        Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = layout.coverScale)
+                    } else {
+                        EpisodeSlideCard(coverUrl, at + 1, loading = false, modifier = Modifier.fillMaxSize())
+                    }
                 }
             }
         }
-        slots.stage(coverUrl, Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }, !clean, layout)
-        WarmFrame(pool, vm, Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) })
+        val stageOffset = Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }
+        slots.stage(coverUrl, stageOffset, !clean, layout)
+        WarmFrame(pool, vm, stageOffset)
+        EpisodeLoadingCover(vm, coverUrl, stageOffset)
 
         // Landscape playback hides the status bar, so pulling the shade down from the top edge reaches the
         // stage; a swipe that starts in the top bar band never steps the feed (#882).
@@ -530,6 +541,10 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onFullScreen = { setClean(true) },
                 onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
             ) { host.back?.invoke() }
+        }
+
+        if (!listening && !inPip) {
+            EpisodeLandingHint(vm, Modifier.align(Alignment.TopCenter).padding(top = topChrome + 8.dp))
         }
 
         if (options) {

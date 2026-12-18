@@ -375,6 +375,13 @@ private fun SettingsMainList(
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipForward, "自动连播下一集", s.autoplayNext) { on -> set { it.copy(autoplayNext = on) } }
                 PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Sliders,
+                    "切集触感反馈",
+                    vm.episodeSwitch.haptics,
+                    subtitle = "短剧上下滑切集或自动连播时轻震一下",
+                ) { on -> vm.episodeSwitch.updateHaptics(on) }
+                PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipBack, "跳过片头片尾", s.skipIntroOutro) { on -> set { it.copy(skipIntroOutro = on) } }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.Headphones, "音量均衡", s.loudnessNorm, subtitle = "平滑不同平台之间的音量差异") { on -> set { it.copy(loudnessNorm = on) } }
