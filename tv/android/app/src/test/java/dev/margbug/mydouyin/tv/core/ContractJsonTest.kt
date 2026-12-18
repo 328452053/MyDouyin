@@ -788,4 +788,19 @@ class ContractJsonTest {
         assertTrue(offStream.segments.isEmpty())
         assertTrue(offStream.isEnd)
     }
+
+    @Test
+    fun collectFoldersContractModels() {
+        val list = CoreJson.decodeFromString(
+            CollectFoldersResponse.serializer(),
+            """{"folders":[{"id":"WL","title":"稍后观看","private":true,"contains":true},{"id":"PL123","title":"技术分享","private":false,"contains":false}]}""",
+        )
+        assertEquals(2, list.folders.size)
+        assertEquals(CollectFolder(id = "WL", title = "稍后观看", private = true, contains = true), list.folders[0])
+        assertEquals(CollectFolder(id = "PL123", title = "技术分享", private = false, contains = false), list.folders[1])
+
+        val create = CollectFolderCreate(title = "稍后再学", private = true, id = "dQw4w9WgXcQ")
+        val encoded = CoreJson.encodeToString(CollectFolderCreate.serializer(), create)
+        assertEquals(create, CoreJson.decodeFromString(CollectFolderCreate.serializer(), encoded))
+    }
 }
