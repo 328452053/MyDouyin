@@ -202,6 +202,7 @@ type fakeBookPlugin struct {
 	readAt   time.Time // when the record (chapter 2, paragraph 40) was written; zero for no time
 	glyph    bool      // chapter 2 is a sentence with a rare character set as a picture
 	glyphURL string
+	signIn   bool // chapters only read after signing in
 }
 
 func (f *fakeBookPlugin) Detail(_ context.Context, id string) (plugin.WorkDetail, error) {
@@ -213,6 +214,12 @@ func (f *fakeBookPlugin) AllEpisodes(context.Context, string) ([]plugin.EpisodeI
 }
 
 func (f *fakeBookPlugin) ReadChapter(_ context.Context, bookID, itemID string) (plugin.ChapterContent, error) {
+	f.mu.Lock()
+	signedOut := f.signIn && !f.signedIn
+	f.mu.Unlock()
+	if signedOut {
+		return plugin.ChapterContent{}, fmt.Errorf("请先登录微信读书（导入 Cookie）后再看这本书；未登录只能搜索")
+	}
 	if itemID == "" {
 		itemID = "c2"
 	}
@@ -256,6 +263,25 @@ func (f *fakeBookPlugin) SaveChapterProgress(_ context.Context, p plugin.Chapter
 	defer f.mu.Unlock()
 	f.saved = append(f.saved, p)
 	return nil
+}
+
+// A book that fails to open signed out offers 登录, and once the QR is
+// confirmed the book opens instead of the page keeping the old failure.
+func TestReaderPluginBookOpensAfterSigningIn(t *testing.T) {
+	t.Parallel()
+	env, p := newBookPluginEnv(t, &fakeBookPlugin{signIn: true})
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "b1", Title: "一本书"})
+	env.wait(t, "the sign-in failure", func() bool { return env.tt.HasText("未登录只能搜索") })
+	if err := env.tt.Click("登录"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "the book in the reader", func() bool {
+		return p.authInfo.SignedIn && env.a.fqHosted() && env.a.fq.reader.chapter != nil && env.a.fq.reader.bookID == "b1"
+	})
+	env.tt.Frame()
+	if env.tt.HasText("未登录只能搜索") || !env.tt.HasText("c2 第40段，读书的人读到这里。") {
+		t.Fatalf("after signing in: %q", env.tt.Texts())
+	}
 }
 
 // A reader plugin's book opens in MyFanqie's reader on the plugin's page, at

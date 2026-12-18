@@ -203,7 +203,7 @@ func (a *app) pluginOpenReaderWork(p *pluginApp, card plugin.CatalogCard) {
 		a.pluginCheckpointFor(p, true)
 		a.pluginStopPlayerFor(p)
 	}
-	pg := &pluginPage{kind: pluginPageReader, title: pluginFirstNonEmpty(card.Title, bookID), readerOpening: true}
+	pg := &pluginPage{kind: pluginPageReader, title: pluginFirstNonEmpty(card.Title, bookID), readerOpening: true, readerCard: card}
 	if top := p.top(); top != nil && top.kind == pluginPageReader {
 		p.stack[len(p.stack)-1] = pg // another book from inside the reader
 	} else {
@@ -245,6 +245,15 @@ func (a *app) pluginOpenReaderWork(p *pluginApp, card plugin.CatalogCard) {
 			}
 		})
 	}()
+}
+
+// pluginReopenFailedBook opens again the book whose opening failed, once
+// signing in from its 登录 button has finished: the failure was most likely
+// the missing sign-in, and the page would otherwise keep showing it.
+func (a *app) pluginReopenFailedBook(p *pluginApp) {
+	if top := p.top(); top != nil && top.kind == pluginPageReader && top.readerErr != "" {
+		a.pluginOpenReaderWork(p, top.readerCard)
+	}
 }
 
 // pluginProgressSlack: this app's own upload reaches the plugin a few

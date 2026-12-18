@@ -544,9 +544,10 @@ type pluginPage struct {
 	user    *pluginUserPage // someone's page (plugin_people.go), its notes the search list
 
 	// A reader page hosts MyFanqie's reader (plugin_reader.go).
-	readerOpening bool   // waiting for the book's resume position
-	readerErr     string // why opening failed
-	readerBook    string // the book to reopen, set while the mode is away
+	readerOpening bool               // waiting for the book's resume position
+	readerErr     string             // why opening failed
+	readerBook    string             // the book to reopen, set while the mode is away
+	readerCard    plugin.CatalogCard // the book opened, tried again after signing in
 }
 
 type pluginHomePreload struct {
@@ -1727,6 +1728,7 @@ func (a *app) pluginImportCookieFor(p *pluginApp, raw string) {
 			}
 			p.authOpen = false
 			a.toast = fmt.Sprintf("已导入 %s 会话 Cookie", label)
+			a.pluginReopenFailedBook(p)
 		})
 	}()
 }
