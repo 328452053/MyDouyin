@@ -172,8 +172,8 @@ internal class ShortFeedHost(
 
 /**
  * The phone short feed, as iOS `ShortFeedViewController`: a full-bleed page with the caption and a
- * hairline scrubber at the bottom, the action rail on the right, the 暂停手势 tap to pause and the other
- * to show or hide the controls (or like), hold for 2×, swipe up/down for the next page, pinch for clean screen, a right-edge swipe to the
+ * hairline scrubber at the bottom, the action rail on the right, a tap to pause and a double tap to like where
+ * liking exists (elsewhere the 暂停手势 tap pauses and the other shows or hides the controls), hold for 2×, swipe up/down for the next page, pinch for clean screen, a right-edge swipe to the
  * creator, and sheets for comments, episodes and share/more. A warm pool keeps frame 0 of the next
  * page so a swipe lands on a picture. This is the full-screen player; [EmbeddedPhoneShortFeed] is the
  * same feed inside a Discover tab.

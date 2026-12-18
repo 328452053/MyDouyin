@@ -8,6 +8,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -42,6 +43,7 @@ import dev.margbug.mydouyin.tv.ui.AppRoot
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.CoreUi
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
+import dev.margbug.mydouyin.tv.ui.phone.HEART_BURST_TAG
 import dev.margbug.mydouyin.tv.ui.phone.ShortCellMode
 import dev.margbug.mydouyin.tv.ui.phone.scrubClockText
 import dev.margbug.mydouyin.tv.ui.phone.shortCellMode
@@ -262,6 +264,7 @@ class PhoneShortFeedTest {
         assertEquals(ShortPhase.FEED_PLAYING, (vm.remote as RemoteState.ShortFeed).phase)
     }
 
+    /** 双击暂停 on a video without likes; one with likes taps as Douyin's whatever the setting (#988, below). */
     @Test fun doubleTapPauseTapShowsAndHidesTheControlsAndDoubleTapPauses() {
         val vm = readyVm()
         assertEquals(TapToPause.DOUBLE, vm.settings.tapToPause)
@@ -270,7 +273,7 @@ class PhoneShortFeedTest {
         compose.runOnIdle {
             vm.intent(UiIntent.PlayShort)
             attach(vm.playback, player.proxy)
-            vm.playback.applyOpenedState(session("dy-1"), PlayRequest(Mode.DOUYIN, "dy-1"))
+            vm.playback.applyOpenedState(session("dy-1").copy(actions = PlayActions()), PlayRequest(Mode.DOUYIN, "dy-1"))
             vm.playback.onFirstFrameRendered()
         }
         compose.waitForIdle()
@@ -300,6 +303,87 @@ class PhoneShortFeedTest {
         assertTrue(player.playWhenReady)
         ShadowLooper.idleMainLooper()
         assertTrue(interacts.toString(), interacts.isEmpty())
+    }
+
+    /** A Douyin video with likes playing full screen under the default 双击暂停; its player is returned. */
+    private fun playLikeable(vm: AppViewModel, liked: Boolean): FakePlayer {
+        assertEquals(TapToPause.DOUBLE, vm.settings.tapToPause)
+        val player = FakePlayer(playWhenReady = true)
+        val actions = PlayActions(canLike = true, liked = liked, likeCount = if (liked) 8 else 7)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        compose.runOnIdle {
+            vm.intent(UiIntent.PlayShort)
+            attach(vm.playback, player.proxy)
+            vm.playback.applyOpenedState(session("dy-1").copy(actions = actions), PlayRequest(Mode.DOUYIN, "dy-1"))
+            vm.playback.onFirstFrameRendered()
+        }
+        compose.waitForIdle()
+        return player
+    }
+
+    private fun heartShown() = compose.onAllNodesWithTag(HEART_BURST_TAG).fetchSemanticsNodes().isNotEmpty()
+
+    /** #988: under the default 双击暂停 a double tap on a Douyin video likes it at once, with a heart, and plays on. */
+    @Test fun doubleTapLikesAnUnlikedVideoWithAHeart() {
+        val vm = readyVm()
+        val player = playLikeable(vm, liked = false)
+        compose.onNodeWithContentDescription("点赞").assertExists()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { doubleClick(Offset(width * 0.4f, height * 0.45f)) }
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("heart where the finger was", heartShown())
+        assertEquals("liked before the site answers", true, vm.playback.session?.actions?.liked)
+        assertEquals(8L, vm.playback.session?.actions?.likeCount)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithContentDescription("取消点赞").assertExists()
+        waitFor { interacts.isNotEmpty() }
+        val sent = interacts.single()
+        assertTrue(sent, sent.contains("\"action\":\"like\"") && sent.contains("\"id\":\"dy-1\""))
+        assertTrue("a double tap never pauses", player.playWhenReady)
+        compose.onNodeWithContentDescription("已暂停").assertDoesNotExist()
+    }
+
+    /** #988: a double tap on a liked video shows the heart again and never takes the like back. */
+    @Test fun doubleTapOnALikedVideoShowsTheHeartAndKeepsTheLike() {
+        val vm = readyVm()
+        val player = playLikeable(vm, liked = true)
+        repeat(2) {
+            compose.mainClock.autoAdvance = false
+            compose.onRoot().performTouchInput { doubleClick(Offset(width * 0.4f, height * 0.45f)) }
+            compose.mainClock.advanceTimeBy(100)
+            assertTrue("heart over a liked video", heartShown())
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+        }
+        ShadowLooper.idleMainLooper()
+        assertTrue("nothing sent: $interacts", interacts.isEmpty())
+        assertEquals(true, vm.playback.session?.actions?.liked)
+        assertEquals(8L, vm.playback.session?.actions?.likeCount)
+        assertTrue(player.playWhenReady)
+    }
+
+    /** #988: with the double tap the like, the tap pauses and plays, and a hold still plays at 2× (#985). */
+    @Test fun tapPausesAndHoldBoostsAlongsideTheDoubleTapLike() {
+        val vm = readyVm()
+        val player = playLikeable(vm, liked = false)
+        compose.onRoot().performTouchInput { click(Offset(width * 0.4f, height * 0.45f)) }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertFalse(player.playWhenReady)
+        compose.onNodeWithContentDescription("已暂停").assertExists()
+        compose.onRoot().performTouchInput { click(Offset(width * 0.4f, height * 0.45f)) }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertTrue(player.playWhenReady)
+
+        compose.onRoot().performTouchInput { down(Offset(width * 0.4f, height * 0.45f)) }
+        compose.mainClock.advanceTimeBy(800)
+        compose.runOnIdle { assertTrue(vm.playback.boosted) }
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle { assertFalse(vm.playback.boosted) }
+        assertTrue(player.playWhenReady)
+        ShadowLooper.idleMainLooper()
+        assertTrue("taps and holds like nothing: $interacts", interacts.isEmpty())
     }
 
     /** A Douyin video by 作者甲 playing full screen, pushed from a page without top tabs; its player is returned. */
