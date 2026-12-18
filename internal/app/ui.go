@@ -4840,7 +4840,7 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 								ui.Text(c, tl("群聊")).FontSize(11).TextColor(vid.faint).Padding(1, 5).Radius(4).Background(vid.hover)
 							}
 						})
-						label := map[string]string{"": "分享", "sending": "发送中…", "done": "已分享"}[state]
+						label := map[string]string{"": "分享", "sending": "发送中…", "done": "已分享", "unconfirmed": "待确认"}[state]
 						b := ui.ButtonBase(c.Key("send")).Height(32).Width(72).Radius(8).Center().FocusRing(false).Label(tl("分享给" + u.Name))
 						bg := vid.accent
 						switch {

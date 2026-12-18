@@ -2000,33 +2000,6 @@ func shareKey(v dy.Video, u dy.Sharee) string {
 	return id + "|" + u.ID
 }
 
-// shareTo sends v to u in a direct message, the panel's button showing how
-// it goes; one that fails can be tried again, and says why. It goes in the
-// background behind the other sends (#950): the panel can close, the video
-// go on.
-func (a *app) shareTo(v dy.Video, u dy.Sharee) {
-	if a.sendShare == nil {
-		return
-	}
-	if a.shared == nil {
-		a.shared = map[string]string{}
-	}
-	key := shareKey(v, u)
-	a.shared[key] = "sending"
-	send := a.sendShare
-	a.outbox.add(func() {
-		err := send(v, u)
-		a.post(func() {
-			if err != nil {
-				delete(a.shared, key)
-				a.toast = "没分享给" + u.Name + "：" + err.Error()
-				return
-			}
-			a.shared[key] = "done"
-		})
-	})
-}
-
 // seekRunsOut reports whether a seek from at to target, while a video dur long
 // plays, runs into its last second. It ends the video, as playing on to the
 // end does, rather than landing there: Media Foundation may never confirm a
