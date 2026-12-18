@@ -42,6 +42,7 @@ type settings struct {
 	FollowLatest          bool          `json:"followLatest,omitempty"` // 关注 sorted 最新, the newest videos first (#227)
 	SearchVideos          bool          `json:"searchVideos,omitempty"` // 抖音 searches 视频 only, not 综合 (#358)
 	SkipLive              bool          `json:"skipLive,omitempty"`
+	LiveStay              bool          `json:"liveStay,omitempty"` // 连播刷到直播间 stays there (#1020); false, as before it was a choice, skips it after 10 s
 	HideDouyinHot         bool          `json:"hideDouyinHot,omitempty"`
 	SkipAds               bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
 	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`  // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
@@ -290,6 +291,7 @@ func (s settings) equal(other settings) bool {
 		s.SearchVideos == other.SearchVideos &&
 		maps.Equal(s.IsolatedSearch, other.IsolatedSearch) &&
 		s.SkipLive == other.SkipLive &&
+		s.LiveStay == other.LiveStay &&
 		s.SkipAds == other.SkipAds &&
 		s.DouyinFilter.equal(other.DouyinFilter) &&
 		s.QuietLikes == other.QuietLikes &&
@@ -693,6 +695,7 @@ func (a *app) loadSettings(file string) {
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
 	a.dmOffBy = negated(s.DanmakuByMode)
 	a.setSkipLive(s.SkipLive)
+	a.liveStay = s.LiveStay
 	a.dyf.rules = s.DouyinFilter.normalized()
 	a.setSkipAds(s.SkipAds)
 	a.quietLikes = s.QuietLikes
@@ -1029,6 +1032,7 @@ func (a *app) current() settings {
 		SearchVideos:          a.searchVideos,
 		IsolatedSearch:        maps.Clone(a.isolatedSearch),
 		SkipLive:              a.skipLive,
+		LiveStay:              a.liveStay,
 		SkipAds:               a.skipAds,
 		DouyinFilter:          a.dyf.rules,
 		QuietLikes:            a.quietLikes,
@@ -2312,6 +2316,11 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				if ui.Switch(c.Key("skipLive"), &on).Label(tl("跳过直播开关")).Changed() {
 					a.setSkipLive(on)
 				}
+			})
+			s.row("连播刷到直播间", "未跳过直播间时，推荐与关注流开启连播刷到直播间后怎么做", func() {
+				s.seg("liveStay", "连播刷到直播间选择", liveStayLabels[a.liveStay], []string{liveStayLabels[false], liveStayLabels[true]}, func(v string) {
+					a.liveStay = v == liveStayLabels[true]
+				})
 			})
 			s.row("跳过广告带货", "推荐流自动跳过广告与带货推广", func() {
 				on := a.skipAds

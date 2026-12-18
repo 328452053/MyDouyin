@@ -522,6 +522,7 @@ type app struct {
 	blurClick      blurResumeClick    // absorbs the window-activating click after cameBack auto-resumes (#510)
 	blurPip        bool               // 小窗 opened as the app was left, closed as it comes back
 	skipLive       bool               // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
+	liveStay       bool               // 连播刷到直播间: stay on a live room rather than skip it after liveSkipWait (#1020)
 	skipAds        bool               // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
 	dyf            dyFilterState      // how far 跳过广告带货 goes, and 推荐流过滤与屏蔽 (#908, #909; dy_filter.go)
 	quietLikes     bool               // 点赞不计入通知红点: the bell counts no likes (#766)

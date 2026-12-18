@@ -454,6 +454,14 @@ var enTextSettings = map[string]string{
 	"播完自动连播": "Auto-play next",
 	"抖音、TikTok 等短视频与 B 站分 P、合集、播放列表各自开关": "Separate switches for Douyin, TikTok and other short videos, and for Bilibili parts, collections and playlists",
 	"跳过直播间": "Skip live streams",
+
+	// 连播刷到直播间 (#1020)
+	"连播刷到直播间": "Live rooms during autoplay",
+	"未跳过直播间时，推荐与关注流开启连播刷到直播间后怎么做": "What autoplay does on a live room in For You and Following when live streams aren't skipped",
+	"连播刷到直播间选择": "Live rooms during autoplay",
+	"10 秒后自动跳过": "Skip after 10 s",
+	"停在直播间不跳过":  "Stay on the room",
+
 	"推荐与关注流自动跳过直播，直播页不受影响": "Skip live rooms in For You and Following feeds (Live page unaffected)",
 	"推荐流自动跳过广告与带货推广":       "Skip promoted and shopping ads in the For You feed",
 	"画面与交互": "Display & Controls",
