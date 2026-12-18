@@ -1,6 +1,5 @@
 package dev.margbug.mydouyin.tv.player
 
-import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -253,6 +252,11 @@ class PlaybackController(
         override fun onVideoSizeChanged(size: VideoSize) = onVideoSize(size)
     }
 
+    /** Takes [listener]'s place on a player being released, whose errors belong to no session. */
+    private val releaseWatch = object : Player.Listener {
+        override fun onPlayerError(e: PlaybackException) = diagnostics.record(e)
+    }
+
     /** The card the user opened; its author id and badge go into progress reports. */
     private var origin: MediaCard? = null
 
@@ -348,7 +352,7 @@ class PlaybackController(
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
         if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround) {
-            player?.let(::releaseForRebuild)
+            player?.let(::releasePlayer)
             player = null
         }
         applyOpenedState(session, request, startAtSec, origin)
@@ -425,7 +429,7 @@ class PlaybackController(
         closeCoreSession()
         stopAudioService()
         AudioPlaybackService.detach(serviceBridge)
-        player?.release()
+        player?.let(::releasePlayer)
         player = null
         queuedSessionId = null
         session = null
@@ -461,6 +465,7 @@ class PlaybackController(
 
     internal val diagnostics = PlaybackDiagnostics { session }
     private var recoveredSessionId: String? = null
+    private var timeoutRecoveredSessionId: String? = null
 
     private fun onVodCodecOrFreezeError(
         s: PlaySession,
@@ -508,7 +513,7 @@ class PlaybackController(
             // A rebuild while the next episode of the series loads keeps the series' frame state: the
             // stage stays dark with its loading pill instead of flashing the series poster (#1028).
             val seriesFrame = preserveSeriesFrame
-            releaseForRebuild(p)
+            releasePlayer(p)
             player = null
             resume()
             preserveSeriesFrame = seriesFrame
@@ -517,12 +522,14 @@ class PlaybackController(
     }
 
     /**
-     * The player is about to be replaced while the view still shows it: the old codec lets go of the
-     * surface before the new player attaches, so the new codec's `setOutputSurface` does not find it
-     * still connected (#930).
+     * Every player goes through here, before the next one is built. A release that outlasts its
+     * timeout reports ERROR_CODE_TIMEOUT to the listeners still on the player: that is the old
+     * player going away, not the session on stage failing (#1054). The old codec lets go of the
+     * surface first, so a new player on the same view does not find it still connected (#930).
      */
-    private fun releaseForRebuild(p: ExoPlayer) {
+    private fun releasePlayer(p: ExoPlayer) {
         p.removeListener(listener)
+        p.addListener(releaseWatch)
         p.clearVideoSurface()
         p.release()
     }
@@ -532,6 +539,12 @@ class PlaybackController(
         player?.let(diagnostics::sample)
         diagnostics.record(e)
         val s = session
+        // A codec that took too long to let go of a surface stopped the player (#1054): a fresh one
+        // starts the stream again once, and a second timeout leaves a retryable error.
+        if (s != null && e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT && timeoutRecoveredSessionId != s.sessionId) {
+            timeoutRecoveredSessionId = s.sessionId
+            if (rebuildPlayer(s, "timeout_recovery")) return
+        }
         if (s != null && !s.isLive) {
             when (e.errorCode) {
                 PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -636,7 +649,7 @@ class PlaybackController(
             resumeAtMs = p.currentPosition
             resumePlaying = p.playWhenReady
             if (!switching) reportProgress(flush = true)
-            p.release()
+            releasePlayer(p)
             player = null
             renderedFirstFrame = false
             preserveSeriesFrame = false
@@ -772,7 +785,7 @@ class PlaybackController(
             if (!switching) reportProgress(flush = true)
             p.playWhenReady = false
             if (suspendedInBackground) {
-                p.release()
+                releasePlayer(p)
                 player = null
                 renderedFirstFrame = false
                 preserveSeriesFrame = false
@@ -895,11 +908,10 @@ class PlaybackController(
         if (session.needsAmlogicHevcWorkaround) {
             renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
         }
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val load = DefaultLoadControl.Builder()
             // Interleaved audio can fill the byte target before the video track can resume.
             .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
-            .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
+            .setTargetBufferBytes(targetBufferBytes(context.isLowRamDevice()))
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         return ExoPlayer.Builder(context, renderers)
@@ -908,6 +920,7 @@ class PlaybackController(
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
+            .waitForSlowCodecRelease(context)
             .build()
             .also {
                 it.addListener(listener)
