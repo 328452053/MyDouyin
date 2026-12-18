@@ -5582,14 +5582,22 @@ func (a *app) commentAvatar(c *ui.Context, cm dy.Comment, size float32) {
 // and when and where from, in its text size, beside its reply and like buttons.
 func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32, reply bool, rootID string) {
 	nameSize := size - 2
-	nameBtn := func(key, name, id, handle string) {
+	authorMarks := sh.findMarks(cm.ID, findAuthor, cm.Author)
+	// name is the author's, or starts with it, where the find marks it.
+	nameText := func(name string, marks []findMark, ink ui.Color) ui.Element {
+		if len(marks) == 0 {
+			return ui.Text(c, tl(name)).FontSize(nameSize).TextColor(ink).SingleLine()
+		}
+		return ui.RichText(c, markSpans(name, 0, marks, plainSpans)...).FontSize(nameSize).TextColor(ink).Label(tl(name)).SingleLine()
+	}
+	nameBtn := func(key, name, id, handle string, marks []findMark) {
 		if id == "" {
-			ui.Text(c, tl(name)).FontSize(nameSize).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
+			nameText(name, marks, pal.muted).Shrink(1).MinWidth(0)
 			return
 		}
 		b := ui.ButtonBase(c.Key(key)).Radius(4).FocusRing(false).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).Label(tl(name))
 		b.Children(func() {
-			ui.Text(c, tl(name)).FontSize(nameSize).TextColor(onOff(b.Hovered(), pal.strong, pal.muted)).SingleLine()
+			nameText(name, marks, onOff(b.Hovered(), pal.strong, pal.muted))
 		})
 		if b.Clicked() {
 			a.openAuthorHandle(a.cur(), name, id, handle)
@@ -5605,16 +5613,16 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 		if cm.ReplyTo != "" {
 			who += " ▸ " + cm.ReplyTo
 		}
-		ui.Text(c, tl(who)).FontSize(nameSize).TextColor(pal.muted).SingleLine()
+		nameText(who, authorMarks, pal.muted)
 	} else {
 		ui.Row(c.Key("who")).Gap(4).AlignItems(ui.Center).Children(func() {
-			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID, cm.AuthorHandle)
+			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID, cm.AuthorHandle, authorMarks)
 			if byAuthor(cm.AuthorID, cm.AuthorHandle) {
 				biliTag(c, "作者", white, pal.accent)
 			}
 			if cm.ReplyTo != "" {
 				ui.Text(c, "▸").FontSize(nameSize).TextColor(pal.faint)
-				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID, "")
+				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID, "", nil)
 				if byAuthor(cm.ReplyToID, "") {
 					biliTag(c, "作者", white, pal.accent)
 				}
@@ -5758,12 +5766,35 @@ func (a *app) emojiSpans(text string, size float32, weight int) ([]ui.Span, emoj
 	return entry.spans, pics
 }
 
+// emojiRuns makes the spans of a text a piece at a time, as emojiSpans
+// does, offset counting the runes of the pieces so far: it keeps each
+// piece's emoji pictures in pics at their rune in the whole.
+func (a *app) emojiRuns(size float32, pics emojiPics, offset *int) func(string) []ui.Span {
+	return func(text string) []ui.Span {
+		spans, images := a.emojiSpans(text, size, 0)
+		for pos, bmp := range images {
+			pics[*offset+pos] = bmp
+		}
+		for _, span := range spans {
+			*offset += utf8.RuneCountInString(span.Text)
+		}
+		return spans
+	}
+}
+
 // commentBody is a comment's text, with the emoji it names drawn in it, as
-// Douyin's, then its pictures.
+// Douyin's, and the find's occurrences marked, then its pictures.
 func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32) {
-	if len(cm.Links) != 0 {
+	marks := sh.findMarks(cm.ID, findText, cm.Text)
+	switch {
+	case len(cm.Links) != 0:
 		a.commentRichText(c, sh, cm, size)
-	} else if cm.Text != "" {
+	case cm.Text == "":
+	case len(marks) != 0:
+		pics, offset := emojiPics{}, 0
+		spans := markSpans(cm.Text, 0, marks, a.emojiRuns(size, pics, &offset))
+		ui.RichText(c, spans...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Label(tl(cm.Text)).DrawObjects(pics.draw).Selectable()
+	default:
 		spans, pics := a.emojiSpans(cm.Text, size, 0)
 		if len(pics) == 0 {
 			ui.Text(c, tl(cm.Text)).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Selectable()
