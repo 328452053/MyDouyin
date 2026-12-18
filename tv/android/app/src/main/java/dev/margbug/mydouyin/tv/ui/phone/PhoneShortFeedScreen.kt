@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -93,6 +94,7 @@ import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.player.AudioLaneKind
+import dev.margbug.mydouyin.tv.player.DanmakuLayer
 import dev.margbug.mydouyin.tv.player.FeedPoolEntry
 import dev.margbug.mydouyin.tv.player.PhoneFeedPlayerPool
 import dev.margbug.mydouyin.tv.player.PlaybackController
@@ -248,13 +250,19 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
         if (refreshing) {
             TopPill(
                 "正在刷新…",
-                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = 60.dp),
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = EmbeddedHeaderHeight),
             )
         }
     }
 }
 
-/** The embedded feed's stage: the cover until the first frame, then the shared player's surface. */
+/** The shell's floating header over the embedded feed, under the status bar. */
+private val EmbeddedHeaderHeight = 60.dp
+
+/**
+ * The embedded feed's stage: the cover until the first frame, then the shared player's surface, and
+ * the video's danmaku below the shell's header (#1008).
+ */
 @Composable
 private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm) {
     ShortStageSlots(
@@ -264,6 +272,12 @@ private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm)
                 val sized = layout.stageSize?.let { Modifier.padding(top = layout.topPadding).size(it) } ?: Modifier.fillMaxSize()
                 TouchPlayerSurface(pb, sized, layout.mode)
                 if (!pb.renderedFirstFrame && coverUrl.isNotBlank()) Cover(coverUrl, sized, contentScale = layout.coverScale)
+                DanmakuLayer(
+                    pb, vm.settings, pb.session?.isLive == true,
+                    Modifier.align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(top = EmbeddedHeaderHeight),
+                )
             }
         },
         wheel = { Modifier },
@@ -359,7 +373,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
         }
         // The embedded feed sits under the shell's floating header.
-        val topChrome = topSafeInset + if (host.embedded) 60.dp else 52.dp
+        val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else 52.dp
         val layout = resolveTouchStageLayout(vm.settings.shortVideoScale, maxWidth, maxHeight, pb.videoAspect, topSafeInset)
         if (!portrait && !layout.fillsParent && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
@@ -695,6 +709,9 @@ private fun ShortBottomChrome(
                         )
                     }
                 }
+                if (session.danmaku.supported && mode != ShortCellMode.LIVE) {
+                    DanmakuToggle(vm.settings.danmakuEnabled) { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }
+                }
                 if (author.isNotBlank() && mode != ShortCellMode.LIVE) {
                     PhoneText(
                         if (drama) author else "@$author",
@@ -881,6 +898,20 @@ private fun LiveChatStream(vm: AppViewModel, session: PlaySession, chat: ShortLi
 }
 
 private const val LIVE_CHAT_LINES = 6
+
+/** iOS's round 弹 above the author: the danmaku switch every player shares, lit while danmaku fly (#1008). */
+@Composable
+private fun DanmakuToggle(on: Boolean, onToggle: () -> Unit) {
+    Box(
+        Modifier.size(32.dp).clip(CircleShape).background(Color(0x5C000000))
+            .then(if (on) Modifier.border(1.dp, Color(0x52FFFFFF), CircleShape) else Modifier)
+            .toggleable(value = on, role = Role.Switch, onValueChange = { onToggle() })
+            .semantics { contentDescription = "弹幕" },
+        contentAlignment = Alignment.Center,
+    ) {
+        PhoneText("弹", style = PhoneTypography.label.copy(fontSize = 13.5.sp), color = if (on) Color.White else Color(0x73FFFFFF), maxLines = 1)
+    }
+}
 
 @Composable
 private fun LiveChatToggle(on: Boolean, onClick: () -> Unit) {

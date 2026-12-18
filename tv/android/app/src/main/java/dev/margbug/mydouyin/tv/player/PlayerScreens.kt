@@ -284,6 +284,7 @@ internal fun shortStageLayout(
 
 internal const val SHORT_STAGE_COVER_TAG = "short_stage_cover"
 internal const val SHORT_SLIDE_NEIGHBOR_TAG = "short_slide_neighbor"
+internal const val DANMAKU_LAYER_TAG = "danmaku_layer"
 internal const val SEAMLESS_LOADING_PILL_DELAY_MS = 350L
 
 internal enum class ShortStageOverlay {
@@ -372,7 +373,7 @@ fun DanmakuLayer(
     val opacity = settings.danmakuOpacity
     // Each bullet is laid out once while it is on screen; frames only move it.
     val layouts = remember(baseSp, opacity, LocalDensity.current) { HashMap<Bullet, TextLayoutResult>() }
-    Canvas(modifier.fillMaxWidth().fillMaxHeight(settings.danmakuArea).clipToBounds()) {
+    Canvas(modifier.fillMaxWidth().fillMaxHeight(settings.danmakuArea).clipToBounds().testTag(DANMAKU_LAYER_TAG)) {
         val lineH = baseSp.sp.toPx() * 1.45f
         pb.danmaku.laneCount = danmakuLanes(size.height, lineH, settings.danmakuLines)
         if (layouts.size > bullets.size) layouts.keys.retainAll(bullets.toHashSet())
