@@ -3912,7 +3912,7 @@ func (a *app) skips(p *page, v dy.Video) bool {
 // filters reports whether p leaves anything out, which can empty a batch:
 // 推荐 always leaves out what it showed before (feed_seen.go).
 func (a *app) filters(p *page) bool {
-	return a.skipsLive(p) || a.skipsAds(p) || (p != nil && p == a.feed)
+	return a.skipsLive(p) || a.skipsAds(p) || a.orientIn(p) != dyOrientAny || (p != nil && p == a.feed)
 }
 
 // setSkipLive enables or disables automatic skipping of live rooms across mixed
