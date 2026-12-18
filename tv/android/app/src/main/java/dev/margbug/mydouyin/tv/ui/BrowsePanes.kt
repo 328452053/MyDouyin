@@ -3,7 +3,9 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,15 +35,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,6 +68,7 @@ import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
+import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.phone.LoadMoreNearEnd
 import dev.margbug.mydouyin.tv.ui.phone.PhoneContinueResumeStrip
 import dev.margbug.mydouyin.tv.ui.phone.PhoneDockBottomClearance
@@ -74,9 +85,22 @@ private val RowPivot = PivotSpec(0.2f)
 fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
     val info = vm.modeInfo()
     val searchable = modeSupportsSearch(vm.mode, info)
+    val tvDiscovery = LocalIsTv.current && vm.mode == Mode.HONGGUO && tab.id == "discover"
+    val discovery = if (tvDiscovery) vm.feeds[vm.feedKey(vm.mode, tab.id)] else null
+    val channelFocus = if (tvDiscovery) remember { FocusRequester() } else null
+    val themeFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
         if (searchable && !LocalCompactTouch.current) {
-            ModeSearchBar(vm, info, tab)
+            ModeSearchBar(vm, info, tab, channelFocus)
+        }
+        if (discovery?.hongguoThemes != null && channelFocus != null) {
+            GridFilters(
+                listOf(discovery.hongguoThemes), discovery.filter, filtersExpanded = false, toggleFilters = {},
+                modifier = Modifier.focusRequester(themeFocus),
+                optionModifier = Modifier.focusProperties { up = channelFocus }
+                    .onFocusChanged { if (it.isFocused) vm.onNonCardContentFocused() },
+                onSelect = { key, value -> if (discovery.filter[key] != value) vm.setFilter(key, value) },
+            )
         }
         if (vm.mode == Mode.BILI && tab.id == "mine") {
             val collections = vm.feeds[vm.feedKey(vm.mode, tab.id)]?.filter?.get("tab") == "collections"
@@ -87,7 +111,10 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
                     onFocus = { if (it) vm.onNonCardContentFocused() })
             }
         }
-        Box(Modifier.weight(1f).fillMaxSize()) {
+        val feedFocus = if (discovery?.hongguoThemes == null) Modifier else Modifier.focusProperties {
+            onExit = { if (requestedFocusDirection == FocusDirection.Up) themeFocus.requestFocus() }
+        }.focusGroup()
+        Box(Modifier.weight(1f).fillMaxSize().then(feedFocus)) {
             when {
                 tab.kind == ChannelKind.SOURCES -> SourcesPane(vm)
                 tab.kind == ChannelKind.DISK -> DiskPane(vm)
@@ -100,7 +127,7 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
 
 /** Compact right-pane top bar offering direct single-platform search (#469). */
 @Composable
-internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab) {
+internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab, channelFocus: FocusRequester? = null) {
     val isTv = LocalIsTv.current
     Row(
         modifier = Modifier
@@ -109,14 +136,35 @@ internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "${info.label} · ${tab.title}",
-            style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-            color = TvColors.textDim,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
-        )
+        if (channelFocus != null) {
+            Row(
+                Modifier.weight(1f).padding(end = 8.dp).horizontalScroll(rememberScrollState()).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                vm.channels.valueOrNull.orEmpty().sortedByDescending { it.id == tab.id }.forEach { channel ->
+                    val current = channel.id == tab.id
+                    PillButton(
+                        channel.title,
+                        onClick = {
+                            vm.selectChannel(channel)
+                            vm.intent(UiIntent.EnterContent)
+                        },
+                        modifier = if (current) Modifier.focusRequester(channelFocus) else Modifier,
+                        selected = current,
+                        onFocus = { if (it) vm.onNonCardContentFocused() },
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "${info.label} · ${tab.title}",
+                style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                color = TvColors.textDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+            )
+        }
         if (vm.mode == Mode.HONGGUO) HongguoLayoutButton(vm, Modifier.padding(end = 8.dp))
         if (vm.mode == Mode.YOUTUBE) YouTubeLayoutButton(vm, Modifier.padding(end = 8.dp))
         PillButton(
@@ -342,10 +390,12 @@ internal fun GridFilters(
     sideBySide: Boolean = false,
     /** Every group in its own row, with no toggle (a YouTube search's three, #758). */
     allRows: Boolean = false,
+    modifier: Modifier = Modifier,
+    optionModifier: Modifier = Modifier,
     onSelect: (String, String) -> Unit,
 ) {
     if (groups.isEmpty()) return
-    Column(Modifier.padding(bottom = 8.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.padding(bottom = 8.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         @Composable
         fun FilterRow(group: FilterGroup, showToggle: Boolean = false) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -362,7 +412,11 @@ internal fun GridFilters(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp)) {
                     itemsIndexed(group.options, key = { i, opt -> "${opt.value}:$i" }) { _, opt ->
                         val selected = (filter[group.key] ?: group.options.first().value) == opt.value
-                        PillButton(opt.label, { onSelect(group.key, opt.value) }, selected = selected)
+                        PillButton(
+                            opt.label, { onSelect(group.key, opt.value) },
+                            modifier = optionModifier.semantics { this.selected = selected },
+                            selected = selected,
+                        )
                     }
                 }
             }
@@ -409,7 +463,9 @@ private fun GridFeed(
                 YouTubeLayoutButton(vm)
             }
         }
-        GridFilters(page.filters, state.filter, filtersExpanded, toggleFilters, sideBySide = shortLandscape, onSelect = vm::setFilter)
+        if (!isTv || state.hongguoThemes == null) {
+            GridFilters(page.filters, state.filter, filtersExpanded, toggleFilters, sideBySide = shortLandscape, onSelect = vm::setFilter)
+        }
         if (mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "reservations" && items.isNotEmpty()) {
             Text(
                 text = if (isTv) "按菜单键或长按确定键可移除「已上线」或取消预约" else "长按卡片可移除「已上线」或取消预约",

@@ -186,6 +186,7 @@ data class FeedState(
     val loadingMore: Boolean = false,
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
+    val hongguoThemes: FilterGroup? = null,
 )
 
 data class CommentsState(
@@ -2009,19 +2010,20 @@ class AppViewModel internal constructor(
         val key = feedKey(m, channel)
         val st = feeds[key]
         if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
-            loadFeed(m, channel, st?.filter ?: savedFilter(m, channel))
+            loadFeed(m, channel, st?.filter ?: initialFilter(m, channel))
         }
     }
 
-    /** A feed's filter kept from run to run: YouTube 订阅's 隐藏 Shorts (#758), as the desktop keeps it. */
-    private fun savedFilter(m: Mode, channel: String): Map<String, String> =
-        if (m == Mode.YOUTUBE && channel == YOUTUBE_SUBS && modePreferences.getBoolean(PREF_YOUTUBE_HIDE_SHORTS, false)) mapOf("shorts" to "hide")
-        else emptyMap()
+    private fun initialFilter(m: Mode, channel: String): Map<String, String> = when {
+        m == Mode.HONGGUO && channel == "discover" && !touchRouting -> mapOf("theme" to "all")
+        m == Mode.YOUTUBE && channel == YOUTUBE_SUBS && modePreferences.getBoolean(PREF_YOUTUBE_HIDE_SHORTS, false) -> mapOf("shorts" to "hide")
+        else -> emptyMap()
+    }
 
     fun reloadFeed() {
         val ch = channelId ?: return
         val st = feeds[feedKey(mode, ch)]
-        if (st?.load is Load.Ready) refreshFeed(mode, ch) else loadFeed(mode, ch, st?.filter ?: emptyMap())
+        if (st?.load is Load.Ready) refreshFeed(mode, ch) else loadFeed(mode, ch, st?.filter ?: initialFilter(mode, ch))
     }
 
     /** Re-fetches the first page while the current one stays up, so a refresh never blanks the list. */
@@ -2036,7 +2038,7 @@ class AppViewModel internal constructor(
             val r = runCatching { c.feed(m, channel, "", st.filter) }
             val now = feeds[key]?.takeIf { it.refreshing } ?: return@launch
             feeds[key] = r.fold(
-                { FeedState(Load.Ready(it), now.filter) },
+                { now.ready(key, it) },
                 {
                     showError(it)
                     now.copy(refreshing = false)
@@ -2071,6 +2073,13 @@ class AppViewModel internal constructor(
         loadFeed(mode, ch, base + (key to value))
     }
 
+    private fun FeedState.ready(key: String, page: FeedPage): FeedState {
+        val themes = if (key == feedKey(Mode.HONGGUO, "discover") && "theme" in filter) {
+            page.filters.firstOrNull { it.key == "theme" }
+        } else null
+        return FeedState(Load.Ready(page), filter, hongguoThemes = themes ?: hongguoThemes)
+    }
+
     private fun loadFeed(m: Mode, channel: String, requested: Map<String, String>) {
         val c = client ?: return
         val key = feedKey(m, channel)
@@ -2080,13 +2089,13 @@ class AppViewModel internal constructor(
             val first = settings.douyinPickTabs.firstOrNull { it.pickId !in settings.hiddenDouyinPickTabs }
             if (first == null || first.value.isEmpty()) requested - "tab" else requested + ("tab" to first.value)
         } else requested
-        val pending = FeedState(Load.Loading, filter)
+        val pending = FeedState(Load.Loading, filter, hongguoThemes = feeds[key]?.hongguoThemes)
         if (feeds[key] == pending) return
         feeds[key] = pending
         viewModelScope.launch {
             val r = runCatching { c.feed(m, channel, "", filter) }
             if (feeds[key] === pending) {
-                feeds[key] = FeedState(r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }), filter)
+                feeds[key] = r.fold({ pending.ready(key, it) }, { pending.copy(load = Load.Failed(errorOf(it))) })
             }
         }
     }
@@ -2273,6 +2282,9 @@ class AppViewModel internal constructor(
         if (touchRouting == on) return
         touchRouting = on
         if (!on) phoneNav.clear()
+        if (feeds.remove(feedKey(Mode.HONGGUO, "discover")) != null && mode == Mode.HONGGUO && channelId == "discover") {
+            ensureFeed(mode, "discover")
+        }
     }
 
     /** Set by an embedded swipe-feed tab (推荐 / For You / 刷剧): the phone shell hides its dock and floats a dark header. */
