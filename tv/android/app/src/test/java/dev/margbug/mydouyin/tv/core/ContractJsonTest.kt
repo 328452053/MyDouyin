@@ -807,6 +807,23 @@ class ContractJsonTest {
         assertEquals("type=shorts&sort=views", CoreClient.encodeFilter(mapOf("type" to "shorts", "sort" to "views", "upload" to "")))
     }
 
+    /** 071aafe9: PlaySession.skipSegments (omitempty) carries SponsorBlock's segments, each a SkipSegment. */
+    @Test
+    fun playSessionSkipSegmentsContract() {
+        val session = CoreJson.decodeFromString(
+            PlaySession.serializer(),
+            """{"sessionId":"p1","source":"youtube","id":"dQw4w9WgXcQ","streamUrl":"http://127.0.0.1/v","skipSegments":[
+                {"id":"uuid-1","category":"sponsor","action":"skip","startSec":61.25,"endSec":90.5},
+                {"id":"uuid-2","category":"poi_highlight","action":"poi","startSec":120,"endSec":120}
+            ]}""",
+        )
+        assertEquals(SkipSegment("uuid-1", "sponsor", "skip", 61.25, 90.5), session.skipSegments[0])
+        assertEquals("poi", session.skipSegments[1].action)
+        assertEquals(session, CoreJson.decodeFromString(PlaySession.serializer(), CoreJson.encodeToString(PlaySession.serializer(), session)))
+        val none = CoreJson.decodeFromString(PlaySession.serializer(), """{"sessionId":"p2","source":"bili","id":"BV1","streamUrl":"http://127.0.0.1/v"}""")
+        assertTrue("omitted for sources without them, and for a live stream", none.skipSegments.isEmpty())
+    }
+
     @Test
     fun collectFoldersContractModels() {
         val list = CoreJson.decodeFromString(

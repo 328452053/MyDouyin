@@ -422,6 +422,19 @@ data class PlayActions(
     val shareCount: Long = 0,
 )
 
+/**
+ * A stretch of a video SponsorBlock marked (#758): [action] skip or mute over [startSec]..[endSec], poi a
+ * highlight at [startSec], full the whole video. [category] is SponsorBlock's (sponsor, intro, outro, ...).
+ */
+@Serializable
+data class SkipSegment(
+    val id: String,
+    val category: String,
+    val action: String,
+    val startSec: Double,
+    val endSec: Double,
+)
+
 @Serializable
 data class Chapter(val title: String, val startSec: Int, val endSec: Int = 0, val cover: String = "")
 
@@ -466,6 +479,8 @@ data class PlaySession(
     val videoCodec: String = "",
     /** Where the seek preview frames come from ([SeekPreview]), "" when there are none (#861). */
     val seekPreviewEndpoint: String = "",
+    /** The stretches the SponsorBlock community marked (YouTube, #758), to skip or color on the bar. */
+    val skipSegments: List<SkipSegment> = emptyList(),
 ) {
     val streamKind: StreamType
         get() = when (streamType.lowercase()) {

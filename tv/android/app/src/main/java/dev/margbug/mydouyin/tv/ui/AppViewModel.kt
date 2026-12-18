@@ -329,6 +329,7 @@ private const val PREF_HONGGUO_START = "hongguoStart"
 private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_YOUTUBE_HIDE_SHORTS = "youtubeHideShorts"
+private const val PREF_YOUTUBE_SPONSOR_BLOCK = "youtubeSponsorBlock"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
 private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
 private const val PREF_DOUYIN_GRID_ASPECT = "douyinGridAspect"
@@ -1102,6 +1103,19 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_YOUTUBE_LIST, youtubeList).apply()
     }
 
+    /**
+     * YouTube 空降助手 (#758): skip the sponsors, intros and outros SponsorBlock marks, and color its
+     * segments on the bar. Off by default and kept on this device, as the desktop keeps it beside its
+     * session; Core sends the segments either way.
+     */
+    var youtubeSponsorBlock by mutableStateOf(modePreferences.getBoolean(PREF_YOUTUBE_SPONSOR_BLOCK, false))
+        private set
+
+    fun setYouTubeSponsorBlock(on: Boolean) {
+        youtubeSponsorBlock = on
+        modePreferences.edit().putBoolean(PREF_YOUTUBE_SPONSOR_BLOCK, on).apply()
+    }
+
     /** A phone's 9:16 browse grid in two big columns instead of three compact ones (#813), switched in its top bar. */
     var shortCoversLarge by mutableStateOf(modePreferences.getBoolean(PREF_SHORT_COVERS_LARGE, false))
         private set
@@ -1263,6 +1277,7 @@ class AppViewModel internal constructor(
         ::onLivePlayerStall,
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
+        youtubeSponsorBlock = { youtubeSponsorBlock },
     )
     private val sleepPrefs = app.getSharedPreferences("sleep", Context.MODE_PRIVATE)
     internal var sleepSettings by mutableStateOf(SleepSettings.load(sleepPrefs))
@@ -1525,6 +1540,26 @@ class AppViewModel internal constructor(
     }
 
     /** Feeds one key into the state machine; false hands it to Compose focus. */
+    /** True from an OK that took back a 空降助手 skip until its release, which the player must not see. */
+    private var sponsorOkHeld = false
+
+    /**
+     * YouTube 空降助手's 撤销 on a remote (#758): OK while a skip's notice shows goes back over it instead
+     * of pausing. True when [input] was that press, or its repeats and release.
+     */
+    private fun sponsorUndoKey(input: KeyInput): Boolean {
+        if (input.key != RemoteKey.OK) return false
+        if (sponsorOkHeld) {
+            if (input.phase == KeyPhase.UP) sponsorOkHeld = false
+            return true
+        }
+        val r = remote as? RemoteState.LongPlayer ?: return false
+        if (r.phase != LongPhase.Playing || input.phase != KeyPhase.DOWN || input.repeat > 0 || playback.sponsorSkip == null) return false
+        sponsorOkHeld = true
+        playback.undoSponsorSkip()
+        return true
+    }
+
     fun onKey(input: KeyInput): Boolean {
         if (restoreFocusKey == FOCUS_FIRST) restoreFocusKey = null
         if (sleepTimer.state.isExpired) {
@@ -1548,6 +1583,7 @@ class AppViewModel internal constructor(
             }
             return false
         }
+        if (sponsorUndoKey(input)) return true
         val activeDynamic = dynamicPost
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.DYNAMIC_POST && activeDynamic != null && activeDynamic.fullscreenImage) {
             if (input.phase == KeyPhase.DOWN) {

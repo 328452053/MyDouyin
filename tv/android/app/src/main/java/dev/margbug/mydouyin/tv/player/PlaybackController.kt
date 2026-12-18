@@ -116,6 +116,8 @@ class PlaybackController(
      * names none.
      */
     private val onVodDecodeFailure: (failedLines: Int?) -> Boolean = { false },
+    /** YouTube 空降助手 (#758): whether playing into a sponsor, intro or outro SponsorBlock marked skips it. */
+    private val youtubeSponsorBlock: () -> Boolean = { false },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -379,6 +381,10 @@ class PlaybackController(
         if (!sameItem || session.isLive) {
             speedOverride = null
             boosted = false
+        }
+        if (!sameItem) {
+            sponsorDone.clear()
+            sponsorSkip = null
         }
         val sameHongguoDrama = sameItem && session.source == Mode.HONGGUO
         if (!sameEpisode && !sameHongguoDrama && !landscapeLocked) manualLandscape = null
@@ -1066,6 +1072,7 @@ class PlaybackController(
                         continue
                     }
                 }
+                sponsorTick(p.currentPosition)
                 // Skip the outro: treat reaching it like the end.
                 val dur = durationMs()
                 if (!s.isLive && settings().skipIntroOutro && s.skipOutroSec > 0 && dur > 0 &&
@@ -1075,6 +1082,36 @@ class PlaybackController(
                 if (++ticks % 15 == 0 && p.isPlaying) reportProgress()
             }
         }
+    }
+
+    /** The skip just made by 空降助手, offering 撤销 for [SPONSOR_UNDO_MS]; null when none is. */
+    var sponsorSkip: SponsorSkip? by mutableStateOf(null)
+        private set
+
+    /** The segments of this video skipped already, or gone back into by 撤销: each skips once. */
+    private val sponsorDone = mutableSetOf<String>()
+
+    /**
+     * Skips the SponsorBlock segment [positionMs] has played into, when 空降助手 is on, and lets the
+     * 撤销 offer lapse; the position it seeks to, or null.
+     */
+    internal fun sponsorTick(positionMs: Long): Long? {
+        sponsorSkip?.let { if (clockMs() - it.atMs > SPONSOR_UNDO_MS) sponsorSkip = null }
+        val s = session ?: return null
+        if (s.isLive || s.source != Mode.YOUTUBE || switching || !youtubeSponsorBlock()) return null
+        val seg = s.skipSegments.skipAt(positionMs, sponsorDone) ?: return null
+        sponsorDone += seg.id
+        val to = (seg.endSec * 1000).toLong()
+        sponsorSkip = SponsorSkip(SponsorCategory.of(seg.category)?.label ?: seg.category, positionMs, clockMs())
+        seekTo(to)
+        return to
+    }
+
+    /** 撤销: back to where the last skip left, which stays done. */
+    fun undoSponsorSkip() {
+        val skip = sponsorSkip ?: return
+        sponsorSkip = null
+        seekTo(skip.backMs)
     }
 
     private fun fireEnded() {

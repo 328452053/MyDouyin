@@ -624,6 +624,18 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 PlayerChrome(vm, session, state, pointerSeekMs) { pointerSeekMs = it }
             }
             TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
+            pb.sponsorSkip?.let { skip ->
+                // 空降助手's skip just made (#758); OK takes it back (AppViewModel.sponsorUndoKey).
+                Text(
+                    "已跳过「${skip.label}」· 按 OK 撤销",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = TvDims.overscanH, bottom = if (chrome) 132.dp else TvDims.overscanV)
+                        .background(Color(0xB3000000), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
             when (phase) {
                 LongPhase.BottomDrawer -> BottomDrawer(vm, session, Modifier.align(Alignment.BottomCenter))
                 LongPhase.ChannelList -> ChannelList(vm, Modifier.align(Alignment.CenterStart))
@@ -994,6 +1006,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                     val corner = CornerRadius(thick / 2)
                     drawRoundRect(Color(0x44FFFFFF), Offset(0f, top), Size(size.width, thick), corner)
                     drawRoundRect(accent, Offset(0f, top), Size(size.width * fraction, thick), corner)
+                    if (vm.youtubeSponsorBlock) drawSkipSegments(s.skipSegments, dur, thick)
                     drawChapterMarks(s.chapters, dur)
                     if (lit) drawCircle(accent, 8.dp.toPx(), Offset(size.width * fraction, center.y))
                 }

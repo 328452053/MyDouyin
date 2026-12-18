@@ -45,6 +45,23 @@ import dev.margbug.mydouyin.tv.remote.LongPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.UiIntent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.core.view.drawToBitmap
+import dev.margbug.mydouyin.tv.core.SkipSegment
+import dev.margbug.mydouyin.tv.player.SPONSOR_UNDO_MS
+import dev.margbug.mydouyin.tv.player.SponsorCategory
+import dev.margbug.mydouyin.tv.ui.phone.PhoneAccountsProxyPage
+import java.time.Duration
+import kotlin.math.abs
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.robolectric.shadows.ShadowSystemClock
 import coil3.ImageLoader
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.HttpUrl
@@ -66,6 +83,21 @@ import org.robolectric.shadows.ShadowLooper
 
 private fun ytCard(id: String, title: String, author: String = "TechLab", authorId: String = "UC1") =
     MediaCard(Mode.YOUTUBE, id, title, subtitle = "1万次观看 · 2天前", author = author, authorId = authorId, aspect = Aspect.LANDSCAPE, durationSec = 600)
+
+/** How many pixels inside [this] node are within a small distance of [color]. */
+private fun SemanticsNodeInteraction.pixelsLike(color: Color): Int {
+    val node = fetchSemanticsNode()
+    val bitmap = (node.root as ViewRootForTest).view.drawToBitmap()
+    val b = node.boundsInRoot
+    var n = 0
+    for (y in b.top.toInt().coerceAtLeast(0) until b.bottom.toInt().coerceAtMost(bitmap.height)) {
+        for (x in b.left.toInt().coerceAtLeast(0) until b.right.toInt().coerceAtMost(bitmap.width)) {
+            val p = Color(bitmap.getPixel(x, y))
+            if (abs(p.red - color.red) < 0.06f && abs(p.green - color.green) < 0.06f && abs(p.blue - color.blue) < 0.06f) n++
+        }
+    }
+    return n
+}
 
 /** A 1080p television, for the TV tests. */
 private const val TV = "w960dp-h540dp-land-television-xhdpi"
@@ -386,5 +418,82 @@ class YouTube758WiringTest {
         compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }
         compose.waitForIdle()
         compose.onNodeWithTag(SEEK_PREVIEW_TAG).assertDoesNotExist()
+    }
+
+    // --- 空降助手: PlaySession.skipSegments skipped, undone and colored on the bar (071aafe9)
+
+    private val segments = listOf(
+        SkipSegment("a", "intro", "skip", 0.0, 30.0),
+        SkipSegment("b", "sponsor", "skip", 60.0, 90.0),
+        SkipSegment("c", "selfpromo", "skip", 120.0, 150.0),
+    )
+
+    @Test fun phoneSettingsSwitchTurnsSponsorBlockOnForGood() {
+        assertFalse("off by default, as on the desktop", vm.youtubeSponsorBlock)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { PhoneAccountsProxyPage(vm, {}, {}) } }
+        val row = "YouTube 空降助手（SponsorBlock）"
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(row))
+        compose.onNodeWithText(row).performClick()
+        await { vm.youtubeSponsorBlock }
+        assertTrue("kept on this device", newViewModel().youtubeSponsorBlock)
+        compose.onNodeWithText(row).performClick()
+        await { !vm.youtubeSponsorBlock }
+        assertFalse(newViewModel().youtubeSponsorBlock)
+    }
+
+    @Config(qualifiers = TV)
+    @Test fun tvSettingsRowTurnsSponsorBlockOn() {
+        vm.openSettingsCategory(SettingsCategory.PLATFORM_ACCOUNTS)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides true) { SettingsPane(vm) } }
+        val row = "YouTube 空降助手（SponsorBlock）"
+        compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).performScrollToNode(hasText(row))
+        compose.onNodeWithText(row).performClick()
+        await { vm.youtubeSponsorBlock }
+        compose.onNode(hasText("开 · 跳过赞助、片头与片尾", substring = true), useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun phonePlayerSkipsSponsorsOffersUndoAndColorsTheBar() {
+        playLong(tv = false, longSession().copy(skipSegments = segments))
+        val pb = vm.playback
+        val bar = compose.onNodeWithContentDescription("播放进度")
+        val green = SponsorCategory.SPONSOR.color
+        assertNull("off, nothing skips", compose.runOnIdle { pb.sponsorTick(65_000) })
+        assertEquals("off, the bar is plain", 0, bar.pixelsLike(green))
+
+        compose.runOnIdle { vm.setYouTubeSponsorBlock(true) }
+        compose.waitForIdle()
+        assertTrue("the sponsor's stretch is green on the bar", bar.pixelsLike(green) > 20)
+        assertEquals("playing into the sponsor jumps past it", 90_000L, compose.runOnIdle { pb.sponsorTick(65_000) })
+        compose.onNodeWithText("已跳过「赞助广告」").assertIsDisplayed()
+
+        compose.onNodeWithText("撤销").performClick()
+        compose.waitForIdle()
+        assertNull(pb.sponsorSkip)
+        compose.onNodeWithText("已跳过「赞助广告」").assertDoesNotExist()
+        assertNull("taken back, it plays through", compose.runOnIdle { pb.sponsorTick(66_000) })
+        assertNull("自我推广 is only colored", compose.runOnIdle { pb.sponsorTick(125_000) })
+
+        assertEquals(30_000L, compose.runOnIdle { pb.sponsorTick(2_000) })
+        compose.onNodeWithText("已跳过「片头」").assertIsDisplayed()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(SPONSOR_UNDO_MS + 1))
+        compose.runOnIdle { pb.sponsorTick(31_000) }
+        compose.waitForIdle()
+        compose.onNodeWithText("已跳过「片头」").assertDoesNotExist()
+    }
+
+    @Config(qualifiers = TV)
+    @Test fun tvOkTakesBackASkipInsteadOfPausing() {
+        playLong(tv = true, longSession().copy(skipSegments = segments))
+        val pb = vm.playback
+        compose.runOnIdle { vm.setYouTubeSponsorBlock(true) }
+        assertEquals(90_000L, compose.runOnIdle { pb.sponsorTick(61_000) })
+        compose.onNodeWithText("已跳过「赞助广告」· 按 OK 撤销").assertIsDisplayed()
+        val pausesBefore = (vm.remote as RemoteState.LongPlayer).pendingOk
+        assertTrue(compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.OK)) })
+        assertTrue("its release is swallowed too", compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.OK, KeyPhase.UP)) })
+        compose.waitForIdle()
+        assertNull(pb.sponsorSkip)
+        assertEquals("OK went to 撤销, not to pausing", pausesBefore, (vm.remote as RemoteState.LongPlayer).pendingOk)
+        compose.onNodeWithText("已跳过「赞助广告」· 按 OK 撤销").assertDoesNotExist()
     }
 }

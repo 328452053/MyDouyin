@@ -866,6 +866,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             showChevron = false,
                         ) { vm.toggleYouTubeLayout() }
                     }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.SkipForward,
+                            "YouTube 空降助手（SponsorBlock）",
+                            vm.youtubeSponsorBlock,
+                            subtitle = "自动跳过赞助、片头与片尾，并在进度条上标出片段",
+                        ) { vm.setYouTubeSponsorBlock(it) }
+                    }
                 }
                 if (vis.showDouyinOptions) {
                     add {
