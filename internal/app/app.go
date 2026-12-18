@@ -677,12 +677,15 @@ type app struct {
 
 	// threeCol is 竖屏宽屏三栏布局 (#982); threeColLeftW the left column's
 	// width as its edge left it, 0 for sideW's; threeColLeft what it shows,
-	// 相关推荐 or 合集; threeColOn whether the last frame laid out three.
-	threeCol      bool
-	threeColLeftW float32
-	threeColDrag  sideDrag
-	threeColLeft  sheetTab
-	threeColOn    bool
+	// 相关推荐 or 合集; threeColOn whether the last frame laid out three;
+	// threeColOpened whether they opened the comments open now, the user
+	// not having opened, closed or switched them since (#1039).
+	threeCol       bool
+	threeColLeftW  float32
+	threeColDrag   sideDrag
+	threeColLeft   sheetTab
+	threeColOn     bool
+	threeColOpened bool
 
 	dockAwayMode         dockAwayMode
 	dockFrameRect        dockFrameMetrics
@@ -2962,12 +2965,15 @@ func (a *app) toggleVideoSheet(s *slot, tab sheetTab) {
 	if s.v.Live != nil || !a.tabShows(tab, s.v) || a.threeColTab(tab) {
 		return
 	}
+	a.threeColOpened = false // the user's now (#1039)
 	switch {
 	case a.sheet == nil:
 		a.notes, a.dms = nil, nil
 		a.sheet = a.videoSheet(s)
 		a.showSheetTab(a.sheet, tab)
-	case a.sheet.tab == tab: // closed, three columns open the comments again (#982)
+	case a.sheet.tab == tab && a.threeColOn: // three columns keep it, back on 评论 (#982)
+		a.pickSheetTab(a.sheet, sheetTabComments)
+	case a.sheet.tab == tab:
 		a.sheet = nil
 	default:
 		a.pickSheetTab(a.sheet, tab)
@@ -3035,6 +3041,7 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 // fades out before t fades in. A press before it has faded goes to its own
 // tab from the one still on screen.
 func (a *app) pickSheetTab(sh *sheet, t sheetTab) {
+	a.threeColOpened = false // the user's now (#1039)
 	shown := sh.shown()
 	a.showSheetTab(sh, t)
 	sh.from, sh.fading = shown, shown != sh.tab
