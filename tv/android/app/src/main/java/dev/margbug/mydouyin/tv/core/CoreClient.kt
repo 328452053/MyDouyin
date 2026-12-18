@@ -270,6 +270,11 @@ class CoreClient(
         send<Unit>("DELETE", v1("hub", "history").addQueryParameter("source", source.id).addQueryParameter("id", id))
     }
 
+    /** Forgets every record of [source] on this device (YouTube's account history stays, #758). */
+    suspend fun clearHistory(source: Mode) {
+        send<Unit>("DELETE", v1("hub", "history").addQueryParameter("source", source.id))
+    }
+
     // --- MyTV sources, disks, live ---
 
     suspend fun tvboxSources(): TvboxSources = get(v1("tvbox", "sources"))

@@ -62,6 +62,10 @@ import kotlin.math.abs
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.robolectric.shadows.ShadowSystemClock
+import androidx.compose.ui.test.longClick
+import dev.margbug.mydouyin.tv.core.HistoryResponse
+import dev.margbug.mydouyin.tv.core.InteractAction
+import dev.margbug.mydouyin.tv.core.InteractRequest
 import coil3.ImageLoader
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.HttpUrl
@@ -114,7 +118,7 @@ class YouTube758WiringTest {
     private val requests = CopyOnWriteArrayList<Sent>()
     private lateinit var vm: AppViewModel
 
-    /** Answers by "METHOD /path"; what is not here answers {}. */
+    /** Answers by "METHOD /path"; what is not here answers {}, and what throws a 502. */
     private val routes = mutableMapOf<String, (HttpUrl, String) -> String>()
 
     @Before fun setUp() {
@@ -124,7 +128,9 @@ class YouTube758WiringTest {
                 val body = request.body.readUtf8()
                 val call = "${request.method} ${url.encodedPath}"
                 requests += Sent(call, url, body)
-                return MockResponse().setBody(routes[call]?.invoke(url, body) ?: "{}")
+                // A route that throws is Core refusing.
+                return runCatching { MockResponse().setBody(routes[call]?.invoke(url, body) ?: "{}") }
+                    .getOrElse { MockResponse().setResponseCode(502).setBody("""{"error":{"code":"upstream","message":"YouTube 拒绝了请求"}}""") }
             }
         }
         server.start()
@@ -496,4 +502,130 @@ class YouTube758WiringTest {
         assertEquals("OK went to 撤销, not to pausing", pausesBefore, (vm.remote as RemoteState.LongPlayer).pendingOk)
         compose.onNodeWithText("已跳过「赞助广告」· 按 OK 撤销").assertDoesNotExist()
     }
+
+    // --- 不感兴趣 / 不看此频道 / 观看记录 (fc785853)
+
+    private val home = ChannelTab("home", "首页", ChannelKind.GRID)
+    private val recs = listOf(
+        ytCard("r1", "推荐一：硬件流水线"),
+        ytCard("r2", "推荐二：慢读书房的长视频", "慢读书房", "UC2"),
+        ytCard("r3", "推荐三：慢读书房的另一期", "慢读书房", "UC2"),
+        ytCard("r4", "推荐四：编译器入门"),
+    )
+
+    private fun interactions() = sent("POST /api/v1/play/interact").map { CoreJson.decodeFromString(InteractRequest.serializer(), it.body) }
+    private fun homeIds() = vm.feeds[vm.feedKey(Mode.YOUTUBE, "home")]?.load?.valueOrNull?.items?.map { it.id }
+
+    @Test fun onlyRecommendationsOfferToHide() {
+        val card = recs[0]
+        assertTrue(vm.canHideYouTube(card, "youtube/home"))
+        assertTrue(vm.canHideYouTube(card, "youtube/music"))
+        assertFalse("订阅 is the channels chosen", vm.canHideYouTube(card, "youtube/subs"))
+        assertFalse(vm.canHideYouTube(card, "youtube/library"))
+        assertFalse("search is not filtered by Core", vm.canHideYouTube(card, null))
+        assertFalse(vm.canHideYouTube(card.copy(source = Mode.BILI), "bili/home"))
+    }
+
+    @Test fun phoneLongPressHidesAVideoAndAChannelAtOnce() {
+        routes["POST /api/v1/play/interact"] = { _, _ -> "{}" }
+        openYouTube(home, tv = false) { _, _ -> FeedPage(items = recs) }
+        compose.onNodeWithText(recs[0].title).performTouchInput { longClick() }
+        compose.onNodeWithText("不感兴趣").performClick()
+        await { homeIds() == listOf("r2", "r3", "r4") }
+        assertEquals("已减少此类推荐", vm.toast?.message)
+        await { interactions().isNotEmpty() }
+        assertEquals(InteractRequest(Mode.YOUTUBE, "r1", InteractAction.DISLIKE, true, "UC1"), interactions().single())
+
+        compose.onNodeWithText(recs[1].title).performTouchInput { longClick() }
+        compose.onNodeWithText("不看此频道 · 慢读书房").performClick()
+        await { homeIds() == listOf("r4") }
+        assertEquals("将不再推荐「慢读书房」的视频", vm.toast?.message)
+        await { interactions().size == 2 }
+        assertEquals(InteractRequest(Mode.YOUTUBE, "r2", InteractAction.BLOCK, true, "UC2"), interactions().last())
+        compose.onNodeWithText(recs[2].title).assertDoesNotExist()
+    }
+
+    @Test fun aRefusedHideBringsTheCardBack() {
+        routes["POST /api/v1/play/interact"] = { _, _ -> error("refused") }
+        openYouTube(home, tv = false) { _, _ -> FeedPage(items = recs) }
+        compose.runOnIdle { vm.hideYouTube(recs[0], channel = false) }
+        await { interactions().isNotEmpty() && homeIds()?.first() == "r1" }
+        assertTrue(vm.toast?.message.orEmpty().startsWith("不感兴趣失败"))
+    }
+
+    @Test fun subsAndLibraryCardsDoNotOfferToHide() {
+        openYouTube(subs, tv = false, ::subsFeed)
+        compose.onNodeWithText("TechLab 的长视频").performTouchInput { longClick() }
+        compose.onNodeWithText("立即播放").assertExists()
+        compose.onNodeWithText("不感兴趣").assertDoesNotExist()
+    }
+
+    @Config(qualifiers = TV)
+    @Test fun tvMenuHidesARecommendationAndItsChannel() {
+        routes["POST /api/v1/play/interact"] = { _, _ -> "{}" }
+        openYouTube(home, tv = true) { _, _ -> FeedPage(items = recs) }
+        val key = vm.feedKey(Mode.YOUTUBE, "home")
+        fun menuFor(card: MediaCard): ContextMenuUi {
+            compose.runOnIdle { vm.onCardFocused(card, "$key/${card.id}", recs, key) }
+            return compose.runOnIdle { buildContextMenu(vm, RemoteState.BrowseContent) }
+        }
+        val menu = menuFor(recs[1])
+        assertTrue(menu.actions.map { it.id }.containsAll(listOf("youtube_not_interested", "youtube_block_channel")))
+        compose.runOnIdle { menu.actions.single { it.id == "youtube_block_channel" }.onSelect() }
+        await { homeIds() == listOf("r1", "r4") }
+        await { interactions().isNotEmpty() }
+        assertEquals(InteractRequest(Mode.YOUTUBE, "r2", InteractAction.BLOCK, true, "UC2"), interactions().single())
+    }
+
+    @Test fun phoneHistoryShelfDeletesOneRecord() {
+        openYouTube(library, tv = false, ::libraryFeed)
+        compose.onNodeWithText("看过的视频").performTouchInput { longClick() }
+        compose.onNodeWithText("删除这条记录").performClick()
+        await { vm.feeds[vm.feedKey(Mode.YOUTUBE, "library")]?.load?.valueOrNull?.shelves?.first()?.items?.isEmpty() == true }
+        val del = sent("DELETE /api/v1/hub/history").single().url
+        assertEquals("youtube" to "h1", del.queryParameter("source") to del.queryParameter("id"))
+        assertEquals("已从观看记录中删除「看过的视频」", vm.toast?.message)
+
+        // A playlist's card is no record to delete.
+        compose.onNodeWithText(firstPage.title).performTouchInput { longClick() }
+        compose.onNodeWithText("立即播放").assertExists()
+        compose.onNodeWithText("删除这条记录").assertDoesNotExist()
+    }
+
+    @Config(qualifiers = TV)
+    @Test fun tvHistoryShelfMenuDeletesOneRecord() {
+        openYouTube(library, tv = true, ::libraryFeed)
+        val shelf = vm.feeds[vm.feedKey(Mode.YOUTUBE, "library")]!!.load.valueOrNull!!.shelves.first()
+        compose.runOnIdle { vm.onCardFocused(shelf.items[0], "lib/h1", shelf.items, null) }
+        val menu = compose.runOnIdle { buildContextMenu(vm, RemoteState.BrowseContent) }
+        compose.runOnIdle { menu.actions.single { it.id == "remove_youtube_history" }.onSelect() }
+        await { sent("DELETE /api/v1/hub/history").isNotEmpty() }
+        assertEquals("h1", sent("DELETE /api/v1/hub/history").single().url.queryParameter("id"))
+    }
+
+    private val localHistory = listOf(
+        ytCard("yh1", "本机看过的 YouTube 视频"),
+        MediaCard(Mode.BILI, "BV1", "本机看过的 B 站视频", author = "UP主", aspect = Aspect.LANDSCAPE, durationSec = 600),
+    )
+
+    private fun assertClearYouTubeHistory(tv: Boolean) {
+        routes["GET /api/v1/hub/history"] = { _, _ -> CoreJson.encodeToString(HistoryResponse.serializer(), HistoryResponse(localHistory)) }
+        compose.runOnIdle { vm.showPage(Page.HISTORY) }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides tv) { AppRoot(vm) } }
+        await { vm.history.valueOrNull?.size == 2 }
+        compose.onNodeWithText("清空 YouTube 观看记录").performClick()
+        compose.waitForIdle()
+        assertTrue("the first tap only asks again", sent("DELETE /api/v1/hub/history").isEmpty())
+        compose.onNodeWithText(if (tv) "再按一次确认清空" else "再点一次，清空本机的 YouTube 记录").performClick()
+        await { vm.history.valueOrNull?.map { it.id } == listOf("BV1") }
+        val del = sent("DELETE /api/v1/hub/history").single().url
+        assertEquals("youtube" to null, del.queryParameter("source") to del.queryParameter("id"))
+        assertEquals("已清空本机的 YouTube 观看记录", vm.toast?.message)
+        compose.onNodeWithText("清空 YouTube 观看记录").assertDoesNotExist()
+    }
+
+    @Test fun phoneHistoryClearsYouTubesRecordsOnAskingTwice() = assertClearYouTubeHistory(tv = false)
+
+    @Config(qualifiers = TV)
+    @Test fun tvHistoryClearsYouTubesRecordsOnAskingTwice() = assertClearYouTubeHistory(tv = true)
 }

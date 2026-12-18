@@ -341,6 +341,9 @@ private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
 internal const val YOUTUBE_WATCH_LATER = "VLWL"
 
+/** The id of 媒体库's 观看记录 shelf (yt.BrowseHistory). */
+internal const val YOUTUBE_HISTORY = "FEhistory"
+
 /** YouTube's 订阅 tab, whose filters are shorts=hide and channel=<ID> (#758). */
 internal const val YOUTUBE_SUBS = "subs"
 internal const val PREF_THEME_MODE = "themeMode"
@@ -3924,6 +3927,7 @@ class AppViewModel internal constructor(
         InteractAction.COIN -> "已投币"
         InteractAction.TRIPLE -> "三连成功"
         InteractAction.DISLIKE -> "已标记不感兴趣"
+        InteractAction.BLOCK -> "将不再推荐这个频道"
     }
 
     // --- live ---
@@ -4305,17 +4309,91 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             runCatching { c.interact(InteractRequest(Mode.YOUTUBE, card.id, InteractAction.COLLECT, false, card.authorId)) }
                 .onSuccess {
-                    val key = feedKey(Mode.YOUTUBE, "library")
-                    feeds[key]?.let { st ->
-                        val page = st.load.valueOrNull ?: return@let
-                        val shelves = page.shelves.map { sh ->
-                            if (sh.id == YOUTUBE_WATCH_LATER) sh.copy(items = sh.items.filterNot { it.id == card.id }) else sh
-                        }
-                        feeds[key] = st.copy(load = Load.Ready(page.copy(shelves = shelves)))
-                    }
+                    dropFromLibraryShelf(YOUTUBE_WATCH_LATER, card.id)
                     showToast("已从稍后观看移除「${card.title}」")
                 }
                 .onFailure(::showError)
+        }
+    }
+
+    /** Takes [cardId] out of the YouTube 媒体库 shelf [shelfId] as shown. */
+    private fun dropFromLibraryShelf(shelfId: String, cardId: String) {
+        val key = feedKey(Mode.YOUTUBE, "library")
+        val st = feeds[key] ?: return
+        val page = st.load.valueOrNull ?: return
+        val shelves = page.shelves.map { sh -> if (sh.id == shelfId) sh.copy(items = sh.items.filterNot { it.id == cardId }) else sh }
+        feeds[key] = st.copy(load = Load.Ready(page.copy(shelves = shelves)))
+    }
+
+    /** Whether [list] is the 观看记录 shelf of YouTube's 媒体库. */
+    internal fun isYouTubeHistory(list: List<MediaCard>): Boolean =
+        feeds[feedKey(Mode.YOUTUBE, "library")]?.load?.valueOrNull?.shelves
+            ?.any { it.id == YOUTUBE_HISTORY && it.items === list } == true
+
+    /**
+     * 删除这条记录 in YouTube's 观看记录 (#758): Core takes it out of the account's history by its card's
+     * token, and out of this device's records.
+     */
+    fun removeYouTubeHistory(card: MediaCard) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.deleteHistory(Mode.YOUTUBE, card.id) }
+                .onSuccess {
+                    dropFromLibraryShelf(YOUTUBE_HISTORY, card.id)
+                    history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == Mode.YOUTUBE && it.id == card.id }) } ?: history
+                    showToast("已从观看记录中删除「${card.title}」")
+                }
+                .onFailure(::showError)
+        }
+    }
+
+    /** 清空观看记录 (#758): every YouTube record on this device; the account's own history is YouTube's to keep. */
+    fun clearYouTubeHistory() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.clearHistory(Mode.YOUTUBE) }
+                .onSuccess {
+                    history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == Mode.YOUTUBE }) } ?: history
+                    showToast("已清空本机的 YouTube 观看记录")
+                }
+                .onFailure(::showError)
+        }
+    }
+
+    /**
+     * Whether a YouTube card in [feedKey] is a recommendation, which 不感兴趣 and 不看此频道 apply to: Core
+     * leaves them out of 首页 and the topic tabs, not 订阅 or 媒体库 (#758).
+     */
+    internal fun canHideYouTube(card: MediaCard, feedKey: String?): Boolean =
+        card.source == Mode.YOUTUBE && !card.isLive && feedKey != null && feedKey.startsWith("${Mode.YOUTUBE.id}/") &&
+            feedKey.substringAfter('/') !in setOf("library", YOUTUBE_SUBS)
+
+    /**
+     * 不感兴趣 ([channel] false) or 不看此频道 on a YouTube recommendation (#758): the video, or every video of
+     * its channel, leaves the recommendations shown at once, and comes back if Core refuses.
+     */
+    fun hideYouTube(card: MediaCard, channel: Boolean) {
+        val c = client ?: return
+        if (channel && card.authorId.isEmpty()) return
+        val gone: (MediaCard) -> Boolean = if (channel) { it -> it.authorId == card.authorId } else { it -> it.id == card.id }
+        val removed = mutableMapOf<String, Pair<FeedState, FeedState>>()
+        for ((key, state) in feeds.toList()) {
+            if (!canHideYouTube(card, key)) continue
+            val page = state.load.valueOrNull ?: continue
+            val items = page.items.filterNot { it.source == Mode.YOUTUBE && gone(it) }
+            if (items.size == page.items.size) continue
+            val updated = state.copy(load = Load.Ready(page.copy(items = items)))
+            removed[key] = state to updated
+            feeds[key] = updated
+        }
+        val what = if (channel) "不看此频道" else "不感兴趣"
+        showToast(if (channel) "将不再推荐「${card.author.ifBlank { "这个频道" }}」的视频" else "已减少此类推荐")
+        viewModelScope.launch {
+            val action = if (channel) InteractAction.BLOCK else InteractAction.DISLIKE
+            runCatching { c.interact(InteractRequest(Mode.YOUTUBE, card.id, action, true, card.authorId)) }.onFailure { e ->
+                removed.forEach { (key, states) -> if (feeds[key] === states.second) feeds[key] = states.first }
+                showError(e, prefix = "${what}失败：")
+            }
         }
     }
 

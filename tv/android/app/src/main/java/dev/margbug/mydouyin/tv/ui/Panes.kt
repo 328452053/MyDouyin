@@ -748,6 +748,11 @@ fun HistoryPane(vm: AppViewModel) {
             if (shown.isNotEmpty() || picks != null) {
                 PillButton(if (picks == null) "批量删除" else "完成", { if (picks == null) vm.startHistoryPicks() else vm.endHistoryPicks() })
             }
+            if (picks == null && shown.any { it.source == Mode.YOUTUBE }) {
+                ConfirmTwice("清空 YouTube 观看记录", "再按一次确认清空", vm::clearYouTubeHistory) { label, armed, tap ->
+                    PillButton(label, tap, selected = armed)
+                }
+            }
             if (picks != null) {
                 HistoryPickActions(vm, picks, shown)
             } else if (isTv) {
