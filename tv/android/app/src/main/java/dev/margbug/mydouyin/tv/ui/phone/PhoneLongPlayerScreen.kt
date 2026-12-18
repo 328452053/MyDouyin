@@ -387,6 +387,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
 
     // The detail carries what the play session does not: description, tags, related, the author's profile.
     val card = vm.currentPlayerCard()
+    val station = card.isAudioStation()
     var detail by remember(session?.source, session?.id) { mutableStateOf<Detail?>(null) }
     LaunchedEffect(session?.source, session?.id) {
         val c = vm.client ?: return@LaunchedEffect
@@ -457,7 +458,13 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     LiveGrid(vm, pool, onAdd = { sheet = LongSheet.Channels(addToGrid = true) }, onActiveTap = { if (hud) hud = false else pokeHud() })
                 } else {
                     TouchPlayerSurface(pb, Modifier.fillMaxSize())
-                    StageCover(vm, session, card)
+                    if (station) {
+                        val cover = vm.sessionCoverUrl(session).ifBlank { card?.cover.orEmpty() }
+                        RadioStage(
+                            radioStageInfo(session, card, cover, pb.isPlaying, pb.buffering),
+                            LocalAccent.current, vm.settings.oledPureBlack, Modifier.matchParentSize(),
+                        )
+                    } else StageCover(vm, session, card)
                     DanmakuLayer(
                         pb, vm.settings, state.live,
                         Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 12.dp else 4.dp),
@@ -500,7 +507,8 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                             onLongPress = haptics::longPress,
                         )
                     }
-                    StageStatus(vm, pb, state.live, Modifier.align(Alignment.Center))
+                    // A station's card already says it is connecting or buffering; only an error covers it.
+                    if (!station || pb.error != null) StageStatus(vm, pb, state.live, Modifier.align(Alignment.Center))
                     if (pb.boosted) {
                         SpeedBoostBadge(Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 56.dp else 44.dp))
                     }
