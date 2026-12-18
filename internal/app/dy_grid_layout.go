@@ -12,7 +12,8 @@ import (
 
 // pickLayout is how 精选 lays out its first video (#906): the big card that
 // plays silent, as Douyin's does; the big card only where the window is wide;
-// or a card like the others, previewing on hover as they do.
+// or a card like the others, previewing on hover as they do. It is chosen in
+// 抖音's settings only, 精选's top keeping just its categories (#1038).
 type pickLayout string
 
 const (
@@ -84,15 +85,6 @@ func pickLayoutLabels() []string {
 		labels[i] = o.label
 	}
 	return labels
-}
-
-// pickLayoutSelect is 精选首卡布局 at the right end of 精选's categories.
-func (a *app) pickLayoutSelect(c *ui.Context) {
-	cur := pickLayoutLabel(a.pickLayout)
-	if trSelect(c.Key("pick-layout"), &cur, pickLayoutLabels()).Width(112).Margin(1, barGutter+16, 0, 0).
-		Label(tl("精选首卡布局")).Tooltip(tl("精选首卡布局")).Changed() {
-		a.setPickLayout(pickLayoutOf(cur))
-	}
 }
 
 // gridPreview is whether 精选's covers play silent previews (#913): as
