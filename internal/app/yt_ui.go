@@ -339,8 +339,10 @@ func (a *app) ytSubsView(c *ui.Context, y *ytApp) {
 func (a *app) ytSubsFilterBar(c *ui.Context, y *ytApp, inset float32) {
 	f := &y.subsFilter
 	ui.ScrollHorizontal(c.Key("yt-subs-filters")).Height(40).Padding(0, inset+barGutter, 6, inset).Gap(8).AlignItems(ui.Center).Children(func() {
-		if a.biliPill(c, "ytsubs:shorts", "隐藏 Shorts", f.hideShorts) {
-			f.hideShorts = !f.hideShorts
+		if a.biliPill(c, "ytsubs:shorts", "隐藏 Shorts", y.prefs.HideShorts) {
+			p := y.prefs
+			p.HideShorts = !p.HideShorts
+			a.ytSetPrefs(p)
 			a.ytLoadSubs(true)
 		}
 		if len(f.channels) == 0 {

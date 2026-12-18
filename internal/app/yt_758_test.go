@@ -158,3 +158,13 @@ func TestYTSubsHideShortsAndPickAChannel(t *testing.T) {
 		t.Fatal("another channel's video shows with KyleX picked")
 	}
 }
+
+func TestYTHideShortsLastsAcrossRuns(t *testing.T) {
+	dir := t.TempDir()
+	y := newYTApp(yt.Config{ProfileDir: dir})
+	a := &app{yt: y}
+	a.ytSetPrefs(ytPrefs{HideShorts: true})
+	if again := newYTApp(yt.Config{ProfileDir: dir}); !again.prefs.HideShorts {
+		t.Fatal("隐藏 Shorts was not kept for the next run")
+	}
+}

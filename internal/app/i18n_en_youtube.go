@@ -172,4 +172,6 @@ var enTextYouTube = map[string]string{
 	// yt_ui.go, 订阅's filters
 	"隐藏 Shorts": "Hide Shorts",
 	"全部频道":      "All channels",
+	// yt_state.go
+	"无法保存 YouTube 设置：%s": "Couldn't save the YouTube settings: %s",
 }

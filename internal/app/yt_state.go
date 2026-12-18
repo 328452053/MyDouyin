@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -136,6 +139,7 @@ type ytApp struct {
 	exploreList map[int]*ytVideoList
 	subs        *ytVideoList
 	subsFilter  ytSubsFilter
+	prefs       ytPrefs
 	live        *ytVideoList
 	mineTab     int                     // an index into mineTabs
 	mineLists   map[string]*ytVideoList // by browse ID
@@ -177,7 +181,7 @@ type ytApp struct {
 }
 
 func newYTApp(cfg yt.Config) *ytApp {
-	return &ytApp{
+	y := &ytApp{
 		cfg:          cfg,
 		root:         ytRootHome,
 		home:         newYTVideoList(),
@@ -187,6 +191,8 @@ func newYTApp(cfg yt.Config) *ytApp {
 		mineLists:    map[string]*ytVideoList{},
 		suggestDelay: ytSuggestDelay,
 	}
+	y.loadPrefs()
+	return y
 }
 
 func (y *ytApp) initImages(a *app) {
@@ -225,12 +231,47 @@ func (y *ytApp) exploreFeed(idx int) *ytVideoList {
 	return l
 }
 
-// ytSubsFilter is what 订阅 shows: Shorts or not, and every channel or one
-// of those the subscriptions' first page names.
+// ytSubsFilter is which channel 订阅 shows: every channel, or one of those
+// the subscriptions' first page names.
 type ytSubsFilter struct {
-	hideShorts bool
-	channel    string // its ID, "" for every channel
-	channels   []yt.SubChannel
+	channel  string // its ID, "" for every channel
+	channels []yt.SubChannel
+}
+
+const ytPrefsFile = "youtube-prefs.json"
+
+// ytPrefs are YouTube's choices kept from run to run, in the profile
+// beside its session.
+type ytPrefs struct {
+	HideShorts bool `json:"hideShorts,omitempty"` // 订阅 without Shorts
+}
+
+func (y *ytApp) loadPrefs() {
+	if y.cfg.ProfileDir == "" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(y.cfg.ProfileDir, ytPrefsFile))
+	if err == nil {
+		if err := json.Unmarshal(raw, &y.prefs); err != nil {
+			log.Printf("youtube: read %s: %v", ytPrefsFile, err)
+		}
+	}
+}
+
+// ytSetPrefs keeps p as YouTube's choices.
+func (a *app) ytSetPrefs(p ytPrefs) {
+	y := a.yt
+	y.prefs = p
+	if y.cfg.ProfileDir == "" {
+		return
+	}
+	raw, err := json.Marshal(p)
+	if err == nil {
+		err = writeFileAtomic(y.cfg.ProfileDir, filepath.Join(y.cfg.ProfileDir, ytPrefsFile), raw)
+	}
+	if err != nil {
+		a.toast = "无法保存 YouTube 设置：" + err.Error()
+	}
 }
 
 // ytOwnPlaylists lists the account's own playlists, as *yt.Client does.
@@ -530,7 +571,7 @@ func (a *app) ytLoadSubs(reset bool) {
 	if y == nil || y.svc == nil {
 		return
 	}
-	svc, hide, channel := y.svc, y.subsFilter.hideShorts, y.subsFilter.channel
+	svc, hide, channel := y.svc, y.prefs.HideShorts, y.subsFilter.channel
 	fetch := svc.Subscriptions
 	if channel != "" {
 		fetch = func(ctx context.Context, cont string) (yt.FeedPage, error) {
