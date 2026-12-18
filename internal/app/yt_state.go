@@ -135,8 +135,9 @@ type ytApp struct {
 	exploreList map[int]*ytVideoList
 	subs        *ytVideoList
 	live        *ytVideoList
-	mineTab     int // 0=历史 1=稍后观看 2=赞过
-	mineLists   map[int]*ytVideoList
+	mineTab     int // an index into mineTabs
+	mineLists   map[string]*ytVideoList // by browse ID
+	playlists   ytPlaylistsState
 
 	searchBox     ui.Handle
 	searchFieldEl ui.Element
@@ -181,7 +182,7 @@ func newYTApp(cfg yt.Config) *ytApp {
 		exploreList:  map[int]*ytVideoList{},
 		subs:         newYTVideoList(),
 		live:         newYTVideoList(),
-		mineLists:    map[int]*ytVideoList{},
+		mineLists:    map[string]*ytVideoList{},
 		suggestDelay: ytSuggestDelay,
 	}
 }
@@ -222,11 +223,49 @@ func (y *ytApp) exploreFeed(idx int) *ytVideoList {
 	return l
 }
 
+// ytOwnPlaylists lists the account's own playlists, as *yt.Client does.
+type ytOwnPlaylists interface {
+	Playlists(ctx context.Context, videoID string) ([]yt.OwnPlaylist, error)
+}
+
+// ytPlaylistsState is the account's own playlists, 我的's tabs after its
+// fixed ones.
+type ytPlaylistsState struct {
+	lists   []yt.OwnPlaylist
+	loading bool
+	gen     int
+}
+
+// ytMineTab is a tab of 我的: a library feed or a playlist, by browse ID.
+type ytMineTab struct{ browseID, title string }
+
+var ytMineFixed = []ytMineTab{
+	{yt.BrowseHistory, "观看历史"}, {yt.BrowseWatchLater, "稍后观看"}, {yt.BrowseLiked, "赞过的视频"},
+}
+
+// mineTabs are 我的's tabs: history, 稍后观看, liked, then each playlist.
+func (y *ytApp) mineTabs() []ytMineTab {
+	tabs := slices.Clone(ytMineFixed)
+	for _, p := range y.playlists.lists {
+		tabs = append(tabs, ytMineTab{"VL" + p.ID, p.Title})
+	}
+	return tabs
+}
+
+func (y *ytApp) mineTabAt(tab int) ytMineTab {
+	tabs := y.mineTabs()
+	if tab < 0 || tab >= len(tabs) {
+		return tabs[0]
+	}
+	return tabs[tab]
+}
+
 func (y *ytApp) mineFeed(tab int) *ytVideoList {
-	l := y.mineLists[tab]
+	id := y.mineTabAt(tab).browseID
+	l := y.mineLists[id]
 	if l == nil {
 		l = newYTVideoList()
-		y.mineLists[tab] = l
+		y.mineLists[id] = l
 	}
 	return l
 }
@@ -501,18 +540,45 @@ func (a *app) ytLoadMine(tab int, reset bool) {
 	if y == nil || y.svc == nil {
 		return
 	}
-	y.mineTab = tab
-	bid := yt.BrowseHistory
-	switch tab {
-	case 1:
-		bid = yt.BrowseWatchLater
-	case 2:
-		bid = yt.BrowseLiked
+	if reset || y.playlists.gen == 0 {
+		a.ytLoadPlaylists()
 	}
+	y.mineTab = tab
+	bid := y.mineTabAt(tab).browseID
 	svc := y.svc
 	a.ytLoadFeed(y.mineFeed(tab), reset, func(ctx context.Context, cont string) (yt.FeedPage, error) {
 		return svc.LibraryFeed(ctx, bid, cont)
 	})
+}
+
+// ytLoadPlaylists lists the account's own playlists for 我的's tabs, but for
+// 稍后观看, which has its own.
+func (a *app) ytLoadPlaylists() {
+	y := a.yt
+	pl, ok := y.svc.(ytOwnPlaylists)
+	if !ok || y.playlists.loading {
+		return
+	}
+	y.playlists.gen++
+	y.playlists.loading = true
+	gen := y.playlists.gen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), ytRequestTimeout)
+		lists, err := pl.Playlists(ctx, "")
+		cancel()
+		a.post(func() {
+			if a.yt != y || y.playlists.gen != gen {
+				return
+			}
+			y.playlists.loading = false
+			if err != nil {
+				return // 我的 keeps its fixed tabs
+			}
+			showing := y.mineTabAt(y.mineTab).browseID
+			y.playlists.lists = slices.DeleteFunc(lists, func(p yt.OwnPlaylist) bool { return p.ID == yt.WatchLaterID })
+			y.mineTab = max(0, slices.IndexFunc(y.mineTabs(), func(t ytMineTab) bool { return t.browseID == showing }))
+		})
+	}()
 }
 
 func (a *app) ytSearch(raw string) {
@@ -707,6 +773,8 @@ func (a *app) ytLogout() {
 			for _, ml := range y.mineLists {
 				ml.reset()
 			}
+			y.playlists = ytPlaylistsState{gen: y.playlists.gen + 1}
+			y.mineTab = 0
 			a.toast = "已退出 YouTube 登录"
 			a.ytLoadHome(true)
 		})

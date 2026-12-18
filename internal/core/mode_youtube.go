@@ -198,8 +198,9 @@ func (m *ytMode) authorFeed(ctx context.Context, channelID, cursor string) (Feed
 	return out, nil
 }
 
-// library is 媒体库: its three shelves, or with a shelf's cursor
-// ("<browseID>|<continuation>") the next page of that shelf.
+// library is 媒体库: its three shelves and one for each of the account's
+// own playlists, or with a shelf's cursor ("<browseID>|<continuation>")
+// the next page of that shelf.
 func (m *ytMode) library(ctx context.Context, cursor string) (FeedPage, error) {
 	if !m.svc.HasSession() {
 		return FeedPage{}, ErrNeedLogin("登录 YouTube 后查看媒体库")
@@ -215,10 +216,19 @@ func (m *ytMode) library(ctx context.Context, cursor string) (FeedPage, error) {
 		}
 		return FeedPage{Items: m.cards(p.Items), NextCursor: next, HasMore: next != ""}, nil
 	}
-	shelves := make([]Shelf, len(ytLibrary))
-	errs := make([]error, len(ytLibrary))
+	library := slices.Clone(ytLibrary)
+	if pl, ok := m.svc.(ytPlaylists); ok {
+		lists, _ := pl.Playlists(ctx, "") // without them 媒体库 still has its three
+		for _, l := range lists {
+			if l.ID != yt.WatchLaterID {
+				library = append(library, struct{ id, title string }{"VL" + l.ID, l.Title})
+			}
+		}
+	}
+	shelves := make([]Shelf, len(library))
+	errs := make([]error, len(library))
 	var wg sync.WaitGroup
-	for i, l := range ytLibrary {
+	for i, l := range library {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

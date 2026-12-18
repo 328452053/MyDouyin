@@ -358,19 +358,19 @@ func (a *app) ytMineView(c *ui.Context, y *ytApp) {
 	}
 	winW, _ := a.roomSize(c)
 	inset := pageMargin(winW - a.pageLeft())
-	tabs := []string{"观看历史", "稍后观看", "赞过的视频"}
 	ui.Column(c.Key("yt-mine-head-wrap")).FillWidth().Children(func() {
-		ui.Row(c.Key("yt-mine-head")).Height(44).Padding(0, inset+barGutter, 0, inset).Gap(22).AlignItems(ui.Center).Children(func() {
-			for i, lbl := range tabs {
-				if a.biliUnderlineTab(c, fmt.Sprintf("ytmine:%d", i), lbl, y.mineTab == i) {
-					l := y.mineFeed(i)
-					if y.mineTab == i || !l.loaded && !l.loading { // pressed again, anew (#1010)
-						a.ytLoadMine(i, true)
+		ui.Row(c.Key("yt-mine-head")).Height(44).Padding(0, inset+barGutter, 0, inset).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.ScrollHorizontal(c.Key("yt-mine-tabs")).Grow(1).Height(44).Gap(22).AlignItems(ui.Center).Children(func() {
+				for i, tab := range y.mineTabs() {
+					if a.biliUnderlineTab(c, "ytmine:"+tab.browseID, tab.title, y.mineTab == i) {
+						l := y.mineFeed(i)
+						if y.mineTab == i || !l.loaded && !l.loading { // pressed again, anew (#1010)
+							a.ytLoadMine(i, true)
+						}
+						y.mineTab = i
 					}
-					y.mineTab = i
 				}
-			}
-			ui.Spacer(c)
+			})
 			l := y.mineFeed(y.mineTab)
 			a.ytRefreshBtn(c, "yt-mine-refresh", l.loading && len(l.items) == 0, func() {
 				a.ytLoadMine(y.mineTab, true)
@@ -380,7 +380,7 @@ func (a *app) ytMineView(c *ui.Context, y *ytApp) {
 	})
 
 	l := y.mineFeed(y.mineTab)
-	a.ytVideoGrid(c, y, fmt.Sprintf("mine:%d", y.mineTab), l, "这里还没有视频", func() {
+	a.ytVideoGrid(c, y, "mine:"+y.mineTabAt(y.mineTab).browseID, l, "这里还没有视频", func() {
 		a.ytLoadMine(y.mineTab, false)
 	}, func() {
 		a.ytLoadMine(y.mineTab, len(l.items) == 0)
