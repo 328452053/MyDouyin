@@ -234,12 +234,13 @@ type page struct {
 	done         bool // next returned its last page
 	msg          string
 	order        worksSort
-	paused       bool       // playback state while another page is open
-	authorID     string     // an author's works, where is_top is meaningful
-	replays      bool       // this creator's 直播回放 grid
-	worksFeed    *sheetFeed // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
-	worksDetour  bool       // stepped into from the page under it while TA的作品 showed: off that tab, a step goes back to it (#1003)
-	covers       coverShape // the shape of the covers Douyin serves this list, which its cards take
+	paused       bool         // playback state while another page is open
+	authorID     string       // an author's works, where is_top is meaningful
+	replays      bool         // this creator's 直播回放 grid
+	worksFeed    *sheetFeed   // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
+	worksDetour  bool         // stepped into from the page under it while TA的作品 showed: off that tab, a step goes back to it (#1003)
+	covers       coverShape   // the shape of the covers Douyin serves this list, which its cards take
+	related      *relatedSpot // 相关推荐 played from its list there: what it fetches goes through that spot's filter (#1041)
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
 	// loadedAt is when the list's first batch came since it was last
@@ -3547,6 +3548,11 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 	}
 	vs, _, _, _ := f.videos()
 	p := &page{title: "相关推荐", idx: i, next: f.next, done: f.done || f.next == nil, fetching: f.busy}
+	if t == sheetTabRelated { // i is of the list as shown
+		at := a.relatedSpotOf(sh)
+		vs, _ = a.relatedShown(sh, vs)
+		p.related = &at
+	}
 	if q := f.page; q != nil { // played before, from a page since left
 		p.next, p.done, p.fetching = q.next, q.done || q.next == nil, q.fetching
 	}
@@ -3912,7 +3918,8 @@ func (a *app) skips(p *page, v dy.Video) bool {
 // filters reports whether p leaves anything out, which can empty a batch:
 // 推荐 always leaves out what it showed before (feed_seen.go).
 func (a *app) filters(p *page) bool {
-	return a.skipsLive(p) || a.skipsAds(p) || a.orientIn(p) != dyOrientAny || (p != nil && p == a.feed)
+	return a.skipsLive(p) || a.skipsAds(p) || a.orientIn(p) != dyOrientAny ||
+		p != nil && (p == a.feed || p.related != nil && a.dyf.rules.Related != dyRelatedFilter{})
 }
 
 // setSkipLive enables or disables automatic skipping of live rooms across mixed

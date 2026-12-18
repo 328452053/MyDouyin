@@ -32,6 +32,7 @@ const (
 	dySkipLikes    = "likes"
 	dySkipDuration = "duration"
 	dySkipOrient   = "orient"
+	dySkipRelated  = "related" // 相关推荐's filter, on a page played from it (#1041)
 )
 
 // dyOrient is which shape of video a list leaves out (#1037): none, or
@@ -94,6 +95,7 @@ type dyFilter struct {
 	BlockedAuthors []dyBlockedAuthor `json:"blockedAuthors,omitempty"`
 	FeedOrient     dyOrient          `json:"feedOrient,omitempty"`  // 推荐, its stream and its grid (#1037)
 	PicksOrient    dyOrient          `json:"picksOrient,omitempty"` // 精选 and its tabs (#1037)
+	Related        dyRelatedFilter   `json:"related,omitzero"`      // 相关推荐's (#1041)
 }
 
 type dyBlockedAuthor struct {
@@ -116,7 +118,7 @@ type dyFilterState struct {
 func (f dyFilter) equal(o dyFilter) bool {
 	return f.Commerce == o.Commerce && f.AdsInPicks == o.AdsInPicks && f.MinLikes == o.MinLikes &&
 		f.MinSeconds == o.MinSeconds && f.MaxSeconds == o.MaxSeconds && f.SkipCap == o.SkipCap &&
-		f.FeedOrient == o.FeedOrient && f.PicksOrient == o.PicksOrient &&
+		f.FeedOrient == o.FeedOrient && f.PicksOrient == o.PicksOrient && f.Related == o.Related &&
 		slices.Equal(f.Keywords, o.Keywords) && slices.Equal(f.BlockedAuthors, o.BlockedAuthors)
 }
 
@@ -148,12 +150,13 @@ func (f dyFilter) normalized() dyFilter {
 		f.MaxSeconds = 0
 	}
 	f.FeedOrient, f.PicksOrient = f.FeedOrient.known(), f.PicksOrient.known()
+	f.Related = f.Related.normalized()
 	return f
 }
 
 // ruleCount is how many of 推荐流过滤与屏蔽's rules are on.
 func (f dyFilter) ruleCount() int {
-	n := len(f.Keywords) + len(f.BlockedAuthors)
+	n := len(f.Keywords) + len(f.BlockedAuthors) + f.Related.ruleCount()
 	for _, on := range []bool{f.MinLikes > 0, f.MinSeconds > 0, f.MaxSeconds > 0, f.FeedOrient != dyOrientAny, f.PicksOrient != dyOrientAny} {
 		if on {
 			n++
@@ -228,6 +231,11 @@ func (a *app) shouldFilterDouyinVideo(p *page, v dy.Video) (skip bool, reason st
 		return true, dySkipAd
 	case a.orientIn(p).rejects(v):
 		return true, dySkipOrient
+	case p != nil && p.related != nil:
+		if a.relatedRejects(*p.related, v) {
+			return true, dySkipRelated
+		}
+		return false, ""
 	case !a.inFeed(p):
 		return false, ""
 	}
@@ -406,6 +414,7 @@ func (a *app) dyFilterSettings(s *settingsUI) {
 				a.setDyFilter(f)
 			})
 		})
+		a.relatedFilterSettings(s, f)
 		s.row("清空推荐流过滤规则", "关闭以上全部规则并清空屏蔽词与作者", func() {
 			if ui.Button(c.Key("dyClearFilter"), tl("全部清空")).Disabled(f.equal(f.cleared())).Clicked() {
 				a.setDyFilter(f.cleared())

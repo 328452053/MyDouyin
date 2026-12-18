@@ -70,6 +70,24 @@ func init() {
 		"精选画幅过滤":   "Featured shape filter",
 		"精选画幅过滤选择": "Featured shape filter choice",
 		"精选及其各分类按视频实际宽高隐藏横屏或竖屏，直播与尺寸未知的视频不受影响": "Hide landscape or portrait videos in Featured and its categories by their actual width and height. Live rooms and videos of unknown size are not affected",
+		// #1041: 相关推荐's filters, in 三栏's left column and beside the player.
+		"不过滤（默认）":          "No filter (default)",
+		"三栏左侧相关推荐沿用推荐过滤":   "Three-column Related uses For You filters",
+		"三栏左侧相关推荐沿用推荐过滤开关": "Three-column Related uses For You filters toggle",
+		"三栏左栏的相关推荐也跳过广告带货、低赞、时长不符、屏蔽词与屏蔽作者": "Related videos in the three-column left column also skip ads and shopping, low likes, lengths out of range, blocked keywords and blocked creators",
+		"三栏左侧相关推荐画幅":   "Three-column Related shape",
+		"三栏左侧相关推荐画幅选择": "Three-column Related shape choice",
+		"三栏左栏的相关推荐按视频实际宽高隐藏横屏或竖屏，直播与尺寸未知的视频不受影响": "Hide landscape or portrait videos in the three-column left column's Related by their actual width and height. Live rooms and videos of unknown size are not affected",
+		"播放页相关推荐沿用推荐过滤":                      "Player Related uses For You filters",
+		"播放页相关推荐沿用推荐过滤开关":                    "Player Related uses For You filters toggle",
+		"播放页右侧的相关推荐也跳过广告带货、低赞、时长不符、屏蔽词与屏蔽作者": "Related videos beside the player also skip ads and shopping, low likes, lengths out of range, blocked keywords and blocked creators",
+		"播放横屏视频时相关推荐画幅":                      "Related shape while landscape plays",
+		"播放横屏视频时相关推荐画幅选择":                    "Related shape while landscape plays choice",
+		"播放横屏视频时，播放页相关推荐按视频实际宽高隐藏竖屏或横屏":      "While a landscape video plays, hide portrait or landscape videos in Related beside the player by their actual width and height",
+		"播放竖屏视频时相关推荐画幅":                      "Related shape while portrait plays",
+		"播放竖屏视频时相关推荐画幅选择":                    "Related shape while portrait plays choice",
+		"播放竖屏视频时，播放页相关推荐按视频实际宽高隐藏横屏或竖屏":      "While a portrait video plays, hide landscape or portrait videos in Related beside the player by their actual width and height",
+		"连续过滤条数过多，已暂停自动加载，请检查相关推荐过滤规则":       "Too many videos in a row were filtered, so loading more paused. Check your Related filter rules",
 	}
 	for zh, en := range entries {
 		if _, exists := enText[zh]; !exists {

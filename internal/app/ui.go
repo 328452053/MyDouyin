@@ -5937,10 +5937,18 @@ func (a *app) mixHead(c *ui.Context, sh *sheet) {
 
 // sheetVideoList is 合集 or 相关推荐 beside the comments, in rows as B 站's
 // (sideRow) in a panel panelW wide, the one playing tinted; a row pressed
-// plays it.
+// plays it. 相关推荐 shows what its filter keeps (#1041), and stops loading
+// on its own once 连续过滤暂停上限 videos in a row at its end are left out.
 func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float32) {
 	f := sh.feed(t)
 	vs, busy, done, msg := f.videos()
+	loaded := len(vs)
+	if t == sheetTabRelated {
+		var run int
+		if vs, run = a.relatedShown(sh, vs); run >= a.dyf.rules.skipCap() && !done && msg == "" {
+			msg = relatedPaused
+		}
+	}
 	// Ask for the next page as scrolling nears the end, as TA的作品 does: a
 	// page only appends rows, so they keep their keys and the list its place.
 	f.list.KeepOffset = true
@@ -5952,7 +5960,7 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 	}
 	f.list.NearEnd = 2
 	f.list.EndReached = func(last int) {
-		if !busy && !done && msg == "" && len(vs) > 0 {
+		if !busy && !done && msg == "" && loaded > 0 {
 			a.moreFeed(sh, t)
 		}
 	}
@@ -5960,7 +5968,7 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 	ui.List(c.Key(t), &f.list, len(vs)+1, func(i int) {
 		if i == len(vs) {
 			ui.Column(c).Padding(0, 0, listFade, 0).Children(func() {
-				a.feedFoot(c, sh, t, len(vs), busy, done, msg)
+				a.feedFoot(c, sh, t, len(vs), loaded, busy, done, msg)
 			})
 			return
 		}
@@ -5984,15 +5992,17 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 // feedFoot ends a tab's videos: loading, why they failed, the press for
 // more, or what the tab says with none. Scrolling near the end loads the
 // next page, and so does the end staying in view, as under a first page
-// too short to scroll (autoPager); 更多 is for when that stops.
-func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done bool, msg string) {
+// too short to scroll (autoPager); 更多 is for when that stops. n videos
+// show of the loaded ones, which a filter may leave fewer (#1041): a page
+// it empties still counts as one loaded, and 更多 stays.
+func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n, loaded int, busy, done bool, msg string) {
 	foot := ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
 		switch {
 		case busy:
 			ui.Text(c, tl("载入中…")).FontSize(12).TextColor(pal.faint)
 		case msg != "":
 			ui.Text(c, tl(msg)).FontSize(12).TextColor(pal.faint)
-		case !done && n > 0:
+		case !done && loaded > 0:
 			if ui.Button(c.Key("more"), tl("更多")).Clicked() {
 				a.moreFeed(sh, t)
 			}
@@ -6000,7 +6010,7 @@ func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done b
 			ui.Text(c, tl(sheetTabs[t].empty)).FontSize(12).TextColor(pal.faint)
 		}
 	})
-	sh.feed(t).auto.load(c, foot, n, !busy && !done && msg == "", func() { a.moreFeed(sh, t) })
+	sh.feed(t).auto.load(c, foot, loaded, !busy && !done && msg == "", func() { a.moreFeed(sh, t) })
 }
 
 // subLine is a side row's second line: lead (who posted it, or the
@@ -6086,7 +6096,7 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 				})
 			case end:
 				ui.Column(c).Padding(0, 0, listFade, 0).Children(func() {
-					a.feedFoot(c, sh, sheetTabAuthor, len(vs), busy, done, msg)
+					a.feedFoot(c, sh, sheetTabAuthor, len(vs), len(vs), busy, done, msg)
 				})
 			default:
 				i := 3 * (row - 1)
