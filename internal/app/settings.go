@@ -133,6 +133,7 @@ type settings struct {
 	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
 	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
+	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight        float32       `json:"commentsHeight,omitempty"`        // their height there, as the divider left it; 0 for the default
 	CommentsWidth         float32       `json:"commentsWidth,omitempty"`         // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
@@ -371,6 +372,7 @@ func (s settings) equal(other settings) bool {
 		s.ClearDanmaku == other.ClearDanmaku &&
 		s.LiveChatHidden == other.LiveChatHidden &&
 		s.TurnToastsOff == other.TurnToastsOff &&
+		s.WorksStepOff == other.WorksStepOff &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
@@ -846,6 +848,7 @@ func (a *app) loadSettings(file string) {
 	a.clearDanmaku = s.ClearDanmaku
 	a.setLiveChatHidden(s.LiveChatHidden)
 	a.turnToastsOff = s.TurnToastsOff
+	a.worksStepOff = s.WorksStepOff
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.threeCol, a.threeColLeftW = s.ThreeCol, max(0, s.ThreeColLeftWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
@@ -1099,6 +1102,7 @@ func (a *app) current() settings {
 		ClearDanmaku:          a.clearDanmaku,
 		LiveChatHidden:        a.liveChatHidden,
 		TurnToastsOff:         a.turnToastsOff,
+		WorksStepOff:          a.worksStepOff,
 		CommentsBelow:         a.commentsBelow,
 		CommentsHeight:        a.commentsH,
 		CommentsWidth:         a.commentsW,
@@ -2768,6 +2772,12 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			on := !a.turnToastsOff
 			if ui.Switch(c.Key("turnToasts"), &on).Label(tl("点赞 / 收藏操作提示开关")).Changed() {
 				a.turnToastsOff = !on
+			}
+		})
+		s.row("打开「TA的作品」时优先切换作者作品", "右侧显示「TA的作品」时，在画面上滚动滚轮或按上一个 / 下一个，沿作者作品切换，无需先点「正在播放」；关闭面板或切到其它标签后，回到原来的推荐 / 精选接着切换", func() {
+			on := !a.worksStepOff
+			if ui.Switch(c.Key("worksStep"), &on).Label(tl("打开「TA的作品」时优先切换作者作品开关")).Changed() {
+				a.worksStepOff = !on
 			}
 		})
 		s.row("播放画面鼠标右键单击", "在播放画面上单击右键进入或退出全屏 / 网页全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准", func() {

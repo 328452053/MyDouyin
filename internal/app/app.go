@@ -238,6 +238,7 @@ type page struct {
 	authorID     string     // an author's works, where is_top is meaningful
 	replays      bool       // this creator's 直播回放 grid
 	worksFeed    *sheetFeed // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
+	worksDetour  bool       // stepped into from the page under it while TA的作品 showed: off that tab, a step goes back to it (#1003)
 	covers       coverShape // the shape of the covers Douyin serves this list, which its cards take
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
@@ -546,6 +547,7 @@ type app struct {
 	revealOnSwitch  bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
 	turnToastsOff   bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
+	worksStepOff    bool // 打开「TA的作品」时优先切换作者作品 off: the wheel and keys step the feed until 正在播放 locates the video (#1003)
 
 	// 临时单视频静音 (#980): the short videos muted for themselves, and
 	// whether the players have the sound of one now.
@@ -5411,6 +5413,9 @@ func (a *app) stepVideo(p *page, d int, now time.Time) {
 	if a.stepLocatedWorks(p, d, now) {
 		return
 	}
+	if p.worksDetour && p == a.cur() && (a.sheet == nil || a.sheet.tab != sheetTabAuthor) {
+		p = a.leaveWorksDetour()
+	}
 	i := p.idx + d
 	if p.plays() && i >= 0 && i < len(p.list) {
 		a.moveVideo(p, i, d, now)
@@ -5426,25 +5431,47 @@ func (a *app) stepVideo(p *page, d int, now time.Time) {
 	}
 }
 
-// stepLocatedWorks continues up/down player navigation along TA的作品 after
-// 正在播放 locates the current video there (#499, #567). Returns true when
+// leaveWorksDetour goes back from the works pages stepped into while
+// TA的作品 showed to the page under them, at the video it was left on, the
+// panel beside it as it is now, and returns that page (#1003).
+func (a *app) leaveWorksDetour() *page {
+	sh := a.sheet
+	for len(a.pages) > 1 && a.cur().worksDetour {
+		a.back()
+	}
+	if p := a.cur(); sh != nil && p.plays() && p.idx >= 0 && p.idx < len(p.list) {
+		a.followSheet(p.list[p.idx], sh)
+	}
+	return a.cur()
+}
+
+// stepLocatedWorks steps up/down along TA的作品 while it shows: after
+// 正在播放 locates the current video there (#499, #567), or right away
+// unless 打开「TA的作品」时优先切换作者作品 is off (#1003). Returns true when
 // TA的作品 handled (or bounded) the step so the underlying feed does not advance.
 func (a *app) stepLocatedWorks(p *page, d int, now time.Time) bool {
 	sh := a.sheet
-	if d == 0 || sh == nil || sh.tab != sheetTabAuthor || sh.author == nil || !sh.author.located || !p.plays() {
+	if d == 0 || sh == nil || sh.tab != sheetTabAuthor || sh.author == nil || !p.plays() {
 		return false
 	}
 	f := sh.author
-	if p == f.page {
+	first := !a.worksStepOff
+	if p == f.page || !f.located && !first {
 		return false
 	}
 	vs, busy, done, _ := f.videos()
 	curIdx := workIndex(vs, sh.v.ID)
-	if curIdx < 0 {
+	target := curIdx + d
+	switch {
+	case curIdx >= 0:
+	case !first:
 		f.located = false
 		return false
+	case len(vs) == 0:
+		return busy // the works on their way: the feed waits for them
+	default:
+		target = worksEntry(vs, sh.v, d, f.order.hot())
 	}
-	target := curIdx + d
 	if target < 0 {
 		if f.canLoadNewer() {
 			f.stepUp, f.stepUpPage, f.stepUpFrom = true, p, sh.v.ID
@@ -5469,13 +5496,14 @@ func (a *app) stepLocatedWorks(p *page, d int, now time.Time) bool {
 		f.next = next
 	}
 	wp := &page{
-		title:     "@" + sh.v.Author,
-		authorID:  sh.v.AuthorID,
-		worksFeed: f,
-		idx:       target,
-		next:      next,
-		done:      f.done || next == nil,
-		fetching:  f.busy,
+		title:       "@" + sh.v.Author,
+		authorID:    sh.v.AuthorID,
+		worksFeed:   f,
+		worksDetour: !f.located, // 正在播放 pressed, the works play on with the panel closed (#567)
+		idx:         target,
+		next:        next,
+		done:        f.done || next == nil,
+		fetching:    f.busy,
 	}
 	if q := f.page; q != nil {
 		wp.next, wp.done, wp.fetching = q.next, q.done || q.next == nil, q.fetching
@@ -5498,6 +5526,29 @@ func (a *app) stepLocatedWorks(p *page, d int, now time.Time) bool {
 	a.followSheet(wp.list[target], sh)
 	syncWorksScroll(f, target)
 	return true
+}
+
+// worksEntry is where a step d goes in the author's works vs from v, a
+// video of theirs not among them: the next older work (d > 0) or the next
+// newer one (d < 0) by publish time, as the works list newest first; the
+// first work where that tells nothing, a list ordered 最热 or no time.
+func worksEntry(vs []dy.Video, v dy.Video, d int, hot bool) int {
+	if !hot && !v.Created.IsZero() {
+		entry := -1
+		for i, w := range vs {
+			switch {
+			case w.Pinned || w.Created.IsZero():
+			case d > 0 && w.Created.Before(v.Created):
+				return i
+			case d < 0 && w.Created.After(v.Created):
+				entry = i
+			}
+		}
+		if entry >= 0 {
+			return entry
+		}
+	}
+	return 0
 }
 
 func syncWorksScroll(f *sheetFeed, idx int) {

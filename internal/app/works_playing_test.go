@@ -265,11 +265,13 @@ func TestWorksPlayingPill(t *testing.T) {
 	}
 }
 
+// With 打开「TA的作品」时优先切换作者作品 off, sorting the grid leaves the wheel
+// on 推荐; on, the works take it (TestWorksStep1003*).
 func TestWorksSortKeepsWheelOnRecommendations(t *testing.T) {
 	rec := stub("推荐", 2)
 	rec.list[0].v = dy.Video{ID: "w1", AuthorID: "au", Author: "作者"}
 	rec.list[1].v = dy.Video{ID: "rec1", AuthorID: "other"}
-	a := withRoots(&app{pages: []*page{rec}})
+	a := withRoots(&app{pages: []*page{rec}, worksStepOff: true})
 	a.comments(rec.list[0])
 	sh := a.sheet
 	f := sh.feed(sheetTabAuthor)
