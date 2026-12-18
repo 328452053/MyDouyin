@@ -81,6 +81,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.modeAccentFor
 import dev.margbug.mydouyin.tv.ui.douyinLoginUri
 import dev.margbug.mydouyin.tv.ui.modeSupportsQrLogin
 import dev.margbug.mydouyin.tv.ui.openDouyinApp
+import dev.margbug.mydouyin.tv.ui.pluginSupportsCookieImport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -102,10 +103,14 @@ internal enum class LoginMethod(val label: String, val hint: String) {
     COMPANION("桌面伴侣同步", "同步电脑上已登录的账号"),
 }
 
+/**
+ * The core answers an empty [AuthModeStatus] for a mode it has not built yet (a plugin whose channel was
+ * never opened), so what the mode can do also comes from its card: the same check [AppViewModel.startLogin] makes.
+ */
 internal fun loginMethodsFor(mode: Mode, info: ModeInfo, status: AuthModeStatus?): List<LoginMethod> = buildList {
-    if (status?.canQr ?: modeSupportsQrLogin(mode, info)) add(LoginMethod.QR)
+    if (status?.canQr == true || modeSupportsQrLogin(mode, info)) add(LoginMethod.QR)
     if (WebLoginSite.forMode(mode) != null) add(LoginMethod.WEB)
-    if (status?.canImport == true) add(LoginMethod.COOKIE)
+    if (status?.canImport == true || pluginSupportsCookieImport(mode, info)) add(LoginMethod.COOKIE)
     add(LoginMethod.COMPANION)
 }
 
@@ -417,7 +422,7 @@ internal fun PhoneLoginSheet(vm: AppViewModel) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (login.retry || login.start is Load.Failed) PhonePrimaryButton("刷新二维码", { vm.startLogin(login.mode) }, accent = accent, height = 36.dp)
                 if (WebLoginSite.forMode(login.mode) != null) PhoneSecondaryButton("网页登录", { vm.startLogin(login.mode, preferWeb = true) })
-                if (vm.auth.modes[login.mode.id]?.canImport == true) PhoneSecondaryButton("粘贴 Cookie", { pasting = true })
+                if (LoginMethod.COOKIE in loginMethodsFor(login.mode, info, vm.auth.modes[login.mode.id])) PhoneSecondaryButton("粘贴 Cookie", { pasting = true })
                 PhoneSecondaryButton("桌面伴侣同步", { sheet.dismiss { vm.closeLogin(); vm.showPage(Page.COMPANION) } })
             }
         }

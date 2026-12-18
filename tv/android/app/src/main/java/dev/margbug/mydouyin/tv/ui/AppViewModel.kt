@@ -5428,16 +5428,27 @@ internal fun modeSupportsSearch(mode: Mode, info: ModeInfo? = null): Boolean {
 
 internal fun modeSearchButtonLabel(info: ModeInfo): String = "搜索${info.label}"
 
+/** Plugin manifest capabilities behind the core's login endpoints (`internal/plugin/types.go`). */
+internal const val CAP_QR_LOGIN = "qr_login"
+internal const val CAP_COOKIE_AUTH = "cookie_auth"
+
+private fun ModeInfo?.declares(capability: String) = this?.capabilities?.any { it.equals(capability, ignoreCase = true) } == true
+
 /** Modes with a direct QR / device-code login flow on TV; others use phone cookie import or companion sync. */
 internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {
     if (mode == Mode.TVBOX || mode == Mode.LIVE || mode == Mode.TIKTOK || mode == Mode.FANQIE || mode == Mode.DONGPIAN) {
         return false
     }
-    if (info?.isPlugin == true || mode !in Mode.entries) {
-        return info?.capabilities?.any { it.equals("qr_auth", ignoreCase = true) } == true
-    }
+    if (info?.isPlugin == true || mode !in Mode.entries) return info.declares(CAP_QR_LOGIN)
     return true
 }
+
+/**
+ * A plugin takes a pasted cookie when its manifest says so, or declares nothing (the core's rule in
+ * `pluginMode.Auth`). The manifest is in /modes from the start, before the core builds the plugin (#994).
+ */
+internal fun pluginSupportsCookieImport(mode: Mode, info: ModeInfo?): Boolean =
+    (info?.isPlugin == true || mode !in Mode.entries) && (info?.capabilities.isNullOrEmpty() || info.declares(CAP_COOKIE_AUTH))
 
 private const val UPDATE_STALE_MS = 2 * 60 * 1000L
 
