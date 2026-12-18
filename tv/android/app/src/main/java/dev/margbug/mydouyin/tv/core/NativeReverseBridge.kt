@@ -290,6 +290,17 @@ class NativeReverseBridge(
         runCatching { clearDouyinCookies(CookieManager.getInstance()) }
     }
 
+    /**
+     * Loads the Douyin page the core reads through afresh on its next call, in the same view. A read Douyin held
+     * back for its verification leaves its captcha in that page, at the hidden view's size, and every read asked
+     * there later answers held back again (internal/dy pageGet sees the captcha, or waits it out), however the
+     * user passed the verification in the app's visible page (#761).
+     */
+    internal fun reloadDouyinPage() {
+        val current = pageUrl ?: return
+        if (current == VERIFIED_DOUYIN || WebLoginSite.DOUYIN.allowsNavigation(current)) pageUrl = null
+    }
+
     internal fun discardDouyinLogin() {
         verifiedLogin?.destroy()
         verifiedLogin = null

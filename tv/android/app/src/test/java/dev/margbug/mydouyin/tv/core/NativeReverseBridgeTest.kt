@@ -213,6 +213,25 @@ class NativeReverseBridgeTest {
     }
 
     @Test
+    @Config(sdk = [28], shadows = [CountingWebView::class])
+    fun aPassedVerificationLoadsTheDouyinPageAfreshInTheSameView() = runBlocking {
+        CountingWebView.loads.clear()
+        val bridge = NativeReverseBridge(RuntimeEnvironment.getApplication(), CoreClient(CoreEndpoint("http://localhost/", "")), this)
+        val feed = "https://www.douyin.com/?recommend=1"
+        val first = bridge.loadedPage(feed)
+        assertSame(first, bridge.loadedPage(feed))
+        assertEquals("a read runs again in the page already open", listOf(feed), CountingWebView.loads.toList())
+
+        bridge.reloadDouyinPage()
+        assertSame(first, bridge.loadedPage(feed))
+        assertEquals(listOf(feed, feed), CountingWebView.loads.toList())
+        assertSame(first, bridge.loadedPage(feed))
+        assertEquals(listOf(feed, feed), CountingWebView.loads.toList())
+        bridge.stop()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
     @Config(sdk = [23], shadows = [LoadingWebView::class])
     fun douyinDoesNotAdvertiseAudioWorkletToOldWebViews() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
@@ -237,6 +256,20 @@ class NativeReverseBridgeTest {
             bridge.stop()
             shadowOf(Looper.getMainLooper()).idle()
         }
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [CountingWebView::class])
+    fun reloadingLeavesOtherSitesPagesAlone() = runBlocking {
+        CountingWebView.loads.clear()
+        val bridge = NativeReverseBridge(RuntimeEnvironment.getApplication(), CoreClient(CoreEndpoint("http://localhost/", "")), this)
+        val tiktok = WebLoginSite.TIKTOK.loginUrl
+        bridge.loadedPage(tiktok)
+        bridge.reloadDouyinPage()
+        bridge.loadedPage(tiktok)
+        assertEquals(listOf(tiktok), CountingWebView.loads.toList())
+        bridge.stop()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
