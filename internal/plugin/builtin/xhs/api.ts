@@ -390,6 +390,7 @@ export interface FetchResult {
   status: number;
   text: string;
   headers: Headers;
+  url: string; // 跟随跳转后的最终地址
 }
 
 async function rawFetch(
@@ -406,7 +407,7 @@ async function rawFetch(
   });
   parseSetCookie(resp.headers);
   const text = await resp.text();
-  return { status: resp.status, text, headers: resp.headers };
+  return { status: resp.status, text, headers: resp.headers, url: resp.url || url };
 }
 
 // 对 edith/so 业务域的签名请求；api 须为 path（自动接 host 前缀）。
@@ -1267,7 +1268,7 @@ function safeJSON(s: string): any {
 
 // notePageCard 读笔记网页的服务端渲染（window.__INITIAL_STATE__），键名转成 /feed 的
 // 下划线写法。/feed 被风控拦（verifytype=301）时网页照样给全文和图片（2026-12-18 实测）。
-// 笔记已删时网页跳 /404，noteDetailMap 为空，返回 null。
+// 笔记已删或不可见时网页跳 /404（error_code=300031），抛 -510；拿不到页面状态时返回 null。
 export async function notePageCard(noteID: string, xsecToken?: string): Promise<any> {
   const url = `${apiBase(WWW)}/explore/${noteID}?xsec_token=${encodeURIComponent(xsecToken || "")}&xsec_source=pc_search`;
   const res = await rawFetch("GET", url, {
@@ -1276,6 +1277,9 @@ export async function notePageCard(noteID: string, xsecToken?: string): Promise<
     "Accept-Language": ACCEPT_LANGUAGE_BIZ,
     Referer: WWW + "/",
   });
+  if (/^https?:\/\/[^/?]+\/404\b/.test(res.url)) {
+    throw new ApiError("xhs: 笔记不存在或暂时无法浏览", res.status, -510);
+  }
   const mark = "window.__INITIAL_STATE__=";
   const i = res.text.indexOf(mark);
   if (i < 0) return null;

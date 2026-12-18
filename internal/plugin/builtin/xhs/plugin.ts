@@ -770,7 +770,12 @@ async function fetchNoteCard(noteID: string, xsecToken?: string, playback = fals
     const item = Array.isArray(data?.items) ? data.items[0] : null;
     nc = item?.note_card || item || null;
   } catch (e) {
-    if (e instanceof ApiError && e.verify) nc = await notePageCard(noteID, xsecToken).catch(() => null);
+    if (e instanceof ApiError && e.verify) {
+      nc = await notePageCard(noteID, xsecToken).catch((pe) => {
+        if (pe instanceof ApiError && pe.code === -510) throw pe;
+        return null;
+      });
+    }
     if (!nc) throw mapErr(e);
   }
   if (nc) cacheNote(noteID, nc, epoch);
