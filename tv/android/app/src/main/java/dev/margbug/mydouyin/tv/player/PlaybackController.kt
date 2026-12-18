@@ -233,6 +233,8 @@ class PlaybackController(
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!switching && !playWhenReady) isPlaying = false
+            // The end of an episode with the next one queued behind it ([queueNext]).
+            if (!switching && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) fireEnded()
             syncAudioService()
         }
         override fun onPlaybackStateChanged(state: Int) {
@@ -285,7 +287,9 @@ class PlaybackController(
             p.playWhenReady = false
             p.stop()
             p.clearMediaItems()
+            p.pauseAtEndOfMediaItems = false
         }
+        queuedSessionId = null
         isPlaying = false
         if (!keepAudioService) stopAudioService()
     }
@@ -423,6 +427,7 @@ class PlaybackController(
         AudioPlaybackService.detach(serviceBridge)
         player?.release()
         player = null
+        queuedSessionId = null
         session = null
         measuredAspect = null
         manualLandscape = null
@@ -500,9 +505,13 @@ class PlaybackController(
             resumeAtMs = p.currentPosition.coerceAtLeast(0)
             resumePlaying = play ?: p.playWhenReady
             diagnostics.record("$event @${resumeAtMs}ms")
+            // A rebuild while the next episode of the series loads keeps the series' frame state: the
+            // stage stays dark with its loading pill instead of flashing the series poster (#1028).
+            val seriesFrame = preserveSeriesFrame
             releaseForRebuild(p)
             player = null
             resume()
+            preserveSeriesFrame = seriesFrame
         }
         return true
     }
@@ -906,13 +915,52 @@ class PlaybackController(
                 it.addAnalyticsListener(DecoderSizeWatch(::onDecoderSizeUnsupported))
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
+                queuedSessionId = null
             }
+    }
+
+    /** The core session of the episode loaded behind the one playing ([queueNext]), if any. */
+    private var queuedSessionId: String? = null
+
+    /**
+     * Loads [next], the episode auto-play goes on to, behind the one playing (#1028). The player
+     * buffers it before this one ends and pauses at the end instead of moving on; [open] on [next]
+     * then plays it from that buffer on the same player. Opening it the usual way started its stream
+     * from nothing at the end of each episode, holding its first frame for seconds on a TV.
+     */
+    fun queueNext(next: PlaySession) {
+        val p = player ?: return
+        val s = session ?: return
+        if (switching || s.isLive || next.source != s.source || next.id != s.id || next.sessionId == s.sessionId) return
+        if (queuedSessionId == next.sessionId) return
+        dropQueued()
+        p.addMediaSource(mediaSource(next))
+        p.pauseAtEndOfMediaItems = true
+        queuedSessionId = next.sessionId
+    }
+
+    /** Takes the queued episode out of the player, or only the one of [sessionId] when it is given. */
+    fun dropQueued(sessionId: String? = null) {
+        val queued = queuedSessionId ?: return
+        if (sessionId != null && sessionId != queued) return
+        queuedSessionId = null
+        val p = player ?: return
+        p.pauseAtEndOfMediaItems = false
+        if (p.mediaItemCount > p.currentMediaItemIndex + 1) p.removeMediaItems(p.currentMediaItemIndex + 1, p.mediaItemCount)
     }
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
         syncAudioGain(s, settings())
         applyBackgroundState(p, s)
-        if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
+        val queued = queuedSessionId == s.sessionId && p.mediaItemCount > p.currentMediaItemIndex + 1
+        queuedSessionId = null
+        p.pauseAtEndOfMediaItems = false
+        if (queued) {
+            // Into what the player has buffered of it already; the episode that ended goes.
+            val next = p.currentMediaItemIndex + 1
+            p.seekTo(next, resumeAtMs)
+            p.removeMediaItems(0, next)
+        } else if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
         p.setPlaybackSpeed(rate)
         p.playWhenReady = resumePlaying
         p.prepare()
@@ -1133,6 +1181,8 @@ class PlaybackController(
         markEpisodeWatched()
         reportProgress(finished = true, flush = true)
         onEnded()
+        // Not going on to the queued episode (the sleep timer, 自动连播 off): play must not reach it.
+        dropQueued()
         syncAudioService()
     }
 

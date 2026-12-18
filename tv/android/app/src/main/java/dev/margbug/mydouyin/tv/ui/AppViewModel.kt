@@ -3010,6 +3010,7 @@ class AppViewModel internal constructor(
                     loadRelatedWorks()
                 }
                 prefetchNext()
+                queueAutoplayEpisode()
             }
         } else {
             closeCorePlayAsync(s.sessionId)
@@ -3434,6 +3435,7 @@ class AppViewModel internal constructor(
                 result.onSuccess { s ->
                     if (inShortFeed && nextPrefetchRequest()?.let(::prefetchKey) == key) {
                         storePrefetched(key, s)
+                        queueAutoplayEpisode()
                     } else {
                         closeCorePlayAsync(s.sessionId)
                     }
@@ -3443,6 +3445,18 @@ class AppViewModel internal constructor(
         }
         prefetchInFlight[key] = flight
         flight.start()
+    }
+
+    /**
+     * Loads the 红果 episode auto-play goes on to, once resolved, behind the one playing, so the
+     * handoff plays from the player's buffer instead of starting its stream at the end (#1028).
+     */
+    private fun queueAutoplayEpisode() {
+        val s = playback.session ?: return
+        if (s.source != Mode.HONGGUO || !inShortFeed || inEmbeddedFeed || (touchRouting && !settings.autoplayNext)) return
+        val next = nextPlaybackAfterEnd(s, isShortFeed = true, autoplayNext = settings.autoplayNext) as? EndOfPlaybackAction.Episode ?: return
+        val req = nextPrefetchRequest()?.takeIf { it.episodeIndex == next.index } ?: return
+        prefetched[prefetchKey(req)]?.let(playback::queueNext)
     }
 
     private fun storePrefetched(key: String, session: PlaySession) {
@@ -3461,6 +3475,8 @@ class AppViewModel internal constructor(
 
     private fun closeCorePlayAsync(sessionId: String) {
         if (sessionId.isBlank()) return
+        // Its stream ends with the session: the player must not go on to it.
+        playback.dropQueued(sessionId)
         val c = client ?: return
         viewModelScope.launch { runCatching { c.closePlay(sessionId) } }
     }
