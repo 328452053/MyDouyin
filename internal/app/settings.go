@@ -2550,6 +2550,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			s.row("YouTube 默认剧场模式", "打开视频自动铺满窗口并收起侧栏", func() {
 				ui.Switch(c.Key("ytTheater"), &a.ytTheater).Label(tl("默认剧场模式开关"))
 			})
+			a.ytBlockedRow(c, s.row)
 			s.row("YouTube 空降助手", "按 SponsorBlock 社区标注跳过赞助、片头片尾，各类别的处理与 B 站空降助手共用", func() {
 				prefs := readYTPrefs(a.ytDir()) // before YouTube has opened
 				if a.yt != nil {

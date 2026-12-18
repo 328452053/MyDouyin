@@ -63,6 +63,8 @@ type Client struct {
 	owners          map[string]owner // by author name, see FillOwners
 	accounts        []SavedAccount   // the logins kept, see accounts.go
 	activeID        string           // the saved account the session is
+	hidden          Hidden           // see hidden.go
+	hiddenSaveMu    sync.Mutex       // one write of youtube-hidden.json at a time
 
 	nowFn func() time.Time
 }
@@ -97,6 +99,7 @@ func New(cfg Config) *Client {
 	}
 	c.loadSavedSession()
 	c.loadSavedAccounts()
+	c.loadHidden()
 	return c
 }
 
@@ -207,10 +210,15 @@ func (c *Client) postInnerTube(ctx context.Context, path string, body map[string
 	return out, nil
 }
 
-// Home returns the signed-in account's recommendations (FEwhat_to_watch).
-// YouTube gives anonymous visitors, and accounts with watch history paused,
-// an empty home, so they get the topic channels interleaved instead.
+// Home returns the signed-in account's recommendations (FEwhat_to_watch),
+// less what it hid (Hidden). YouTube gives anonymous visitors, and
+// accounts with watch history paused, an empty home, so they get the topic
+// channels interleaved instead.
 func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error) {
+	return c.dropHidden(c.home(ctx, continuation))
+}
+
+func (c *Client) home(ctx context.Context, continuation string) (FeedPage, error) {
 	if p, ok, err := c.relatedFeed(ctx, continuation); ok {
 		return p, err
 	}
@@ -235,8 +243,13 @@ func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error
 // TopicFeed returns a topic channel's wall. The wall is a fixed set of
 // shelves with no continuation, so once it runs out the feed carries on
 // through the related videos of its first video. The live channel stops at
-// its wall: what YouTube relates to a live stream is mostly not live.
+// its wall: what YouTube relates to a live stream is mostly not live. What
+// the account hid (Hidden) is left out.
 func (c *Client) TopicFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
+	return c.dropHidden(c.topicFeed(ctx, browseID, continuation))
+}
+
+func (c *Client) topicFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
 	if p, ok, err := c.relatedFeed(ctx, continuation); ok {
 		return p, err
 	}

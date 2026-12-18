@@ -228,3 +228,96 @@ func TestYTSponsorSkipsUndoesAndOffers(t *testing.T) {
 		t.Fatalf("片头 offer = %q", yp.sponsor.offer)
 	}
 }
+
+// stubYTHiding hides as *yt.Client does, keeping what it was asked.
+type stubYTHiding struct {
+	*stubYTService
+	mu            sync.Mutex
+	notInterested []string
+	blocked       []yt.SubChannel
+	removed       []string
+}
+
+func (s *stubYTHiding) NotInterested(_ context.Context, v yt.Video, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notInterested = append(s.notInterested, v.ID+"|"+v.FeedbackToken)
+	return nil
+}
+
+func (s *stubYTHiding) BlockChannel(id, name string, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.blocked = slices.DeleteFunc(s.blocked, func(c yt.SubChannel) bool { return c.ID == id })
+	if on {
+		s.blocked = append(s.blocked, yt.SubChannel{ID: id, Name: name})
+	}
+	return nil
+}
+
+func (s *stubYTHiding) Hidden() yt.Hidden {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return yt.Hidden{Channels: slices.Clone(s.blocked)}
+}
+
+func (s *stubYTHiding) RemoveFromHistory(_ context.Context, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removed = append(s.removed, token)
+	return nil
+}
+
+func TestYTCardMenuHidesAndRemovesHistory(t *testing.T) {
+	t.Parallel()
+	svc := &stubYTHiding{stubYTService: &stubYTService{
+		hasSession: true,
+		homeFn: func(context.Context, string) (yt.FeedPage, error) {
+			return yt.FeedPage{Items: []yt.Video{
+				{ID: "aaaaaaaaaaa", Title: "Dull pick", FeedbackToken: "tok-ni", ChannelID: "UCann"},
+				{ID: "bbbbbbbbbbb", Title: "Loud pick", ChannelID: "UCbob", Author: "Bob"},
+				{ID: "ccccccccccc", Title: "Keep pick", ChannelID: "UCcat"},
+			}}, nil
+		},
+		libraryFn: func(_ context.Context, bid, _ string) (yt.FeedPage, error) {
+			if bid != yt.BrowseHistory {
+				return yt.FeedPage{}, nil
+			}
+			return yt.FeedPage{Items: []yt.Video{{ID: "ddddddddddd", Title: "Seen it", FeedbackToken: "tok-h"}}}, nil
+		},
+	}}
+	a := newYT758App(t, svc)
+	tt := newTester(a)
+	a.switchMode(modeYouTube)
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("Dull pick") })
+
+	choose := func(card, item string) {
+		t.Helper()
+		if err := tt.RightClick(card); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatalf("%v, menu %q", err, tt.Menu())
+		}
+		tt.Frame()
+	}
+	choose("Dull pick", "不感兴趣")
+	choose("Loud pick", "不看此频道")
+	waitYTPost(t, a, tt, func() bool { return !tt.HasText("Dull pick") && !tt.HasText("Loud pick") && tt.HasText("Keep pick") })
+	svc.mu.Lock()
+	ni, blocked := slices.Clone(svc.notInterested), slices.Clone(svc.blocked)
+	svc.mu.Unlock()
+	if !slices.Equal(ni, []string{"aaaaaaaaaaa|tok-ni"}) || len(blocked) != 1 || blocked[0] != (yt.SubChannel{ID: "UCbob", Name: "Bob"}) {
+		t.Fatalf("不感兴趣 %q, blocked %+v", ni, blocked)
+	}
+
+	a.ytSelectRoot(ytRootMine)
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("Seen it") && tt.HasText("清空本地观看记录") })
+	choose("Seen it", "从观看记录中移除")
+	waitYTPost(t, a, tt, func() bool { return !tt.HasText("Seen it") })
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if !slices.Equal(svc.removed, []string{"tok-h"}) {
+		t.Fatalf("history removal sent %q", svc.removed)
+	}
+}

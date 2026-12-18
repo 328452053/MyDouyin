@@ -399,6 +399,9 @@ func (a *app) ytMineView(c *ui.Context, y *ytApp) {
 					}
 				}
 			})
+			if y.showingHistory() && a.ytActionPill(c, "yt-mine-clear", "清空本地观看记录", false) {
+				a.ytClearLocalHistory()
+			}
 			l := y.mineFeed(y.mineTab)
 			a.ytRefreshBtn(c, "yt-mine-refresh", l.loading && len(l.items) == 0, func() {
 				a.ytLoadMine(y.mineTab, true)
@@ -583,7 +586,7 @@ func (a *app) ytVideoCard(c *ui.Context, y *ytApp, v yt.Video) ui.Element {
 	wrap := ui.Column(c).AlignItems(ui.Stretch).Gap(8)
 	wrap.Children(func() {
 		mainBtn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(tl(v.Title))
-		a.coverMenu(mainBtn, y.img, v.Cover, "YouTube", v.Title, v.ID)
+		a.ytCardMenu(mainBtn, y, v)
 		mainBtn.Children(func() {
 			// A Short's cover is its 9:16 frame: shown whole on black, not cropped to a sliver.
 			coverBg, coverFit := pal.well, ui.Cover

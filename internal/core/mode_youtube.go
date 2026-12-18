@@ -61,6 +61,8 @@ type ytMode struct {
 	comments map[string]string // video → its comments' first token
 	replies  map[string]string // comment ID → its replies' first token
 	channels []yt.SubChannel   // the subscribed channels, 订阅's channel filter
+	tokens   map[string]string // video → its card's feedback token (yt.Video.FeedbackToken)
+	removed  map[string]bool   // videos taken out of 观看记录 here
 
 	frames *adaptCache[*SeekPreview] // a played video's seek preview, by ID
 }
@@ -78,7 +80,7 @@ func newYTMode(e *env) (adapter, error) {
 		e: e, svc: svc, sign: newYTSigner(e, svc), stream: (*PlayScope).Stream,
 		allowAV1: av1, preferH264: !av1,
 		devCodes: map[string]string{}, comments: map[string]string{}, replies: map[string]string{},
-		frames: newAdaptCache[*SeekPreview](8),
+		frames: newAdaptCache[*SeekPreview](8), tokens: map[string]string{}, removed: map[string]bool{},
 	}, nil
 }
 
@@ -181,7 +183,57 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if err != nil {
 		return FeedPage{}, m.err(err)
 	}
+	m.noteTokens(p.Items)
 	return FeedPage{Items: m.cards(p.Items), NextCursor: p.Continuation, HasMore: p.Continuation != ""}, nil
+}
+
+// noteTokens keeps the feedback tokens of vs's cards: 不感兴趣 on a
+// recommendation, 从观看记录中移除 in the history.
+func (m *ytMode) noteTokens(vs []yt.Video) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.tokens) > 2000 {
+		clear(m.tokens)
+	}
+	for _, v := range vs {
+		if v.FeedbackToken != "" {
+			m.tokens[v.ID] = v.FeedbackToken
+		}
+	}
+}
+
+// historyPage is a page of 观看记录 less what was taken out of it here,
+// which YouTube can take a while to drop.
+func (m *ytMode) historyPage(p yt.FeedPage) yt.FeedPage {
+	m.noteTokens(p.Items)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p.Items = slices.DeleteFunc(p.Items, func(v yt.Video) bool { return m.removed[v.ID] })
+	return p
+}
+
+// ytHiding is what *yt.Client keeps out of the recommendations, and takes
+// out of the watch history.
+type ytHiding interface {
+	NotInterested(ctx context.Context, v yt.Video, on bool) error
+	BlockChannel(id, name string, on bool) error
+	RemoveFromHistory(ctx context.Context, token string) error
+}
+
+// RemoveHistory takes id out of 观看记录 on YouTube too, by its card's
+// token, as DELETE /hub/history asks; 观看记录 leaves it out from now on.
+func (m *ytMode) RemoveHistory(id string) error {
+	m.mu.Lock()
+	m.removed[id] = true
+	token := m.tokens[id]
+	m.mu.Unlock()
+	h, ok := m.svc.(ytHiding)
+	if !ok || token == "" || !m.svc.HasSession() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ytTimeout)
+	defer cancel()
+	return m.err(h.RemoveFromHistory(ctx, token))
 }
 
 // subscriptions is 订阅: the newest uploads of every channel subscribed,
@@ -262,6 +314,9 @@ func (m *ytMode) library(ctx context.Context, cursor string) (FeedPage, error) {
 		if err != nil {
 			return FeedPage{}, m.err(err)
 		}
+		if bid == yt.BrowseHistory {
+			p = m.historyPage(p)
+		}
 		next := ""
 		if p.Continuation != "" {
 			next = bid + "|" + p.Continuation
@@ -285,6 +340,9 @@ func (m *ytMode) library(ctx context.Context, cursor string) (FeedPage, error) {
 		go func() {
 			defer wg.Done()
 			p, err := m.svc.LibraryFeed(ctx, l.id, "")
+			if l.id == yt.BrowseHistory {
+				p = m.historyPage(p)
+			}
 			errs[i] = err
 			sh := Shelf{ID: l.id, Title: l.title, Aspect: Aspect16x9, Items: m.cards(p.Items)}
 			if p.Continuation != "" {
@@ -1014,6 +1072,9 @@ func vttStamp(d time.Duration) string {
 }
 
 func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, error) {
+	if in.Action == "dislike" || in.Action == "block" {
+		return m.hide(ctx, in)
+	}
 	if !m.svc.HasSession() {
 		return PlayActions{}, ErrNeedLogin("登录 YouTube 后才能点赞、订阅")
 	}
@@ -1061,6 +1122,32 @@ func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, err
 		return PlayActions{}, m.err(err)
 	}
 	return act, nil
+}
+
+// hide is 不感兴趣 (dislike: video ID) and 不看此频道 (block: channel
+// AuthorID), or with On false their undoing. They are kept on this device,
+// signed in or not; 不感兴趣 also tells YouTube where the card allows it.
+func (m *ytMode) hide(ctx context.Context, in Interaction) (PlayActions, error) {
+	h, ok := m.svc.(ytHiding)
+	if !ok {
+		return PlayActions{}, ErrUnsupported("YouTube 暂不能屏蔽推荐")
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	var err error
+	if in.Action == "block" {
+		err = h.BlockChannel(in.AuthorID, "", in.On)
+	} else {
+		m.mu.Lock()
+		token := m.tokens[in.ID]
+		m.mu.Unlock()
+		err = h.NotInterested(ctx, yt.Video{ID: in.ID, FeedbackToken: token}, in.On)
+	}
+	if err != nil {
+		return PlayActions{}, m.err(err)
+	}
+	signed := m.svc.HasSession()
+	return PlayActions{CanLike: signed, CanCollect: signed, CanFollow: signed}, nil
 }
 
 // CollectFolders is 稍后观看 and the account's playlists, each saying

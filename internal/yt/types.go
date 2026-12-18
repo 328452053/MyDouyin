@@ -80,6 +80,10 @@ type Video struct {
 	Description    string
 	IsLive         bool
 	IsShort        bool
+	// FeedbackToken is the token of the TV card's own dismissal, sent to
+	// YouTube's feedback endpoint: 不感兴趣 on a recommendation, 从观看记录中
+	// 移除 in the history. "" where the card offers none.
+	FeedbackToken string
 }
 
 // CardKey keeps a mix distinct from its seed and different songs in the same list distinct.
