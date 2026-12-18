@@ -3117,6 +3117,24 @@ func (a *app) settingsNetworkBody(s *settingsUI) {
 
 func (a *app) settingsKeysBody(s *settingsUI) {
 	c := s.c
+	s.group("", func() {
+		preset := a.keyPreset()
+		note := map[keyPreset]string{
+			presetMerged: "WASD 与 ↑↓←→ 同为切换视频与快退 / 快进",
+			presetSplit:  "W / S 切换视频，A / D 快退 / 快进（按住 D 倍速）；↑ / ↓ 调音量，← / → 调倍速",
+			presetCustom: "已单独修改其中的键；选一个方案可整体重设",
+		}[preset]
+		s.row("WASD 与方向键方案", note, func() {
+			if preset == presetCustom {
+				ui.Text(c, tl(keyPresetLabels[presetCustom])).FontSize(12).FontWeight(600).TextColor(pal.accent).SingleLine()
+			}
+			opts := []string{keyPresetLabels[presetMerged], keyPresetLabels[presetSplit]}
+			s.seg("keys-preset", "WASD 与方向键方案", keyPresetLabels[preset], opts, func(v string) {
+				a.applyKeyPreset(keyPreset(slices.Index(opts, v)))
+			})
+		})
+	})
+	ui.Box(c).Height(12)
 	ui.Row(c.Key("keys-search-wrap")).Height(34).PaddingX(12).Gap(8).Radius(9).Margin(0, 0, 10, 0).AlignItems(ui.Center).
 		Background(pal.searchTint).Border(1, onOff(c.Focused(a.settingsKeyBox), pal.focusBorder, pal.searchBorder)).Children(func() {
 		ui.TextInputBase(c.Key("keys-search"), &a.settingsKeyQuery).Bind(&a.settingsKeyBox).Grow(1).

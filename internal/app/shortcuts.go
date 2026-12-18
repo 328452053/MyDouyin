@@ -720,6 +720,88 @@ func (a *app) resetKeys() {
 	a.toast = "已恢复默认快捷键"
 }
 
+// keyPreset is a 「WASD 与方向键方案」 of 快捷键 (#1005): the keys of
+// presetActs, set at once.
+type keyPreset uint8
+
+const (
+	presetMerged keyPreset = iota // the defaults: WASD and the arrows alike step and seek
+	presetSplit                   // WASD step and seek, the arrows turn the volume and the speed
+	presetCustom                  // neither, as after one of their keys changed alone
+)
+
+var keyPresetLabels = [...]string{presetMerged: "默认（合并）", presetSplit: "分离", presetCustom: "自定义"}
+
+// presetActs are the actions a keyPreset binds.
+var presetActs = [...]keyActionID{actPrev, actNext, actSeekBack, actSeekForward, actVolumeUp, actVolumeDown, actSpeedDown, actSpeedUp}
+
+// splitLeads are presetSplit's WASD and arrows, one to an action.
+var splitLeads = map[keyActionID]ui.Key{
+	actPrev: ui.KeyW, actNext: ui.KeyS, actSeekBack: ui.KeyA, actSeekForward: ui.KeyD,
+	actVolumeUp: ui.KeyUp, actVolumeDown: ui.KeyDown, actSpeedDown: ui.KeyLeft, actSpeedUp: ui.KeyRight,
+}
+
+// presetKeys is the keys p binds each of presetActs to. presetSplit keeps
+// the defaults that are neither WASD nor an arrow, as Shift + = and [ ].
+func presetKeys(p keyPreset) map[keyActionID][]keyCombo {
+	lead := func(k keyCombo) bool {
+		for _, l := range splitLeads {
+			if k == (keyCombo{0, l}) {
+				return true
+			}
+		}
+		return false
+	}
+	out := map[keyActionID][]keyCombo{}
+	for _, id := range presetActs {
+		defaults := keyActions[id].keys
+		if p != presetSplit {
+			out[id] = defaults
+			continue
+		}
+		keys := []keyCombo{{0, splitLeads[id]}}
+		for _, k := range defaults {
+			if !lead(k) {
+				keys = append(keys, k)
+			}
+		}
+		out[id] = keys
+	}
+	return out
+}
+
+// keyPreset is the preset presetActs' keys are, presetCustom for neither.
+func (a *app) keyPreset() keyPreset {
+	for _, p := range []keyPreset{presetMerged, presetSplit} {
+		keys := presetKeys(p)
+		if !slices.ContainsFunc(presetActs[:], func(id keyActionID) bool { return !slices.Equal(a.bound(id).combos, keys[id]) }) {
+			return p
+		}
+	}
+	return presetCustom
+}
+
+// applyKeyPreset binds presetActs to p's keys, which every other action
+// they would clash with yields. The keys save as any bound in 快捷键 do,
+// each still free to change.
+func (a *app) applyKeyPreset(p keyPreset) {
+	b := a.snapshotBindings()
+	keys := presetKeys(p)
+	for _, id := range presetActs {
+		b[id] = bind(keys[id])
+	}
+	for _, id := range presetActs {
+		for _, k := range keys[id] {
+			for _, other := range keyOwners(&b, id, actNone, k) {
+				b[other] = bind(slices.DeleteFunc(slices.Clone(b[other].combos), func(c keyCombo) bool { return c == k }))
+			}
+		}
+	}
+	a.setKeyBindings(b)
+	a.keyRec = nil
+	a.toast = onOff(p == presetSplit, "已切换为分离方案：WASD 管播放，方向键管音量与倍速", "已切换为默认方案：WASD 与方向键同为切换与快退 / 快进")
+}
+
 func (a *app) searchKeys(c *ui.Context, textFocused bool) {
 	zoomed := a.split.on && !a.split.detached && a.split.zoomed
 	mode := a.mode
