@@ -83,11 +83,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewModelScope
 import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.DanmakuItem
 import dev.margbug.mydouyin.tv.core.DanmakuMode
-import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
@@ -144,12 +142,10 @@ import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.reservationOnly
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import kotlin.math.abs
@@ -1104,6 +1100,13 @@ private fun ShortDrawerSheet(vm: AppViewModel, session: PlaySession, card: Media
             // The recommend feed opens the drama on its own at the episode picked (iOS `openDramaBinge`).
             onPick = { if (host.embedded) vm.openDramaBinge(it) else vm.playEpisode(it) },
             onDismiss = host.closeSheet,
+            batch = if (session.isLive || vm.client == null) null else {
+                // What is saved already is known before anything is ticked (#1068).
+                LaunchedEffect(Unit) { vm.downloads.refresh() }
+                EpisodeBatch(episodeSaveStates(vm.downloads.items, session.source, card?.id ?: session.id)) { picked ->
+                    vm.downloads.enqueue(picked.map { episodeDownloadRequest(session, card, it) })
+                }
+            },
         )
         return
     }
@@ -1156,28 +1159,10 @@ private fun moreActions(vm: AppViewModel, session: PlaySession, card: MediaCard?
     danmaku = if (session.danmaku.supported) ({ DanmakuSection(vm) }) else null,
 )
 
+/** 下载当前集 goes through the same queue as 多选 (#1068). */
 private fun enqueueDownload(vm: AppViewModel, session: PlaySession, card: MediaCard?) {
-    val core = vm.client ?: return vm.showToast("离线下载暂不可用")
-    val request = DownloadRequest(
-        source = session.source,
-        id = card?.id ?: session.id,
-        title = session.title.ifBlank { card?.title.orEmpty() },
-        author = session.author.ifBlank { card?.author.orEmpty() },
-        cover = session.cover.ifBlank { card?.cover.orEmpty() },
-        aspect = if (session.isVertical) "9:16" else "16:9",
-        episodeIndex = session.currentEpisodeIndex,
-        episodeId = session.episodes.getOrNull(session.currentEpisodeIndex)?.id.orEmpty(),
-    )
-    vm.viewModelScope.launch {
-        try {
-            withContext(Dispatchers.IO) { core.enqueueDownload(request) }
-            vm.showToast("已加入离线下载")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            vm.showToast("加入离线下载失败，请稍后重试")
-        }
-    }
+    val episode = session.episodes.firstOrNull { it.index == session.currentEpisodeIndex }
+    vm.downloads.enqueue(listOf(episodeDownloadRequest(session, card, episode)))
 }
 
 private fun share(context: Context, session: PlaySession, card: MediaCard?) {

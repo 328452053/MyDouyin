@@ -131,6 +131,7 @@ import dev.margbug.mydouyin.tv.DeepLink
 import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
 import dev.margbug.mydouyin.tv.ui.phone.EpisodeSwitchCue
+import dev.margbug.mydouyin.tv.ui.phone.offlineEpisodes
 import dev.margbug.mydouyin.tv.ui.phone.pendingEpisode
 import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
 import dev.margbug.mydouyin.tv.ui.phone.PhoneRoute
@@ -2423,9 +2424,16 @@ class AppViewModel internal constructor(
     /** Offline downloads, kept current by `download.updated`. */
     internal val downloads = DownloadsStore(viewModelScope, { client }, { showToast(it) })
 
-    /** Plays a finished download from the core's loopback file server, without asking the platform again. */
+    /** A drama's finished downloads while one of them plays, so its next episode plays from disk too (#1068). */
+    private var offlineDrama: List<DownloadItem>? = null
+
+    /**
+     * Plays a finished download from the core's loopback file server, without asking the platform again. A drama's
+     * other finished episodes come along as its episodes, so auto-play and the picker go on offline (#1068).
+     */
     internal fun openDownload(item: DownloadItem) {
         val c = client ?: return
+        val drama = offlineEpisodes(downloads.items, item).takeIf { eps -> eps.size > 1 && eps.any { it.jobId == item.jobId } }
         val card = MediaCard(
             source = item.source,
             id = item.id,
@@ -2447,9 +2455,11 @@ class AppViewModel internal constructor(
             isVertical = card.isVertical,
             streamUrl = item.fileUrl.ifEmpty { c.downloadFileUrl(item.jobId) },
             streamType = item.streamType,
+            episodes = drama?.map { Episode(index = it.episodeIndex, id = it.episodeId, title = "第 ${it.episodeIndex + 1} 集") }.orEmpty(),
             currentEpisodeIndex = item.episodeIndex,
         )
         resolveJob?.cancel()
+        offlineDrama = drama
         playbackQueue = null
         liveList = null
         playOrigin = card
@@ -2979,6 +2989,7 @@ class AppViewModel internal constructor(
     private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
         val c = client ?: return
         episodeSwitch.resolving(request)
+        offlineDrama = null
         stopReaderAudio()
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
@@ -3097,6 +3108,10 @@ class AppViewModel internal constructor(
 
     fun playEpisode(index: Int) {
         val s = playback.session ?: return
+        offlineDrama?.takeIf { s.sessionId.isEmpty() && it.first().id == s.id }?.let { drama ->
+            drama.firstOrNull { it.episodeIndex == index }?.let(::openDownload)
+            return
+        }
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
         episodeSwitch.begin(s.id, ep.index)
