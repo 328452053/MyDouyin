@@ -342,6 +342,7 @@ var (
 	pinKeyName        = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
 	seeThroughKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧[ / ⌘⇧]", "Ctrl + Shift + [ / ]")
 	zoomKeyName       = onOff(runtime.GOOS == "darwin", "⌘= / ⌘- / ⌘0", "Ctrl + = / - / 0")
+	refreshKeyName    = onOff(runtime.GOOS == "darwin", "F5 / ⌘R", "F5 / Ctrl + R")
 )
 
 // keyGroups are 快捷键's lists: the keys that cannot be bound, then the
@@ -361,7 +362,7 @@ var keyGroups = []struct {
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
 	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actAppMute, actBoss, actStealth, actGlobalPlay, actGlobalMute}},
-	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actVideoMute, actNotInterested, actRecommend}},
+	{"抖音 / TikTok", []fixedKey{{refreshKeyName, "刷新推荐、精选、关注、直播等当前列表"}}, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actVideoMute, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
 	{"哔哩哔哩", []fixedKey{{"F5", "刷新首页、动态等当前列表或搜索结果"}}, []keyActionID{
@@ -370,6 +371,7 @@ var keyGroups = []struct {
 		actBiliDanmaku, actBiliMute, actBiliLater, actBiliFollow,
 		actBiliPrev, actBiliNext, actBiliAutoNext, actBiliBack,
 	}},
+	{"YouTube", []fixedKey{{refreshKeyName, "刷新首页、订阅、直播等当前列表或搜索结果"}}, nil},
 	{"番茄小说阅读", nil, []keyActionID{actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage, actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind, actFQComments, actFQParaBubbles}},
 	{"聚合直播", []fixedKey{
 		{"1 / 2 / 3 / 4", "独听对应画面（其他画面静音，再按恢复）"},

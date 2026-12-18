@@ -242,6 +242,9 @@ type page struct {
 	covers       coverShape // the shape of the covers Douyin serves this list, which its cards take
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
+	// loadedAt is when the list's first batch came since it was last
+	// emptied: shown again listStaleAfter later, it loads anew (#1010).
+	loadedAt time.Time
 
 	// A video played from 引力场 plays over its source's list, which fetches
 	// for both (playFromOrbit); fromGen is the source's gen then: refreshed
@@ -4109,6 +4112,9 @@ func (a *app) more(p *page) {
 				return
 			}
 			p.msg, p.done, p.verified, p.verifyHold = "", len(vs) == 0, false, false
+			if p.loadedAt.IsZero() {
+				p.loadedAt = a.clockNow()
+			}
 			prevLen := len(p.list)
 			existing := make(map[string]bool, len(p.list))
 			for _, s := range p.list {
@@ -4451,6 +4457,9 @@ func (a *app) root(r *page) {
 	}
 	delete(a.stacks, r)
 	a.pages, a.sheet, a.paused = pages, nil, pages[len(pages)-1].paused
+	if switched && len(pages) == 1 {
+		a.refreshStale(r)
+	}
 	if switched && a.mode == modeDouyin && pages[len(pages)-1].plays() {
 		a.resetModeSpeedToDefault(modeDouyin)
 	}
@@ -4479,6 +4488,36 @@ func (a *app) refresh(p *page) {
 	a.fill()
 }
 
+// listStaleAfter is how long a list of covers is kept: shown again later, it
+// loads anew, so that 直播 drops rooms that ended long ago and 精选 and
+// 关注 show what is new (#1010).
+const listStaleAfter = 20 * time.Minute
+
+// refreshStale empties p, for it to load anew, where it shows its covers
+// and was loaded listStaleAfter ago or more; a page playing a video, as
+// 推荐 always does, is left as it is.
+func (a *app) refreshStale(p *page) {
+	if p == nil || !p.grid || p.playing || p.restart == nil || p.loadedAt.IsZero() ||
+		a.clockNow().Sub(p.loadedAt) < listStaleAfter {
+		return
+	}
+	a.empty(p)
+}
+
+// refreshKey is F5 and ⌘R (Ctrl+R) in 抖音 (#1010): the list showing loads
+// anew, as its 刷新 button does; over a video played from covers it does
+// nothing, as the video plays on.
+func (a *app) refreshKey() {
+	if len(a.pages) == 0 {
+		return
+	}
+	p := a.cur()
+	if p.restart == nil && p != a.feed && p != a.ttFeed || p.grid && p.playing {
+		return
+	}
+	a.refresh(p)
+}
+
 // empty drops p's list, which loads anew once p shows.
 func (a *app) empty(p *page) {
 	p.gen++
@@ -4488,6 +4527,7 @@ func (a *app) empty(p *page) {
 	p.verified = false
 	p.emptyBatches = 0
 	p.skipRun = 0
+	p.loadedAt = time.Time{}
 	for _, s := range p.list {
 		a.release(s)
 	}

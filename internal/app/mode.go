@@ -924,6 +924,9 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 	a.resumeMainMode(next, returning)
 	if a.isShortVideo() && len(a.pages) > 0 {
 		a.paused = a.cur().paused
+		if len(a.pages) == 1 { // back on a root's covers kept from long ago (#1010)
+			a.refreshStale(a.cur())
+		}
 		a.fill()
 	}
 	if a.mode != modeXimalaya && a.xmBgActive() {
@@ -1502,6 +1505,7 @@ func (a *app) enterMode(m appMode) {
 		}
 	case modeYouTube:
 		a.ensureYT()
+		a.ytRefreshStale()
 		a.ytEnsureActiveLoaded()
 		a.ytPrewarm()
 	case modeRenren:

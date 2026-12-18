@@ -594,6 +594,24 @@ func (a *app) view(c *ui.Context) {
 			}
 		})
 	}
+	// F5 and ⌘R (Ctrl+R) load the list showing anew in 抖音 and YouTube as
+	// in MyBili (#1010); a video playing plays on. Plain R rotates the video.
+	var refresh func()
+	switch a.mode {
+	case modeDouyin, modeTikTok:
+		refresh = a.refreshKey
+	case modeYouTube:
+		refresh = a.ytRefreshKey
+	}
+	if refresh != nil && !modalOpen && !textFocused {
+		key := func() {
+			if !c.ShortcutRepeated() {
+				refresh()
+			}
+		}
+		c.OnShortcut(0, ui.KeyF5, key)
+		c.OnShortcut(ui.Cmd, ui.KeyR, key)
+	}
 	if a.mode == modeLive && !modalOpen && !textFocused {
 		a.liveKeys(c)
 	}
@@ -1488,6 +1506,10 @@ func (a *app) topBar(c *ui.Context, p *page) {
 					}
 					if p == a.feed {
 						a.feedViewToggle(c)
+					}
+				} else if p.restart != nil { // 精选, 关注, 直播 and the other lists, as 推荐 (#1010)
+					if refreshIconButton(c.Key("list-refresh"), 16, pal.muted, "刷新列表").Tooltip(tl("刷新列表")).Clicked() {
+						a.refresh(p)
 					}
 				}
 				if p == a.follow { // 综合排序 as Douyin orders it, or 最新发布 first (#227), plus 全部/直播中/视频 filter (#467)
