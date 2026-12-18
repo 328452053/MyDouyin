@@ -4826,7 +4826,7 @@ func (a *app) prepare(s *slot) {
 		}
 	}
 	var preload *media.WarmVideo
-	refreshForbidden := a.mode == modeDouyin && !isLocalVideo(v)
+	refetch := a.videoRefetch(v)
 	if v.Live == nil && a.preload.matches(s, videoQuality(v, quality).URL) {
 		preload = a.preload.asset
 		a.preload = nextVideo{}
@@ -4836,8 +4836,8 @@ func (a *app) prepare(s *slot) {
 		var freshAt time.Time
 		var liveRefreshErr error
 		var refreshedVideo *dy.Video
-		if cached && v.Live == nil && v.ID != "" && v.PlayURL == "" && a.c != nil {
-			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
+		if cached && v.Live == nil && v.ID != "" && v.PlayURL == "" && refetch != nil {
+			if fv, ferr := refetch(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
 				refreshedVideo = &fv
 			}
@@ -4898,11 +4898,12 @@ func (a *app) prepare(s *slot) {
 				pl, err = a.build(ctx, v, quality, resume, 0, nil)
 			}
 		}
-		// Signed CDN addresses can expire in a long-lived feed too. Preflight
-		// already tried the backup URLs. Refresh the detail at most once.
-		expired := refreshForbidden && errors.Is(err, media.ErrSourceForbidden)
-		if err != nil && (cached || expired) && refreshedVideo == nil && v.Live == nil && v.ID != "" && a.c != nil && ctx.Err() == nil {
-			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
+		// Signed CDN addresses can expire in a long-lived feed too, Douyin's
+		// and TikTok's (#1063). Preflight already tried the backup URLs.
+		// Refresh the detail at most once.
+		expired := errors.Is(err, media.ErrSourceForbidden)
+		if err != nil && (cached || expired) && refreshedVideo == nil && v.Live == nil && v.ID != "" && refetch != nil && ctx.Err() == nil {
+			if fv, ferr := refetch(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
 				refreshedVideo = &fv
 				pl, err = a.build(ctx, v, quality, resume, from, nil)
