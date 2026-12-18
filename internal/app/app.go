@@ -2535,7 +2535,20 @@ func (a *app) togglePipAlwaysOnTop() {
 }
 
 // minSpeed and maxSpeed bound the speed; the menus' speeds are presets in it.
-const minSpeed, maxSpeed = 0.25, 4.0
+const minSpeed = 0.25
+
+var maxSpeed = fastestSpeed(runtime.GOOS)
+
+// fastestSpeed is the fastest goos's players keep the picture moving at.
+// Above 3x, 3.01x already, Windows' IMFMediaEngine shows key frames alone,
+// a picture every second or more for a Douyin video, as its clock and sound
+// run on: it stops at the speed menu's 3x there (#1043).
+func fastestSpeed(goos string) float64 {
+	if goos == "windows" {
+		return 3
+	}
+	return 4
+}
 
 // setSpeed plays m's videos at s, kept within the bounds to the hundredth,
 // and the ones to come; the other modes keep their own (#217). What is not a

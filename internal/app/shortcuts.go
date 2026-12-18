@@ -911,14 +911,20 @@ func (a *app) stepKeys(c *ui.Context, step func(d int)) {
 }
 
 // defaultBoostRate is what a held → plays at when unconfigured, and boostRates
-// are the selectable choices in 设置 → 播放 (#518).
+// are the selectable choices in 设置 → 播放 (#518): allBoostRates up to
+// maxSpeed, no 4x on Windows (#1043).
 const defaultBoostRate = 2
 
-var boostRates = []float64{1.5, 2, 2.5, 3, 4}
+var (
+	allBoostRates = []float64{1.5, 2, 2.5, 3, 4}
+	boostRates    = slices.DeleteFunc(slices.Clone(allBoostRates), func(r float64) bool { return r > maxSpeed })
+)
 
+// normalizeBoostRate is r where it is a choice, a 4x saved on another
+// platform at maxSpeed, and anything else defaultBoostRate.
 func normalizeBoostRate(r float64) float64 {
-	if slices.Contains(boostRates, r) {
-		return r
+	if slices.Contains(allBoostRates, r) {
+		return min(r, maxSpeed)
 	}
 	return defaultBoostRate
 }
