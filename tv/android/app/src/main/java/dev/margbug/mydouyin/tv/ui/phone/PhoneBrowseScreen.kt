@@ -411,7 +411,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                         RankedPosterRail(vm, section.title, section.items, onClick = open, onLongClick = longPress)
                     }
                     is PhoneBrowseSection.Rail -> item(key = "rail:${section.shelf.id}:$index") {
-                        ShelfRail(vm, section.shelf, open, longPress)
+                        ShelfRail(vm, section.shelf, open, longPress) { vm.loadMoreShelf(mode, tab.id, section.shelf.id) }
                     }
                     is PhoneBrowseSection.MultiLive -> item(key = "multilive") {
                         MultiLiveCallout(section.rooms, onOpen = { open(section.rooms.first()) })
@@ -451,7 +451,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
 }
 
 @Composable
-private fun LoadMoreNearEnd(listState: LazyListState, key: String, cursor: String, loadMore: () -> Unit) {
+internal fun LoadMoreNearEnd(listState: LazyListState, key: String, cursor: String, loadMore: () -> Unit) {
     val current by rememberUpdatedState(loadMore)
     LaunchedEffect(listState, key, cursor) {
         snapshotFlow {
@@ -475,11 +475,13 @@ private fun GridHeader(vm: AppViewModel, section: PhoneBrowseSection.Grid) {
 }
 
 @Composable
-private fun ShelfRail(vm: AppViewModel, shelf: Shelf, open: (MediaCard) -> Unit, longPress: (MediaCard) -> Unit) {
+private fun ShelfRail(vm: AppViewModel, shelf: Shelf, open: (MediaCard) -> Unit, longPress: (MediaCard) -> Unit, loadMore: () -> Unit) {
     val railStyle = phoneCardStyleFor(vm.mode, hongguoList = false, sample = shelf.items.firstOrNull()).inRail()
+    val rowState = rememberLazyListState()
+    if (shelf.hasMore) LoadMoreNearEnd(rowState, shelf.id, shelf.cursor, loadMore)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PhoneSectionHeader(shelf.title)
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(shelf.items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { _, card ->
                 PhoneEditorialCard(
                     vm, railStyle, card,

@@ -2027,6 +2027,33 @@ class AppViewModel internal constructor(
         }
     }
 
+    private val loadingShelves = mutableSetOf<String>()
+
+    /**
+     * Appends the next page of the shelf [shelfId] in [m]'s [channel]: its cursor pages it as a feed's
+     * does, such as each of YouTube 媒体库's playlists (#758) or a MyTV 发现 category.
+     */
+    fun loadMoreShelf(m: Mode, channel: String, shelfId: String) {
+        val c = client ?: return
+        val key = feedKey(m, channel)
+        val st = feeds[key] ?: return
+        val shelf = st.load.valueOrNull?.shelves?.firstOrNull { it.id == shelfId } ?: return
+        if (!shelf.hasMore || shelf.cursor.isEmpty() || !loadingShelves.add("$key|$shelfId")) return
+        val cursor = shelf.cursor
+        viewModelScope.launch {
+            val next = runCatching { c.feed(m, channel, cursor, st.filter) }
+            loadingShelves.remove("$key|$shelfId")
+            val current = feeds[key] ?: return@launch
+            val page = current.load.valueOrNull ?: return@launch
+            val p = next.getOrElse { return@launch showError(it) }
+            val shelves = page.shelves.map {
+                if (it.id != shelfId || it.cursor != cursor) it
+                else it.copy(items = dedupCards(it.items, p.items), hasMore = p.hasMore && p.nextCursor.isNotEmpty(), cursor = p.nextCursor)
+            }
+            feeds[key] = current.copy(load = Load.Ready(page.copy(shelves = shelves)))
+        }
+    }
+
     /** Appends the next page for a grid or short feed, if its current request still owns the feed. */
     fun loadMore(m: Mode, channel: String) {
         val c = client ?: return
