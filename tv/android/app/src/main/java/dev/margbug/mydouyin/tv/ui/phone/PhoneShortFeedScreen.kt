@@ -726,7 +726,7 @@ private fun ShortBottomChrome(
                 onFollow = { vm.interact(InteractAction.FOLLOW) },
                 onLike = { vm.interact(InteractAction.LIKE) },
                 onComments = { host.openDrawer(ShortDrawerTab.COMMENTS) },
-                onCollect = { vm.interact(InteractAction.COLLECT) },
+                onCollect = vm::collectFromPlayer,
                 onEpisodes = { host.openDrawer(ShortDrawerTab.EPISODES) },
                 onShare = host.openOptions,
                 onListen = if (card != null && listenTitleFor(card) != null) vm::startFeedListening else null,

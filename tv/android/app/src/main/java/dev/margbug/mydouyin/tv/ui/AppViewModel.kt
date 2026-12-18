@@ -27,6 +27,8 @@ import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
+import dev.margbug.mydouyin.tv.core.CollectFolder
+import dev.margbug.mydouyin.tv.core.CollectFolderCreate
 import dev.margbug.mydouyin.tv.core.Comment
 import dev.margbug.mydouyin.tv.core.CommentPage
 import dev.margbug.mydouyin.tv.core.CompanionPeer
@@ -72,6 +74,7 @@ import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvboxSources
 import dev.margbug.mydouyin.tv.core.VerifyChallenge
+import dev.margbug.mydouyin.tv.core.WATCH_LATER_FOLDER
 import dev.margbug.mydouyin.tv.core.WebDavPatch
 import dev.margbug.mydouyin.tv.core.WebDavView
 import dev.margbug.mydouyin.tv.core.WebLoginSite
@@ -3715,6 +3718,80 @@ class AppViewModel internal constructor(
                 ?: ""
         }
 
+    /** 收藏 on a player: YouTube picks 稍后观看 or a playlist (#758), every other mode toggles its collect. */
+    fun collectFromPlayer() {
+        if (playback.session?.source == Mode.YOUTUBE) openCollectFolders() else interact(InteractAction.COLLECT)
+    }
+
+    /** The 加入播放列表 picker for the playing YouTube video (#758); null while it is closed. */
+    internal var collectFolderPicker by mutableStateOf<CollectFolderPicker?>(null)
+        private set
+
+    /** 收藏 on a YouTube video: a picker of 稍后观看 and the account's playlists, each saying whether it holds the video. */
+    fun openCollectFolders() {
+        val s = playback.session ?: return
+        val c = client ?: return
+        collectFolderPicker = CollectFolderPicker(s.source, s.id)
+        if ((remote as? RemoteState.Modal)?.kind != ModalKind.COLLECT_FOLDERS) intent(UiIntent.OpenModal(ModalKind.COLLECT_FOLDERS))
+        viewModelScope.launch {
+            val loaded = runCatching { c.collectFolders(s.source, s.id) }.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+            updateCollectFolderPicker(s.id) { it.copy(folders = loaded) }
+        }
+    }
+
+    /** Puts the video in [folder] or takes it out, at once on screen; a failure puts it back and says why. */
+    fun toggleCollectFolder(folder: CollectFolder) {
+        val p = collectFolderPicker ?: return
+        val c = client ?: return
+        if (folder.id in p.pending) return
+        val on = !folder.contains
+        updateCollectFolderPicker(p.videoId) { it.withFolder(folder.id, on).copy(pending = it.pending + folder.id) }
+        viewModelScope.launch {
+            runCatching { c.interact(InteractRequest(p.source, p.videoId, InteractAction.COLLECT, on, folderId = folder.id)) }
+                .onSuccess { a ->
+                    updateCollectFolderPicker(p.videoId) { it.copy(pending = it.pending - folder.id) }
+                    // The player's 收藏 shows 稍后观看, as a plain collect does.
+                    val s = playback.session
+                    if (folder.id == WATCH_LATER_FOLDER && s?.source == p.source && s.id == p.videoId) playback.updateActions(s.actions.copy(collected = a.collected))
+                    feeds.remove(feedKey(p.source, "library"))
+                    showToast(if (on) "已加入「${folder.title}」" else "已从「${folder.title}」移除")
+                }
+                .onFailure { e ->
+                    updateCollectFolderPicker(p.videoId) { it.withFolder(folder.id, !on).copy(pending = it.pending - folder.id) }
+                    showError(e, prefix = if (on) "加入「${folder.title}」失败：" else "移出「${folder.title}」失败：")
+                }
+        }
+    }
+
+    /** Makes a playlist named [title] holding the video, and lists it checked. */
+    fun createCollectFolder(title: String) {
+        val p = collectFolderPicker ?: return
+        val c = client ?: return
+        val name = title.trim()
+        if (name.isEmpty() || p.creating) return
+        updateCollectFolderPicker(p.videoId) { it.copy(creating = true) }
+        viewModelScope.launch {
+            runCatching { c.createCollectFolder(p.source, CollectFolderCreate(name, id = p.videoId)) }
+                .onSuccess { f ->
+                    val made = f.copy(title = f.title.ifEmpty { name }, contains = true)
+                    updateCollectFolderPicker(p.videoId) { picker ->
+                        picker.copy(creating = false, folders = picker.folders.valueOrNull?.let { Load.Ready(it + made) } ?: picker.folders)
+                    }
+                    feeds.remove(feedKey(p.source, "library"))
+                    showToast("已新建「${made.title}」并加入")
+                }
+                .onFailure { e ->
+                    updateCollectFolderPicker(p.videoId) { it.copy(creating = false) }
+                    showError(e, prefix = "新建播放列表失败：")
+                }
+        }
+    }
+
+    /** Applies [change] to the picker while it is still open on [videoId]. */
+    private fun updateCollectFolderPicker(videoId: String, change: (CollectFolderPicker) -> CollectFolderPicker) {
+        collectFolderPicker?.takeIf { it.videoId == videoId }?.let { collectFolderPicker = change(it) }
+    }
+
     private fun actionToast(source: Mode, action: InteractAction, a: PlayActions) = when (action) {
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"
         InteractAction.COLLECT -> if (source == Mode.XIMALAYA) {
@@ -4747,6 +4824,7 @@ class AppViewModel internal constructor(
     fun closeModal() {
         phoneRemoteLoginMode = null
         dynamicPost = null
+        collectFolderPicker = null
         intent(UiIntent.CloseModal)
     }
 

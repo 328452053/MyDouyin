@@ -65,6 +65,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcon
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
+import dev.margbug.mydouyin.tv.ui.designsystem.YouTubeProgressRed
 import dev.margbug.mydouyin.tv.ui.designsystem.modeAccentFor
 import dev.margbug.mydouyin.tv.ui.designsystem.rememberPhoneHaptics
 import dev.margbug.mydouyin.tv.ui.formatCountCN
@@ -367,11 +368,13 @@ internal fun LandscapeVideoCard(vm: AppViewModel, card: MediaCard, cover: String
     val danmaku = card.extraCount("danmakuCount")
     PhoneCard(modifier, shape = RoundedCornerShape(MyDouyinRadius.tile), borderColor = Color.Transparent) {
         Column {
+            val progress = card.progressFraction().takeIf { it > 0f }
+            val youtube = card.source == Mode.YOUTUBE
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
                 MediaArtworkView(
                     cover, "${card.source.id}/${card.id}", Modifier.fillMaxSize(), title = card.title,
                     shape = RoundedCornerShape(topStart = MyDouyinRadius.tile, topEnd = MyDouyinRadius.tile),
-                    progress = card.progressFraction().takeIf { it > 0f },
+                    progress = progress.takeUnless { youtube },
                 )
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
@@ -392,6 +395,12 @@ internal fun LandscapeVideoCard(vm: AppViewModel, card: MediaCard, cover: String
                     }
                     Spacer(Modifier.weight(1f))
                     if (card.durationSec > 0) PhoneText(formatTime(card.durationSec.toLong()), style = PhoneTypography.badge, color = Color.White, maxLines = 1)
+                }
+                // YouTube's red watch bar runs along the thumbnail's bottom edge, over the scrim (#758).
+                if (youtube && progress != null) {
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.3f))) {
+                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(YouTubeProgressRed))
+                    }
                 }
             }
             Column(Modifier.padding(horizontal = 7.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {

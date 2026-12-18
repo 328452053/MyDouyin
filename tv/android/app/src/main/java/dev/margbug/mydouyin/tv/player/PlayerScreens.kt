@@ -1360,7 +1360,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                             } else {
                                 if (s.actions.collected) "已收藏" else "收藏"
                             }
-                            item { PillButton(collectLabel, { vm.interact(InteractAction.COLLECT) }, selected = s.actions.collected, leading = "★") }
+                            item { PillButton(collectLabel, vm::collectFromPlayer, selected = s.actions.collected, leading = "★") }
                         }
                         if (s.actions.canFollow) {
                             val followLabel = listOf(if (s.actions.followed) "已关注" else "关注", s.author).filter { it.isNotEmpty() }.joinToString(" ")
@@ -2642,7 +2642,7 @@ internal fun shortFeedButtons(
 }
 
 private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
-    is DockAction.Interact -> interact(action.action)
+    is DockAction.Interact -> if (action.action == InteractAction.COLLECT) collectFromPlayer() else interact(action.action)
     DockAction.DownloadCover -> downloadCover(sessionCoverUrl(playback.session))
     DockAction.ShareVideo -> shareCurrentVideo()
     DockAction.DownloadVideo -> toggleVideoDownload()
