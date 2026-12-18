@@ -1396,7 +1396,7 @@ private fun SubtitleSection(vm: AppViewModel, s: PlaySession) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DanmakuSection(vm: AppViewModel) {
+internal fun DanmakuSection(vm: AppViewModel) {
     val settings = vm.settings
     SwitchRow("弹幕", if (settings.danmakuBlock.isEmpty()) "显示视频弹幕" else "已屏蔽 ${settings.danmakuBlock.size} 个关键词", settings.danmakuEnabled) { on ->
         vm.updateSettings { it.copy(danmakuEnabled = on) }

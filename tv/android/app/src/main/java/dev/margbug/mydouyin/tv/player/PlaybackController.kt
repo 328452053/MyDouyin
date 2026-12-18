@@ -163,6 +163,9 @@ class PlaybackController(
     /** The live room's newest chat lines (at most [MAX_LIVE_CHAT]) for the phone player's 弹幕 tab. */
     var liveChatItems by mutableStateOf<List<DanmakuItem>>(emptyList())
         private set
+    /** The VOD danmaku fetched so far, for the short feed's 弹幕 tab (#1019). */
+    var vodDanmaku by mutableStateOf(VodDanmaku())
+        private set
     /** Texts of live comments sent here, whose echo from the room is left out once (#864). */
     private val liveEchoes = ArrayDeque<String>()
     /**
@@ -245,6 +248,7 @@ class PlaybackController(
         closeLive()
         closeCoreSession()
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         liveChatItems = emptyList()
         liveEchoes.clear()
         loadedSegments.clear()
@@ -291,6 +295,7 @@ class PlaybackController(
         firstFrameJob = null
         closeLive()
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         loadedSegments.clear()
         switching = true
         preserveSeriesFrame = true
@@ -413,6 +418,7 @@ class PlaybackController(
         error = null
         cues = null
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         liveChatItems = emptyList()
         liveEchoes.clear()
         speedOverride = null
@@ -881,6 +887,7 @@ class PlaybackController(
 
     private fun loadOverlays(s: PlaySession) {
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         liveChatItems = emptyList()
         liveEchoes.clear()
         loadedSegments.clear()
@@ -908,12 +915,19 @@ class PlaybackController(
         val seg = (positionMs / SEGMENT_MS).toInt()
         for (i in seg..seg + 1) {
             if (!loadedSegments.add(i)) continue
+            vodDanmaku = vodDanmaku.of(s.sessionId).let { it.copy(pending = it.pending + i) }
             scope.launch {
-                val items = runCatching { client()?.danmaku(s.danmaku.endpoint, i) }.getOrNull() ?: run {
+                val items = runCatching { client()?.danmaku(s.danmaku.endpoint, i) }.getOrNull()
+                val current = vodDanmaku.takeIf { it.sessionId == s.sessionId }
+                if (current != null) vodDanmaku = current.copy(pending = current.pending - i)
+                if (items == null) {
                     loadedSegments.remove(i)
                     return@launch
                 }
-                if (session?.sessionId == s.sessionId) danmaku.add(items)
+                if (session?.sessionId == s.sessionId) {
+                    danmaku.add(items)
+                    vodDanmaku = vodDanmaku.of(s.sessionId).copy(items = danmaku.loaded())
+                }
             }
         }
     }

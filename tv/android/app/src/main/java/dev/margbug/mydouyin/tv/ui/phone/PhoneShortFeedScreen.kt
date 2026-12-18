@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.DanmakuItem
+import dev.margbug.mydouyin.tv.core.DanmakuMode
 import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -1050,7 +1051,21 @@ private fun ShortDrawerSheet(vm: AppViewModel, session: PlaySession, card: Media
     val swipe = if (session.source == Mode.DOUYIN && vm.commentSwipeGestures) {
         CommentSwipe(if (canOpenCreatorPage(session, card)) vm::openCurrentPlayerCreator else null)
     } else null
-    PhoneCommentsSheet(controller, core, vm::startVerification, swipe) { host.closeSheet() }
+    PhoneCommentsSheet(controller, core, vm::startVerification, swipe, danmakuTab(vm, session)) { host.closeSheet() }
+}
+
+/** The 弹幕 tab beside the comments of a video with VOD danmaku (#1019): the lines fetched for it, blocked words left out. */
+@Composable
+private fun danmakuTab(vm: AppViewModel, session: PlaySession): DanmakuTab? {
+    if (!session.danmaku.supported || session.danmaku.mode != DanmakuMode.VOD) return null
+    val pb = vm.playback
+    val fetched = pb.vodDanmaku.takeIf { it.sessionId == session.sessionId }
+    return DanmakuTab(
+        items = fetched?.items.orEmpty().filterNot { pb.danmaku.isBlocked(it.text) },
+        loading = fetched == null || fetched.pending.isNotEmpty(),
+        emptyText = if (session.episodes.size > 1) "本集暂无弹幕" else "这个视频暂无弹幕",
+        onSeek = pb::seekTo,
+    )
 }
 
 private fun moreActions(vm: AppViewModel, session: PlaySession, card: MediaCard?, context: Context, toggleClean: () -> Unit) = ShortMoreActions(
@@ -1067,6 +1082,7 @@ private fun moreActions(vm: AppViewModel, session: PlaySession, card: MediaCard?
     onDislike = if (canDislike(session)) ({ vm.dislikeDouyinVideo() }) else null,
     onSleepTimer = vm::openSleepTimerModal,
     sleepLabel = sleepTimerButtonLabel(vm.sleepTimer.state),
+    danmaku = if (session.danmaku.supported) ({ DanmakuSection(vm) }) else null,
 )
 
 private fun enqueueDownload(vm: AppViewModel, session: PlaySession, card: MediaCard?) {
