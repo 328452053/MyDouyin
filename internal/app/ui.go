@@ -579,6 +579,8 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.escape()
 	})
+	// Before the player's ?, which it takes while 界面快捷键提示 are on (#1004).
+	a.keyHintKeys(c, modalOpen || textFocused || c.FocusTakesText())
 	a.playerKeys(c, modalOpen || textFocused, false)
 	// A mouse's back button goes back, after the player's keys: bound to an
 	// action there (#331), the first shortcut registered takes it.
@@ -850,6 +852,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.brandMenu(c, a.brandMenuLeft())
 	a.zoomBadge(c)
+	a.keyHintCard(c)
 	px, py, over := root.PointerPosition()
 	a.edgeDock(c, px, py, over, a.leftEdge(modalOpen) == leftEdgeModeDock)
 	a.modeDropZone(c)
@@ -1511,6 +1514,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 			}
 			in := ui.TextInputBase(c.Key("search"), &a.query).Bind(&a.searchBox).Grow(1).MinWidth(0).
 				Placeholder(tl(hint)).FontSize(13.5).Label(tl("搜索"))
+			a.keyBadge(c, in, actFocusSearch)
 			if in.Submitted() {
 				a.search(a.query)
 			} else if in.Changed() {
@@ -2973,7 +2977,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					if fit != nil {
 						place(fitDirect, func() { a.fitButton(c, "fit", fit) })
 					}
-					if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
+					theater := iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏"))
+					a.keyBadge(c, theater, actTheater)
+					if theater.Clicked() {
 						a.toggleTheater()
 					}
 					place(rotate, func() { a.rotateVideoButton(c) })
@@ -2981,7 +2987,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						a.barMore(c, extra)
 					}
 					full := a.fullScreen()
-					if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
+					fb := iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏"))
+					a.keyBadge(c, fb, actFullscreen)
+					if fb.Clicked() {
 						a.toggleFullScreen()
 					}
 				})
@@ -2991,7 +2999,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				if a.paused {
 					icon, label = iconPlay, "播放"
 				}
-				if iconButton(c.Key("toggle"), icon, 16, white, label).Clicked() {
+				tb := iconButton(c.Key("toggle"), icon, 16, white, label)
+				a.keyBadge(c, tb, actPlayPause)
+				if tb.Clicked() {
 					if !a.blurClick.consumeClick(a.clockNow()) {
 						a.toggle()
 					}
@@ -3026,7 +3036,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					// A local video's are those saved beside it: shown, never sent.
 					if !a.isTikTok() && (!local || s.sidecars != nil && len(s.sidecars.danmaku) > 0) {
 						place(danmaku, func() {
-							if chip(c.Key("danmaku"), "弹幕", a.dmShows(a.shortMode())).Clicked() {
+							dm := chip(c.Key("danmaku"), "弹幕", a.dmShows(a.shortMode()))
+							a.keyBadge(c, dm, actDanmaku)
+							if dm.Clicked() {
 								a.toggleStageDanmaku(a.shortMode())
 							}
 							a.danmakuSettingsButton(c, "dm-set", &a.dmSettingsOpen, func() {
@@ -3061,8 +3073,12 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			ui.Box(c).MinWidth(1).Grow(1)
 			groups[2] = group("toggle-group").Children(func() {
 				place(toggles, func() {
-					if !live && toggleChip(c.Key("next"), "连播", a.autoNext).Clicked() {
-						a.autoNext = !a.autoNext
+					if !live {
+						next := toggleChip(c.Key("next"), "连播", a.autoNext)
+						a.keyBadge(c, next, actAutoNext)
+						if next.Clicked() {
+							a.autoNext = !a.autoNext
+						}
 					}
 					if !live && ordered && toggleChip(c.Key("reverse"), "倒序", a.reverseNext).Clicked() {
 						a.reverseNext = !a.reverseNext
@@ -3071,7 +3087,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						a.setSkipLive(true)
 						a.toast = "已开启跳过直播，可在「设置 → 播放」关闭"
 					}
-					if toggleChip(c.Key("clear"), "清屏", a.clear).Clicked() {
+					clear := toggleChip(c.Key("clear"), "清屏", a.clear)
+					a.keyBadge(c, clear, actClear)
+					if clear.Clicked() {
 						a.setClear(!a.clear)
 					}
 				})
@@ -3097,6 +3115,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						on := a.later[s.v.ID]
 						label := onOff(on, "移出稍后再看", "稍后再看")
 						b := iconButton(c.Key("later"), onOff(on, iconLaterOn, iconLater), 17, onOff(on, vid.accent, white), label).Tooltip(tl(label))
+						a.keyBadge(c, b, actLater)
 						if a.laterBusy[s.v.ID] {
 							b.Opacity(0.5)
 						} else if b.Clicked() {
@@ -4742,6 +4761,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 			ab := ui.ButtonBase(c.Key("avatar")).Absolute().Top(0).Left(0).FocusRing(false).Label(tl(onOff(works, "TA的作品", "作者主页"))).
 				Radius(999).Border(2, white)
 			ab.Children(func() { a.avatar(c, vid, s.v.Avatar, s.v.Author, avatarSize) })
+			a.keyBadge(c, ab, actAuthor)
 			if ab.Clicked() {
 				switch {
 				case !works:
@@ -4774,6 +4794,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 				Left(left).Bottom(0).Size(badge, badge).Radius(badge/2).Center().FocusRing(false).Label(tl("关注作者")).
 				Background(vid.accent).Border(1.5, white)
 			fb.Children(func() { ui.Icon(c, iconPlus).Size(12, 12).TextColor(white) })
+			a.keyBadge(c, fb, actFollow)
 			if busy {
 				fb.Opacity(0.55)
 			} else if fb.Clicked() {
@@ -4785,13 +4806,18 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		}
 		shares := count(s.v.Shares)
 		if s.v.Live == nil { // a room has no counts, nor comments the client reads
-			if action("like", iconHeartFill, onOff(s.v.Liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(s.v.Liked, vid.accent, white)).Clicked() {
+			like := action("like", iconHeartFill, onOff(s.v.Liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(s.v.Liked, vid.accent, white))
+			a.keyBadge(c, like, actLike)
+			if like.Clicked() {
 				a.like(s)
 			}
-			if action("comments", iconComment, "评论", count(s.v.Comments), white).Clicked() {
+			comments := action("comments", iconComment, "评论", count(s.v.Comments), white)
+			a.keyBadge(c, comments, actComments)
+			if comments.Clicked() {
 				a.toggleVideoSheet(s, sheetTabComments)
 			}
 			collect := action("collects", iconStar, onOff(s.v.Saved, "取消收藏", "收藏"), count(s.v.Collects), onOff(s.v.Saved, starColor, white))
+			a.keyBadge(c, collect, actCollect)
 			if s.saving {
 				collect.Opacity(0.55)
 			} else if collect.Clicked() {

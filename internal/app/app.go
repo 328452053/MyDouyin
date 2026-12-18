@@ -549,6 +549,12 @@ type app struct {
 	turnToastsOff   bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
 	worksStepOff    bool // 打开「TA的作品」时优先切换作者作品 off: the wheel and keys step the feed until 正在播放 locates the video (#1003)
 
+	// 界面快捷键提示浮层 (#1004): off, ? only opens 设置 → 快捷键; the keys that
+	// show the hints, and one held.
+	keyHintsOff    bool
+	keyHintTrigger keyHintTrigger
+	keyHint        keyHint
+
 	// 临时单视频静音 (#980): the short videos muted for themselves, and
 	// whether the players have the sound of one now.
 	videoMutes  videoMutes

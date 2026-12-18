@@ -1171,8 +1171,8 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	default:
 		return
 	}
-	if !pip {
-		c.OnShortcut(ui.Shift, ui.KeySlash, func() { a.openSettings(settingsKeys) })
+	if !pip && !slices.Contains(a.keyHintTriggers(), questionKey) { // else keyHintKeys takes it (#1004)
+		c.OnShortcut(questionKey.mods, questionKey.key, func() { a.openSettings(settingsKeys) })
 	}
 	if s != nil && len(s.photos()) > 1 { // the seek keys go through a 图文 post's pictures
 		for id, d := range map[keyActionID]int{actSeekBack: -1, actSeekForward: 1} {
