@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -1484,6 +1485,9 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 		}
 		res, err := inst.BrowseCatalog(ctx, bq)
 		cancel()
+		if err != nil || reqPage == 1 && len(res.Cards) == 0 {
+			log.Printf("%s: search %q%s page %d: %d cards, err %v", p.id, query, list, reqPage, len(res.Cards), err)
+		}
 		a.post(func() {
 			if !a.pluginAlive(p) || l.gen != gen {
 				return

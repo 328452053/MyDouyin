@@ -426,3 +426,50 @@ func TestXHSPeoplePages(t *testing.T) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// The feed and search mix in entries that never open: a batch of notes whose
+// ID reads 00000002 in the middle (/feed answers 461, the page 账号异常) and,
+// in search, non-note entries with UUID or numeric IDs. Lists leave them out,
+// and opening one does not reach the server.
+func TestXHSListsLeaveOutEntriesThatNeverOpen(t *testing.T) {
+	var mu sync.Mutex
+	opened := 0
+	item := func(id string) string {
+		return `{"id":"` + id + `","model_type":"note","xsec_token":"T","note_card":{"type":"normal","display_title":"t` + id + `","cover":{}}}`
+	}
+	items := `[` + item("6b23c7c80000000009019698") + `,` + item("6b0ad7a1000000022a01b8b1") + `,` +
+		item("02466176-6832-4db2-a4ef-6d8c626205c7#1797575853763") + `,` + item("570590231038658872") + `]`
+	s := openXHSAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/sns/web/v1/homefeed", "/api/sns/web/v2/search/notes":
+			io.WriteString(w, `{"code":0,"success":true,"data":{"items":`+items+`}}`)
+		case "/api/sns/web/v1/feed":
+			mu.Lock()
+			opened++
+			mu.Unlock()
+			w.WriteHeader(461)
+		default:
+			io.WriteString(w, `{"code":0,"success":true,"data":{}}`)
+		}
+	}))
+	feed, err := s.HomeFeed(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	search, err := s.BrowseCatalog(t.Context(), BrowseQuery{Query: "你好", Page: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, cards := range map[string][]CatalogCard{"feed": feed.Sections[0].Cards, "search": search.Cards} {
+		if len(cards) != 1 || !strings.HasPrefix(cards[0].ID, "xhs:6b23c7c80000000009019698") {
+			t.Errorf("%s shows %+v", name, cards)
+		}
+	}
+	if _, err := s.Detail(t.Context(), "xhs:6b0ad7a1000000022a01b8b1:T"); err == nil || !strings.Contains(err.Error(), "打不开") {
+		t.Fatalf("poisoned note: %v", err)
+	}
+	if opened != 0 {
+		t.Fatalf("poisoned note reached /feed %d times", opened)
+	}
+}
