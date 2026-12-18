@@ -4,7 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyChild
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -20,6 +23,10 @@ import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.FeedPage
+import dev.margbug.mydouyin.tv.core.FilterGroup
+import dev.margbug.mydouyin.tv.core.FilterOption
+import dev.margbug.mydouyin.tv.core.SearchResponse
+import dev.margbug.mydouyin.tv.core.SearchSection
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
@@ -44,6 +51,9 @@ import org.robolectric.shadows.ShadowLooper
 
 private fun ytCard(id: String, title: String, author: String = "TechLab", authorId: String = "UC1") =
     MediaCard(Mode.YOUTUBE, id, title, subtitle = "1万次观看 · 2天前", author = author, authorId = authorId, aspect = Aspect.LANDSCAPE, durationSec = 600)
+
+/** A 1080p television, for the TV tests. */
+private const val TV = "w960dp-h540dp-land-television-xhdpi"
 
 /** The Android ends of Core's #758 YouTube features, phone and TV, against a stub Core. */
 @OptIn(ExperimentalTestApi::class)
@@ -161,5 +171,71 @@ class YouTube758WiringTest {
 
     @Test fun phoneLibraryPagesAPlaylistShelfAndPlaysFromIt() = assertPlaylistPagedAndPlays(tv = false)
 
+    @Config(qualifiers = TV)
     @Test fun tvLibraryPagesAPlaylistShelfAndPlaysFromIt() = assertPlaylistPagedAndPlays(tv = true)
+
+    // --- 搜索: YouTube's 筛选 offered in SearchSection.filters, picked by the filter parameter (f6c3e3d4)
+
+    private val searchGroups = listOf(
+        FilterGroup("upload", "上传时间", listOf(FilterOption("", "不限时间"), FilterOption("today", "今天"), FilterOption("week", "本周"))),
+        FilterGroup("sort", "排序", listOf(FilterOption("", "相关性"), FilterOption("date", "最新发布"), FilterOption("views", "播放量"))),
+        FilterGroup("type", "类型", listOf(FilterOption("", "全部"), FilterOption("video", "视频"), FilterOption("shorts", "Shorts"), FilterOption("live", "直播"))),
+    )
+
+    /** The searches sent anew, not for a next page. */
+    private fun searches() = sent("GET /api/v1/search").map { it.url }.filter { it.queryParameter("cursor").isNullOrEmpty() }
+    private fun pages() = sent("GET /api/v1/search").map { it.url }.filter { !it.queryParameter("cursor").isNullOrEmpty() }
+
+    private fun assertSearchFilters(tv: Boolean) {
+        routes["GET /api/v1/search"] = { url, _ ->
+            val shorts = url.queryParameter("filter") == "type=shorts"
+            val items = if (shorts) listOf(ytCard("s1", "只有 Shorts 的结果")) else listOf(ytCard("v1", "不筛选的结果"))
+            val section = SearchSection(Mode.YOUTUBE, label = "YouTube", items = items, nextCursor = "c2", filters = searchGroups)
+            CoreJson.encodeToString(SearchResponse.serializer(), SearchResponse(listOf(section)))
+        }
+        compose.runOnIdle {
+            vm.selectMode(Mode.YOUTUBE)
+            vm.openModeSearch(Mode.YOUTUBE)
+        }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides tv) { AppRoot(vm) } }
+        compose.runOnIdle { vm.submitSearch("硬件") }
+        await { vm.search.submission?.load is Load.Ready }
+        await { compose.onAllNodesWithText("不筛选的结果").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(null, searches().single().queryParameter("filter"))
+        // Every group has its row at once, with no 筛选 toggle to open first.
+        listOf("今天", "最新发布", "Shorts").forEach { compose.onNodeWithText(it).assertExists() }
+
+        clickPill("Shorts", tv)
+        await { compose.onAllNodesWithText("只有 Shorts 的结果").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("youtube" to "type=shorts", searches().last().run { queryParameter("mode") to queryParameter("filter") })
+        assertEquals(mapOf("type" to "shorts"), vm.search.submission?.filter)
+        if (!tv) compose.onNode(hasText("Shorts") and hasClickAction()).assertIsSelected()
+        compose.onNodeWithText("不筛选的结果").assertDoesNotExist()
+
+        // The next page keeps the filter; going back to 全部 drops it.
+        val section = vm.search.submission!!.load.valueOrNull!!.sections.single()
+        compose.runOnIdle { vm.loadMoreSearch(section) }
+        await { pages().any { it.queryParameter("filter") == "type=shorts" } }
+        assertEquals("c2", pages().last().queryParameter("cursor"))
+        clickPill("全部", tv)
+        await { searches().size == 3 && vm.search.submission?.load is Load.Ready }
+        assertEquals(null, searches().last().queryParameter("filter"))
+
+        // A new search starts unfiltered, as the desktop's does.
+        clickPill("本周", tv)
+        await { searches().last().queryParameter("filter") == "upload=week" }
+        compose.runOnIdle { vm.submitSearch("流水线") }
+        await { searches().last().queryParameter("q") == "流水线" }
+        assertEquals(null, searches().last().queryParameter("filter"))
+    }
+
+    private fun clickPill(label: String, tv: Boolean) {
+        if (tv) compose.onNode(hasClickAction() and (hasText(label) or hasAnyDescendant(hasText(label)))).performSemanticsAction(SemanticsActions.OnClick)
+        else compose.onNode(hasText(label) and hasClickAction()).performClick()
+    }
+
+    @Test fun phoneSearchNarrowsByYouTubesFilters() = assertSearchFilters(tv = false)
+
+    @Config(qualifiers = TV)
+    @Test fun tvSearchNarrowsByYouTubesFilters() = assertSearchFilters(tv = true)
 }

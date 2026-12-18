@@ -340,6 +340,8 @@ internal fun GridFilters(
     filtersExpanded: Boolean,
     toggleFilters: () -> Unit,
     sideBySide: Boolean = false,
+    /** Every group in its own row, with no toggle (a YouTube search's three, #758). */
+    allRows: Boolean = false,
     onSelect: (String, String) -> Unit,
 ) {
     if (groups.isEmpty()) return
@@ -365,14 +367,16 @@ internal fun GridFilters(
                 }
             }
         }
-        if (sideBySide && groups.size == 2) {
+        if (allRows) {
+            groups.forEach { FilterRow(it) }
+        } else if (sideBySide && groups.size == 2) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 groups.forEach { group -> Box(Modifier.weight(1f)) { FilterRow(group) } }
             }
         } else {
             groups.take(2).forEachIndexed { i, group -> FilterRow(group, i == 1 && groups.size > 2) }
         }
-        if (filtersExpanded && groups.size > 2) {
+        if (!allRows && filtersExpanded && groups.size > 2) {
             Column(Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 groups.drop(2).forEach { FilterRow(it) }
             }

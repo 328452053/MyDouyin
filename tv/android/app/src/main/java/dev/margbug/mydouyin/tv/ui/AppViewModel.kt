@@ -49,6 +49,7 @@ import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.ErrorAction
 import dev.margbug.mydouyin.tv.core.ErrorDetail
 import dev.margbug.mydouyin.tv.core.FeedPage
+import dev.margbug.mydouyin.tv.core.FilterGroup
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.InteractRequest
 import dev.margbug.mydouyin.tv.core.PlayActions
@@ -819,7 +820,15 @@ data class SearchSubmission(
     val mode: Mode?,
     val load: Load<SearchResponse> = Load.Loading,
     val loadingMoreKeys: Set<String> = emptySet(),
-)
+    /** The options picked of a single-mode search's [SearchSection.filters] (YouTube's 筛选, #758). */
+    val filter: Map<String, String> = emptyMap(),
+    /** The groups last offered, kept while a pick searches again so the bar stays put. */
+    val offered: List<FilterGroup> = emptyList(),
+) {
+    /** The filter groups to show: this answer's, or while it loads the last ones offered. */
+    val filterGroups: List<FilterGroup>
+        get() = load.valueOrNull?.sections?.firstNotNullOfOrNull { it.filters.ifEmpty { null } } ?: offered
+}
 
 /** The core's answer for a list's cursor whose pager it no longer keeps. */
 internal fun Throwable?.isCursorExpired(): Boolean = (this as? CoreException)?.detail?.code == "cursor_expired"
@@ -4086,18 +4095,25 @@ class AppViewModel internal constructor(
     }
 
     fun retrySearch() {
-        search.submission?.let { runSearch(SearchSubmission(it.query, it.mode)) }
+        search.submission?.let { runSearch(SearchSubmission(it.query, it.mode, filter = it.filter, offered = it.filterGroups)) }
+    }
+
+    /** Searches the same words again with [key]'s option [value] picked; "" is the group's default. */
+    fun setSearchFilter(key: String, value: String) {
+        val sub = search.submission ?: return
+        if (sub.mode == null || (sub.filter[key] ?: "") == value) return
+        runSearch(SearchSubmission(sub.query, sub.mode, filter = (sub.filter + (key to value)).filterValues { it.isNotEmpty() }, offered = sub.filterGroups))
     }
 
     private fun runSearch(submission: SearchSubmission) {
         val c = client ?: return
         val current = search.submission
-        if (current?.load == Load.Loading && current.query == submission.query && current.mode == submission.mode) return
+        if (current?.load == Load.Loading && current.query == submission.query && current.mode == submission.mode && current.filter == submission.filter) return
         suggestJob?.cancel()
         searchJob?.cancel()
         search = search.copy(submission = submission)
         searchJob = viewModelScope.launch {
-            val result = runCatching { c.search(submission.query, submission.mode) }
+            val result = runCatching { c.search(submission.query, submission.mode, filter = submission.filter) }
             ensureActive()
             val load = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
             val recent = (listOf(submission.query) + search.suggest.recent).distinct().take(20)
@@ -4119,8 +4135,9 @@ class AppViewModel internal constructor(
         val query = sub.query
         val mode = sub.mode
         val cursor = latest.nextCursor
+        val filter = if (mode != null) sub.filter else emptyMap()
         viewModelScope.launch {
-            val result = runCatching { c.search(query, latest.source, cursor) }
+            val result = runCatching { c.search(query, latest.source, cursor, filter) }
             val curSub = search.submission ?: return@launch
             if (owner !== searchJob || curSub.query != query || curSub.mode != mode) return@launch
             val curReady = curSub.load.valueOrNull

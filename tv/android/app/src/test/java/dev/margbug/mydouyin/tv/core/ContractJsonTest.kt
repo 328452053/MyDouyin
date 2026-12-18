@@ -789,6 +789,24 @@ class ContractJsonTest {
         assertTrue(offStream.isEnd)
     }
 
+    /** f6c3e3d4: a YouTube search section offers its 筛选 in filters (omitempty), the search's filter parameter picks. */
+    @Test
+    fun searchSectionFiltersContract() {
+        val section = CoreJson.decodeFromString(
+            SearchSection.serializer(),
+            """{"source":"youtube","label":"YouTube","items":[],"nextCursor":"c2","filters":[
+                {"key":"upload","label":"上传时间","options":[{"value":"","label":"不限时间"},{"value":"today","label":"今天"}]},
+                {"key":"sort","label":"排序","options":[{"value":"","label":"相关性"},{"value":"views","label":"播放量"}]},
+                {"key":"type","label":"类型","options":[{"value":"","label":"全部"},{"value":"shorts","label":"Shorts"},{"value":"live","label":"直播"}]}
+            ]}""",
+        )
+        assertEquals(listOf("upload", "sort", "type"), section.filters.map { it.key })
+        assertEquals(FilterOption("shorts", "Shorts"), section.filters[2].options[1])
+        val unfiltered = CoreJson.decodeFromString(SearchSection.serializer(), """{"source":"bili","label":"B站","items":[]}""")
+        assertTrue("filters are omitted by modes without them", unfiltered.filters.isEmpty())
+        assertEquals("type=shorts&sort=views", CoreClient.encodeFilter(mapOf("type" to "shorts", "sort" to "views", "upload" to "")))
+    }
+
     @Test
     fun collectFoldersContractModels() {
         val list = CoreJson.decodeFromString(

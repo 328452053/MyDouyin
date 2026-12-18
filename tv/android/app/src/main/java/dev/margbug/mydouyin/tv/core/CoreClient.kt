@@ -172,11 +172,13 @@ class CoreClient(
 
     // --- search ---
 
-    suspend fun search(query: String, mode: Mode?, cursor: String = ""): SearchResponse =
+    /** [filter] picks among a single-mode section's [SearchSection.filters]; empty searches unfiltered. */
+    suspend fun search(query: String, mode: Mode?, cursor: String = "", filter: Map<String, String> = emptyMap()): SearchResponse =
         get(
             v1("search").addQueryParameter("q", query)
                 .addQueryParameter("mode", mode?.id ?: "all")
-                .addQueryParameter("cursor", cursor),
+                .addQueryParameter("cursor", cursor)
+                .apply { encodeFilter(filter).takeIf { it.isNotEmpty() }?.let { addQueryParameter("filter", it) } },
         )
 
     suspend fun suggest(query: String, mode: Mode): SuggestResponse =

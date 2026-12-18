@@ -205,6 +205,7 @@ fun SearchPane(vm: AppViewModel) {
                 if (locked == null) {
                     SearchScopeButton(query, submission, vm::submitSearch)
                 }
+                if (submission != null) SearchFilters(vm, submission)
                 if (submission == null) {
                     StatusMessage(if (lockedInfo != null) "输入关键词搜索 ${lockedInfo.label}，或用手机扫码输入" else "挑一个词，或者用手机扫码输入")
                 } else when (val r = submission.load) {
@@ -222,6 +223,14 @@ fun SearchPane(vm: AppViewModel) {
             }
         }
     }
+}
+
+/** A single-mode search's 筛选 (YouTube's 上传时间/排序/类型, #758), each group a row of pills; a pick searches again. */
+@Composable
+private fun SearchFilters(vm: AppViewModel, submission: SearchSubmission) {
+    val groups = submission.filterGroups
+    if (submission.mode == null || groups.isEmpty()) return
+    GridFilters(groups, submission.filter, filtersExpanded = true, toggleFilters = {}, onSelect = vm::setSearchFilter, allRows = true)
 }
 
 @Composable
@@ -701,6 +710,7 @@ private fun TouchSearchPane(vm: AppViewModel) {
                 }
                 val query = state.text.trim().ifEmpty { submission?.query.orEmpty() }
                 if (locked == null && query.isNotEmpty()) item { SearchScopeButton(query, submission, ::submit) }
+                if (submission != null) item { SearchFilters(vm, submission) }
                 if (submission != null) when (val result = submission.load) {
                     Load.Loading -> item { StatusMessage("正在搜索「${submission.query}」…") }
                     is Load.Failed -> item { ErrorPane(vm, result.error, retry = vm::retrySearch) }

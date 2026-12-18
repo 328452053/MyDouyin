@@ -724,6 +724,11 @@ data class SearchSection(
     val errorCode: String = "",
     val localType3: List<String> = emptyList(),
     val skippedType3: List<String> = emptyList(),
+    /**
+     * What a single-mode search can be narrowed by (YouTube's 上传时间/排序/类型, #758): the search's
+     * filter parameter picks an option of each group, as a feed's does.
+     */
+    val filters: List<FilterGroup> = emptyList(),
 ) {
     /** Stable key within a SearchResponse when a mode returns multiple categorized sections. */
     val sectionKey: String get() = if (kind.isEmpty()) source.id else "${source.id}:$kind"
