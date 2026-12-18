@@ -708,6 +708,9 @@ fun PhoneBottomSheet(
     }
 
     val dragState = rememberDraggableState { delta -> dragPx = (dragPx + delta).coerceAtLeast(0f) }
+    // A finger on the sheet: only its scrolls drag the sheet. A remote's focus scrolling an option into
+    // view reports as user input too, and pulled the sheet down frame after frame without end (#1029).
+    val touching = remember { booleanArrayOf(false) }
     val nested = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -718,7 +721,7 @@ fun PhoneBottomSheet(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (available.y <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y <= 0f || source != NestedScrollSource.UserInput || !touching[0]) return Offset.Zero
                 dragPx += available.y
                 return Offset(0f, available.y)
             }
@@ -753,6 +756,11 @@ fun PhoneBottomSheet(
                 .background(containerColor, sheetShape)
                 .border(1.dp, tokens.hairlineStrong, sheetShape)
                 .pointerInput(Unit) { detectTapGestures {} }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) touching[0] = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                    }
+                }
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Vertical,
