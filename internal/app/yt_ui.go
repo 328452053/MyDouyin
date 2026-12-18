@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -393,19 +392,39 @@ func (a *app) ytSearchView(c *ui.Context, y *ytApp, p *ytPage) {
 	ui.Row(c.Key("yt-search-head")).Height(44).Padding(0, inset+barGutter, 0, inset).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl(fmt.Sprintf("「%s」的搜索结果", p.query))).FontSize(15).FontWeight(600).TextColor(pal.strong).Grow(1).SingleLine()
 		a.ytRefreshBtn(c, "yt-search-refresh", p.results.loading && len(p.results.items) == 0, func() {
-			a.ytSearch(p.query)
+			a.ytLoadSearch(p, true)
 		})
 	})
+	if _, ok := y.svc.(ytSearchFilterer); ok {
+		a.ytSearchFilterBar(c, p, inset)
+	}
 	a.ytVideoGrid(c, y, "search:"+p.query, p.results, "没有找到相关 YouTube 视频", func() {
-		if y.svc != nil {
-			svc := y.svc
-			q := p.query
-			a.ytLoadFeed(p.results, false, func(ctx context.Context, cont string) (yt.FeedPage, error) {
-				return svc.Search(ctx, q, cont)
-			})
-		}
+		a.ytLoadSearch(p, false)
 	}, func() {
-		a.ytSearch(p.query)
+		a.ytLoadSearch(p, true)
+	})
+}
+
+// ytSearchFilterBar is YouTube's 筛选 over search page p: when it was
+// uploaded, the order, and what kind. A pill picked loads the search anew.
+func (a *app) ytSearchFilterBar(c *ui.Context, p *ytPage, inset float32) {
+	groups := []struct {
+		key  string
+		opts []yt.SearchOption
+		val  *string
+	}{{"upload", yt.SearchUploads, &p.filter.Upload}, {"sort", yt.SearchSorts, &p.filter.Sort}, {"type", yt.SearchTypes, &p.filter.Type}}
+	ui.ScrollHorizontal(c.Key("yt-search-filters")).Height(40).Padding(0, inset+barGutter, 6, inset).Gap(8).AlignItems(ui.Center).Children(func() {
+		for gi, g := range groups {
+			if gi > 0 {
+				ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
+			}
+			for _, o := range g.opts {
+				if a.biliPill(c, "ytsf:"+g.key+":"+o.Value, o.Label, *g.val == o.Value) && *g.val != o.Value {
+					*g.val = o.Value
+					a.ytLoadSearch(p, true)
+				}
+			}
+		}
 	})
 }
 

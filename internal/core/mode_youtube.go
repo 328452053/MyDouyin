@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -537,6 +538,31 @@ func parseCountText(s string) int64 {
 }
 
 func (m *ytMode) Search(ctx context.Context, q, cursor string) (SearchSection, error) {
+	return m.SearchFiltered(ctx, q, cursor, nil)
+}
+
+// ytSearchFilterer is a search narrowed as YouTube's 筛选 does, as *yt.Client searches.
+type ytSearchFilterer interface {
+	SearchFiltered(ctx context.Context, query string, f yt.SearchFilter, continuation string) (yt.FeedPage, error)
+}
+
+// ytSearchFilters are the groups of YouTube's 筛选, by the keys
+// SearchFiltered reads.
+var ytSearchFilters = func() []FilterGroup {
+	group := func(key, label string, opts []yt.SearchOption) FilterGroup {
+		g := FilterGroup{Key: key, Label: label}
+		for _, o := range opts {
+			g.Options = append(g.Options, FilterOption{Value: o.Value, Label: o.Label})
+		}
+		return g
+	}
+	return []FilterGroup{
+		group("upload", "上传时间", yt.SearchUploads), group("sort", "排序", yt.SearchSorts), group("type", "类型", yt.SearchTypes),
+	}
+}()
+
+// SearchFiltered is Search narrowed by filter's upload, sort and type.
+func (m *ytMode) SearchFiltered(ctx context.Context, q, cursor string, filter url.Values) (SearchSection, error) {
 	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
 	defer cancel()
 	var lead []MediaCard
@@ -549,14 +575,26 @@ func (m *ytMode) Search(ctx context.Context, q, cursor string) (SearchSection, e
 			lead = append(lead, m.card(d.Video))
 		}
 	}
-	p, err := m.svc.Search(ctx, q, cursor)
+	var p yt.FeedPage
+	var err error
+	fs, filters := m.svc.(ytSearchFilterer)
+	if filters {
+		f := yt.SearchFilter{Upload: filter.Get("upload"), Sort: filter.Get("sort"), Type: filter.Get("type")}
+		p, err = fs.SearchFiltered(ctx, q, f, cursor)
+	} else {
+		p, err = m.svc.Search(ctx, q, cursor)
+	}
 	if err != nil {
 		if len(lead) > 0 {
 			return SearchSection{Items: lead}, nil
 		}
 		return SearchSection{}, m.err(err)
 	}
-	return SearchSection{Items: append(lead, m.cards(p.Items)...), NextCursor: p.Continuation}, nil
+	out := SearchSection{Items: append(lead, m.cards(p.Items)...), NextCursor: p.Continuation}
+	if filters {
+		out.Filters = ytSearchFilters
+	}
+	return out, nil
 }
 
 func (m *ytMode) Suggest(ctx context.Context, q string) ([]string, error) {

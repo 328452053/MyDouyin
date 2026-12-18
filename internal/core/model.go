@@ -460,6 +460,10 @@ type SearchSection struct {
 	NextCursor   string   `json:"nextCursor,omitempty"`
 	LocalType3   []string `json:"localType3,omitempty"`
 	SkippedType3 []string `json:"skippedType3,omitempty"`
+	// Filters are what a single-mode search can be narrowed by, as a feed's
+	// are: the search's filter parameter ("sort=views&type=video") picks
+	// an option of each group.
+	Filters []FilterGroup `json:"filters,omitempty"`
 }
 
 type QRStart struct {

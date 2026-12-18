@@ -410,16 +410,7 @@ func (c *Client) LibraryFeed(ctx context.Context, browseID, continuation string)
 }
 
 func (c *Client) Search(ctx context.Context, query, continuation string) (FeedPage, error) {
-	body := map[string]any{"query": strings.TrimSpace(query)}
-	if continuation != "" {
-		body = map[string]any{"continuation": continuation}
-	}
-	doc, err := c.postInnerTube(ctx, "search", body)
-	if err != nil {
-		return FeedPage{}, err
-	}
-	items, cont := collectVideosAndContinuation(doc)
-	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+	return c.SearchFiltered(ctx, query, SearchFilter{}, continuation)
 }
 
 func (c *Client) Suggest(ctx context.Context, query string) ([]string, error) {

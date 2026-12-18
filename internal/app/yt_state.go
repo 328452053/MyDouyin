@@ -117,6 +117,7 @@ type ytPage struct {
 	kind    ytPageKind
 	title   string
 	query   string
+	filter  yt.SearchFilter // a search's 筛选
 	results *ytVideoList
 	video   yt.Video
 	channel *ytChannelState
@@ -135,7 +136,7 @@ type ytApp struct {
 	exploreList map[int]*ytVideoList
 	subs        *ytVideoList
 	live        *ytVideoList
-	mineTab     int // an index into mineTabs
+	mineTab     int                     // an index into mineTabs
 	mineLists   map[string]*ytVideoList // by browse ID
 	playlists   ytPlaylistsState
 
@@ -362,7 +363,7 @@ func (a *app) ytRefreshKey() {
 	case top == nil:
 		a.ytReloadActive()
 	case top.kind == ytPageSearch:
-		a.ytSearch(top.query)
+		a.ytLoadSearch(top, true)
 	case top.kind == ytPageChannel && top.channel != nil:
 		a.ytLoadChannel(top.channel, true)
 	}
@@ -613,8 +614,26 @@ func (a *app) ytSearch(raw string) {
 	} else {
 		y.stack = append(y.stack, p)
 	}
-	svc := y.svc
-	a.ytLoadFeed(res, true, func(ctx context.Context, cont string) (yt.FeedPage, error) {
+	a.ytLoadSearch(p, true)
+}
+
+// ytSearchFilterer narrows a search as YouTube's 筛选 does, as *yt.Client does.
+type ytSearchFilterer interface {
+	SearchFiltered(ctx context.Context, query string, f yt.SearchFilter, continuation string) (yt.FeedPage, error)
+}
+
+// ytLoadSearch loads search page p's results by its query and filter: anew,
+// or with reset false their next page.
+func (a *app) ytLoadSearch(p *ytPage, reset bool) {
+	y := a.yt
+	if y == nil || y.svc == nil {
+		return
+	}
+	svc, q, f := y.svc, p.query, p.filter
+	a.ytLoadFeed(p.results, reset, func(ctx context.Context, cont string) (yt.FeedPage, error) {
+		if fs, ok := svc.(ytSearchFilterer); ok {
+			return fs.SearchFiltered(ctx, q, f, cont)
+		}
 		return svc.Search(ctx, q, cont)
 	})
 }

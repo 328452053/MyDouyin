@@ -32,6 +32,51 @@ func newYT758App(t *testing.T, svc yt.Service) *app {
 	return a
 }
 
+// stubYTSearch searches as *yt.Client does, keeping each filter it was given.
+type stubYTSearch struct {
+	*stubYTService
+	mu  sync.Mutex
+	got []yt.SearchFilter
+}
+
+func (s *stubYTSearch) SearchFiltered(_ context.Context, q string, f yt.SearchFilter, cont string) (yt.FeedPage, error) {
+	s.mu.Lock()
+	s.got = append(s.got, f)
+	s.mu.Unlock()
+	return yt.FeedPage{Items: []yt.Video{{ID: "aaaaaaaaaaa", Title: q + " " + f.Type}}}, nil
+}
+
+func (s *stubYTSearch) last() yt.SearchFilter {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.got[len(s.got)-1]
+}
+
+func TestYTSearchFilters(t *testing.T) {
+	t.Parallel()
+	svc := &stubYTSearch{stubYTService: &stubYTService{}}
+	a := newYT758App(t, svc)
+	tt := newTester(a)
+	a.switchMode(modeYouTube)
+	a.ytSearch("lofi")
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("lofi ") && tt.HasText("播放量") })
+	for _, pill := range []string{"Shorts", "播放量", "本周"} {
+		if err := tt.Click(pill); err != nil {
+			t.Fatal(err)
+		}
+		waitYTPost(t, a, tt, func() bool { return !a.yt.top().results.loading })
+	}
+	want := yt.SearchFilter{Upload: "week", Sort: "views", Type: "shorts"}
+	if got := svc.last(); got != want || !tt.HasText("lofi shorts") {
+		t.Fatalf("searched with %+v, want %+v", got, want)
+	}
+	a.ytRefreshKey() // F5 keeps the filter
+	waitYTPost(t, a, tt, func() bool { return !a.yt.top().results.loading })
+	if got := svc.last(); got != want {
+		t.Fatalf("F5 searched with %+v, want %+v", got, want)
+	}
+}
+
 func TestYTMineListsOwnPlaylists(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

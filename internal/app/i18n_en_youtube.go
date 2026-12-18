@@ -164,4 +164,9 @@ var enTextYouTube = map[string]string{
 	"yt: 无法获取字幕内容":        "yt: Couldn't get the subtitles",
 	// ../yt/oauth.go
 	"yt: 返回授权码为空": "yt: The returned authorization code is empty",
+	// ../yt/search_filter.go, the search page's 筛选
+	"不限时间": "Any time",
+	"本月":   "This month",
+	"相关性":  "Relevance",
+	"播放量":  "View count",
 }
