@@ -556,6 +556,10 @@ type app struct {
 	turnToastsOff   bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
 	worksStepOff    bool // 打开「TA的作品」时优先切换作者作品 off: the wheel and keys step the feed until 正在播放 locates the video (#1003)
 
+	// 影视剧集自动换线路 off: a line that fails or shows no picture stays
+	// until the user picks another (#1064).
+	dramaAutoLineOff bool
+
 	commentFindPrefs commentFindPrefs // 评论区查找's 加载更多 and 自动加载更多评论 (#1048)
 
 	// 界面快捷键提示浮层 (#1004): off, ? only opens 设置 → 快捷键; the keys that

@@ -753,4 +753,7 @@ var enTextSettings = map[string]string{
 	"滚轮最多缩小和放大到的比例":     "The smallest and largest zoom the wheel goes to",
 	"滚轮最小缩放":            "Smallest wheel zoom",
 	"滚轮最大缩放":            "Largest wheel zoom",
+	"影视剧集自动换线路":         "Switch drama lines automatically",
+	"影视剧集自动换线路开关":       "Switch drama lines automatically toggle",
+	"动片等影视插件、人人视频与 MyTV 点播：当前线路解析失败、播放出错，或播放 5 秒仍无画面时，自动按顺序换到下一条线路，每条只试一次；暂停时不计时，手动选线路或选集后重新开始。关闭后线路不通时停在原线路，由你手动切换": "In drama plugins such as Dongpian, Renren and MyTV on demand: when the line fails to resolve, fails to play, or shows no picture after playing 5 seconds, move on to the next line in order, trying each once. Paused time doesn't count, and picking a line or an episode starts over. When off, a failing line stays until you pick another",
 }
