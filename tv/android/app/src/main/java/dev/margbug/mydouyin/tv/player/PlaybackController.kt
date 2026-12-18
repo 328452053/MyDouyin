@@ -117,6 +117,8 @@ class PlaybackController(
     private val onVodDecodeFailure: (failedLines: Int?) -> Boolean = { false },
     /** YouTube 空降助手 (#758): whether playing into a sponsor, intro or outro SponsorBlock marked skips it. */
     private val youtubeSponsorBlock: () -> Boolean = { false },
+    /** Whether this is a TV, whose old MediaTek decoders garble portrait 1080P without failing (#1030). */
+    private val isTv: Boolean = false,
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -351,7 +353,9 @@ class PlaybackController(
     fun open(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
-        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround) {
+        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround ||
+            builtSoftwareVideo != session.decodesInSoftware
+        ) {
             player?.let(::releasePlayer)
             player = null
         }
@@ -490,14 +494,28 @@ class PlaybackController(
     /**
      * The decoder took a stream at a size it does not declare and garbles it rather than failing,
      * as a 1080×1920 Douyin video on a Sony BRAVIA's MTK AVC decoder (#1030): step down at once, as
-     * for a stream beyond every decoder, to the finest quality below it.
+     * for a stream beyond every decoder, to the finest quality below it, or decode in software when
+     * there is none. [reason] goes into the diagnostics with the decoder and size.
      */
-    internal fun onDecoderSizeUnsupported(decoderName: String, format: Format) {
+    internal fun onDecoderSizeUnsupported(decoderName: String, format: Format, reason: String) {
         val s = session ?: return
         if (switching) return
-        diagnostics.record("decoder_size_unsupported $decoderName ${format.width}×${format.height}")
-        onVodCodecOrFreezeError(s, "DECODER_SIZE_UNSUPPORTED", format, beyondDevice = true)
+        val what = "$decoderName ${format.width}×${format.height}"
+        diagnostics.record("decoder_size_unsupported $what ($reason)")
+        if (s.isLive || s.source == Mode.XIMALAYA || s.decodesInSoftware) return
+        if (onVodCodecOrFreezeError(s, "DECODER_SIZE_UNSUPPORTED", format, beyondDevice = true)) return
+        // No lower quality to step down to: a software decoder draws the frame right, slower. It
+        // stays for the title's later episodes; the next title starts on hardware again.
+        softwareVideoTitle = s.titleKey
+        rebuildPlayer(s, "decoder_software_fallback $what")
     }
+
+    /** The title ([titleKey]) whose video decodes in software because hardware garbles it (#1030). */
+    private var softwareVideoTitle: String? = null
+    /** Whether the player was built with software video decoders first. */
+    private var builtSoftwareVideo = false
+    internal val PlaySession?.decodesInSoftware: Boolean get() = this != null && softwareVideoTitle == titleKey
+    private val PlaySession.titleKey: String get() = "${source.id}|$id"
 
     /** Releases the player and its codecs and starts [s] again where it stopped. */
     private fun rebuildPlayer(s: PlaySession, event: String, play: Boolean? = null): Boolean {
@@ -905,9 +923,11 @@ class PlaybackController(
 
     private fun build(): ExoPlayer {
         val renderers = buildRenderersFactory()
-        if (session.needsAmlogicHevcWorkaround) {
-            renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
-        }
+        var selector = MediaCodecSelector.DEFAULT
+        if (session.needsAmlogicHevcWorkaround) selector = amlogicCodecSelector(selector)
+        builtSoftwareVideo = session.decodesInSoftware
+        if (builtSoftwareVideo) selector = softwareFirstVideoCodecSelector(selector)
+        if (selector !== MediaCodecSelector.DEFAULT) renderers.setMediaCodecSelector(selector)
         val load = DefaultLoadControl.Builder()
             // Interleaved audio can fill the byte target before the video track can resume.
             .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
@@ -925,7 +945,7 @@ class PlaybackController(
             .also {
                 it.addListener(listener)
                 diagnostics.attach(it)
-                it.addAnalyticsListener(DecoderSizeWatch(::onDecoderSizeUnsupported))
+                it.addAnalyticsListener(DecoderSizeWatch(isTv, ::onDecoderSizeUnsupported))
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
                 queuedSessionId = null

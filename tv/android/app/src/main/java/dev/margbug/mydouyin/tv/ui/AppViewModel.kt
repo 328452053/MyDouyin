@@ -1289,6 +1289,7 @@ class AppViewModel internal constructor(
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
         youtubeSponsorBlock = { youtubeSponsorBlock },
+        isTv = isTv,
     )
     private val sleepPrefs = app.getSharedPreferences("sleep", Context.MODE_PRIVATE)
     internal var sleepSettings by mutableStateOf(SleepSettings.load(sleepPrefs))

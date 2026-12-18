@@ -3,9 +3,11 @@ package dev.margbug.mydouyin.tv.player
 import android.media.MediaCodecList
 import androidx.annotation.OptIn
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 /**
  * Whether the device's [decoderName] decodes [mimeType] at [width]×[height] exactly as given, the
@@ -24,9 +26,27 @@ internal fun decoderTakesSize(decoderName: String, mimeType: String, width: Int,
     return video.isSizeSupported(width, height)
 }
 
-/** Reports each video format a player's decoder cannot take at its size to [onUnsupported] (#1030). */
+/**
+ * Whether [decoderName] is an old MediaTek TV OMX decoder on a portrait frame it lays out at the
+ * wrong stride. Such a decoder's media_codecs.xml declares 1920×1920 or 4096×2160, so it says yes to
+ * isSizeSupported(1080, 1920), yet a portrait frame 1080 wide or more than 1280 high comes out as two
+ * side-by-side halves without an error: 0.4.4's size check never fired on the BRAVIA (#1030). Phones
+ * carry the same decoder names and draw such frames fine, and newer TVs decode on Codec2 `c2.mtk.*`,
+ * so only a TV's `OMX.MTK.VIDEO.DECODER.*` counts.
+ */
+internal fun mtkTvPortraitStrideDefect(decoderName: String, width: Int, height: Int, isTv: Boolean): Boolean =
+    isTv && decoderName.startsWith("OMX.MTK.VIDEO.DECODER.", ignoreCase = true) &&
+        height > width && (height > 1280 || width >= 1080)
+
+/**
+ * Reports each video format a player's decoder would garble at its size to [onUnsupported], with
+ * why: the platform does not declare the size, or [mtkTvPortraitStrideDefect] (#1030).
+ */
 @OptIn(UnstableApi::class)
-internal class DecoderSizeWatch(private val onUnsupported: (decoderName: String, format: Format) -> Unit) : AnalyticsListener {
+internal class DecoderSizeWatch(
+    private val isTv: Boolean,
+    private val onUnsupported: (decoderName: String, format: Format, reason: String) -> Unit,
+) : AnalyticsListener {
     private var decoderName: String? = null
 
     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
@@ -38,6 +58,23 @@ internal class DecoderSizeWatch(private val onUnsupported: (decoderName: String,
         val decoder = decoderReuseEvaluation?.decoderName ?: decoderName ?: return
         val mime = format.sampleMimeType ?: return
         if (format.width <= 0 || format.height <= 0) return
-        if (decoderTakesSize(decoder, mime, format.width, format.height) == false) onUnsupported(decoder, format)
+        val declared = decoderTakesSize(decoder, mime, format.width, format.height)
+        val reason = when {
+            declared == false -> "isSizeSupported=false"
+            mtkTvPortraitStrideDefect(decoder, format.width, format.height, isTv) -> "mtk_tv_portrait_stride isSizeSupported=$declared"
+            else -> return
+        }
+        onUnsupported(decoder, format, reason)
     }
+}
+
+/**
+ * [delegate]'s decoders with the software ones (`OMX.google.*`, `c2.android.*`) ahead of the
+ * hardware ones for video, for a stream the hardware decoder garbles and no lower quality avoids
+ * (#1030). Audio and secure video keep their order.
+ */
+@OptIn(UnstableApi::class)
+internal fun softwareFirstVideoCodecSelector(delegate: MediaCodecSelector) = MediaCodecSelector { mime, secure, tunneling ->
+    val codecs = delegate.getDecoderInfos(mime, secure, tunneling)
+    if (!MimeTypes.isVideo(mime) || secure) codecs else codecs.sortedBy { !it.softwareOnly }
 }
