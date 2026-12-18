@@ -435,6 +435,8 @@ type Interaction struct {
 	AuthorID string `json:"authorId"`
 	Action   string `json:"action"` // like collect follow coin triple dislike
 	On       bool   `json:"on"`
+	// FolderID names the CollectFolder a collect goes to; "" is the mode's default.
+	FolderID string `json:"folderId,omitempty"`
 }
 
 type DanmakuItem struct {

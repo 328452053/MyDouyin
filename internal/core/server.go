@@ -73,6 +73,8 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/modes/{mode}/comments", c.postComment)
 	mode("POST /api/v1/modes/{mode}/comments/like", c.likeComment)
 	mode("GET /api/v1/modes/{mode}/emotes", c.emotes)
+	mode("GET /api/v1/modes/{mode}/folders", c.collectFolders)
+	mode("POST /api/v1/modes/{mode}/folders", c.createCollectFolder)
 	h("GET /api/v1/search", c.search)
 	mode("GET /api/v1/search/suggest", c.suggest)
 	h("DELETE /api/v1/search/recent", c.forgetSearch)
