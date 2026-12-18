@@ -5276,7 +5276,7 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet, panelW float32) (resizing b
 	}
 	panel := a.panelWidth(ui.Column(c.Key("comments")).Radius(12).Clip().Background(pal.raised), panelW)
 	panel.Children(func() {
-		a.sheetTabsRow(c, sh)
+		a.sheetTabsRow(c, sh, panelW)
 		dissolve := ui.Animation{Duration: 150 * time.Millisecond, Ease: smoothstep, NonMotion: true}
 		body := ui.Column(c.Key("sheet-body")).Grow(1).MinHeight(0)
 		vis := body.AnimateTo("vis", onOff[float32](sh.fading, 0, 1), dissolve)
@@ -5318,53 +5318,102 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet, panelW float32) (resizing b
 // smoothstep eases a motion in and out.
 func smoothstep(x float32) float32 { return x * x * (3 - 2*x) }
 
-// sheetTabsRow is the panel's tabs and its close button. The tab asked for
-// is marked at once, under a bar that slides to it from the one before.
-func (a *app) sheetTabsRow(c *ui.Context, sh *sheet) {
-	const padB, barW = 6, 14
+// sheetTabGap is how far apart the panel's tabs are, sheetTabMinGap the
+// least they close to in a narrow panel, and sheetTabLeast the least of 评论
+// left before the other labels end in … too (#1033).
+const sheetTabGap, sheetTabMinGap, sheetTabLeast = 24, 8, 40
+
+// sheetTabsRow is the tabs atop a panel panelW wide and its close button.
+// The tab asked for is marked at once, under a bar that slides to it from
+// the one before. Short of room, the gaps between the tabs close up, then
+// 评论 drops its count and then ends in …, and only then do the other labels;
+// the buttons at the right keep their size (#1033).
+func (a *app) sheetTabsRow(c *ui.Context, sh *sheet, panelW float32) {
+	const padL, padR, padB, barW, fontSize = 14, 8, 6, 14, 13.5
 	showFind := a.mode == modeDouyin && sh.tab == sheetTabComments
-	row := ui.Row(c.Key("sheet-tabs")).Padding(10, 8, padB, 14).Gap(onOff[float32](showFind, 6, 12)).AlignItems(ui.Center)
+	showClose := !a.threeColOn // three columns keep the comments: F or the avatar again goes back to them
+	var tabs []sheetTab
+	for _, t := range sheetTabOrder {
+		if a.tabShows(t, sh.v) && !(a.threeColOn && (t == sheetTabMix || t == sheetTabRelated)) { // the left column's (#982)
+			tabs = append(tabs, t)
+		}
+	}
+	counted := sh.total > 0
+	label := func(t sheetTab) string {
+		if t == sheetTabComments && counted {
+			return sheetTabs[t].label + " " + count(sh.total)
+		}
+		return sheetTabs[t].label
+	}
+	measure := func(t sheetTab) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: tl(label(t)), Size: fontSize, Weight: onOff(sh.tab == t, 700, 500)})
+		return w
+	}
+	labelsW := func() (w float32) {
+		for _, t := range tabs {
+			w += measure(t)
+		}
+		return w
+	}
+	// The tabs' room: the row less its padding and the buttons at the right,
+	// each iconButton's icon and 16 around it, 6 before it.
+	room := panelW - padL - padR - onOff[float32](showFind, 6+15+16, 0) - onOff[float32](showClose, 6+16+16, 0)
+	gaps, labels := float32(max(len(tabs)-1, 1)), labelsW()
+	if counted && labels+gaps*sheetTabMinGap > room {
+		counted = false
+		labels = labelsW()
+	}
+	gap := min(sheetTabGap, max(sheetTabMinGap, (room-labels-1)/gaps)) // 1 for the measures' rounding
+	over := labels + gaps*gap - room
+	commentsGive := over > 0 && measure(sheetTabComments)-over >= sheetTabLeast
+
+	row := ui.Row(c.Key("sheet-tabs")).Padding(10, padR, padB, padL).Gap(6).AlignItems(ui.Center)
 	row.Children(func() {
 		barX := float32(-1)
-		for _, t := range sheetTabOrder {
-			if !a.tabShows(t, sh.v) || a.threeColOn && (t == sheetTabMix || t == sheetTabRelated) { // the left column's (#982)
-				continue
-			}
-			label := sheetTabs[t].label
-			if t == sheetTabComments && sh.total > 0 {
-				label += " " + count(sh.total)
-			}
-			on := sh.tab == t
-			b := ui.ButtonBase(c.Key(t)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl(label)).Cursor(ui.CursorPointer)
-			b.Children(func() {
-				color := pal.muted
-				switch {
-				case on:
-					color = pal.strong
-				case b.Hovered():
-					color = pal.text
-				}
-				ui.Text(c, tl(label)).FontSize(13.5).FontWeight(onOff(on, 700, 500)).TextColor(color).SingleLine()
-				ui.Box(c).Width(barW).Height(2) // where the bar runs under it
-			})
-			if on {
-				if bb, rb := b.Bounds(), row.Bounds(); bb.W > 0 && rb.W > 0 {
-					barX = bb.X - rb.X + (bb.W-barW)/2
+		ui.Row(c.Key("sheet-tab-list")).Grow(1).MinWidth(0).Clip().Gap(gap).AlignItems(ui.Center).Children(func() {
+			for _, t := range tabs {
+				text := label(t)
+				on := sh.tab == t
+				b := ui.ButtonBase(c.Key(t)).Column().Gap(4).AlignItems(ui.Stretch).FocusRing(false).Label(tl(text)).Cursor(ui.CursorPointer)
+				if over > 0 && (t == sheetTabComments || !commentsGive) {
+					b.Shrink(1).MinWidth(0) // its text ends in …
 				} else {
-					c.AnimationFrame() // laid out this frame: the bar shows in the next
+					b.Shrink(0)
+				}
+				b.Children(func() {
+					color := pal.muted
+					switch {
+					case on:
+						color = pal.strong
+					case b.Hovered():
+						color = pal.text
+					}
+					ui.Text(c, tl(text)).FontSize(fontSize).FontWeight(onOff(on, 700, 500)).TextColor(color).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Box(c).Width(barW).Height(2) // where the bar runs under it
+				})
+				if on {
+					if bb, rb := b.Bounds(), row.Bounds(); bb.W > 0 && rb.W > 0 {
+						barX = bb.X - rb.X + (bb.W-barW)/2
+					} else {
+						c.AnimationFrame() // laid out this frame: the bar shows in the next
+					}
+				}
+				if b.Clicked() && !on {
+					a.pickSheetTab(sh, t)
 				}
 			}
-			if b.Clicked() && !on {
-				a.pickSheetTab(sh, t)
+		})
+		if showFind {
+			find := iconButton(c.Key("find"), iconSearch, 15, pal.muted, "评论区查找")
+			if find.Shrink(0); find.Clicked() {
+				sh.openCommentFind(c)
 			}
 		}
-		ui.Box(c).Grow(1)
-		if showFind && iconButton(c.Key("find"), iconSearch, 15, pal.muted, "评论区查找").Clicked() {
-			sh.openCommentFind(c)
-		}
-		// Three columns keep the comments: F or the avatar again goes back to them.
-		if !a.threeColOn && iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
-			a.sheet = nil
+		if showClose {
+			x := iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论")
+			if x.Shrink(0); x.Clicked() {
+				a.sheet = nil
+			}
 		}
 		if barX < 0 {
 			return
