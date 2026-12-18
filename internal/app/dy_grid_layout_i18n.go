@@ -14,6 +14,7 @@ func init() {
 	enText["切换为单视频沉浸流"] = "Switch to immersive stream"
 	enText["切换为多视频网格"] = "Switch to video grid"
 	enText["不感兴趣没成功：%s"] = "Not interested failed: %s"
+	enText["已从精选隐藏，抖音未记录这次不感兴趣"] = "Hidden from Featured. Douyin didn't record this Not interested"
 	enText["推荐网格卡片比例"] = "For You card shape"
 	enText["推荐网格卡片比例选择"] = "For You card shape"
 	enText["竖屏 3:4"] = "Portrait 3:4"

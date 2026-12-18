@@ -1799,6 +1799,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 			if previewing {
 				a.mainVideo.video(c, s.vp, true, viewport, 10).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
 				previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
+				a.dislikeButton(c, p, i, b.Hovered())
 				return
 			}
 			if b.Hovered() {
@@ -1879,6 +1880,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		if previewing {
 			previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
 		}
+		a.dislikeButton(c, p, 0, b.Hovered())
 	})
 	if b.Hovered() {
 		a.hoverPick(c, p, 0)

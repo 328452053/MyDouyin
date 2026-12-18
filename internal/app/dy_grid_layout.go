@@ -315,12 +315,13 @@ func (a *app) gridLayoutRows(s *settingsUI) {
 	})
 }
 
-// canDislikeCard reports whether p's card for s offers 不感兴趣: 推荐's covers'.
+// canDislikeCard reports whether p's card for s offers 不感兴趣: 推荐's
+// covers', and 精选's in every category (#1035).
 func (a *app) canDislikeCard(p *page, s *slot) bool {
-	return p == a.feed && !p.plays() && a.mode == modeDouyin && s.v.ID != "" && s.v.Live == nil && a.markNotInterested != nil
+	return (p == a.feed || p == a.picks) && !p.plays() && a.mode == modeDouyin && s.v.ID != "" && s.v.Live == nil && a.markNotInterested != nil
 }
 
-// dislikeButton is 不感兴趣 at the top right of a 推荐 card the pointer is on.
+// dislikeButton is 不感兴趣 at the top right of a 推荐 or 精选 card the pointer is on.
 func (a *app) dislikeButton(c *ui.Context, p *page, i int, hovered bool) {
 	if !hovered || i >= len(p.list) || !a.canDislikeCard(p, p.list[i]) {
 		return
@@ -337,7 +338,9 @@ func (a *app) dislikeButton(c *ui.Context, p *page, i int, hovered bool) {
 }
 
 // dislikeCard tells Douyin 不感兴趣 for s and takes its card out of p at
-// once; a toast tells what Douyin answered.
+// once; a toast tells what Douyin answered. 精选's preview starts over from
+// the cards left, and a report Douyin refuses there leaves the card hidden
+// with a plain note rather than its error.
 func (a *app) dislikeCard(p *page, s *slot) {
 	if !a.signedIn {
 		a.openActiveLogin()
@@ -352,7 +355,10 @@ func (a *app) dislikeCard(p *page, s *slot) {
 	if p.idx > i || p.idx >= len(p.list) {
 		p.idx = max(0, p.idx-1)
 	}
-	mark, id := a.markNotInterested, s.v.ID
+	if p == a.picks {
+		a.pickPrev.idx, a.pickPrev.hover = -1, -1
+	}
+	picks, mark, id := p == a.picks, a.markNotInterested, s.v.ID
 	go func() {
 		err := mark(id)
 		a.post(func() {
@@ -361,9 +367,14 @@ func (a *app) dislikeCard(p *page, s *slot) {
 				return
 			}
 			log.Printf("dy: 不感兴趣 %s: %v", id, err)
-			a.toast = "不感兴趣没成功：" + err.Error()
-			if errors.Is(err, dy.ErrNeedLogin) {
+			switch {
+			case errors.Is(err, dy.ErrNeedLogin):
+				a.toast = "不感兴趣没成功：" + err.Error()
 				a.recheckLogin("不感兴趣")
+			case picks:
+				a.toast = "已从精选隐藏，抖音未记录这次不感兴趣"
+			default:
+				a.toast = "不感兴趣没成功：" + err.Error()
 			}
 		})
 	}()
