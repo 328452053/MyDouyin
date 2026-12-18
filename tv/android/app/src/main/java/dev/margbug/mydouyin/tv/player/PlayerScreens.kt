@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -942,6 +943,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
     val pos = rememberPlaybackPosition(pb, s.sessionId)
     val dur = pb.durationMs()
     val preview = (state.phase as? LongPhase.SeekPreview)?.offsetSec
+    val seekPreview by rememberSeekPreview(vm.client, s.seekPreviewEndpoint)
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
@@ -965,6 +967,14 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                 }
             } else {
                 val shown = pointerSeekMs ?: if (preview != null) (pos + preview * 1000L).coerceIn(0, dur.coerceAtLeast(0)) else pos
+                if ((preview != null || pointerSeekMs != null) && seekPreview != null) {
+                    // The frame rides above the bar where the seek would land (#758: YouTube's storyboards too).
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val frameWidth = 240.dp
+                        val at = (shown.toFloat() / dur.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        SeekPreviewThumb(seekPreview, shown, Modifier.padding(bottom = 8.dp).offset(x = (maxWidth - frameWidth) * at), frameWidth)
+                    }
+                }
                 if (preview != null) {
                     Text(
                         "${if (preview >= 0) "+" else ""}${preview}s → ${formatTime(shown / 1000)}",

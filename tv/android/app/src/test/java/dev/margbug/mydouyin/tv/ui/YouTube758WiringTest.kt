@@ -31,6 +31,21 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.Shelf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.SeekPreview
+import dev.margbug.mydouyin.tv.image.CoverImages
+import dev.margbug.mydouyin.tv.player.SEEK_PREVIEW_TAG
+import dev.margbug.mydouyin.tv.remote.KeyInput
+import dev.margbug.mydouyin.tv.remote.KeyPhase
+import dev.margbug.mydouyin.tv.remote.LongPhase
+import dev.margbug.mydouyin.tv.remote.RemoteKey
+import dev.margbug.mydouyin.tv.remote.RemoteState
+import dev.margbug.mydouyin.tv.remote.UiIntent
+import coil3.ImageLoader
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.HttpUrl
 import okhttp3.mockwebserver.Dispatcher
@@ -90,9 +105,15 @@ class YouTube758WiringTest {
     private fun newViewModel(): AppViewModel {
         val m = AppViewModel(compose.activity.application)
         await { m.core != CoreUi.Starting }
+        val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString()))
         AppViewModel::class.java.getDeclaredField("client").apply {
             isAccessible = true
-            set(m, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))
+            set(m, client)
+        }
+        // As the app does once its Core is up: covers and seek frames load through it.
+        AppViewModel::class.java.getDeclaredMethod("setImageLoader", ImageLoader::class.java).apply {
+            isAccessible = true
+            invoke(m, CoverImages.loader(compose.activity.application, client))
         }
         AppViewModel::class.java.getDeclaredMethod("setCore", CoreUi::class.java).apply {
             isAccessible = true
@@ -307,5 +328,63 @@ class YouTube758WiringTest {
         compose.runOnIdle { vm.setFilter("shorts", "") }
         await { subsFilterSent() == "" }
         assertEquals("", nextRun())
+    }
+
+    // --- 雪碧图预览: YouTube's storyboards through PlaySession.seekPreviewEndpoint (8986ed20)
+
+    private val ytPreview = SeekPreview(sheets = listOf("https://img.example/sb/M0.jpg"), count = 50, cols = 10, rows = 5, width = 160, height = 90, intervalMs = 12_000)
+
+    /** "vid0" playing in the long player, its storyboards at Core's seek-preview endpoint. */
+    private fun playLong(tv: Boolean, session: PlaySession = longSession()) {
+        routes["GET /api/v1/seek-preview"] = { _, _ -> CoreJson.encodeToString(SeekPreview.serializer(), ytPreview) }
+        compose.runOnIdle {
+            vm.selectMode(Mode.YOUTUBE)
+            vm.intent(UiIntent.PlayLong(live = false))
+            vm.playback.applyOpenedState(session, PlayRequest(Mode.YOUTUBE, session.id), startAtSec = 0)
+        }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides tv) { AppRoot(vm) } }
+        compose.waitForIdle()
+    }
+
+    private fun longSession() = PlaySession(
+        "p", Mode.YOUTUBE, "vid0", title = "硬件流水线", durationSec = 600, streamUrl = server.url("/v.mp4").toString(),
+        seekPreviewEndpoint = "/api/v1/seek-preview?source=youtube&id=vid0",
+    )
+
+    private fun assertPreviewAsked() {
+        await { sent("GET /api/v1/seek-preview").isNotEmpty() }
+        val url = sent("GET /api/v1/seek-preview").single().url
+        assertEquals("youtube" to "vid0", url.queryParameter("source") to url.queryParameter("id"))
+    }
+
+    @Test fun phoneDraggingTheBarShowsAYouTubeStoryboardFrame() {
+        playLong(tv = false)
+        assertPreviewAsked()
+        compose.onNodeWithTag(SEEK_PREVIEW_TAG).assertDoesNotExist()
+        val bar = compose.onNodeWithContentDescription("播放进度")
+        bar.performTouchInput {
+            down(centerLeft + Offset(width * 0.3f, 0f))
+            moveBy(Offset(width * 0.2f, 0f))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(SEEK_PREVIEW_TAG).assertExists()
+        bar.performTouchInput { up() }
+        compose.waitForIdle()
+        compose.onNodeWithTag(SEEK_PREVIEW_TAG).assertDoesNotExist()
+    }
+
+    @Config(qualifiers = TV)
+    @Test fun tvRemoteSeekShowsAYouTubeStoryboardFrame() {
+        playLong(tv = true)
+        assertPreviewAsked()
+        compose.onNodeWithTag(SEEK_PREVIEW_TAG).assertDoesNotExist()
+        // → held: the remote previews a seek before letting go commits it.
+        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.RIGHT)) }
+        compose.waitForIdle()
+        assertTrue((vm.remote as RemoteState.LongPlayer).phase is LongPhase.SeekPreview)
+        compose.onNodeWithTag(SEEK_PREVIEW_TAG).assertExists()
+        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag(SEEK_PREVIEW_TAG).assertDoesNotExist()
     }
 }

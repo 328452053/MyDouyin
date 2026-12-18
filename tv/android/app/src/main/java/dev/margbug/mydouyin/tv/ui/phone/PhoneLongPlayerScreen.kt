@@ -140,6 +140,7 @@ import dev.margbug.mydouyin.tv.player.drawChapterMarks
 import dev.margbug.mydouyin.tv.player.longStageTap
 import dev.margbug.mydouyin.tv.player.playerWheel
 import dev.margbug.mydouyin.tv.player.SeekPreviewThumb
+import dev.margbug.mydouyin.tv.player.rememberSeekPreview
 import dev.margbug.mydouyin.tv.player.seekBarInput
 import dev.margbug.mydouyin.tv.player.touchSeekPosition
 import dev.margbug.mydouyin.tv.remote.KeyInput
@@ -333,19 +334,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     var hudTick by remember { mutableIntStateOf(0) }
     var scrub by remember { mutableStateOf<ScrubState?>(null) }
     var barPreviewMs by remember { mutableStateOf<Long?>(null) }
-    val seekPreview by produceState<SeekPreview?>(null, session?.seekPreviewEndpoint, vm.client) {
-        value = null
-        val endpoint = session?.seekPreviewEndpoint.orEmpty()
-        val core = vm.client
-        if (endpoint.isEmpty() || core == null) return@produceState
-        value = try {
-            core.seekPreview(endpoint).takeIf { it.count > 0 }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null // no frames: the pill shows the time alone
-        }
-    }
+    val seekPreview by rememberSeekPreview(vm.client, session?.seekPreviewEndpoint)
     LaunchedEffect(hud, pb.isPlaying, hudTick, scrub != null, barPreviewMs != null, sheet) {
         if (hud && pb.isPlaying && scrub == null && barPreviewMs == null && sheet == null) {
             delay(4_000)
