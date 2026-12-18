@@ -374,6 +374,7 @@ type app struct {
 	preload             nextVideo
 	prewarm             connPrewarm
 	lastNav             time.Time
+	liveSkip            liveSkip  // 连播's wait over a live room in a short-video feed (#995)
 	slide               *slide    // the step to the video shown, sliding in over the last, or nil
 	slides              int       // steps so far, each slide's own
 	swipeAt             time.Time // the last trackpad scroll of the swipe on the stage
@@ -4268,6 +4269,7 @@ func (a *app) hold(s *slot) {
 // open preserves the current video while browsing a child page.
 func (a *app) open(p *page) {
 	a.mentionSeq++
+	a.keepLiveRoom() // gone to the room's author, a search, …: back, it stays
 	old := a.cur()
 	if old.dmShares && p.dmShares {
 		a.pages[len(a.pages)-1] = p
@@ -5738,8 +5740,9 @@ func (a *app) followVideo() {
 		if s.vp == nil || s.albumOpen() {
 			return
 		}
-		at := s.at()
-		if s.v.Live == nil && a.watch(s, at) {
+		if s.v.Live != nil {
+			a.tickLiveSkip(p, s, a.clockNow())
+		} else if a.watch(s, s.at()) {
 			a.advanceAfterFrame(p, s)
 		}
 	}

@@ -2367,6 +2367,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 		if !a.listen && !a.pipOn {
 			a.drawSeekBuffering(c, s, at)
 		}
+		if left, ok := a.tickLiveSkip(p, s, a.clockNow()); ok {
+			a.liveSkipHint(c, left)
+		}
 		if !s.v.IsAlbum() {
 			if s.v.Live == nil {
 				a.ensureSubtitle(s)
