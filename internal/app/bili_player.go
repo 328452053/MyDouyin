@@ -3159,7 +3159,7 @@ func (a *app) biliVolumeButton(c *ui.Context, bp *biliPlayer) {
 			bp.qualityOpen, bp.speedOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.chaptersOpen, bp.coinOpen = false, false, false, false, false, false
 		}
 	}
-	barMenu(c, "bili-volume-menu", btn, &bp.volumeOpen, 48, func() {
+	a.volumeMenu(c, "bili-volume-menu", btn, &bp.volumeOpen, nudge, func() {
 		if v, ok := a.volumeControl(c, "bili-volume", "音量大小", onOff(muted, 0, vol), new(bool)); ok {
 			a.biliSetVolumeFor(bp, v, false)
 		}
@@ -3171,7 +3171,7 @@ func (a *app) biliVolumeButton(c *ui.Context, bp *biliPlayer) {
 			}
 			a.biliSetVolumeFor(bp, nextVol, !muted)
 		}
-	})
+	}, nil)
 }
 
 // --- Right Sidebar (Classic UP/Bangumi Card or Immersive Integrated Meta + Tabs) ---

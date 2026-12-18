@@ -3323,7 +3323,7 @@ func (a *app) pluginVolumeButton(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	btn := iconButton(c.Key(prefix+"-volume"), icon, 17, white, "音量")
+	btn := iconButton(c.Key(prefix+"-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	if btn.Clicked() {
 		pl.volumeOpen = !pl.volumeOpen
 		if pl.volumeOpen {
@@ -3331,9 +3331,9 @@ func (a *app) pluginVolumeButton(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 			pl.skip.open = false
 		}
 	}
-	barMenu(c, prefix+"-volume-menu", btn, &pl.volumeOpen, 48, func() {
+	a.volumeMenu(c, prefix+"-volume-menu", btn, &pl.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, prefix+"-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
-	})
+	}, nil)
 }

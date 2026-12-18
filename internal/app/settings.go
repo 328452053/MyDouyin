@@ -67,10 +67,11 @@ type settings struct {
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
 	VolumeStepPercent     int           `json:"volumeStepPercent,omitempty"`
-	VolumeBoost           bool          `json:"volumeBoost,omitempty"` // 超 100% 音量增益 (#922)
-	VolumeMax             int           `json:"volumeMax,omitempty"`   // its ceiling in percent, one of volumeMaxSteps
-	SpeedStep             float64       `json:"speedStep,omitempty"`   // 调速步进 of the speed keys
-	BoostRate             float64       `json:"boostRate,omitempty"`   // 长按前进倍速 while → is held (#518)
+	WheelVolumeStepPct    int           `json:"wheelVolumeStepPct,omitempty"` // 滚轮音量步进 (#1000)
+	VolumeBoost           bool          `json:"volumeBoost,omitempty"`        // 超 100% 音量增益 (#922)
+	VolumeMax             int           `json:"volumeMax,omitempty"`          // its ceiling in percent, one of volumeMaxSteps
+	SpeedStep             float64       `json:"speedStep,omitempty"`          // 调速步进 of the speed keys
+	BoostRate             float64       `json:"boostRate,omitempty"`          // 长按前进倍速 while → is held (#518)
 	Muted                 bool          `json:"muted"`
 	AutoUpdate            bool          `json:"autoUpdate"`
 	Theme                 string        `json:"theme,omitempty"` // "", "light", or "dark"
@@ -308,6 +309,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
+		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
 		s.VolumeBoost == other.VolumeBoost &&
 		normalizeVolumeMax(s.VolumeMax) == normalizeVolumeMax(other.VolumeMax) &&
 		s.SpeedStep == other.SpeedStep &&
@@ -816,6 +818,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.boostRate = normalizeBoostRate(s.BoostRate)
 	a.applyRate()
 	a.volumeStepPct = s.VolumeStepPercent
+	a.wheelStepPct = s.WheelVolumeStepPct
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
 	a.videoMutes.load(s.MutedVideos)
@@ -1028,6 +1031,7 @@ func (a *app) current() settings {
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
 		ModeSpeeds:            a.modeSpeeds(),
 		VolumeStepPercent:     a.volumeStep(),
+		WheelVolumeStepPct:    a.wheelVolumeStep(),
 		VolumeBoost:           a.volumeBoost,
 		VolumeMax:             a.volumeMaxPct,
 		SpeedStep:             a.playSpeedStep(),
@@ -2682,6 +2686,15 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 					a.volumeStepPct = int(step)
 				}
 				ui.Text(c, fmt.Sprintf("%d%%", a.volumeStep())).FontSize(13).TextColor(pal.muted).Width(36)
+			})
+		})
+		s.row("滚轮音量步进", "鼠标滚轮在喇叭、音量弹窗和播放画面上每格增减的百分比", func() {
+			step := float64(a.wheelVolumeStep())
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				if ui.Slider(c.Key("wheelVolumeStep"), &step, 1, maxVolumeStep).Step(1).Width(150).Label(tl("鼠标滚轮音量步进")).Changed() {
+					a.wheelStepPct = int(step)
+				}
+				ui.Text(c, fmt.Sprintf("%d%%", a.wheelVolumeStep())).FontSize(13).TextColor(pal.muted).Width(36)
 			})
 		})
 		s.row("调速步进", "按 [ / ] 快捷键增减倍速的幅度", func() {

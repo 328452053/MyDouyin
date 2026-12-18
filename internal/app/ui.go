@@ -2213,7 +2213,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		// 播放画面鼠标滚轮 (#972): this half of the picture turns the sound,
 		// as the volume keys do, a trackpad's swipe smoothly.
 		if !sideways && a.stageWheel.volumeAt(ev.X, stageW, ev.Mods&ui.Alt != 0) {
-			if d, ok := wheelVolume(ev); ok {
+			if d, ok := a.wheelVolume(ev); ok {
 				a.nudgeVolume(d)
 			}
 			return true
@@ -3260,7 +3260,7 @@ func (a *app) pipView(c *ui.Context) {
 	a.pipVideo.begin(a.pip)
 	defer a.pipVideo.end()
 	box := ui.Box(c).Fill().Font(t.Font).HandleInput(func(ev ui.InputEvent) bool {
-		delta, ok := wheelVolume(ev)
+		delta, ok := a.wheelVolume(ev)
 		if !ok {
 			return false
 		}
@@ -4168,7 +4168,7 @@ func (a *app) volumeWheel(nudge func(float64)) func(ui.InputEvent) bool {
 		if a.zoomWheel(ev) {
 			return true
 		}
-		delta, ok := wheelVolume(ev)
+		delta, ok := a.wheelVolume(ev)
 		if ok {
 			nudge(delta)
 		}
@@ -4176,13 +4176,29 @@ func (a *app) volumeWheel(nudge func(float64)) func(ui.InputEvent) bool {
 	}
 }
 
+// volumeMenu is a speaker's slider panel, as barMenuRect opens it, over
+// which the wheel turns the sound as over the speaker (#1000).
+func (a *app) volumeMenu(c *ui.Context, key string, anchor ui.Element, open *bool, nudge func(float64), items func(), rect *ui.Rect) ui.Element {
+	return barMenuRect(c, key, anchor, open, 48, items, rect).HandleInput(a.volumePanelWheel(nudge))
+}
+
+// volumePanelWheel is the input of a volume panel: the wheel turns the
+// sound (#1000), and it takes every other scroll over it, a swipe's
+// momentum and a sideways one, so none reaches the picture under it to
+// step to another video.
+func (a *app) volumePanelWheel(nudge func(float64)) func(ui.InputEvent) bool {
+	wheel := a.volumeWheel(nudge)
+	return func(ev ui.InputEvent) bool { return wheel(ev) || ev.Kind == ui.InputScroll }
+}
+
 // wheelVolume is how much a turn of the wheel, or a trackpad's swipe, ev
-// turns the sound up (above 0) or down; false for an event that turns none.
-func wheelVolume(ev ui.InputEvent) (float64, bool) {
+// turns the sound up (above 0) or down, by 滚轮音量步进 a notch; false for
+// an event that turns none.
+func (a *app) wheelVolume(ev ui.InputEvent) (float64, bool) {
 	if ev.Kind != ui.InputScroll || ev.DY == 0 || ev.Momentum {
 		return 0, false
 	}
-	const step = 0.1
+	step := float64(a.wheelVolumeStep()) / 100
 	if ev.Precise {
 		return min(step, max(-step, -float64(ev.DY)*step/40)), true
 	}
@@ -4299,7 +4315,7 @@ func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
 			}
 			return true
 		}
-		if d, ok := wheelVolume(ev); ok {
+		if d, ok := a.wheelVolume(ev); ok {
 			a.nudgeVolume(d)
 			return true
 		}
@@ -4593,7 +4609,7 @@ func (a *app) volumeButton(c *ui.Context) {
 	if !a.volumeOpen {
 		a.volumeRect, a.volumeHeld = ui.Rect{}, false
 	}
-	barMenuRect(c, "volume-menu", b, &a.volumeOpen, 48, func() {
+	a.volumeMenu(c, "volume-menu", b, &a.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, "volume", "音量大小", a.loudness(), &a.volumeHeld); ok {
 			a.unmuteShownVideo() // #980
 			a.setVolume(v, false)

@@ -1269,12 +1269,20 @@ func (a *app) resetSpeed() {
 
 const maxVolumeStep = 25
 
-func (a *app) volumeStep() int {
-	if a.volumeStepPct == 0 {
+// volumeStepOf is a saved 音量步进 in percent within 1–25; 0 is the default 10.
+func volumeStepOf(pct int) int {
+	if pct == 0 {
 		return 10
 	}
-	return min(maxVolumeStep, max(1, a.volumeStepPct))
+	return min(maxVolumeStep, max(1, pct))
 }
+
+// volumeStep is how far the volume keys turn the sound.
+func (a *app) volumeStep() int { return volumeStepOf(a.volumeStepPct) }
+
+// wheelVolumeStep is how far a notch of the wheel turns the sound (#1000),
+// apart from the keys' step.
+func (a *app) wheelVolumeStep() int { return volumeStepOf(a.wheelStepPct) }
 
 func (a *app) volumeKeyDelta() float64 { return float64(a.volumeStep()) / 100 }
 

@@ -824,7 +824,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 					if a.zoomWheel(ev) {
 						return true
 					}
-					if d, ok := wheelVolume(ev); ok {
+					if d, ok := a.wheelVolume(ev); ok {
 						a.nudgeSideVolume(d)
 						return true
 					}
