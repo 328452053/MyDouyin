@@ -520,7 +520,8 @@ function searchBody(q: BrowseQuery): Record<string, unknown> {
   return {
     keyword: q.query || "",
     page,
-    page_size: Math.min(50, Math.max(10, q.limit || 20)),
+    // 只认网页同款的 20：宿主按 24 一页要，服务端回 0 条且 has_more=false（2026-12-18 实测）。
+    page_size: 20,
     search_id: searchID(),
     sort,
     note_type: noteType,

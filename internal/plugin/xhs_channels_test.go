@@ -473,3 +473,31 @@ func TestXHSListsLeaveOutEntriesThatNeverOpen(t *testing.T) {
 		t.Fatalf("poisoned note reached /feed %d times", opened)
 	}
 }
+
+// Search asks for the site's page of 20 whatever the host's limit: with 24
+// the server answers no notes and has_more=false.
+func TestXHSSearchUsesTheSitesPageSize(t *testing.T) {
+	var mu sync.Mutex
+	var sizes []float64
+	s := openXHSAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/sns/web/v2/search/notes" {
+			var body struct {
+				PageSize float64 `json:"page_size"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sizes = append(sizes, body.PageSize)
+			mu.Unlock()
+		}
+		io.WriteString(w, `{"code":0,"success":true,"data":{}}`)
+	}))
+	for _, limit := range []int{0, 24} {
+		if _, err := s.BrowseCatalog(t.Context(), BrowseQuery{Query: "你好", Page: 1, Limit: limit}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sizes) != 2 || sizes[0] != 20 || sizes[1] != 20 {
+		t.Fatalf("page_size sent: %v", sizes)
+	}
+}
