@@ -1265,6 +1265,37 @@ function safeJSON(s: string): any {
   try { return JSON.parse(s); } catch { return null; }
 }
 
+// notePageCard 读笔记网页的服务端渲染（window.__INITIAL_STATE__），键名转成 /feed 的
+// 下划线写法。/feed 被风控拦（verifytype=301）时网页照样给全文和图片（2026-12-18 实测）。
+// 笔记已删时网页跳 /404，noteDetailMap 为空，返回 null。
+export async function notePageCard(noteID: string, xsecToken?: string): Promise<any> {
+  const url = `${apiBase(WWW)}/explore/${noteID}?xsec_token=${encodeURIComponent(xsecToken || "")}&xsec_source=pc_search`;
+  const res = await rawFetch("GET", url, {
+    "User-Agent": UA,
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": ACCEPT_LANGUAGE_BIZ,
+    Referer: WWW + "/",
+  });
+  const mark = "window.__INITIAL_STATE__=";
+  const i = res.text.indexOf(mark);
+  if (i < 0) return null;
+  const js = res.text.slice(i + mark.length, res.text.indexOf("</script>", i))
+    .replace(/([:\[,])undefined(?=[,\]}])/g, "$1null")
+    .replace(/new Set\(\[[^\]]*\]\)/g, "[]");
+  const note = safeJSON(js)?.note?.noteDetailMap?.[noteID]?.note;
+  return note ? snakeKeys(note) : null;
+}
+
+function snakeKeys(v: any): any {
+  if (Array.isArray(v)) return v.map(snakeKeys);
+  if (!v || typeof v !== "object") return v;
+  const out: Record<string, any> = {};
+  for (const [k, x] of Object.entries(v)) {
+    out[k.replace(/([a-z0-9])([A-Z])/g, (_, a, b) => a + "_" + b.toLowerCase())] = snakeKeys(x);
+  }
+  return out;
+}
+
 export function logoutSession(): void {
   for (const k of [K_A1, K_LOADTS, K_SEQ, K_SIGN_COUNT, K_WEB_BUILD, K_DSL, K_DSLLT,
     K_B1, K_GID, K_WEBSSK, K_USER_ID, K_NICKNAME, K_PRIV, K_ABID,

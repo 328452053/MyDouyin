@@ -7,7 +7,7 @@ import {
   EDITH, SO, WWW, UA, IMAGE_REFERER,
   signedRequest, ensureSession, authStatus as apiAuthStatus,
   importCookie as apiImportCookie, logoutSession, currentA1, ApiError,
-  qrCreate, qrUserinfo, qrFinalize, debugProbe,
+  qrCreate, qrUserinfo, qrFinalize, debugProbe, notePageCard,
 } from "./api";
 import {
   Bytes, utf8, randBytes, bytesToHex, x25519PublicKey,
@@ -764,10 +764,15 @@ async function fetchNoteCard(noteID: string, xsecToken?: string, playback = fals
     xsec_source: "pc_search",
   };
   if (xsecToken) body.xsec_token = xsecToken;
-  const data = await signedJSON("POST", "/api/sns/web/v1/feed", { data: body })
-    .catch((e) => { throw mapErr(e); });
-  const item = Array.isArray(data?.items) ? data.items[0] : null;
-  const nc = item?.note_card || item || null;
+  let nc: any = null;
+  try {
+    const data = await signedJSON("POST", "/api/sns/web/v1/feed", { data: body });
+    const item = Array.isArray(data?.items) ? data.items[0] : null;
+    nc = item?.note_card || item || null;
+  } catch (e) {
+    if (e instanceof ApiError && e.verify) nc = await notePageCard(noteID, xsecToken).catch(() => null);
+    if (!nc) throw mapErr(e);
+  }
   if (nc) cacheNote(noteID, nc, epoch);
   return nc;
 }

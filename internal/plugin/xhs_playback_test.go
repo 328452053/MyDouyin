@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -261,5 +262,40 @@ func TestXHSConcurrentOpenAndRevisit(t *testing.T) {
 	}
 	if requests.Load() != 3 {
 		t.Fatalf("stale account data after logout: %d calls", requests.Load())
+	}
+}
+
+// /feed 被风控拦（461 + verifytype）时，详情改读笔记网页的 __INITIAL_STATE__；
+// 网页也没有这篇（已删跳 404）时仍报人机验证。
+func TestXHSDetailFallsBackToNotePageWhenFeedIsBlocked(t *testing.T) {
+	s := openXHSAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/sns/web/v1/feed":
+			w.Header().Set("verifytype", "301")
+			w.WriteHeader(461)
+		case "/explore/n1":
+			if r.URL.Query().Get("xsec_token") != "tok" {
+				t.Errorf("page query=%s", r.URL.RawQuery)
+			}
+			io.WriteString(w, `<html><script>window.__INITIAL_STATE__={"user":{"loggedIn":false,"x":undefined},"note":{"pending":new Set([]),"noteDetailMap":{"n1":{"note":{"noteId":"n1","type":"normal","title":"网页里的标题","desc":"正文","user":{"userId":"u1","nickname":"作者","xsecToken":"ut"},"interactInfo":{"likedCount":"12","commentCount":"3","collectedCount":"4"},"imageList":[{"urlDefault":"http://sns-webpic-qc.xhscdn.com/1/a/notes_pre_post/img1!nd","width":1080,"height":1440},{"urlDefault":"http://sns-webpic-qc.xhscdn.com/1/b/notes_pre_post/img2!nd","width":1080,"height":1440}],"tagList":[{"name":"话题"}]}}}}}</script></html>`)
+		case "/explore/gone":
+			io.WriteString(w, `<html><script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{}}}</script></html>`)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"code":0,"success":true,"data":{}}`)
+		}
+	}))
+	d, err := s.Detail(t.Context(), "xhs:n1:tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Card.Title != "网页里的标题" || d.Description != "正文" || len(d.Images) != 2 {
+		t.Fatalf("detail=%+v", d)
+	}
+	if d.Social == nil || d.Social.AuthorName != "作者" || d.Social.AuthorToken != "ut" || d.Social.Likes != 12 || d.Social.Comments != 3 {
+		t.Fatalf("social=%+v", d.Social)
+	}
+	if _, err := s.Detail(t.Context(), "xhs:gone:tok"); err == nil || !strings.Contains(err.Error(), "人机验证") {
+		t.Fatalf("gone err=%v", err)
 	}
 }
