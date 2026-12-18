@@ -426,6 +426,8 @@ class PlaybackController(
 
     fun close() {
         if (!switching && !endedFired) reportProgress(flush = true)
+        backgroundHold?.cancel()
+        backgroundHold = null
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -647,8 +649,11 @@ class PlaybackController(
     private fun wakeModeFor(s: PlaySession) =
         if (s.source == Mode.XIMALAYA || backgroundVideoAudio) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE
 
-    /** Activity onStop: free video decoders, or keep pure-audio Ximalaya running in the background. */
-    fun suspend() {
+    /**
+     * Activity onStop: free video decoders, keep pure-audio Ximalaya running in the background, or
+     * hold an on-demand video paused for [backgroundHoldMs] when the caller allows it (#1067).
+     */
+    fun suspend(backgroundHoldMs: Long = 0L) {
         val p = player
         if (shouldKeepAliveOnSuspend()) {
             suspendedInBackground = true
@@ -667,6 +672,14 @@ class PlaybackController(
             resumeAtMs = p.currentPosition
             resumePlaying = p.playWhenReady
             if (!switching) reportProgress(flush = true)
+            if (backgroundHoldMs > 0 && shouldHoldOnSuspend()) return holdInBackground(p, backgroundHoldMs)
+        }
+        releaseForBackground()
+    }
+
+    /** Frees the player, its decoders and the core session, for [resume] to open the title again. */
+    private fun releaseForBackground() {
+        player?.let { p ->
             releasePlayer(p)
             player = null
             renderedFirstFrame = false
@@ -677,6 +690,47 @@ class PlaybackController(
         firstFrameJob = null
         closeLive()
         closeCoreSession()
+    }
+
+    /**
+     * The background hold (#1067): a phone leaving an on-demand video for a moment keeps its player,
+     * buffer and core session, paused, so coming back plays on at once instead of a
+     * fresh `POST /api/v1/play`, a new buffer and seconds of spinner. The view model asks for it on a
+     * phone only: a TV frees its one or two hardware decoders at once as before and a low-RAM phone
+     * keeps its memory. A live room never holds a stream that would be stale. Paused, the player
+     * loads at most up to its buffer target (30 s, 32 MB) and then nothing until the hold ends.
+     */
+    private var backgroundHold: Job? = null
+    internal val heldInBackground: Boolean get() = backgroundHold != null
+
+    internal fun shouldHoldOnSuspend(): Boolean {
+        val s = session ?: return false
+        return player != null && !s.isLive && s.source != Mode.XIMALAYA && error == null && !pausedForSleep && !switching
+    }
+
+    private fun holdInBackground(p: ExoPlayer, holdMs: Long) {
+        p.playWhenReady = false
+        isPlaying = false
+        progressJob?.cancel()
+        firstFrameJob?.cancel()
+        firstFrameJob = null
+        diagnostics.record("background_hold @${resumeAtMs}ms")
+        backgroundHold?.cancel()
+        backgroundHold = scope.launch(Dispatchers.Main) {
+            delay(holdMs)
+            backgroundHold = null
+            diagnostics.record("background_hold_expired")
+            releaseForBackground()
+        }
+    }
+
+    /** Ends the hold now, as the system runs short of memory: the title opens again on [resume]. */
+    fun releaseBackgroundHold() {
+        val hold = backgroundHold ?: return
+        hold.cancel()
+        backgroundHold = null
+        diagnostics.record("background_hold_released")
+        releaseForBackground()
     }
 
     /**
@@ -695,8 +749,16 @@ class PlaybackController(
     fun resume() {
         suspendedInBackground = false
         val s = session ?: return
+        val held = backgroundHold?.also { it.cancel() } != null
+        backgroundHold = null
         player?.let { p ->
             applyBackgroundState(p, s)
+            if (held) {
+                diagnostics.record("background_hold_resumed")
+                p.playWhenReady = resumePlaying
+                startProgressLoop()
+                if (!renderedFirstFrame) startFirstFrameFallback(s.sessionId)
+            }
             syncAudioService()
             return
         }
@@ -1288,6 +1350,8 @@ class PlaybackController(
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
         const val MAX_LIVE_CHAT = 80
+        /** Long enough to answer a message and come back; short enough to give the memory back (#1067). */
+        const val BACKGROUND_HOLD_MS = 90_000L
         private const val MAX_LIVE_ECHOES = 8
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =

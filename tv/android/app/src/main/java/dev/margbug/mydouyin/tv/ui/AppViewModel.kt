@@ -104,6 +104,7 @@ import dev.margbug.mydouyin.tv.player.ReaderAudioController
 import dev.margbug.mydouyin.tv.player.StepSessionPlayer
 import dev.margbug.mydouyin.tv.player.albumQueue
 import dev.margbug.mydouyin.tv.player.feedQueue
+import dev.margbug.mydouyin.tv.player.isLowRamDevice
 import dev.margbug.mydouyin.tv.player.listenTitleFor
 import dev.margbug.mydouyin.tv.player.metadata
 import dev.margbug.mydouyin.tv.player.normalizeReaderAudioSpeed
@@ -5766,8 +5767,15 @@ class AppViewModel internal constructor(
     }
     fun onStop() {
         started = false
-        playback.suspend()
+        playback.suspend(backgroundHoldMs = if (holdsVideoInBackground) PlaybackController.BACKGROUND_HOLD_MS else 0L)
     }
+
+    /**
+     * A phone holds an on-demand video paused for a moment after leaving the screen, so coming back
+     * plays on without resolving it again (#1067). A TV frees its hardware decoders at once, and a
+     * low-RAM phone its memory.
+     */
+    private val holdsVideoInBackground: Boolean = !isTv && !app.isLowRamDevice()
 
     /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
     private fun skipFromNotification(step: Int) {
@@ -5780,6 +5788,9 @@ class AppViewModel internal constructor(
         CoreRuntime.trimMemory(level)
         val plan = planMemoryTrim(level)
         if (plan.clearPrefetched) clearPrefetched()
+        // A video held in the background (#1067) gives its player back once memory runs short.
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) playback.releaseBackgroundHold()
         when (plan.imageCache) {
             ImageTrimAction.NONE -> Unit
             ImageTrimAction.HALF -> imageLoader?.memoryCache?.let { mc -> mc.trimToSize(mc.size / 2) }
