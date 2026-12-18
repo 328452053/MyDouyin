@@ -3417,26 +3417,33 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				bp.drawerTab = biliDrawerTabComments
 			}
 
+			pick := func(idx int) {
+				bp.autoTab = false
+				bp.drawerTab = idx
+				switch idx {
+				case biliDrawerTabComments:
+					if bp.comments != nil && !bp.comments.loaded && !bp.comments.loading {
+						a.biliLoadComments(bp.comments, false)
+					}
+				case biliDrawerTabRelated:
+					if !bp.relatedLoaded && !bp.relatedLoading {
+						a.biliLoadRelated(bp)
+					}
+				case biliDrawerTabDanmaku:
+					if !bp.dmLoaded && !bp.dmLoading {
+						a.biliLoadDanmaku(bp, bp.currentCID(), bp.duration())
+					}
+				}
+			}
+			ids := make([]int, len(tabs))
+			for i, tb := range tabs {
+				ids[i] = tb.idx
+			}
+			panelTabKeys(a, c, ids, bp.drawerTab, pick)
 			ui.Row(c.Key("bili-drawer-tabs")).Height(42).PaddingX(onOff[float32](immersive, 12, 14)).Gap(onOff[float32](immersive || a.subPanel.sidebar, 12, 18)).AlignItems(ui.Center).Children(func() {
 				for _, tb := range tabs {
-					on := bp.drawerTab == tb.idx
-					if a.biliUnderlineTab(c, "bili-dtab:"+tb.key, tb.label, on) {
-						bp.autoTab = false
-						bp.drawerTab = tb.idx
-						switch tb.idx {
-						case biliDrawerTabComments:
-							if bp.comments != nil && !bp.comments.loaded && !bp.comments.loading {
-								a.biliLoadComments(bp.comments, false)
-							}
-						case biliDrawerTabRelated:
-							if !bp.relatedLoaded && !bp.relatedLoading {
-								a.biliLoadRelated(bp)
-							}
-						case biliDrawerTabDanmaku:
-							if !bp.dmLoaded && !bp.dmLoading {
-								a.biliLoadDanmaku(bp, bp.currentCID(), bp.duration())
-							}
-						}
+					if a.biliUnderlineTab(c, "bili-dtab:"+tb.key, tb.label, bp.drawerTab == tb.idx) {
+						pick(tb.idx)
 					}
 				}
 				if immersive {

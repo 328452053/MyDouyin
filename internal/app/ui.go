@@ -5322,6 +5322,18 @@ func smoothstep(x float32) float32 { return x * x * (3 - 2*x) }
 // left before the other labels end in … too (#1033).
 const sheetTabGap, sheetTabMinGap, sheetTabLeast = 24, 8, 40
 
+// sheetTabsShown are the tabs atop sh in the order they show: those its
+// video has, less the left column's in three columns (#982).
+func (a *app) sheetTabsShown(sh *sheet) []sheetTab {
+	var tabs []sheetTab
+	for _, t := range sheetTabOrder {
+		if a.tabShows(t, sh.v) && !(a.threeColOn && (t == sheetTabMix || t == sheetTabRelated)) {
+			tabs = append(tabs, t)
+		}
+	}
+	return tabs
+}
+
 // sheetTabsRow is the tabs atop a panel panelW wide and its close button.
 // The tab asked for is marked at once, under a bar that slides to it from
 // the one before. Short of room, the gaps between the tabs close up, then
@@ -5331,12 +5343,8 @@ func (a *app) sheetTabsRow(c *ui.Context, sh *sheet, panelW float32) {
 	const padL, padR, padB, barW, fontSize = 14, 8, 6, 14, 13.5
 	showFind := a.mode == modeDouyin && sh.tab == sheetTabComments
 	showClose := !a.threeColOn // three columns keep the comments: F or the avatar again goes back to them
-	var tabs []sheetTab
-	for _, t := range sheetTabOrder {
-		if a.tabShows(t, sh.v) && !(a.threeColOn && (t == sheetTabMix || t == sheetTabRelated)) { // the left column's (#982)
-			tabs = append(tabs, t)
-		}
-	}
+	tabs := a.sheetTabsShown(sh)
+	panelTabKeys(a, c, tabs, sh.tab, func(t sheetTab) { a.pickSheetTab(sh, t) })
 	counted := sh.total > 0
 	label := func(t sheetTab) string {
 		if t == sheetTabComments && counted {

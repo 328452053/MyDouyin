@@ -2365,13 +2365,21 @@ func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 		} else if yp.drawerTab == subPanelTab {
 			yp.drawerTab = ytDrawerTabComments
 		}
+		pick := func(idx int) {
+			yp.drawerTab = idx
+			if idx == ytDrawerTabComments && yp.comments != nil && !yp.comments.loaded && !yp.comments.loading && yp.comments.token != "" {
+				a.ytLoadComments(yp, true)
+			}
+		}
+		ids := make([]int, len(tabs))
+		for i, tb := range tabs {
+			ids[i] = tb.idx
+		}
+		panelTabKeys(a, c, ids, yp.drawerTab, pick)
 		ui.Row(c.Key("yt-drawer-tabs")).Height(42).PaddingX(14).Gap(onOff[float32](hasQueue || a.subPanel.sidebar, 10, 18)).AlignItems(ui.Center).Children(func() {
 			for _, tb := range tabs {
 				if a.biliUnderlineTab(c, "yt-dtab:"+tb.key, tb.label, yp.drawerTab == tb.idx) {
-					yp.drawerTab = tb.idx
-					if tb.idx == ytDrawerTabComments && yp.comments != nil && !yp.comments.loaded && !yp.comments.loading && yp.comments.token != "" {
-						a.ytLoadComments(yp, true)
-					}
+					pick(tb.idx)
 				}
 			}
 		})

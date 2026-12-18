@@ -126,6 +126,8 @@ const (
 	actGlobalMute
 	actVideoMute
 	actBoostHold
+	actPanelTabNext
+	actPanelTabPrev
 	actCount
 	actNone keyActionID = -1
 )
@@ -304,6 +306,9 @@ var keyActions = [actCount]keyAction{
 	// #981: the window's, wherever it is; none by default, so that it takes
 	// no key from anyone.
 	actAppMute: {"appMute", scopeWindow, "应用静音 / 取消静音", nil, nil},
+	// #1047: panelTabKeys takes them, where a side panel shows its tabs.
+	actPanelTabNext: {"panelTabNext", scopeWindow, "右侧面板切换下一标签页", []keyCombo{{ui.Ctrl, ui.KeyTab}}, nil},
+	actPanelTabPrev: {"panelTabPrev", scopeWindow, "右侧面板切换上一标签页", []keyCombo{{ui.Ctrl | ui.Shift, ui.KeyTab}}, nil},
 }
 
 // fixedKey is a key 快捷键 lists that cannot be bound elsewhere: one view
@@ -364,7 +369,7 @@ var keyGroups = []struct {
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
-	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actAppMute, actBoss, actStealth, actGlobalPlay, actGlobalMute}},
+	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actPanelTabNext, actPanelTabPrev, actAppMute, actBoss, actStealth, actGlobalPlay, actGlobalMute}},
 	{"抖音 / TikTok", []fixedKey{{refreshKeyName, "刷新推荐、精选、关注、直播等当前列表"}}, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actVideoMute, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
@@ -416,7 +421,7 @@ type keyName struct {
 
 var keyNames = func() []keyName {
 	ns := []keyName{
-		{ui.KeySpace, "Space", "空格"}, {ui.KeyEnter, "Enter", "回车"},
+		{ui.KeySpace, "Space", "空格"}, {ui.KeyEnter, "Enter", "回车"}, {ui.KeyTab, "Tab", "Tab"},
 		{ui.KeyLeft, "Left", "←"}, {ui.KeyRight, "Right", "→"}, {ui.KeyUp, "Up", "↑"}, {ui.KeyDown, "Down", "↓"},
 		{ui.KeyHome, "Home", "Home"}, {ui.KeyEnd, "End", "End"}, {ui.KeyPageUp, "PageUp", "PageUp"}, {ui.KeyPageDown, "PageDown", "PageDown"},
 		{ui.KeyDelete, "Delete", "Delete"}, {ui.KeyInsert, "Insert", "Insert"}, {ui.KeyBackspace, "Backspace", onOff(runtime.GOOS == "darwin", "⌫", "Backspace")},

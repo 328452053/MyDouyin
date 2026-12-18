@@ -306,6 +306,8 @@ var enTextSettings = map[string]string{
 	"快退一个步进，按住连续快退":        "Rewind a seek step; hold to keep rewinding",
 	"快进一个步进，按住临时倍速播放或连续快进": "Forward a seek step; hold to play faster or keep seeking forward",
 	"按住临时倍速播放":             "Hold to play faster",
+	"右侧面板切换下一标签页":          "Side panel: next tab",
+	"右侧面板切换上一标签页":          "Side panel: previous tab",
 	"增大音量":                 "Volume up",
 	"减小音量":                 "Volume down",
 	"加速":                   "Speed up",
