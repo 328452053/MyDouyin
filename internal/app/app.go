@@ -2857,7 +2857,6 @@ type sheetFeed struct {
 	prevMsg        string
 	prevWaitLayout bool // skip reading stale Visible() for one frame after ScrollTo or prepend
 	justJumped     bool // jumpWorks just landed; recenter once if viewport still hits row 0
-	prevAutoBatch  int  // consecutive top-edge auto-loads without leaving rows 0..1
 	stepUp         bool // pending player Up step waiting for newer works to prepend
 	stepUpPage     *page
 	stepUpFrom     string

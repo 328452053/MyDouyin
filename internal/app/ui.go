@@ -5859,16 +5859,13 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 		if last >= first {
 			justJumped := f.justJumped
 			f.justJumped = false
+			// Newer works load while the top is in view, as older ones do at the end:
+			// a batch of a row or less leaves it in view, and scrolling up there moves nothing (#992).
 			if first <= 1 && f.canLoadNewer() && !f.prevBusy && f.prevMsg == "" {
-				if f.prevAutoBatch < 2 {
-					if justJumped && sh.v.ID != "" {
-						f.recenterID = sh.v.ID
-					}
-					f.prevAutoBatch++
-					a.moreNewerWorks(f)
+				if justJumped && sh.v.ID != "" {
+					f.recenterID = sh.v.ID
 				}
-			} else if first > 1 {
-				f.prevAutoBatch = 0
+				a.moreNewerWorks(f)
 			}
 		}
 	}
@@ -6009,7 +6006,6 @@ func (a *app) jumpWorks(sh *sheet, f *sheetFeed) {
 			f.page, f.items, f.next, f.done, f.msg = nil, combined, olderNext, false, ""
 			f.prev, f.prevBusy, f.prevDone, f.prevMsg = prev, false, !prevMore, ""
 			f.prevUseHead = useHead && prevMore
-			f.prevAutoBatch = 0
 			f.stepUp, f.stepUpPage, f.stepUpFrom = false, nil, ""
 			if prevMore {
 				f.startCursor = start
@@ -6037,12 +6033,10 @@ func (a *app) worksNewerBar(c *ui.Context, f *sheetFeed) {
 		case f.prevMsg != "":
 			ui.Text(c, tl(f.prevMsg)).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
 			if ui.Button(c.Key("works-newer-retry"), tl("重试")).Clicked() {
-				f.prevAutoBatch = 0
 				a.moreNewerWorks(f)
 			}
 		default:
 			if ui.Button(c.Key("works-newer-more"), tl("更多")).Clicked() {
-				f.prevAutoBatch = 0
 				a.moreNewerWorks(f)
 			}
 		}
