@@ -5487,6 +5487,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		listFoot(c)
+		a.scrollables.addList(&sh.list)
 		ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
 			r := sh.rows[i]
 			switch r.kind {
@@ -5917,6 +5918,7 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 			a.moreFeed(sh, t)
 		}
 	}
+	a.scrollables.addList(&f.list)
 	ui.List(c.Key(t), &f.list, len(vs)+1, func(i int) {
 		if i == len(vs) {
 			ui.Column(c).Padding(0, 0, listFade, 0).Children(func() {
@@ -6029,6 +6031,7 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		listFoot(c)
+		a.scrollables.addList(&f.list)
 		ui.List(c.Key(sheetTabAuthor), &f.list, end+1, func(row int) {
 			switch row {
 			case 0:

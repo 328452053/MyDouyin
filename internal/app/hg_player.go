@@ -3496,6 +3496,7 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 
 	canMore := hasEp && hp.dmHasMore && !hp.dmLoading && hp.dmErr == ""
 	loadOnListEnd(&hp.dmList, canMore, more)
+	a.scrollables.addList(&hp.dmList)
 	ui.List(c.Key("hg-dm-list"), &hp.dmList, totalRows, func(row int) {
 		if row == nItems {
 			foot := ui.Row(c.Key("hg-dm-foot")).Padding(10, 14, 18, 14).Justify(ui.Center).AlignItems(ui.Center).Children(func() {

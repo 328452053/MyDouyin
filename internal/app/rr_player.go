@@ -2968,6 +2968,7 @@ func (a *app) rrDanmakuDrawerBody(c *ui.Context, rp *rrPlayer) {
 		}
 		return fmt.Sprintf("%d:%d", row, d.At.Milliseconds())
 	}
+	a.scrollables.addList(&rp.dmList)
 	ui.List(c.Key("rr-dm-list"), &rp.dmList, len(rp.danmaku), func(row int) {
 		d := rp.danmaku[row]
 		near := at > 0 && d.At >= at-2*time.Second && d.At <= at+3*time.Second

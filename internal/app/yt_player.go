@@ -2424,6 +2424,7 @@ func (a *app) ytDrawerVideos(c *ui.Context, y *ytApp, yp *ytPlayer, width float3
 		return
 	}
 	list.KeepOffset = true
+	a.scrollables.addList(list)
 	ui.List(c.Key(key), list, len(items), func(i int) {
 		v := items[i]
 		var cover *ui.Bitmap
@@ -2464,6 +2465,7 @@ func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer, width float32) {
 	chaps := yp.detail.Chapters
 	curSec := int(yp.at().Seconds())
 	yp.chapList.KeepOffset = true
+	a.scrollables.addList(&yp.chapList)
 	ui.List(c.Key("yt-chap-list"), &yp.chapList, len(chaps), func(i int) {
 		ch := chaps[i]
 		nextStart := math.MaxInt
@@ -2488,6 +2490,7 @@ func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
 	}
 	n := len(cf.items)
 	cf.list.KeepOffset = true
+	a.scrollables.addList(&cf.list)
 	ui.List(c.Key("yt-cm-list"), &cf.list, n+1, func(i int) {
 		if i >= n-2 && cf.hasMore && !cf.loading && cf.err == "" && cf.cont != "" {
 			a.ytLoadComments(yp, false)
