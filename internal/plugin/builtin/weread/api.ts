@@ -13,7 +13,7 @@ declare const host: {
   sha256Hex(message: string): string;
   randomHex(numBytes: number): string;
   nowMillis(): number;
-  sleepMillis(ms: number): void;
+  sleepMillis?(ms: number): void; // 2026-12-18 后的 App 才有
   kvGet(key: string): string | undefined;
   kvSet(key: string, value: string | null | undefined): void;
   getCookieHeader(rawUrl: string): string;
@@ -507,7 +507,8 @@ export async function readChapterText(bookId: string, chapterUid: number, format
   const textAt = isTxt ? [0, 1] : [0, 1, 3];
   const missing = () => textAt.some((i) => !bodies[i] || bodies[i].charAt(0) === "{");
   for (let tries = 1; tries < CHAPTER_TRIES && missing(); tries++) {
-    host.sleepMillis(CHAPTER_RETRY_MS[tries - 1]);
+    // 市场版也装在没有 sleepMillis 的旧 App 里，那里只能立刻重取。
+    if (typeof host.sleepMillis === "function") host.sleepMillis(CHAPTER_RETRY_MS[tries - 1]);
     bodies = await fetchAll();
   }
   const keys = isTxt ? ["t0", "t1"] : ["e0", "e1", "e2", "e3"];
