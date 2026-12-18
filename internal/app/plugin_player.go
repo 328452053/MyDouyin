@@ -253,11 +253,12 @@ func (a *app) openPluginResolvedStream(
 	opts media.StreamOptions,
 	native bool,
 ) (players, error) {
+	live := isLive || plugin.IsLiveURLKind(urlKind)
+	audioOnly := plugin.IsAudioURLKind(urlKind) || (live && isAudioCard)
+	opts = pluginSplitOptions(opts, rawURL, urlKind, live, audioOnly || isAudioCard)
 	if a.openPluginStream != nil {
 		return a.openPluginStream(ctx, rawURL, opts, native)
 	}
-	live := isLive || plugin.IsLiveURLKind(urlKind)
-	audioOnly := plugin.IsAudioURLKind(urlKind) || (live && isAudioCard)
 	if live {
 		var lastErr error
 		for _, cl := range pluginLiveStreamClients(rawURL, opts.Client) {
@@ -1660,7 +1661,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 					startPos = 0
 				}
 				startPos = a.dramaStart(&pl.skip, startPos == 0 && !pl.isAudioStage(), startPos, dur)
-				pl.applySpeed(a.speedOf(p.mode()))
+				pl.applySpeed(a.rateOf(p.mode()))
 				if startPos > 0 {
 					pl.seekMedia(startPos)
 				} else {
@@ -1987,7 +1988,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 				if dur := pl.duration(); dur > 2*time.Second && swapPos >= dur-time.Second {
 					swapPos = 0
 				}
-				pl.applySpeed(a.speedOf(p.mode()))
+				pl.applySpeed(a.rateOf(p.mode()))
 				if swapPos > 0 {
 					pl.seekMedia(swapPos)
 				}
