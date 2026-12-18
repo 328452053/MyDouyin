@@ -73,6 +73,7 @@ type settings struct {
 	VolumeMax             int           `json:"volumeMax,omitempty"`          // its ceiling in percent, one of volumeMaxSteps
 	SpeedStep             float64       `json:"speedStep,omitempty"`          // 调速步进 of the speed keys
 	BoostRate             float64       `json:"boostRate,omitempty"`          // 长按前进倍速 while → is held (#518)
+	HoldForward           string        `json:"holdForward,omitempty"`        // 长按前进键行为: "" boosts, "seek" keeps seeking (#1045)
 	Muted                 bool          `json:"muted"`
 	AutoUpdate            bool          `json:"autoUpdate"`
 	AutoDownloadUpdate    bool          `json:"autoDownloadUpdate,omitempty"`
@@ -319,6 +320,7 @@ func (s settings) equal(other settings) bool {
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
 		s.SeekStepSec == other.SeekStepSec &&
+		s.HoldForward == other.HoldForward &&
 		s.VolumeBoost == other.VolumeBoost &&
 		normalizeVolumeMax(s.VolumeMax) == normalizeVolumeMax(other.VolumeMax) &&
 		s.SpeedStep == other.SpeedStep &&
@@ -835,6 +837,7 @@ func (a *app) loadSettings(file string) {
 	a.volumeStepPct = s.VolumeStepPercent
 	a.wheelStepPct = s.WheelVolumeStepPct
 	a.seekStepSec = s.SeekStepSec
+	a.holdForward = onOff(s.HoldForward == holdForwardSeekID, holdSeek, holdBoost)
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
 	a.videoMutes.load(s.MutedVideos)
@@ -1052,6 +1055,7 @@ func (a *app) current() settings {
 		VolumeStepPercent:     a.volumeStep(),
 		WheelVolumeStepPct:    a.wheelVolumeStep(),
 		SeekStepSec:           seekStepOf(a.seekStepSec),
+		HoldForward:           onOff(a.holdForward == holdSeek, holdForwardSeekID, ""),
 		VolumeBoost:           a.volumeBoost,
 		VolumeMax:             a.volumeMaxPct,
 		SpeedStep:             a.playSpeedStep(),
@@ -2762,6 +2766,13 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			s.seg("boostRate", "长按前进倍速选择", cur, labels, func(v string) {
 				if idx := slices.Index(labels, v); idx >= 0 {
 					a.setBoostRate(boostRates[idx])
+				}
+			})
+		})
+		s.row("长按前进键行为", "按住 → 时临时倍速播放，或像按住 ← 一样按快进步进连续快进；「按住临时倍速播放」快捷键始终可用", func() {
+			s.seg("holdForward", "长按前进键行为选择", holdForwardLabels[a.holdForward], holdForwardLabels[:], func(v string) {
+				if i := slices.Index(holdForwardLabels[:], v); i >= 0 {
+					a.holdForward = holdForward(i)
 				}
 			})
 		})

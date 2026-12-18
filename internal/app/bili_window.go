@@ -1104,9 +1104,10 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 	if bw.fwd.held {
 		if !anyKeyDown(c, a.bound(actSeekForward).combos) {
 			switch {
-			case bw.fwd.boosted:
+			case bw.fwd.boosted && !bw.fwd.byKey:
 				bw.fwd.boosted = false
 				bw.applyRate()
+			case !bw.fwd.stepAt.IsZero(): // it stepped while held
 			case bp != nil && bp.pl.vp != nil && !bp.finished:
 				paused := bp.paused
 				a.biliSeek(bp, bp.currentPos()+a.seekStep())
@@ -1116,18 +1117,33 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 				bw.indicate("快进", a.seekLabel(1))
 			}
 			bw.fwd.held = false
-			bw.fwd.downAt = time.Time{}
+			bw.fwd.downAt, bw.fwd.stepAt = time.Time{}, time.Time{}
 		} else if !bw.fwd.boosted && !blocked && bp != nil && bp.pl.vp != nil && !bp.finished {
-			if left := bw.fwd.downAt.Add(boostHoldDelay).Sub(c.Now()); left <= 0 {
+			now := c.Now()
+			switch left := bw.fwd.downAt.Add(boostHoldDelay).Sub(now); {
+			case left > 0:
+				c.After(left)
+			case a.holdForward == holdSeek:
+				if wait := bw.fwd.stepAt.Add(backEvery).Sub(now); wait > 0 {
+					c.After(wait)
+					break
+				}
+				bw.fwd.stepAt = now
+				a.biliSeek(bp, bp.currentPos()+a.seekStep())
+				bw.indicate("快进", a.seekLabel(1))
+				c.After(backEvery)
+			default:
 				bw.fwd.boosted = true
 				bw.applyRate()
 				if bp.paused {
 					a.biliTogglePlayFor(bp)
 				}
-			} else {
-				c.After(left)
 			}
 		}
+	}
+	if bw.fwd.byKey && !anyKeyDown(c, a.bound(actBoostHold).combos) {
+		bw.fwd.boosted, bw.fwd.byKey = false, false
+		bw.applyRate()
 	}
 
 	c.OnShortcut(0, ui.KeyEscape, bw.escape)
@@ -1250,6 +1266,19 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 		}
 		for _, k := range a.bound(actSeekForward).combos {
 			c.OnShortcut(k.mods, k.key, forward)
+		}
+		boost := func() {
+			if c.ShortcutRepeated() || bw.fwd.boosted || bp.finished {
+				return
+			}
+			bw.fwd.boosted, bw.fwd.byKey = true, true
+			bw.applyRate()
+			if bp.paused {
+				a.biliTogglePlayFor(bp)
+			}
+		}
+		for _, k := range a.bound(actBoostHold).combos {
+			c.OnShortcut(k.mods, k.key, boost)
 		}
 	}
 }

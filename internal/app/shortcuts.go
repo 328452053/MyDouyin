@@ -125,6 +125,7 @@ const (
 	actAppMute
 	actGlobalMute
 	actVideoMute
+	actBoostHold
 	actCount
 	actNone keyActionID = -1
 )
@@ -152,8 +153,10 @@ func biliDefaultBackKeys() []keyCombo {
 var keyActions = [actCount]keyAction{
 	actPlayPause:   {"playPause", scopePlayer, "播放/暂停", key1(ui.KeySpace), nil},
 	actSeekBack:    {"seekBack", scopePlayer, "快退一个步进，按住连续快退", []keyCombo{{0, ui.KeyLeft}, {0, ui.KeyA}}, nil},
-	actSeekForward: {"seekForward", scopePlayer, "快进一个步进，按住临时倍速播放", []keyCombo{{0, ui.KeyRight}, {0, ui.KeyD}}, nil},
-	actSeekStart:   {"seekStart", scopePlayer, "回到开头", key1(ui.Key0), nil},
+	actSeekForward: {"seekForward", scopePlayer, "快进一个步进，按住临时倍速播放或连续快进", []keyCombo{{0, ui.KeyRight}, {0, ui.KeyD}}, nil},
+	// #1045: none by default, so that it takes no key from anyone.
+	actBoostHold: {"boostHold", scopePlayer, "按住临时倍速播放", nil, nil},
+	actSeekStart: {"seekStart", scopePlayer, "回到开头", key1(ui.Key0), nil},
 	// stepKeys takes them: each mode steps its own way (#973).
 	actPrev: {"prev", scopePlayer, "上一个视频 / 上一集", []keyCombo{{0, ui.KeyUp}, {0, ui.KeyW}}, nil},
 	actNext: {"next", scopePlayer, "下一个视频 / 下一集", []keyCombo{{0, ui.KeyDown}, {0, ui.KeyS}}, nil},
@@ -355,7 +358,7 @@ var keyGroups = []struct {
 	{"播放", []fixedKey{
 		{"?", "快捷键列表"},
 		{onOff(runtime.GOOS == "darwin", "⌘ + 滚轮", "Ctrl + 滚轮"), "缩放画面（抖音与直播），放大后左键拖动画面"},
-	}, []keyActionID{actPrev, actNext, actPlayPause, actSeekBack, actSeekForward, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV}},
+	}, []keyActionID{actPrev, actNext, actPlayPause, actSeekBack, actSeekForward, actBoostHold, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV}},
 	{"窗口", []fixedKey{
 		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6"), "切换短视频 / 红果短剧 / 视频社区 / 影视剧集 / 聚合直播 / 阅读听书（同组再按切换子频道）"},
 		{pinKeyName, "窗口置顶"},
@@ -947,14 +950,30 @@ func (a *app) setBoostRate(r float64) {
 const boostHoldDelay = 300 * time.Millisecond
 
 // forward is a key of 前进 (→ or D by default) held: let go of before
-// boostHoldDelay, the video goes on a seek step; held past it, it plays at the
-// configured boost rate until let go of, as Douyin's.
+// boostHoldDelay, the video goes on a seek step; held past it, it does what
+// 长按前进键行为 says until let go of. 按住临时倍速播放's keys boost
+// too, whatever that says (#1045).
 type forward struct {
 	held, boosted bool
+	byKey         bool // boosted by 按住临时倍速播放's keys, not 前进's
 	fromPip       bool // only the window that received the press knows when it is released
 	downAt        time.Time
+	stepAt        time.Time // → held under holdSeek: its last step, zero before one
 	backAt        time.Time // ← held repeats a step back at most every backEvery
 }
+
+// holdForward is 长按前进键行为, what holding 前进's keys does (#1045).
+type holdForward uint8
+
+const (
+	holdBoost holdForward = iota // play at 长按前进倍速 until let go of, as Douyin's
+	holdSeek                     // jump a 快进 / 快退步进 every backEvery, as ← held does
+)
+
+var holdForwardLabels = [...]string{holdBoost: "临时倍速播放", holdSeek: "连续快进"}
+
+// holdForwardSeekID is holdSeek as settings.json saves it; holdBoost saves as "".
+const holdForwardSeekID = "seek"
 
 const backEvery = 200 * time.Millisecond
 
@@ -1142,10 +1161,11 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		}
 		if !anyKeyDown(c, a.bound(actSeekForward).combos) {
 			switch {
-			case a.fwd.boosted:
+			case a.fwd.boosted && !a.fwd.byKey:
 				a.fwd.boosted = false
 				a.applyRate()
 				a.redraw()
+			case !a.fwd.stepAt.IsZero(): // it stepped while held
 			case seek != nil && !finished:
 				// Seek while paused so a tap near the end won't trigger auto-next.
 				seek(a.seekStep())
@@ -1155,19 +1175,35 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 				a.indicate("快进", a.seekLabel(1))
 			}
 			a.fwd.held = false
-			a.fwd.downAt = time.Time{}
+			a.fwd.downAt, a.fwd.stepAt = time.Time{}, time.Time{}
 		} else if !a.fwd.boosted && !keysBlocked && seek != nil && !finished {
-			if left := a.fwd.downAt.Add(boostHoldDelay).Sub(c.Now()); left <= 0 {
+			now := c.Now()
+			switch left := a.fwd.downAt.Add(boostHoldDelay).Sub(now); {
+			case left > 0:
+				c.After(left)
+			case a.holdForward == holdSeek:
+				if wait := a.fwd.stepAt.Add(backEvery).Sub(now); wait > 0 {
+					c.After(wait)
+					break
+				}
+				a.fwd.stepAt = now
+				seek(a.seekStep())
+				a.indicate("快进", a.seekLabel(1))
+				c.After(backEvery)
+			default:
 				a.fwd.boosted = true
 				a.applyRate()
 				if resume != nil {
 					resume()
 				}
 				a.redraw()
-			} else {
-				c.After(left)
 			}
 		}
+	}
+	if a.fwd.byKey && (a.fwd.fromPip == pip || !a.pipOn) && !anyKeyDown(c, a.bound(actBoostHold).combos) {
+		a.fwd.boosted, a.fwd.byKey = false, false
+		a.applyRate()
+		a.redraw()
 	}
 	if keysBlocked {
 		return
@@ -1266,6 +1302,20 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	}
 	for _, k := range a.bound(actSeekForward).combos {
 		c.OnShortcut(k.mods, k.key, forward)
+	}
+	boost := func() {
+		if c.ShortcutRepeated() || a.fwd.boosted || finished {
+			return
+		}
+		a.fwd.boosted, a.fwd.byKey, a.fwd.fromPip = true, true, pip
+		a.applyRate()
+		if resume := a.playPause(false, false); canResume && resume != nil {
+			resume()
+		}
+		a.redraw()
+	}
+	for _, k := range a.bound(actBoostHold).combos {
+		c.OnShortcut(k.mods, k.key, boost)
 	}
 }
 

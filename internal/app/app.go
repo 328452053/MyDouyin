@@ -497,6 +497,7 @@ type app struct {
 	volumeStepPct  int                // 音量步进 in percent; 0 defaults to 10
 	wheelStepPct   int                // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 10
 	seekStepSec    int                // 快进 / 快退步进 in seconds (#1046); 0 defaults to 5
+	holdForward    holdForward        // 长按前进键行为 (#1045)
 	volumeBoost    bool               // 超 100% 音量增益: the volume goes up to volumeMaxPct (#922)
 	volumeMaxPct   int                // that ceiling, one of volumeMaxSteps
 	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
