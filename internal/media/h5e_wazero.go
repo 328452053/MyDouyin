@@ -1,16 +1,15 @@
+//go:build (amd64 || arm64) && !ios
+
 package media
 
 import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/gob"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -29,28 +28,17 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
+	"golang.org/x/sys/cpu"
 )
 
-func newH5EWazeroRuntimeConfig() (wazero.RuntimeConfig, string) {
-	// Upstream wazero v1.12.0 omits "android" from platform.CompilerSupports even
-	// though Android/arm64 satisfies Go's linux mmap build tag and runs wazevo JIT
-	// natively. Calling NewRuntimeConfigCompiler bypasses that auto-selection check
-	// without vendoring or forking wazero.
-	if goruntime.GOOS == "android" && goruntime.GOARCH == "arm64" {
-		return wazero.NewRuntimeConfigCompiler(), "compiler"
-	}
-	return wazero.NewRuntimeConfig(), "auto"
-}
-
 const (
-	defaultCCTVH5EScriptURL = "https://js.player.cntv.cn/creator/live.worker.js"
-	h5eHostString           = "https://tv.cctv.com"
-	h5eCacheFileName        = "cctv_h5e_live.worker.js"
-	h5eWasmCacheDirName     = "cctv_h5e_wasm_cache"
-	h5eDiscoveryVersion     = 3
-	h5ePageSize             = 65536
-	h5eDefaultIdleTimeout   = 60 * time.Second
-	h5ePlayerJSON           = `{"h5player":{"ver":20190904,"md5":"c7ed5a71dbe4dee1a2ba171f660ee98d","BTime":"2019-09-04-20:25:10"}}`
+	h5eHostString         = "https://tv.cctv.com"
+	h5eWasmCacheDirName   = "cctv_h5e_wasm_cache"
+	h5eDiscoveryVersion   = 3
+	h5eDiscoveryLimit     = 2 * time.Minute
+	h5ePageSize           = 65536
+	h5eDefaultIdleTimeout = 60 * time.Second
+	h5ePlayerJSON         = `{"h5player":{"ver":20190904,"md5":"c7ed5a71dbe4dee1a2ba171f660ee98d","BTime":"2019-09-04-20:25:10"}}`
 )
 
 type h5eGlobalVal struct {
@@ -103,40 +91,47 @@ type h5eDiscoveryCache struct {
 // starts skip moejs entirely and load directly into wazero with an on-disk
 // native compilation cache.
 type WazeroH5E struct {
-	mu           sync.Mutex
-	cacheDir     string
-	scriptURL    string
-	httpClient   *http.Client
-	idleTimeout  time.Duration
-	idleTimer    *time.Timer
-	inst         *wazeroH5EInstance
-	lastCacheHit bool
+	ctx    context.Context // ends at Close, and a download with it
+	cancel context.CancelFunc
+
+	cacheDir    string
+	scriptURL   string
+	httpClient  *http.Client
+	idleTimeout time.Duration
+
+	mu        sync.Mutex
+	idleTimer *time.Timer
+	inst      *wazeroH5EInstance
+
+	// After a failed start, the next one waits until retryAt.
+	startErr error
+	failures int
+	retryAt  time.Time
 }
 
-// NewWazeroH5E creates a lazy pure-Go H5E decryptor that caches live.worker.js,
-// the discovered WASM metadata/snapshot, and wazero's native compilation cache
-// inside cacheDir (when non-empty).
-func NewWazeroH5E(cacheDir string) *WazeroH5E {
+// NewWazeroH5E creates a lazy pure-Go H5E decryptor running the player script
+// at scriptURL. It keeps the script, the discovered WASM metadata/snapshot, and
+// wazero's native compilation cache inside cacheDir (when non-empty). It
+// returns nil where wazero cannot compile: its interpreter is too slow.
+func NewWazeroH5E(cacheDir, scriptURL string, client *http.Client) *WazeroH5E {
+	if goruntime.GOARCH == "amd64" && !cpu.X86.HasSSE41 {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &WazeroH5E{
+		ctx:         ctx,
+		cancel:      cancel,
 		cacheDir:    strings.TrimSpace(cacheDir),
-		scriptURL:   defaultCCTVH5EScriptURL,
+		scriptURL:   scriptURL,
+		httpClient:  client,
 		idleTimeout: h5eDefaultIdleTimeout,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
 	}
 }
 
-// LastInitCacheHit reports whether the most recent initialization loaded from
-// the on-disk discovery cache without invoking moejs.
-func (w *WazeroH5E) LastInitCacheHit() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.lastCacheHit
-}
-
-// Close releases the underlying wazero runtime, idle timer, and WASM instance.
+// Close releases the underlying wazero runtime, idle timer, and WASM instance
+// for good.
 func (w *WazeroH5E) Close() error {
+	w.cancel()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.idleTimer != nil {
@@ -180,48 +175,127 @@ func (w *WazeroH5E) DecryptNALs(nals [][]byte) ([][]byte, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.ctx.Err(); err != nil {
+		return nil, fmt.Errorf("cctv h5e wazero: closed: %w", err)
+	}
 	if w.inst == nil {
 		if err := w.initLocked(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("cctv h5e wazero: %w", err)
 		}
 	}
 	w.resetIdleTimerLocked()
-	return w.inst.decryptNALs(nals)
+	out, err := w.inst.decryptNALs(nals)
+	if err != nil {
+		// A trap leaves the module's globals as they were mid-call, which the
+		// memory snapshot does not restore. The next segment starts afresh.
+		_ = w.inst.close()
+		w.inst = nil
+		return nil, fmt.Errorf("cctv h5e wazero: %w", err)
+	}
+	return out, nil
 }
 
+// initLocked starts the module, or answers the last failure while its wait
+// lasts: a segment comes every few seconds, and the script is 4.9 MB.
 func (w *WazeroH5E) initLocked() error {
-	jsBytes, err := w.loadWorkerScript()
-	if err != nil {
-		return fmt.Errorf("cctv h5e wazero: load script: %w", err)
+	if w.startErr != nil && time.Now().Before(w.retryAt) {
+		return w.startErr
 	}
-	sum := sha256.Sum256(jsBytes)
-	shaHex := hex.EncodeToString(sum[:])
+	err := w.openLocked()
+	w.startErr = err
+	if err == nil {
+		w.failures = 0
+		return nil
+	}
+	w.retryAt = time.Now().Add(min(h5eBackoff<<min(w.failures, 16), h5eBackoffMax))
+	w.failures++
+	return err
+}
 
-	compCache := w.openWasmCompCache()
+// openLocked starts the cached script, or downloads it when it is missing, no
+// longer runs, or was last checked long ago. Only a script that ran is kept.
+func (w *WazeroH5E) openLocked() error {
+	cached, meta := w.cachedScript()
+	if cached != nil && !meta.due() {
+		err := w.startLocked(cached, meta.SHA256)
+		if err == nil {
+			return nil
+		}
+		log.Printf("cctv h5e wazero: cached script dropped, downloading it again: %v", err)
+		w.dropScript()
+		cached, meta = nil, h5eScriptMeta{}
+	}
+	js, fresh, err := w.fetchScript(meta)
+	if err != nil {
+		err = fmt.Errorf("load script: %w", err)
+	} else if js != nil {
+		if err = w.startLocked(js, fresh.SHA256); err == nil {
+			w.saveScript(js, fresh)
+			return nil
+		}
+	}
+	if cached == nil {
+		return err
+	}
+	// It is still the newest, or the newer one is of no use for now.
+	meta.CheckedAt = time.Now()
+	if err != nil {
+		log.Printf("cctv h5e wazero: staying on the cached script: %v", err)
+		meta.CheckedAt = meta.CheckedAt.Add(h5eScriptRetry - h5eScriptRecheck)
+	}
+	if cerr := w.startLocked(cached, meta.SHA256); cerr != nil {
+		w.dropScript()
+		return errors.Join(err, cerr)
+	}
+	w.saveScriptMeta(meta)
+	return nil
+}
 
+// startLocked runs the script's module, from what an earlier discovery in the
+// same script saved when that still works.
+func (w *WazeroH5E) startLocked(js []byte, shaHex string) error {
 	art, hit := w.loadDiscoveryCache(shaHex)
-	if !hit {
-		art, err = discoverH5EWithMoeJS(jsBytes, shaHex, compCache)
-		if err != nil {
-			if compCache != nil {
-				_ = compCache.Close(context.Background())
-			}
-			return fmt.Errorf("cctv h5e wazero: moejs discovery: %w", err)
+	if hit {
+		err := w.startArtLocked(art)
+		if err == nil {
+			log.Printf("cctv h5e wazero: started from cache (%s/%s)", goruntime.GOOS, goruntime.GOARCH)
+			return nil
 		}
-		// Immediately return temporary moejs compiler memory to the OS.
-		debug.FreeOSMemory()
-		w.saveDiscoveryCache(art)
+		log.Printf("cctv h5e wazero: discovery cache dropped: %v", err)
+		_ = os.Remove(w.discoveryCachePath(shaHex))
+		_ = os.RemoveAll(filepath.Join(w.cacheDir, h5eWasmCacheDirName))
 	}
-	w.lastCacheHit = hit
-	rcfg, engine := newH5EWazeroRuntimeConfig()
-	log.Printf("cctv h5e wazero: engine=%s (%s/%s) discoveryCacheHit=%v wasmBytes=%d", engine, goruntime.GOOS, goruntime.GOARCH, hit, len(art.WasmBytes))
-
-	inst, err := newWazeroH5EInstanceFromCache(art, rcfg, compCache)
+	limit, cancel := context.WithTimeout(w.ctx, h5eDiscoveryLimit)
+	art, err := discoverH5EWithMoeJS(limit, js, shaHex, w.openWasmCompCache())
+	cancel()
+	// The script's compiled JavaScript and its heap are garbage now, tens of
+	// megabytes that a 1 GB box needs back before the module starts.
+	debug.FreeOSMemory()
 	if err != nil {
-		if compCache != nil {
-			_ = compCache.Close(context.Background())
-		}
-		return fmt.Errorf("cctv h5e wazero: init: %w", err)
+		return fmt.Errorf("moejs discovery: %w", err)
+	}
+	if err := w.startArtLocked(art); err != nil {
+		return err
+	}
+	w.saveDiscoveryCache(art)
+	log.Printf("cctv h5e wazero: started from the player script (%s/%s)", goruntime.GOOS, goruntime.GOARCH)
+	return nil
+}
+
+// h5eRecover makes a panic the error of the call it is deferred in. What the
+// script holds is CCTV's to change, and the WASM helpers below and wazero's
+// compiler panic on what they cannot read or map.
+func h5eRecover(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("panic: %v", r)
+	}
+}
+
+func (w *WazeroH5E) startArtLocked(art *h5eDiscoveryCache) (err error) {
+	defer h5eRecover(&err)
+	inst, err := newWazeroH5EInstanceFromCache(art, w.openWasmCompCache())
+	if err != nil {
+		return fmt.Errorf("init: %w", err)
 	}
 	w.inst = inst
 	return nil
@@ -243,10 +317,10 @@ func (w *WazeroH5E) openWasmCompCache() wazero.CompilationCache {
 }
 
 func (w *WazeroH5E) discoveryCachePath(shaHex string) string {
-	if w.cacheDir == "" || len(shaHex) < 16 {
+	if w.cacheDir == "" {
 		return ""
 	}
-	return filepath.Join(w.cacheDir, fmt.Sprintf("cctv_h5e_cache_%s.gob.gz", shaHex[:16]))
+	return filepath.Join(w.cacheDir, fmt.Sprintf("cctv_h5e_cache_%.16s.gob.gz", shaHex))
 }
 
 func (w *WazeroH5E) loadDiscoveryCache(shaHex string) (*h5eDiscoveryCache, bool) {
@@ -282,9 +356,6 @@ func (w *WazeroH5E) saveDiscoveryCache(art *h5eDiscoveryCache) {
 	if path == "" {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
 	var buf bytes.Buffer
 	gw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
 	if err != nil {
@@ -297,47 +368,7 @@ func (w *WazeroH5E) saveDiscoveryCache(art *h5eDiscoveryCache) {
 	if err := gw.Close(); err != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, buf.Bytes(), 0o644) == nil {
-		_ = os.Rename(tmp, path)
-	}
-}
-
-func (w *WazeroH5E) loadWorkerScript() ([]byte, error) {
-	var cachePath string
-	if w.cacheDir != "" {
-		cachePath = filepath.Join(w.cacheDir, h5eCacheFileName)
-		if data, err := os.ReadFile(cachePath); err == nil && len(data) > 100*1024 {
-			return data, nil
-		}
-	}
-	req, err := http.NewRequest(http.MethodGet, w.scriptURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	req.Header.Set("Referer", "https://tv.cctv.com/")
-	resp, err := w.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, w.scriptURL)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	if err != nil {
-		return nil, err
-	}
-	if cachePath != "" {
-		if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err == nil {
-			tmp := cachePath + ".tmp"
-			if os.WriteFile(tmp, data, 0o644) == nil {
-				_ = os.Rename(tmp, cachePath)
-			}
-		}
-	}
-	return data, nil
+	_ = h5eWriteFile(path, buf.Bytes())
 }
 
 // ---------- Stage 1: one-time moejs dynamic discovery ----------
@@ -791,11 +822,14 @@ func (s *h5eDiscoverySandbox) classifyRuntimeImports(tmpPtr uint32) map[string]h
 	return kinds
 }
 
-func discoverH5EWithMoeJS(jsBytes []byte, shaHex string, compCache wazero.CompilationCache) (*h5eDiscoveryCache, error) {
+// discoverH5EWithMoeJS takes over compCache, which may be nil.
+func discoverH5EWithMoeJS(limit context.Context, jsBytes []byte, shaHex string, compCache wazero.CompilationCache) (_ *h5eDiscoveryCache, err error) {
+	defer h5eRecover(&err)
 	ctx := context.Background()
-	rcfg, _ := newH5EWazeroRuntimeConfig()
+	rcfg := wazero.NewRuntimeConfigCompiler()
 	if compCache != nil {
 		rcfg = rcfg.WithCompilationCache(compCache)
+		defer compCache.Close(ctx)
 	}
 	wrt := wazero.NewRuntimeWithConfig(ctx, rcfg)
 	defer wrt.Close(ctx)
@@ -831,6 +865,7 @@ func discoverH5EWithMoeJS(jsBytes []byte, shaHex string, compCache wazero.Compil
 		return nil, fmt.Errorf("moejs eventloop: %w", err)
 	}
 	defer loop.Terminate()
+	defer context.AfterFunc(limit, func() { loop.Interrupt(limit.Err()) })()
 
 	runJS := func(name, src string) (moejs.Value, error) {
 		sc, err := moejs.CompileScript(name, src)
@@ -1014,8 +1049,12 @@ type wazeroH5EInstance struct {
 	scratch    []byte
 }
 
-func newWazeroH5EInstanceFromCache(art *h5eDiscoveryCache, rcfg wazero.RuntimeConfig, compCache wazero.CompilationCache) (*wazeroH5EInstance, error) {
+// newWazeroH5EInstanceFromCache takes over compCache, which may be nil.
+func newWazeroH5EInstanceFromCache(art *h5eDiscoveryCache, compCache wazero.CompilationCache) (*wazeroH5EInstance, error) {
 	ctx := context.Background()
+	// Named outright: wazero's own choice is its interpreter on Android, which
+	// is missing from its list though the compiler runs there as on Linux.
+	rcfg := wazero.NewRuntimeConfigCompiler()
 	if compCache != nil {
 		rcfg = rcfg.WithCompilationCache(compCache)
 	}
@@ -1024,6 +1063,9 @@ func newWazeroH5EInstanceFromCache(art *h5eDiscoveryCache, rcfg wazero.RuntimeCo
 	defer func() {
 		if cleanup {
 			_ = rt.Close(ctx)
+			if compCache != nil {
+				_ = compCache.Close(ctx)
+			}
 		}
 	}()
 
@@ -1109,9 +1151,10 @@ func newWazeroH5EInstanceFromCache(art *h5eDiscoveryCache, rcfg wazero.RuntimeCo
 
 	// Retain a clean post-CNTV_InitPlayer linear memory snapshot and restore it
 	// before each segment to prevent multi-segment CNTVModule state drift.
-	h.memSnap = append([]byte(nil), art.MemSnapshot...)
-	if !mod.Memory().Write(0, h.memSnap) {
-		return nil, fmt.Errorf("restore wasm memory snapshot (%d bytes) failed", len(h.memSnap))
+	// Most of its 16 MB are the zeros after the heap, which need no keeping.
+	h.memSnap = append([]byte(nil), bytes.TrimRight(art.MemSnapshot, "\x00")...)
+	if uint64(len(h.memSnap)) > uint64(mod.Memory().Size()) {
+		return nil, fmt.Errorf("wasm memory snapshot of %d bytes does not fit", len(h.memSnap))
 	}
 
 	cleanup = false
@@ -1137,9 +1180,8 @@ func (h *wazeroH5EInstance) decryptNALs(nals [][]byte) ([][]byte, error) {
 	mem := h.mod.Memory()
 	// Restore clean post-CNTV_InitPlayer state at the start of every segment to
 	// avoid CNTVModule's internal state drift across consecutive HLS segments.
-	if len(h.memSnap) > 0 {
-		mem.Write(0, h.memSnap)
-	}
+	all, _ := mem.Read(0, mem.Size())
+	clear(all[copy(all, h.memSnap):])
 	out := make([][]byte, 0, len(nals))
 	hostLen := uint32(len(h5eHostString))
 
@@ -1161,7 +1203,9 @@ func (h *wazeroH5EInstance) decryptNALs(nals [][]byte) ([][]byte, error) {
 		copy(buf, nal)
 		copy(buf[length:], h5eHostString)
 		clear(buf[int(length)+len(h5eHostString):])
-		mem.Write(d, buf)
+		if !mem.Write(d, buf) {
+			return nil, fmt.Errorf("jsmalloc(%d) answered %#x, outside the memory", need, d)
+		}
 
 		tv, err := h.fnUpdate.Call(ctx, uint64(h.tagPtr))
 		if err != nil {

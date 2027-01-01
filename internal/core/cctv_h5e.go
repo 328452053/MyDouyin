@@ -2,8 +2,11 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"slices"
+	"strings"
 	"time"
 
 	"douyin/internal/media"
@@ -18,32 +21,63 @@ const (
 	cctvH5ETimeout = 40 * time.Second
 )
 
-// decryptH5E decrypts CCTV live H.264 NAL slices.
-// It prefers the app's WebView when connected (zero maintenance risk if CCTV
-// updates live.worker.js). If WebView is unavailable or fails (e.g. Android 7
-// boxes with Chrome < 66, where NativeReverseBridge fails fast), it latches
-// webviewH5EFailed for this run and routes all subsequent segments directly to
-// the pure-Go wazero decryptor without waiting on WebView again.
+// cctvH5EMissesMax is how many times in a row the WebView fails to run the
+// module before it is given up on.
+const cctvH5EMissesMax = 3
+
+// webviewFault is what an error of the WebView says about the next segment.
+type webviewFault int
+
+const (
+	webviewHiccup    webviewFault = iota // a timeout, a lost page or download: says nothing
+	webviewSuspect                       // the module did not run, which a half-loaded script causes too
+	webviewIncapable                     // no later try can succeed
+)
+
+// webviewFaultOf reads the error texts of the apps' NativeReverseBridge (Kotlin
+// and Swift), of media.H5EInstall, and of the page's JavaScript engine.
+func webviewFaultOf(err error) webviewFault {
+	has := func(texts ...string) bool {
+		return slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(err.Error(), t) })
+	}
+	switch {
+	case has("WebView 版本过低", "WebAssembly is not defined", "Can't find variable: WebAssembly", "unsupported method"):
+		return webviewIncapable
+	case has("没有可用的 WebView", "CNTVModule missing", "runtime init timeout", "CompileError", "LinkError", "Unexpected token", "is not a function", "is not a constructor", "is not defined"):
+		return webviewSuspect
+	}
+	return webviewHiccup
+}
+
+// decryptH5E decrypts the slices of CCTV's live streams in the app's WebView,
+// which follows whatever CCTV changes in its player, and in Go when there is no
+// WebView or it fails. A WebView that cannot run the module, such as Android
+// 7's Chrome 52, is not asked again until the next start.
 func (c *Core) decryptH5E(nals [][]byte) ([][]byte, error) {
-	if c.env != nil && c.env.bridge != nil && c.env.bridge.Connected() && !c.env.webviewH5EFailed.Load() {
-		out, err := c.env.bridge.decryptH5E(nals)
-		if err == nil {
-			return out, nil
-		}
-		if c.env.h5e != nil {
-			log.Printf("cctv h5e: webview decrypt failed, switching to pure-Go wazero fallback: %v", err)
-			c.env.webviewH5EFailed.Store(true)
-		} else {
-			return nil, err
-		}
+	e := c.env
+	if e.h5e == nil {
+		return e.bridge.decryptH5E(nals)
 	}
-	if c.env != nil && c.env.h5e != nil {
-		return c.env.h5e.DecryptNALs(nals)
+	if e.webviewH5EFailed.Load() || !e.bridge.Connected() {
+		return e.h5e.DecryptNALs(nals)
 	}
-	if c.env != nil && c.env.bridge != nil {
-		return c.env.bridge.decryptH5E(nals)
+	out, err := e.bridge.decryptH5E(nals)
+	if err == nil {
+		e.webviewH5EMisses.Store(0)
+		return out, nil
 	}
-	return nil, fmt.Errorf("cctv h5e: no decryptor available")
+	fault := webviewFaultOf(err)
+	if fault == webviewHiccup {
+		e.webviewH5EMisses.Store(0)
+	} else if e.webviewH5EMisses.Add(1) >= cctvH5EMissesMax || fault == webviewIncapable {
+		e.webviewH5EFailed.Store(true)
+	}
+	log.Printf("cctv h5e: webview failed, decrypting in Go (for good: %v): %v", e.webviewH5EFailed.Load(), err)
+	out, goErr := e.h5e.DecryptNALs(nals)
+	if goErr != nil {
+		return nil, errors.Join(err, goErr)
+	}
+	return out, nil
 }
 
 // decryptH5E decrypts the slices of CCTV's live streams in the app's WebView.
