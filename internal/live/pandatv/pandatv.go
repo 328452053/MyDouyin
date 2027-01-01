@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"douyin/internal/live"
@@ -110,6 +112,20 @@ func (m media) category() string {
 	}
 }
 
+func (m media) room() live.SearchRoom {
+	return live.SearchRoom{
+		Platform: live.PlatformPandaTV,
+		RoomID:   strings.ToLower(m.UserID),
+		Title:    strings.TrimSpace(m.Title),
+		Anchor:   strings.TrimSpace(m.UserNick),
+		Category: m.category(),
+		Cover:    m.Thumb,
+		Avatar:   m.Avatar,
+		Online:   m.Viewers,
+		State:    m.state(),
+	}
+}
+
 type reply struct {
 	Result    bool `json:"result"`
 	ErrorData struct {
@@ -132,7 +148,7 @@ func (c *Client) post(ctx context.Context, path string, form url.Values, out any
 	if path == "/member/login_info" {
 		req.Header.Set("X-Device-Info", `{"t":"webPc","v":"1.0","ui":0}`)
 	}
-	if c.Cookies != nil && (path == "/live/play" || path == "/live/bookmark" || path == "/member/login_info") {
+	if c.Cookies != nil {
 		if cookie := c.Cookies(); cookie != "" {
 			req.Header.Set("Cookie", cookie)
 		}
@@ -410,17 +426,7 @@ func (c *Client) rooms(ctx context.Context, form url.Values) ([]live.SearchRoom,
 		if m.UserID == "" {
 			continue
 		}
-		rooms = append(rooms, live.SearchRoom{
-			Platform: live.PlatformPandaTV,
-			RoomID:   strings.ToLower(m.UserID),
-			Title:    strings.TrimSpace(m.Title),
-			Anchor:   strings.TrimSpace(m.UserNick),
-			Category: m.category(),
-			Cover:    m.Thumb,
-			Avatar:   m.Avatar,
-			Online:   m.Viewers,
-			State:    m.state(),
-		})
+		rooms = append(rooms, m.room())
 	}
 	return rooms, data.Page.Page < data.Page.LastPage, nil
 }
@@ -432,18 +438,79 @@ func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, boo
 	})
 }
 
-// Search finds rooms on air by streamer or title.
+// Search finds streamers by name or ID, and rooms on air by title. They are
+// two lists, as the site's own search has two tabs, and the rooms' one leaves
+// out the adult ones unless an adult's account asks: their streamers are only
+// in the other, on air or not (#2014).
 func (c *Client) Search(ctx context.Context, keyword string, limit int) ([]live.SearchRoom, error) {
 	keyword = strings.TrimSpace(keyword)
 	if keyword == "" {
 		return nil, nil
 	}
-	rooms, _, err := c.rooms(ctx, url.Values{
-		"offset":    {"0"},
-		"limit":     {strconv.Itoa(min(max(1, limit), pageSize))},
-		"searchVal": {keyword},
+	var streamers, titled []live.SearchRoom
+	var streamersErr, titledErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { streamers, streamersErr = c.searchStreamers(ctx, keyword) })
+	wg.Go(func() {
+		titled, _, titledErr = c.rooms(ctx, url.Values{
+			"offset":    {"0"},
+			"limit":     {strconv.Itoa(min(max(1, limit), pageSize))},
+			"searchVal": {keyword},
+		})
 	})
-	return rooms, err
+	wg.Wait()
+	if streamersErr != nil && titledErr != nil {
+		return nil, streamersErr
+	}
+	// Who was looked for by name leads, then who is on air.
+	rank := func(r live.SearchRoom) int {
+		switch {
+		case strings.EqualFold(r.RoomID, keyword) || strings.EqualFold(r.Anchor, keyword):
+			return 0
+		case r.State != live.StateOffline:
+			return 1
+		default:
+			return 2
+		}
+	}
+	seen := map[string]bool{}
+	rooms := slices.DeleteFunc(append(streamers, titled...), func(r live.SearchRoom) bool {
+		dup := seen[r.RoomID]
+		seen[r.RoomID] = true
+		return dup
+	})
+	slices.SortStableFunc(rooms, func(a, b live.SearchRoom) int { return rank(a) - rank(b) })
+	return rooms[:min(len(rooms), max(1, limit))], nil
+}
+
+func (c *Client) searchStreamers(ctx context.Context, keyword string) ([]live.SearchRoom, error) {
+	var data struct {
+		reply
+		List []struct {
+			UserID   string `json:"userId"`
+			UserNick string `json:"userNick"`
+			Avatar   string `json:"thumbUrl"`
+			Media    media  `json:"media"` // left out while off air
+		} `json:"list"`
+	}
+	if err := c.post(ctx, "/live/bj_list", url.Values{"offset": {"0"}, "limit": {strconv.Itoa(pageSize)}, "searchVal": {keyword}}, &data); err != nil {
+		return nil, err
+	}
+	if !data.Result {
+		// As it does a word that is only 0.
+		return nil, fmt.Errorf("pandatv: streamer search refused (%s)", data.ErrorData.Code)
+	}
+	rooms := make([]live.SearchRoom, 0, len(data.List))
+	for _, item := range data.List {
+		if item.UserID == "" {
+			continue
+		}
+		room := item.Media.room()
+		room.RoomID = strings.ToLower(item.UserID)
+		room.Anchor, room.Avatar = strings.TrimSpace(item.UserNick), item.Avatar
+		rooms = append(rooms, room)
+	}
+	return rooms, nil
 }
 
 func (c *Client) ConnectDanmaku(context.Context, string, func(live.DanmakuMsg)) error {
