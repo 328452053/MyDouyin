@@ -1680,8 +1680,8 @@ private fun moreActions(
         if (mode.forVideo(vm.playback.isLandscapeVideo) != mode) vm.showToast("铺满裁剪只用于竖屏视频，横屏视频仍完整显示")
     },
     onToggleClean = toggleClean,
-    autoplayNext = vm.settings.autoplayNext.takeIf { session.isShortDrama && vm.swipeStepsEpisodes },
-    onAutoplayNext = { enabled -> vm.updateSettings { it.copy(autoplayNext = enabled) } },
+    autoplayNext = vm.autoplaysNext(session.source).takeIf { session.isShortDrama && vm.swipeStepsEpisodes },
+    onAutoplayNext = { enabled -> vm.updateAutoplaysNext(session.source, enabled) },
     pauseAtEnd = vm.settings.douyinPauseAtEnd.takeIf { session.source == Mode.DOUYIN && !session.isLive },
     onPauseAtEnd = { enabled -> vm.updateSettings { it.withDouyinPauseAtEnd(enabled) } },
     loopSingle = vm.settings.douyinLoopSingle.takeIf { session.source == Mode.DOUYIN && !session.isLive },

@@ -206,7 +206,7 @@ private fun settingsDiagnosticsReport(vm: AppViewModel, coreSummary: String, hea
         外观主题: ${vm.themeMode.label} | 竖屏氛围光: ${onOff(!s.oledPureBlack)} | 屏幕方向: ${vm.touchOrientation.label} | 界面缩放: ${uiScaleLabel(vm.uiScale)}
         当前平台: ${vm.modeInfo().label} (${vm.mode.id}) | 默认启动: ${vm.modeInfo(s.defaultMode).label}
         平台可见: $visible/${all.size} | 新增默认隐藏: ${if (s.newModesDisabled) "是" else "否"}
-        播放偏好: ${speedLabel(PlaybackController.normalizeDefaultSpeed(s.defaultSpeed))} | 连播:${onOff(s.autoplayNext)} | 跳片头:${onOff(s.skipIntroOutro)} | 响度均衡:${onOff(s.loudnessNorm)}
+        播放偏好: ${speedLabel(PlaybackController.normalizeDefaultSpeed(s.defaultSpeed))} | 连播:${onOff(s.autoplayNext)} | 红果连播:${onOff(vm.hongguoAutoplayNext)} | 跳片头:${onOff(s.skipIntroOutro)} | 响度均衡:${onOff(s.loudnessNorm)}
         弹幕字幕: 弹幕${onOff(s.danmakuEnabled)}(密度${formatPct(s.danmakuDensity)}/字号${formatPct(s.danmakuFontScale)}/透明${formatPct(s.danmakuOpacity)}/区域${formatPct(s.danmakuArea)}/屏蔽${s.danmakuBlock.size}) | 字幕${onOff(s.subtitlesEnabled)}(双语:${onOff(s.subtitlesBilingual)})
         网络代理: ${s.proxyUrl.ifEmpty { "未配置" }} | MyTV代理:${onOff(s.tvboxUseProxy)} | T3 DEX:${onOff(s.tvboxLocalT3)} | TikTok地区:${s.tiktokRegion}
         已登录平台: $signedIn
@@ -442,8 +442,12 @@ private fun SettingsMainList(
                 SettingsValueRow(PhoneIcons.EyeOff, SettingsSubpage.INCOGNITO.title, incognitoSourcesSummary(s)) { push(SettingsSubpage.INCOGNITO) }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(
-                    PhoneIcons.SkipForward, "自动连播下一集", s.autoplayNext, subtitle = "B 站和 YouTube 接着播列表里的下一个视频",
+                    PhoneIcons.SkipForward, "自动连播下一集", s.autoplayNext, subtitle = "短视频播完自动划到下一条；长剧、B 站、YouTube 和听书接着播下一个",
                 ) { on -> set { it.copy(autoplayNext = on) } }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.SkipForward, "红果短剧自动连播下一集", vm.hongguoAutoplayNext, subtitle = "只管红果短剧，与上面的「自动连播下一集」互不影响",
+                ) { on -> vm.updateHongguoAutoplayNext(on) }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(
                     PhoneIcons.Refresh, "随机连播", s.autoNextShuffle, enabled = s.autoplayNext,

@@ -456,6 +456,7 @@ internal enum class DouyinRecommendOrient(val key: String, val label: String) {
 }
 private const val PREF_DOUYIN_AUTO_LANDSCAPE = "douyinAutoLandscape"
 private const val PREF_DOUYIN_LANDSCAPE_HIDES_INFO = "douyinLandscapeHidesInfo"
+private const val PREF_HONGGUO_AUTOPLAY_NEXT = "hongguoAutoplayNext"
 private const val PREF_HONGGUO_PROGRESS_HIDDEN = "hongguoProgressHidden"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
@@ -1380,6 +1381,23 @@ class AppViewModel internal constructor(
     fun updateHongguoProgressHidden(on: Boolean) {
         hongguoProgressHidden = on
         modePreferences.edit().putBoolean(PREF_HONGGUO_PROGRESS_HIDDEN, on).apply()
+    }
+
+    /** 红果短剧自动连播下一集 (#2027): on a phone or tablet 红果 goes by this, not by 自动连播. On by default. */
+    var hongguoAutoplayNext by mutableStateOf(modePreferences.getBoolean(PREF_HONGGUO_AUTOPLAY_NEXT, true))
+        private set
+
+    /** Whether what ends in [source] goes on to the next. A TV has the one switch for all. */
+    fun autoplaysNext(source: Mode): Boolean = if (touchRouting && source == Mode.HONGGUO) hongguoAutoplayNext else settings.autoplayNext
+
+    fun updateAutoplaysNext(source: Mode, on: Boolean) {
+        if (touchRouting && source == Mode.HONGGUO) updateHongguoAutoplayNext(on) else updateSettings { it.copy(autoplayNext = on) }
+    }
+
+    fun updateHongguoAutoplayNext(on: Boolean) {
+        hongguoAutoplayNext = on
+        modePreferences.edit().putBoolean(PREF_HONGGUO_AUTOPLAY_NEXT, on).apply()
+        playback.stopLooping()
     }
 
     /** 推荐画幅 (#1101): Douyin 推荐 keeps every video, the portrait ones or the landscape ones. Kept across launches. */
@@ -4874,10 +4892,11 @@ class AppViewModel internal constructor(
             return
         }
         val inShortFeed = inShortFeed
+        val autoplayNext = autoplaysNext(s.source) || forceHongguoAutoplay
         val loopsSingle = settings.douyinLoopSingle && s.source == Mode.DOUYIN && !s.isLive
         // With 自动连播 off, a phone short loops, as the apps it comes from (iOS), and so does every page of the
         // embedded feed, the next drama a swipe away (iOS `playbackEnded`). With it on, the feed moves on (#1144).
-        if (touchRouting && (loopsSingle || inShortFeed && !settings.autoplayNext && (loopsOnPhone(s) || (inEmbeddedFeed && !s.isLive)))) {
+        if (touchRouting && (loopsSingle || inShortFeed && !autoplaysNext(s.source) && (loopsOnPhone(s) || (inEmbeddedFeed && !s.isLive)))) {
             playback.player?.let {
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.seekTo(0)
@@ -4885,11 +4904,10 @@ class AppViewModel internal constructor(
             }
             return
         }
-        if (touchRouting && inShortFeed && s.isShortDrama && !settings.autoplayNext && !forceHongguoAutoplay) return
-        val autoplayNext = settings.autoplayNext || forceHongguoAutoplay
+        if (touchRouting && inShortFeed && s.isShortDrama && !autoplayNext) return
         val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = autoplayNext)
         // The embedded feed plays a drama's episodes on, then goes on to its next card as a swipe would.
-        if (inShortFeed && inEmbeddedFeed && (settings.autoplayNext || forceHongguoAutoplay) && action !is EndOfPlaybackAction.Episode) {
+        if (inShortFeed && inEmbeddedFeed && autoplayNext && action !is EndOfPlaybackAction.Episode) {
             stepQueue(+1)
             return
         }
@@ -4920,7 +4938,7 @@ class AppViewModel internal constructor(
 
     /** With 自动连播 on, a feed goes on past a card nothing decodes instead of stopping on it (#1451). */
     private fun skipUndecodable() {
-        if (!inShortFeed || !settings.autoplayNext || swipeStepsEpisodes || playbackQueue?.step(+1) == null) return
+        if (!inShortFeed || !autoplaysNext(playbackQueue?.current?.source ?: mode) || swipeStepsEpisodes || playbackQueue?.step(+1) == null) return
         // Several in a row are the device's trouble, not theirs: stop with the error on screen.
         if (undecodableRun >= MAX_UNDECODABLE_SKIPS) return
         undecodableRun++
@@ -5236,8 +5254,9 @@ class AppViewModel internal constructor(
      */
     private fun queueAutoplayEpisode() {
         val s = playback.session ?: return
-        if (s.source != Mode.HONGGUO || !inShortFeed || inEmbeddedFeed || (touchRouting && !settings.autoplayNext && !forceHongguoAutoplay)) return
-        val next = nextPlaybackAfterEnd(s, isShortFeed = true, autoplayNext = settings.autoplayNext || forceHongguoAutoplay) as? EndOfPlaybackAction.Episode ?: return
+        val autoplayNext = autoplaysNext(s.source) || forceHongguoAutoplay
+        if (s.source != Mode.HONGGUO || !inShortFeed || inEmbeddedFeed || (touchRouting && !autoplayNext)) return
+        val next = nextPlaybackAfterEnd(s, isShortFeed = true, autoplayNext = autoplayNext) as? EndOfPlaybackAction.Episode ?: return
         val req = nextPrefetchRequest()?.takeIf { it.episodeIndex == next.index } ?: return
         prefetched[prefetchKey(req)]?.let(playback::queueNext)
     }
