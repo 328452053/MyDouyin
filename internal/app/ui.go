@@ -3477,25 +3477,46 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		compact := !single && widths[0] > 0 && need > inner
 		// Reserve the core controls first. Allocate the remaining DIP in priority
 		// order, independent of the order in which the buttons are drawn.
-		space := w - 280
+		// English labels are longer than the Chinese ones.
+		label := func(zh, en float32) float32 { return onOff(uiEnglish.Load(), en, zh) }
+		space := w - label(280, 320)
+		if gap > 2 { // the wider gaps
+			space -= 10
+		}
 		chapters := w >= 440
 		if chapters && len(s.v.Chapters) > 0 {
-			space -= chapterBarNeed(w)
+			space -= chapterBarCompactNeed
 		}
 		reserve := func(width float32) bool {
 			space -= width
 			return space >= 0
 		}
+		// The folder button's room is kept with 清屏 on or off: pressing 清屏
+		// leaves the rest of the bar where it is.
 		if _, ok := a.shortVideoBookmarkItem(s); single && ok {
 			space -= barFolderNeed
 		}
 		showClock := reserve(110)
 		rotate := reserve(50)
-		picture := reserve(155)
-		danmaku := reserve(85)
-		fieldWidth := min(260, max(144, w*0.2))
+		danmaku := reserve(label(85, 115))
+		fullField, togglesNeed := min(260, max(144, w*0.2)), label(80, 125)
+		if ordered {
+			togglesNeed = label(155, 215)
+		}
+		fieldWidth := fullField
+		if left := space - gap - togglesNeed; left >= 128 { // a shorter field lets 倒序 and 清屏 in
+			fieldWidth = min(fieldWidth, left)
+		}
 		input := reserve(fieldWidth + gap)
-		toggles := reserve(onOff(ordered, float32(240), 170))
+		toggles := reserve(togglesNeed)
+		autoNext := reserve(label(80, 105))
+		picture := reserve(label(155, 180))
+		// 清屏 hides the rail with its 收藏, so the folder button is on the bar
+		// then (#1367); else it goes into 更多 along with 画面 and 字幕 (#2028).
+		folder := a.clear || picture
+		if single && !folder {
+			fieldWidth = min(fullField, fieldWidth+barFolderNeed)
+		}
 		fitDirect := reserve(fit.width())
 		extras := reserve(160)
 		var extra []func()
@@ -3615,14 +3636,16 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			// measured too narrow to wrap; one DIP keeps it off the filled bottom line.
 			ui.Box(c).MinWidth(1).Grow(1)
 			groups[2] = group("toggle-group").Children(func() {
-				place(toggles, func() {
-					if !live {
+				if !live {
+					place(autoNext, func() {
 						next := toggleChip(c.Key("next"), "连播", a.autoNext)
 						a.keyBadge(c, next, actAutoNext)
 						if next.Clicked() {
 							a.autoNext = !a.autoNext
 						}
-					}
+					})
+				}
+				place(toggles, func() {
 					if !live && ordered && toggleChip(c.Key("reverse"), "倒序", a.reverseNext).Clicked() {
 						a.reverseNext = !a.reverseNext
 					}
@@ -3648,7 +3671,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				if !live {
 					a.speedMenu(c)
 				}
-				a.barFolderButton(c, s)
+				place(folder, func() { a.barFolderButton(c, s) })
 				place(extras, func() {
 					if !live && !a.isTikTok() && !local { // 稍后再看 is Douyin's own
 						on := a.later[s.v.ID]
