@@ -540,6 +540,7 @@ type app struct {
 	tabPages             map[int]*page // 精选's tabs opened, kept as they were scrolled
 	hiddenPickTabs       []int
 	settingsPickTabsOpen bool
+	settingsModeLookOpen bool // 按应用设置主题
 
 	notes           *notes // the notifications open beside the page, or nil
 	unread          int
@@ -1039,6 +1040,8 @@ type app struct {
 	pluginAutoUpdate      bool
 	pluginInputPrefs      map[string]pluginInputPrefs
 	pluginThemes          map[string]string
+	modeThemes            map[string]string // the built-in modes' own "light" or "dark", by appMode.String (#2011)
+	modeAccents           map[string]string // and their own accents, each of modeAccentPresets
 	appliedThemeSource    mygo.ThemeSource
 	appliedThemeSourceSet bool
 	pluginMarketItems     []plugin.MarketItem
