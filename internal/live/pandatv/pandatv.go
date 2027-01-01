@@ -25,6 +25,7 @@ const (
 	originURL     = "https://www.pandalive.co.kr"
 	maxBodyBytes  = 4 << 20
 	pageSize      = 96 // the API refuses 200
+	maxPages      = 10
 )
 
 // Why a room can't be played. The player shows these as they are.
@@ -80,6 +81,7 @@ type media struct {
 	Category  string `json:"category"`
 	Viewers   int64  `json:"user"`
 	IsLive    bool   `json:"isLive"`
+	IsAdult   bool   `json:"isAdult"`
 	StartTime string `json:"startTime"` // Korea's clock
 	OnAirType string `json:"onAirType"` // "live", or "rec" for a rerun on air
 	Thumb     string `json:"thumbUrl"`
@@ -123,6 +125,7 @@ func (m media) room() live.SearchRoom {
 		Avatar:   m.Avatar,
 		Online:   m.Viewers,
 		State:    m.state(),
+		Adult:    m.IsAdult,
 	}
 }
 
@@ -195,7 +198,7 @@ func (c *Client) AccountFollows(ctx context.Context) live.AccountFollows {
 		return live.AccountFollows{Sync: live.FollowSignedOut}
 	}
 	out := live.AccountFollows{Sync: live.FollowSynced}
-	for offset := 0; offset < 10*pageSize; {
+	for offset := 0; offset < maxPages*pageSize; {
 		var data struct {
 			reply
 			List []struct {
@@ -213,6 +216,9 @@ func (c *Client) AccountFollows(ctx context.Context) live.AccountFollows {
 			return live.AccountFollows{Err: err}
 		}
 		if !data.Result {
+			if data.ErrorData.Code == "loginMust" {
+				return live.AccountFollows{Err: errors.New("PandaTV 未登录或会话已过期")}
+			}
 			return live.AccountFollows{Err: errors.New("无法读取 PandaTV 关注列表")}
 		}
 		for _, item := range data.List {
@@ -436,6 +442,36 @@ func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, boo
 		"offset": {strconv.Itoa((max(1, page) - 1) * pageSize)},
 		"limit":  {strconv.Itoa(pageSize)},
 	})
+}
+
+// Areas are the adult rooms alone: the list takes no category.
+func (c *Client) Areas(context.Context) ([]live.Area, error) {
+	return []live.Area{live.AdultArea}, nil
+}
+
+// AreaRooms picks the adult rooms out of the whole list, a few hundred rooms,
+// at once. The list has next to none of them unless an adult's account asks.
+func (c *Client) AreaRooms(ctx context.Context, area string, page int) ([]live.SearchRoom, bool, error) {
+	if area != live.AdultArea.ID || page > 1 {
+		return nil, false, nil
+	}
+	var adult []live.SearchRoom
+	for p, more := 1, true; more && p <= maxPages; p++ {
+		var rooms []live.SearchRoom
+		var err error
+		if rooms, more, err = c.HotRooms(ctx, p); err != nil {
+			return nil, false, err
+		}
+		for _, r := range rooms {
+			if r.Adult {
+				adult = append(adult, r)
+			}
+		}
+	}
+	if len(adult) == 0 {
+		return nil, false, live.ErrAdultLogin
+	}
+	return adult, false, nil
 }
 
 // Search finds streamers by name or ID, and rooms on air by title. They are
