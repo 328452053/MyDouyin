@@ -435,6 +435,9 @@ var (
 func (a *app) view(c *ui.Context) {
 	defer a.holdSettings()()
 	a.beginMenus(&a.menus)
+	if a.theater && !a.biliKeepsTopBar() { // no top bar to hang the download dock from; the user's own full-screen window has one (#1544)
+		a.dl.floatOpen = false
+	}
 	if want := a.paletteFor(a.effectiveIsDark(), a.mode); pal.dark != want.dark || pal.accent != want.accent {
 		pal = want
 	}
