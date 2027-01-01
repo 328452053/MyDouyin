@@ -327,6 +327,7 @@ type fakeDYAPI struct {
 	selfCalls       int
 	followingPages  map[string][][]dy.User
 	followingErr    error
+	followerPages   map[string][][]dy.User
 	likedPages      map[string][][]dy.Video
 	likedErr        error
 	collectedPages  [][]dy.Video
@@ -444,6 +445,10 @@ func (f *fakeDYAPI) Self() (dy.User, error) {
 
 func (f *fakeDYAPI) Following(secUID string) dy.Pager[dy.User] {
 	return sliceUserPager(f.followingPages[secUID], f.followingErr)
+}
+
+func (f *fakeDYAPI) Followers(secUID string) dy.Pager[dy.User] {
+	return sliceUserPager(f.followerPages[secUID], nil)
 }
 
 func (f *fakeDYAPI) Liked(secUID string) dy.Pager[dy.Video] {
@@ -995,6 +1000,7 @@ func (f *tracingDYAPI) FollowLive() ([]dy.Video, error)           { return nil, 
 func (f *tracingDYAPI) History() dy.Pager[dy.Video]               { return slicePager(nil, nil) }
 func (f *tracingDYAPI) Self() (dy.User, error)                    { return dy.User{}, errors.New("unused") }
 func (f *tracingDYAPI) Following(string) dy.Pager[dy.User]        { return sliceUserPager(nil, nil) }
+func (f *tracingDYAPI) Followers(string) dy.Pager[dy.User]        { return sliceUserPager(nil, nil) }
 func (f *tracingDYAPI) Liked(string) dy.Pager[dy.Video]           { return slicePager(nil, nil) }
 func (f *tracingDYAPI) CollectedMixes() dy.Pager[dy.CollectedMix] { return nil }
 func (f *tracingDYAPI) MixVideos(string) dy.Pager[dy.Video]       { return slicePager(nil, nil) }

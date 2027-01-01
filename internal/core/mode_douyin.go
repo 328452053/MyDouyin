@@ -47,6 +47,7 @@ type dyAPI interface {
 	History() dy.Pager[dy.Video]
 	Self() (dy.User, error)
 	Following(secUID string) dy.Pager[dy.User]
+	Followers(secUID string) dy.Pager[dy.User]
 	Liked(secUID string) dy.Pager[dy.Video]
 	Collected() dy.Pager[dy.Video]
 	CollectedMixes() dy.Pager[dy.CollectedMix]
@@ -145,6 +146,7 @@ type dyMode struct {
 	account        string
 	selfSecUID     string
 	selfAvatar     string
+	onAir          []dy.Video // the rooms of those followed, as 关注 of 我的 last opened
 	cookieFileInfo os.FileInfo
 	cookieSignedIn bool
 	qr             dyQRSession
@@ -394,6 +396,12 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		return m.mineFeed(ctx, q)
 	}
 	if tab, ok := strings.CutPrefix(q.Channel, "me:"); ok { // the phone's own page (#1702)
+		switch tab {
+		case "following", "followers":
+			return m.myPeople(ctx, tab, q.Cursor)
+		case "history":
+			return m.Feed(ctx, FeedQuery{Channel: "history", Cursor: q.Cursor})
+		}
 		page, err := m.mineFeed(ctx, FeedQuery{Cursor: q.Cursor, Filter: url.Values{"tab": {tab}}})
 		page.Filters = nil
 		return page, err

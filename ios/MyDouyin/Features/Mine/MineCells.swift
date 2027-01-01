@@ -4,6 +4,8 @@ import UIKit
 @MainActor
 final class MineHeaderCell: UICollectionViewCell {
     var onAccount: (() -> Void)?
+    /// A count tapped, by its title.
+    var onStat: ((String) -> Void)?
 
     private let avatarView = AvatarBadgeView()
     private let iconView = UIImageView()
@@ -83,11 +85,12 @@ final class MineHeaderCell: UICollectionViewCell {
         statsStack.superview?.isHidden = stats.isEmpty
         statsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for stat in stats {
-            let label = UILabel()
+            let button = UIButton(type: .custom)
             let text = NSMutableAttributedString(string: Self.short(stat.count), attributes: [.font: UIFont.systemFont(ofSize: 17, weight: .bold), .foregroundColor: Theme.textPrimary])
             text.append(NSAttributedString(string: " \(stat.title)", attributes: [.font: Theme.Font.caption(), .foregroundColor: Theme.textSecondary]))
-            label.attributedText = text
-            statsStack.addArrangedSubview(label)
+            button.setAttributedTitle(text, for: .normal)
+            button.addAction(UIAction { [weak self] _ in self?.onStat?(stat.title) }, for: .touchUpInside)
+            statsStack.addArrangedSubview(button)
         }
     }
 

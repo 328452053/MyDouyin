@@ -27,6 +27,7 @@ type ttMode struct {
 	c       *tiktok.Client
 	testAPI ttAPI
 	pages   *cursorPages[dy.Video]
+	people  *cursorPages[dy.User]
 	notes   *cursorPages[dy.Comment]
 	videos  *videoCache
 
@@ -64,7 +65,7 @@ func newTTMode(e *env) (adapter, error) {
 			return nil, errBadRequest(err.Error())
 		}
 	}
-	m := &ttMode{e: e, c: c, pages: newCursorPages[dy.Video](), notes: newCursorPages[dy.Comment](), videos: newVideoCache()}
+	m := &ttMode{e: e, c: c, pages: newCursorPages[dy.Video](), people: newCursorPages[dy.User](), notes: newCursorPages[dy.Comment](), videos: newVideoCache()}
 	m.syncRegion()
 	return m, nil
 }
@@ -570,11 +571,13 @@ func (m *ttMode) SetProxy(raw string) error { return m.c.SetProxy(strings.TrimSp
 
 func (m *ttMode) Trim() {
 	m.pages.clear()
+	m.people.clear()
 	m.notes.clear()
 	m.videos.clear()
 }
 
 func (m *ttMode) Close() {
 	m.pages.pending.Wait()
+	m.people.pending.Wait()
 	m.notes.pending.Wait()
 }

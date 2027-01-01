@@ -74,6 +74,12 @@
     <string name="me_stat_likes">Likes</string>
     <string name="me_stat_following">Following</string>
     <string name="me_stat_followers">Followers</string>
+    <string name="me_likes_total">%1$s has received %2$s likes</string>
+    <string name="me_got_it">OK</string>
+    <string name="me_live">LIVE</string>
+    <string name="me_their_page">Profile</string>
+    <string name="me_no_following">Not following anyone yet</string>
+    <string name="me_no_followers">No followers yet</string>
     <string name="me_no_bio">No bio yet</string>
     <string name="me_more">More</string>
     <string name="me_edit">Edit profile</string>

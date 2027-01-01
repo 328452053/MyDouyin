@@ -11,7 +11,9 @@ struct MineList: Hashable, Sendable {
     static func lists(of mode: ModeID) -> [MineList] {
         switch mode {
         case .douyin, .tiktok:
-            return [MineList(id: "posts", title: "作品"), MineList(id: "likes", title: "喜欢"), MineList(id: "collect", title: "收藏")]
+            let works = [MineList(id: "posts", title: "作品"), MineList(id: "likes", title: "喜欢"), MineList(id: "collect", title: "收藏")]
+            // What Douyin recorded as watched, and the lives watched on this device (#1986).
+            return mode == .douyin ? works + [MineList(id: "history", title: "观看历史")] : works
         default:
             return []
         }
@@ -257,6 +259,20 @@ final class MineViewController: UIViewController {
         router.openAccounts(highlighting: mode, from: self)
     }
 
+    /// 获赞 is a total with no list behind it; 关注 and 粉丝 list the accounts.
+    private func openStat(_ title: String) {
+        guard let profile = profiles[mode] else { return }
+        if title == "获赞" {
+            let alert = UIAlertController(title: "「\(profile.name)」共获得 \(MineHeaderCell.short(profile.likes)) 个赞", message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "知道了", style: .default))
+            return present(alert, animated: true)
+        }
+        let list = MineList(id: title == "关注" ? "following" : "followers", title: title)
+        let page = MinePeopleViewController(mode: mode, list: list, store: store, router: router)
+        page.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(page, animated: true)
+    }
+
     private func open(_ channel: ChannelTab) {
         store.selectChannel(channel.id, for: mode)
         router.switchToTab(.discover)
@@ -358,6 +374,7 @@ final class MineViewController: UIViewController {
             avatar: profile.flatMap { URL(string: $0.avatar) }, accent: Theme.accent(for: mode), account: account,
             stats: profile.map { [($0.likes, "获赞"), ($0.following, "关注"), ($0.followers, "粉丝")] } ?? []
         )
+        header.onStat = { [weak self] in self?.openStat($0) }
         header.onAccount = { [weak self] in self?.openAccount() }
     }
 }

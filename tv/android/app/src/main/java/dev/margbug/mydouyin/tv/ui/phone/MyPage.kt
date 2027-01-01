@@ -31,13 +31,26 @@ import kotlinx.coroutines.withContext
 internal val MyPageModes = listOf(Mode.DOUYIN, Mode.TIKTOK)
 
 /** The lists on that page, each a feed channel `me:<id>`. */
-internal enum class MyList(val id: String, @StringRes val label: Int) {
+internal enum class MyList(val id: String, @StringRes val label: Int, private val modes: List<Mode> = MyPageModes) {
     POSTS("posts", R.string.me_posts),
     LIKES("likes", R.string.me_likes),
     COLLECT("collect", R.string.me_collect),
+
+    /** What Douyin recorded as watched, and the lives watched on this device (#1986). */
+    HISTORY("history", R.string.me_watched, listOf(Mode.DOUYIN)),
     ;
 
     val channel get() = "me:$id"
+
+    companion object {
+        fun of(mode: Mode) = entries.filter { mode in it.modes }
+    }
+}
+
+/** The accounts behind two of the counts on that page (#1986), each a feed channel too. */
+internal enum class MyPeople(@StringRes val label: Int, val channel: String) {
+    FOLLOWING(R.string.me_stat_following, "me:following"),
+    FOLLOWERS(R.string.me_stat_followers, "me:followers"),
 }
 
 /** 我的: the user's own profile and privacy settings on each platform, and changing them. */
@@ -48,7 +61,14 @@ internal class MyPage(
     private val showError: (Throwable) -> Unit,
     private val errorOf: (Throwable) -> ErrorDetail,
 ) {
-    var mode by mutableStateOf(Mode.DOUYIN)
+    private var shown by mutableStateOf(Mode.DOUYIN)
+    var mode: Mode
+        get() = shown
+        set(m) {
+            shown = m
+            val lists = MyList.of(m)
+            if (list !in lists) lists.firstOrNull()?.let { list = it }
+        }
     var list by mutableStateOf(MyList.POSTS)
     val profiles = mutableStateMapOf<Mode, Load<MyProfile>>()
     val privacy = mutableStateMapOf<Mode, Load<List<PrivacySetting>>>()

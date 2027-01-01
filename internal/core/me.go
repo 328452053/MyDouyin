@@ -2,15 +2,20 @@ package core
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 
 	"douyin/internal/dy"
 	"douyin/internal/tiktok"
 )
 
 // MyProfile is GET /api/v1/modes/{mode}/me: the signed-in user's own page. Its
-// works are the feed channels me:posts, me:likes and me:collect.
+// works are the feed channels me:posts, me:likes and me:collect, the accounts
+// behind its counts me:following and me:followers, and on Douyin what it
+// watched is me:history.
 type MyProfile struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -183,10 +188,115 @@ func (m *ttMode) SetPrivacy(_ context.Context, key string, value int) error {
 	return m.err(m.c.SetPrivacy(key, value))
 }
 
+// myPeople is the accounts the signed-in user follows, or those following
+// them (#1986). The lists seldom say who is on air, so the rooms of those
+// followed are read beside the first page: their accounts lead 关注, each with
+// its room, and are left out of the pages they belong in.
+func (m *dyMode) myPeople(ctx context.Context, tab, cursor string) (FeedPage, error) {
+	if !m.signedIn() {
+		return FeedPage{}, ErrNeedLogin("登录抖音后查看自己的主页")
+	}
+	secUID, err := m.selfSecUIDForFeed(ctx)
+	if err != nil {
+		return FeedPage{}, m.readErr(err)
+	}
+	var rooms []dy.Video
+	var reading sync.WaitGroup
+	if cursor == "" {
+		reading.Go(func() {
+			liveCtx, cancel := context.WithTimeout(ctx, dyFollowLiveTimeout)
+			defer cancel()
+			rooms, _ = m.fetchFollowLive(liveCtx) // without them the list is still whole
+			rooms = slices.DeleteFunc(slices.Clone(rooms), func(r dy.Video) bool { return r.Live == nil || r.AuthorID == "" })
+		})
+	}
+	us, next, err := m.ensureUserPages().page(ctx, "me:"+tab, cursor, func() dy.Pager[dy.User] {
+		if tab == "followers" {
+			return m.api().Followers(secUID)
+		}
+		return m.api().Following(secUID)
+	})
+	reading.Wait()
+	if err != nil {
+		if errors.Is(err, dy.ErrNeedLogin) {
+			m.clearSelfSecUID()
+		}
+		return FeedPage{}, m.readErr(err)
+	}
+	m.mu.Lock()
+	if cursor == "" {
+		m.onAir = rooms
+	}
+	rooms = m.onAir
+	m.mu.Unlock()
+	roomOf := func(id string) int {
+		return slices.IndexFunc(rooms, func(r dy.Video) bool { return r.AuthorID == id })
+	}
+	var live, rest []dy.User
+	if tab == "following" && cursor == "" {
+		for i, r := range rooms {
+			u := dy.User{ID: r.AuthorID, UID: r.AuthorUID, Name: r.Author, Avatar: r.Avatar}
+			if at := slices.IndexFunc(us, func(u dy.User) bool { return u.ID == r.AuthorID }); at >= 0 {
+				u = us[at]
+			}
+			u.Live = &rooms[i]
+			live = append(live, u)
+		}
+	}
+	for _, u := range us {
+		at := roomOf(u.ID)
+		if at >= 0 && tab == "following" {
+			continue // among live, on the first page
+		}
+		if at >= 0 {
+			u.Live = &rooms[at]
+		}
+		rest = append(rest, u)
+	}
+	us = append(live, rest...)
+	items := make([]MediaCard, 0, len(us))
+	for _, u := range us {
+		if u.ID == "" {
+			continue
+		}
+		if tab == "following" {
+			u.FollowStatus = max(u.FollowStatus, 1)
+		}
+		card := dyUserCard(m.e, m.videos, m.users, u, true)
+		if u.OnAir {
+			card.Badge = "直播中" // its room unknown, the account's page has it
+		}
+		items = append(items, card)
+	}
+	return FeedPage{Items: items, NextCursor: next, HasMore: next != ""}, nil
+}
+
+// myPeople is the same on TikTok, which does not say who is on air.
+func (m *ttMode) myPeople(ctx context.Context, tab, cursor string) (FeedPage, error) {
+	start := m.c.Following
+	if tab == "followers" {
+		start = m.c.Followers
+	}
+	us, next, err := m.people.page(ctx, "me:"+tab, cursor, start)
+	if err != nil {
+		return FeedPage{}, m.readErr(err)
+	}
+	items := make([]MediaCard, 0, len(us))
+	for _, u := range us {
+		extra := creatorExtra(tab == "following" || u.FollowStatus > 0, true, u.Signature, u.Followers, int64(u.Liked), int64(u.Works))
+		extra["uid"], extra["handle"] = u.UID, u.Handle
+		items = append(items, *authorHero(m.e, ModeTikTok, u.ID, u.Name, u.Avatar, "@"+u.Handle, extra))
+	}
+	return FeedPage{Items: items, NextCursor: next, HasMore: next != ""}, nil
+}
+
 // myFeed is a list of the signed-in user's own page.
 func (m *ttMode) myFeed(ctx context.Context, tab, cursor string) (FeedPage, error) {
 	if !m.c.HasSession() {
 		return FeedPage{}, ErrNeedLogin("登录 TikTok 后查看自己的主页")
+	}
+	if tab == "following" || tab == "followers" {
+		return m.myPeople(ctx, tab, cursor)
 	}
 	var start func() dy.Pager[dy.Video]
 	switch {

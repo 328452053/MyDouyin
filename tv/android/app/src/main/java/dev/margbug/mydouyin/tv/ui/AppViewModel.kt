@@ -179,6 +179,8 @@ import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
 import dev.margbug.mydouyin.tv.ui.phone.EpisodeSwitchCue
 import dev.margbug.mydouyin.tv.ui.phone.MyPage
 import dev.margbug.mydouyin.tv.ui.phone.MyPageModes
+import dev.margbug.mydouyin.tv.ui.phone.MyList
+import dev.margbug.mydouyin.tv.ui.phone.MyPeople
 import dev.margbug.mydouyin.tv.ui.phone.PhoneOverlayPrefs
 import dev.margbug.mydouyin.tv.ui.phone.collectionStep
 import dev.margbug.mydouyin.tv.ui.phone.offlineEpisodes
@@ -468,7 +470,7 @@ internal const val YOUTUBE_HISTORY = "FEhistory"
 
 /** The feeds ([AppViewModel.feedKey]) with a list of what was watched, which the core hides in 无痕模式 (#1151). */
 private val HISTORY_FEEDS = setOf(
-    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "fanqie/recent", "emby/home", "jellyfin/home", "webdav/home", "radio/mine",
+    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "douyin/me:history", "fanqie/recent", "emby/home", "jellyfin/home", "webdav/home", "radio/mine",
 )
 
 /** The modes [TvSettings.refreshOnEnter] loads anew each time one is switched to (#1154). */
@@ -3461,7 +3463,22 @@ class AppViewModel internal constructor(
     /** The platforms 我的 switches between: the one being browsed, then those with a whole page of the user's own. */
     internal val myPageModes: List<Mode> get() = (listOf(mode) + MyPageModes.filter { it !in hiddenModes }).distinct()
 
-    internal fun openMyList() = ensureFeed(myPage.mode, myPage.list.channel)
+    /** Shows the list chosen; 观看历史 is read again each time, as what was played since belongs in it. */
+    internal fun openMyList() {
+        val (m, channel) = myPage.mode to myPage.list.channel
+        if (myPage.list == MyList.HISTORY && feeds[feedKey(m, channel)]?.load is Load.Ready) refreshFeed(m, channel) else ensureFeed(m, channel)
+    }
+
+    /** Who is on air changes, so the list shown stays up while it is read again. */
+    internal fun openMyPeople(m: Mode, people: MyPeople) {
+        if (feeds[feedKey(m, people.channel)]?.load is Load.Ready) refreshFeed(m, people.channel) else ensureFeed(m, people.channel)
+    }
+
+    /** Someone in 关注 or 粉丝: into their room while they are on air, else their page (#1986). */
+    internal fun openPerson(card: MediaCard) {
+        val room = card.extra["liveId"]?.jsonPrimitive?.contentOrNull ?: return openCreator(card)
+        openCard(MediaCard(card.source, room, "${card.title}的直播", author = card.title, authorId = card.authorId, cover = card.cover, isLive = true))
+    }
 
     internal fun refreshMyPage() {
         myPage.load(myPage.mode)
