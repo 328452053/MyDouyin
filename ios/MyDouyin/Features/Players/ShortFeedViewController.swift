@@ -217,6 +217,7 @@ final class ShortFeedViewController: UIViewController {
         pool.onWarmSlotAssigned = { [weak self] index, engine in
             self?.mountEngineIfCellExists(index: index, engine: engine)
         }
+        pool.onMediaKey = { [weak self] paused in self?.setPausedFromRemote(paused) }
         pool.onActiveEnded = { [weak self] index in
             self?.playbackEnded(at: index)
         }

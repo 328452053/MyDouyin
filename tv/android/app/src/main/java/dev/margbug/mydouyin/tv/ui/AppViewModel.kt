@@ -128,6 +128,7 @@ import dev.margbug.mydouyin.tv.player.PREF_MOBILE_DATA_MAX_HEIGHT
 import dev.margbug.mydouyin.tv.player.mobileDataCap
 import dev.margbug.mydouyin.tv.player.onMobileData
 import dev.margbug.mydouyin.tv.player.AudioPlaybackService
+import dev.margbug.mydouyin.tv.player.MediaKeySession
 import dev.margbug.mydouyin.tv.player.AudioTrack
 import dev.margbug.mydouyin.tv.player.PhoneAudioManager
 import dev.margbug.mydouyin.tv.player.EMBEDDED_AUDIO_TRACK_PREFIX
@@ -1757,7 +1758,28 @@ class AppViewModel internal constructor(
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyDouyin:readerAudio").apply { setReferenceCounted(false) }
     private var readerAudioServiceOn = false
 
+    /** A headset's play and pause: 听书 while it is on, else the video on [playback]. The audio lane has its own. */
+    internal val mediaKeys = MediaKeySession(
+        app,
+        onPlay = {
+            when {
+                readerAudioOn -> readerAudio.resume()
+                playback.error != null -> playback.togglePlayPause() // starts a failed stream again
+                else -> playback.playWhenReady(true)
+            }
+        },
+        onPause = { if (readerAudioOn) readerAudio.pause() else playback.playWhenReady(false) },
+    )
+
+    /** A TV's remote sends its keys to the activity, so only a phone has the session. */
+    private fun syncMediaKeys() = when {
+        !touchRouting -> mediaKeys.update(null)
+        readerAudioOn -> mediaKeys.update(!readerAudio.paused, reader?.book?.title.orEmpty())
+        else -> mediaKeys.update(playback.controllablePlaying, playback.session?.title.orEmpty())
+    }
+
     init {
+        playback.onTransportChanged = ::syncMediaKeys
         viewModelScope.launch {
             snapshotFlow { playback.isPlaying }.collect { if (it && audio.isPlaying) audio.pause() }
         }
@@ -1783,6 +1805,7 @@ class AppViewModel internal constructor(
             AudioPlaybackService.detach(readerAudioBridge)
             if (!audio.isPlaying) AudioPlaybackService.stop(getApplication())
         }
+        syncMediaKeys()
     }
     var liveList by mutableStateOf<LiveList?>(null)
         private set
@@ -3112,6 +3135,7 @@ class AppViewModel internal constructor(
     internal fun setTouchRouting(on: Boolean) {
         if (touchRouting == on) return
         touchRouting = on
+        syncMediaKeys()
         if (!on) phoneNav.clear()
         if (feeds.remove(feedKey(Mode.HONGGUO, "discover")) != null && mode == Mode.HONGGUO && channelId == "discover") {
             ensureFeed(mode, "discover")
@@ -7676,6 +7700,7 @@ class AppViewModel internal constructor(
         audio.stop()
         if (AudioPlaybackService.sessionPlayer === mediaSessionPlayer) AudioPlaybackService.sessionPlayer = null
         playback.close()
+        mediaKeys.update(null)
         bridge?.stop()
         CoreRuntime.stop()
     }
