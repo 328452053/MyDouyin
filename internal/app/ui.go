@@ -6693,7 +6693,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 			w, h = float32(bw)*s, float32(bh)*s
 		}
 		b := ui.ButtonBase(c.Key(fmt.Sprint("pic", i))).Size(w, h).Radius(8).Clip().Background(pal.hover).Margin(2, 0, 0, 0).FocusRing(false).Label(tl("查看评论图片"))
-		a.commentPicThumbMenu(b, cm, i)
+		a.commentPicThumbMenu(b, sh.v.Desc, cm, i)
 		b.Children(func() {
 			switch {
 			case player != nil:
@@ -6703,7 +6703,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 			}
 		})
 		if b.Clicked() {
-			a.openCommentPicViewer(a.img, cm.Pics, i, commentPicSaveBase(cm.ID, i))
+			a.openCommentPicViewer(a.img, cm.Pics, i, sh.v.Desc, cm.ID)
 		}
 	}
 }

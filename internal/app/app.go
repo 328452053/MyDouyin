@@ -449,6 +449,7 @@ type app struct {
 	sheet                     *sheet // the comments open beside the video, or nil
 	group                     groupPreview
 	picViewer                 picViewer
+	savedPics                 map[string]int // comment pictures saved this run, by title (commentPicName)
 	liveChat                  *liveRoomView
 	liveChatHidden            bool // Douyin room preference, independent of clear and theater modes
 	liveFullscreenCompose     bool // the live comment composer floating over fullscreen video (#1637)
