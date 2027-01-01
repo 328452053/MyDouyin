@@ -1,0 +1,107 @@
+import AVFoundation
+import UIKit
+import XCTest
+@testable import MyDouyin
+
+/// A tap at a place of the test's choosing.
+final class TapAt: UITapGestureRecognizer {
+    var point = CGPoint.zero
+    override func location(in view: UIView?) -> CGPoint { point }
+}
+
+@MainActor
+extension DouyinHarness {
+    func drama(_ id: String) -> MediaCard {
+        repository.card(CoreMediaCard(source: .hongguo, id: id, title: "短剧\(id)", aspect: "9:16", durationSec: 60, totalEpisodes: 60, isVertical: true))
+    }
+
+    /// 红果's 刷剧 over `ids`, each playing `clip`.
+    func dramaFeed(_ ids: [String], clip: URL, embedded: Bool = false) -> ShortFeedViewController {
+        for id in ids {
+            MockURLProtocol.route("/api/v1/play?id=\(id)", 200, Data(#"{"sessionId":"s-\#(id)","source":"hongguo","id":"\#(id)","streamUrl":"\#(clip.absoluteString)","streamType":"progressive","danmaku":{},"actions":{}}"#.utf8))
+        }
+        return ShortFeedViewController(items: ids.map(drama), kind: .dramaRecommend, embedded: embedded, store: store, router: router)
+    }
+}
+
+@MainActor
+extension ShortFeedViewController {
+    /// The player of the page on screen, playing or not.
+    var shownPlayer: AVPlayer? {
+        let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        return view.shown(PlayerVideoView.self).first { $0.convert($0.bounds, to: view).contains(middle) }?.playerLayer.player
+    }
+
+    var isPlayingOnScreen: Bool { shownPlayer.map { $0.currentItem != nil && $0.timeControlStatus != .paused } ?? false }
+
+    func tapPicture(at point: CGPoint) throws {
+        let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        let cell = try XCTUnwrap(view.shown(UICollectionViewCell.self).first { $0.convert($0.bounds, to: view).contains(middle) })
+        let tap = TapAt()
+        tap.point = point
+        cell.perform(NSSelectorFromString("handleStageTap:"), with: tap)
+    }
+}
+
+/// #2030: the triangle in the middle of a 红果 drama pauses and plays on, as the key at the bottom left does.
+@MainActor
+final class HongguoCenterPause2030Tests: XCTestCase {
+    private var window: UIWindow?
+    private var clip: URL?
+
+    override func tearDown() async throws {
+        if let clip { try? FileManager.default.removeItem(at: clip) }
+        window?.isHidden = true
+        window = nil
+        MockURLProtocol.reset()
+    }
+
+    private func open() async throws -> ShortFeedViewController {
+        let harness = try DouyinHarness()
+        MockURLProtocol.route("/api/v1/settings", 200, Data("{}".utf8))
+        let file = try await DouyinHarness.clip()
+        clip = file
+        let feed = harness.dramaFeed(["a", "b"], clip: file)
+        window = harness.show(feed)
+        await waitFor("the drama playing", in: window) { feed.isPlayingOnScreen }
+        return feed
+    }
+
+    private func key(in feed: ShortFeedViewController) -> String? {
+        feed.view.shown(UIButton.self).first { $0.accessibilityIdentifier == "shortFeed.dramaPlayPause" }?.accessibilityLabel
+    }
+
+    func testTheMiddlePausesAndPlaysOnWithTheKeyInStep() async throws {
+        let feed = try await open()
+        let middle = CGPoint(x: feed.view.bounds.midX, y: feed.view.bounds.midY)
+        try feed.tapPicture(at: middle)
+        await waitFor("the pause", in: window) { feed.isCurrentPagePaused && !feed.isPlayingOnScreen && self.key(in: feed) == "播放" }
+        XCTAssertFalse(feed.isDramaControlsHidden)
+        await saveShot(feed.view, "2030-paused")
+        try feed.tapPicture(at: middle)
+        await waitFor("it playing on", in: window) { !feed.isCurrentPagePaused && feed.isPlayingOnScreen && self.key(in: feed) == "暂停" }
+        XCTAssertFalse(feed.isDramaControlsHidden)
+    }
+
+    /// Away from the middle a tap still shows and hides the controls (#1304), unless the drama is paused.
+    func testElsewhereATapHidesTheControlsOrEndsAPause() async throws {
+        let feed = try await open()
+        let side = CGPoint(x: 60, y: 200)
+        try feed.tapPicture(at: side)
+        await waitFor("the controls gone", in: window) { feed.isDramaControlsHidden }
+        XCTAssertFalse(feed.isCurrentPagePaused)
+        try feed.tapPicture(at: CGPoint(x: feed.view.bounds.midX, y: feed.view.bounds.midY))
+        await waitFor("the pause", in: window) { feed.isCurrentPagePaused }
+        try feed.tapPicture(at: side)
+        await waitFor("it playing on", in: window) { !feed.isCurrentPagePaused && feed.isPlayingOnScreen }
+    }
+
+    func testADoubleTapInTheMiddleDoesNotPause() async throws {
+        let feed = try await open()
+        let middle = CGPoint(x: feed.view.bounds.midX, y: feed.view.bounds.midY)
+        try feed.tapPicture(at: middle)
+        try feed.tapPicture(at: middle)
+        try await Task.sleepCompat(milliseconds: 500)
+        XCTAssertTrue(feed.isPlayingOnScreen && !feed.isCurrentPagePaused)
+    }
+}

@@ -5396,21 +5396,29 @@ private final class ShortFeedCell: UICollectionViewCell {
             try? await Task.sleepCompat(milliseconds: 280)
             guard !Task.isCancelled, let self else { return }
             self.pendingSingleTapTask = nil
-            if self.isDramaMode {
+            if self.isDramaMode, !self.pausesDrama(at: pt) {
                 self.onToggleDramaControls?()
                 return
             }
-            self.isPaused.toggle()
-            self.updatePauseVisual(animated: true)
-            if !self.isPaused { self.photoStage.playOn() }
-            self.onTogglePause?(self.isPaused)
+            self.togglePause()
         }
     }
 
-    @objc private func didTapDramaPlayPause() {
+    /// A tap over a playing drama shows or hides its controls (#1304), but in the middle, where the triangle comes up,
+    /// it pauses; a paused one plays on from a tap anywhere (#2030).
+    private func pausesDrama(at point: CGPoint) -> Bool {
+        isPaused || max(abs(point.x - contentView.bounds.midX), abs(point.y - contentView.bounds.midY)) < 60
+    }
+
+    private func togglePause() {
         isPaused.toggle()
         updatePauseVisual(animated: true)
+        if !isPaused { photoStage.playOn() }
         onTogglePause?(isPaused)
+    }
+
+    @objc private func didTapDramaPlayPause() {
+        togglePause()
     }
 
     @objc private func didTapDramaDanmakuSettings() {
