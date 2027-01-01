@@ -4,6 +4,8 @@ import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +19,7 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayActions
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.TapToPause
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.stageSeekPreview
@@ -183,6 +186,51 @@ class HongguoGestures1258Test {
         pb.suspend()
         assertFalse(pb.boosted)
         assertEquals(1.25f, pb.rate)
+    }
+
+    private fun tap(x: Float, y: Float, double: Boolean = false) {
+        compose.onRoot().performTouchInput { Offset(width * x, height * y).let { if (double) doubleClick(it) else click(it) } }
+        compose.mainClock.advanceTimeBy(600)
+        compose.idleMain()
+    }
+
+    private fun AppViewModel.playsOn() = playback.player?.playWhenReady
+
+    /** #2030: with 暂停手势 on its default 双击, one tap on the triangle in the middle plays on, as on iOS. */
+    @Test fun aTapInTheMiddlePausesAndPlaysOnWhateverThePauseGestureIs() {
+        val vm = openHongguoEpisode(episodeIndex = 0)
+        assertEquals(TapToPause.DOUBLE, vm.settings.tapToPause)
+        tap(0.5f, 0.5f)
+        assertEquals(false, vm.playsOn())
+        compose.onNodeWithContentDescription("已暂停").assertExists()
+        compose.onNodeWithContentDescription("继续播放").assertExists()
+        tap(0.5f, 0.5f)
+        assertEquals(true, vm.playsOn())
+        compose.onNodeWithContentDescription("已暂停").assertDoesNotExist()
+        compose.onNodeWithContentDescription("暂停").assertExists()
+
+        // Elsewhere the gesture chosen still rules while it plays: one tap hides and shows the controls, two pause.
+        tap(0.25f, 0.3f)
+        assertEquals(true, vm.playsOn())
+        compose.onNodeWithContentDescription("暂停").assertDoesNotExist()
+        // Hidden, the controls come back before the middle pauses.
+        tap(0.5f, 0.5f)
+        assertEquals(true, vm.playsOn())
+        compose.onNodeWithContentDescription("暂停").assertExists()
+        tap(0.25f, 0.3f, double = true)
+        assertEquals(false, vm.playsOn())
+        // Paused, one tap anywhere is enough.
+        tap(0.25f, 0.3f)
+        assertEquals(true, vm.playsOn())
+    }
+
+    /** Two taps on the middle are the double tap they were, not a pause and its end. */
+    @Test fun aDoubleTapInTheMiddleCountsOnce() {
+        val vm = openHongguoEpisode(episodeIndex = 0)
+        tap(0.5f, 0.5f, double = true)
+        assertEquals(false, vm.playsOn())
+        tap(0.5f, 0.5f, double = true)
+        assertEquals(true, vm.playsOn())
     }
 
     @Test fun stageLongPressSpeedStaysActiveAcrossEpisodeAdvanceAndResetsOnReleaseAndCancel() {

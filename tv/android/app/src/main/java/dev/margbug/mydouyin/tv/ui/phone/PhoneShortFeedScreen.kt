@@ -635,6 +635,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 vm, live,
                 onPause = playPause,
                 tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike),
+                middlePauses = session?.isShortDrama == true && !hidden && !clean,
                 onToggleControls = {
                     if (douyinLandscape) {
                         landscapeControls = if (clean || controlsHidden) LandscapeControls.ALL else LandscapeControls.TURN_ONLY
@@ -965,6 +966,11 @@ private fun StageGestures(
     onPause: () -> Unit,
     /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080), [tapOnlyShowsControls]. */
     tapTogglesControls: Boolean,
+    /**
+     * Whether a single tap in the middle, where the triangle comes up, pauses whatever 暂停手势 is: a drama with its
+     * controls showing (#2030, iOS). Hidden, they come back first. One anywhere plays a paused drama on.
+     */
+    middlePauses: Boolean,
     onToggleControls: () -> Unit,
     onLike: (Offset) -> Unit,
     quadrant: QuadrantActions,
@@ -991,14 +997,18 @@ private fun StageGestures(
     val tapToPause by rememberUpdatedState(vm.settings.tapToPause)
     val doubleTapLikes by rememberUpdatedState(vm.settings.doubleTapLike)
     val singleTapToggles by rememberUpdatedState(tapTogglesControls)
+    val pausesMiddle by rememberUpdatedState(middlePauses)
     val prevEpisode = previousEpisodeInfo(pb.session)
     Box(
         modifier.pointerInput(pb, live) {
             var boosted = false
+            fun isStageMiddle(at: Offset): Boolean = with(60.dp.toPx()) { abs(at.x - size.width / 2f) < this && abs(at.y - size.height / 2f) < this }
             fun tapped(double: Boolean, at: Offset) {
                 if (double && bound.run(gestures.resolve(QuadrantGesture.DOUBLE_TAP, at, size), at)) return
                 val actions = pb.session?.actions
-                val action = if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true, likes = doubleTapLikes)
+                val pausedDrama = pb.session?.isShortDrama == true && pb.player?.playWhenReady == false
+                val action = if (!double && (pausedDrama || pausesMiddle && isStageMiddle(at))) StageTap.PLAY_PAUSE
+                else if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true, likes = doubleTapLikes)
                 when (action) {
                     StageTap.PLAY_PAUSE -> pause()
                     StageTap.TOGGLE_CONTROLS -> toggleControls()
