@@ -14,6 +14,12 @@ struct MineList: Hashable, Sendable {
             let works = [MineList(id: "posts", title: "作品"), MineList(id: "likes", title: "喜欢"), MineList(id: "collect", title: "收藏")]
             // What Douyin recorded as watched, and the lives watched on this device (#1986).
             return mode == .douyin ? works + [MineList(id: "history", title: "观看历史")] : works
+        case .hongguo:
+            // As its own app lays them out (#1987). The app's 点赞 is missing: no interface known lists the dramas liked.
+            return [
+                MineList(id: "history", title: "历史"), MineList(id: "favorites", title: "收藏"), MineList(id: "updates", title: "追更"),
+                MineList(id: "reservations", title: "预约"), MineList(id: "producers", title: "出品方"),
+            ]
         default:
             return []
         }
@@ -25,12 +31,14 @@ struct MineList: Hashable, Sendable {
 @MainActor
 final class MineViewController: UIViewController {
     /// The platforms with a whole page of the user's own, offered whichever is browsed.
-    private static let pageModes: [ModeID] = [.douyin, .tiktok]
+    private static let pageModes: [ModeID] = [.douyin, .tiktok, .hongguo]
 
     private enum Section: Equatable {
         case header
         case channels([ChannelTab])
         case lists([MineList])
+        /// 全部, 已看完, 未看完 of a 红果 list.
+        case statuses
         case cards([MediaCard])
         case heading(String)
         case note(String)
@@ -55,6 +63,11 @@ final class MineViewController: UIViewController {
     /// Counts the lists asked for, so that an answer to the one before is dropped.
     private var generation = 0
     private var sections: [Section] = []
+    private static let statuses = [("", "全部"), ("done", "已看完"), ("unfinished", "未看完")]
+    private var status = ""
+    /// The records picked while 红果's 历史 is edited; nil outside it.
+    private var picked: Set<String>?
+    private let searchController = UISearchController(searchResultsController: nil)
 
     private let modePicker = UISegmentedControl()
     private var collectionView: UICollectionView!
@@ -82,11 +95,18 @@ final class MineViewController: UIViewController {
         navigationItem.title = "我的"
         navigationItem.largeTitleDisplayMode = .never
         setupViews()
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = "搜这个列表里的剧名"
+        definesPresentationContext = true
+        navigationItem.hidesSearchBarWhenScrolling = false
+        if #available(iOS 16.0, *) { navigationItem.preferredSearchBarPlacement = .stacked } // not down by the tab bar
         rebuildModePicker()
         rebuild()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(libraryChanged), name: .myDouyinLibraryDidChange, object: store)
         center.addObserver(self, selector: #selector(accountsChanged), name: .myDouyinAuthDidChange, object: store)
+        center.addObserver(self, selector: #selector(hongguoChanged), name: .myDouyinHongguoDidSync, object: store)
         center.addObserver(self, selector: #selector(settingsChanged), name: .myDouyinSettingsDidChange, object: store)
     }
 
@@ -99,6 +119,17 @@ final class MineViewController: UIViewController {
 
     private var signedIn: Bool { store.modeStatuses[mode]?.signedIn == true }
 
+    /// 红果's lists hold what this device watched and followed too, login or not.
+    private var showsLists: Bool { list != nil && (signedIn || mode == .hongguo) }
+
+    private var hasStatus: Bool { mode == .hongguo && (list?.id == "history" || list?.id == "favorites") }
+
+    /// The list as the search narrows it; only 红果's, which come whole, have one.
+    private var cards: [MediaCard] {
+        let query = mode == .hongguo ? (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return query.isEmpty ? state.items : state.items.filter { $0.title.localizedStandardContains(query) }
+    }
+
     private var modes: [ModeID] {
         [store.activeMode] + Self.pageModes.filter { $0 != store.activeMode && !store.settings.hiddenModes.contains($0) }
     }
@@ -107,6 +138,8 @@ final class MineViewController: UIViewController {
         guard next != mode else { return rebuildModePicker() }
         mode = next
         list = MineList.lists(of: next).first
+        status = ""
+        searchController.isActive = false
         guard isViewLoaded else { return }
         rebuildModePicker()
         if view.window != nil { reload(blank: true) } else { clearList(); rebuild() }
@@ -125,6 +158,7 @@ final class MineViewController: UIViewController {
     private func clearList() {
         generation += 1
         state = ListState()
+        picked = nil
         profileError = nil
     }
 
@@ -133,9 +167,10 @@ final class MineViewController: UIViewController {
         if blank { clearList() }
         if list == nil {
             loadPlatform()
-        } else if signedIn {
-            loadProfile()
+        } else if showsLists {
+            if signedIn { loadProfile() }
             loadList(from: "")
+            if list?.id == "updates" { store.checkHongguoUpdatesQuietly() }
         }
         rebuild()
     }
@@ -168,10 +203,10 @@ final class MineViewController: UIViewController {
         if cursor.isEmpty { generation += 1 }
         state.loading = true
         state.error = nil
-        Task { [weak self, store, mode, generation] in
+        Task { [weak self, store, mode, generation, filter = hasStatus && !status.isEmpty ? ["status": status] : [:]] in
             let result: Result<PagedFeedResult, any Error>
             do {
-                result = .success(try await store.media().feed(mode: mode, channelId: list.channelId, cursor: cursor, filter: [:]))
+                result = .success(try await store.media().feed(mode: mode, channelId: list.channelId, cursor: cursor, filter: filter))
             } catch {
                 result = .failure(error)
             }
@@ -201,16 +236,20 @@ final class MineViewController: UIViewController {
             built.append(.heading("观看历史"))
             let watched = store.watchHistory.filter { $0.source == mode }
             built.append(watched.isEmpty ? .note("还没有这个平台的观看记录") : .cards(watched))
-        } else if signedIn {
+        } else if showsLists {
             built.append(.lists(MineList.lists(of: mode)))
-            if !state.items.isEmpty { built.append(.cards(state.items)) }
+            if hasStatus { built.append(.statuses) }
+            let cards = cards
+            if !cards.isEmpty { built.append(.cards(cards)) }
             if let error = state.error {
                 built.append(.note(error))
-            } else if state.items.isEmpty {
-                built.append(.note(state.loading ? "加载中…" : "这里还没有内容"))
+            } else if cards.isEmpty {
+                built.append(.note(state.loading ? "加载中…" : state.items.isEmpty ? "这里还没有内容" : "没有叫这个名字的剧"))
             }
         }
         sections = built
+        navigationItem.searchController = mode == .hongguo ? searchController : nil
+        updateEditItems()
         collectionView.reloadData()
     }
 
@@ -231,18 +270,83 @@ final class MineViewController: UIViewController {
     private func pick(_ next: MineList) {
         guard next != list else { return }
         list = next
+        status = ""
+        clearList()
+        loadList(from: "")
+        if next.id == "updates" { store.checkHongguoUpdatesQuietly() }
+        rebuild()
+    }
+
+    private func pickStatus(_ index: Int) {
+        status = Self.statuses[index].0
         clearList()
         loadList(from: "")
         rebuild()
     }
 
+    // MARK: - Editing 红果's lists
+
+    private func updateEditItems() {
+        guard mode == .hongguo, list?.id == "history", !state.items.isEmpty else { return navigationItem.rightBarButtonItems = nil }
+        let edit = UIBarButtonItem(title: picked == nil ? "编辑" : "完成", primaryAction: UIAction(title: picked == nil ? "编辑" : "完成") { [weak self] _ in
+            guard let self else { return }
+            self.picked = self.picked == nil ? [] : nil
+            self.rebuild()
+        })
+        guard let picked, !picked.isEmpty else { return navigationItem.rightBarButtonItems = [edit] }
+        let delete = UIBarButtonItem(title: nil, primaryAction: UIAction(title: "删除 \(picked.count)") { [weak self] _ in self?.deletePicked() })
+        delete.tintColor = Theme.danger
+        navigationItem.rightBarButtonItems = [edit, delete]
+    }
+
+    private func deletePicked() {
+        let gone = state.items.filter { picked?.contains($0.id) == true }
+        picked = nil
+        delete(gone)
+    }
+
+    private func delete(_ records: [MediaCard]) {
+        Task { [weak self, store] in
+            do {
+                for record in records {
+                    try await store.deleteHistory(record)
+                    self?.state.items.removeAll { $0.id == record.id }
+                }
+                ToastPresenter.show("已删除 \(records.count) 条观看记录", in: self)
+            } catch {
+                ToastPresenter.show("删除失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+            self?.rebuild()
+        }
+    }
+
+    private func cancelReservation(_ card: MediaCard) {
+        Task { [weak self, store] in
+            do {
+                try await store.client().deleteHongguoReservation(
+                    itemId: card.extra["subscribeItemId"]?.stringValue ?? card.id, seriesId: card.id, online: card.extra["reservationOnline"]?.boolValue == true
+                )
+                self?.state.items.removeAll { $0.id == card.id }
+                self?.rebuild()
+                ToastPresenter.show("已取消预约「\(card.title)」", in: self)
+            } catch {
+                ToastPresenter.show("取消预约失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
+    }
+
     @objc private func pulled() {
         reload(blank: false)
-        if list != nil, !signedIn { collectionView.refreshControl?.endRefreshing() }
+        if list != nil, !showsLists { collectionView.refreshControl?.endRefreshing() }
     }
 
     @objc private func libraryChanged() {
         if list == nil { rebuild() }
+    }
+
+    /// What is new of the dramas followed, or the account's history, has come.
+    @objc private func hongguoChanged() {
+        if mode == .hongguo, picked == nil, view.window != nil { loadList(from: "") }
     }
 
     @objc private func accountsChanged() {
@@ -356,6 +460,16 @@ final class MineViewController: UIViewController {
     private func configure(_ header: MineHeaderCell) {
         let status = store.modeStatuses[mode]
         let account = mode.supportsAccount ? (signedIn ? "账号管理" : "登录") : nil
+        if mode == .hongguo {
+            let profile = signedIn ? profiles[mode] : nil
+            let name = [profile?.name, status?.accountName].compactMap { $0 }.first { !$0.isEmpty } ?? "红果账号"
+            header.configure(
+                name: name, detail: signedIn ? "已登录" : "登录后同步红果 App 的历史、收藏和预约", bio: "", icon: nil,
+                avatar: profile.flatMap { URL(string: $0.avatar) }, accent: Theme.accent(for: mode), account: account
+            )
+            header.onAccount = { [weak self] in self?.openAccount() }
+            return
+        }
         guard list != nil, signedIn else {
             let name = status?.accountName ?? ""
             let note = signedIn ? "已登录" : mode.supportsAccount ? "未登录，登录后同步这个平台的收藏和记录" : "这个平台不需要登录"
@@ -386,7 +500,7 @@ extension MineViewController: UICollectionViewDataSource, UICollectionViewDelega
         switch sections[section] {
         case .channels(let tabs): return tabs.count
         case .cards(let cards): return cards.count
-        case .header, .lists, .heading, .note: return 1
+        case .header, .lists, .statuses, .heading, .note: return 1
         }
     }
 
@@ -409,6 +523,10 @@ extension MineViewController: UICollectionViewDataSource, UICollectionViewDelega
             let cell = dequeue(MineSegmentCell.self, at: indexPath)
             cell.configure(titles: lists.map(\.title), selected: lists.firstIndex { $0 == list } ?? 0) { [weak self] in self?.pick(lists[$0]) }
             return cell
+        case .statuses:
+            let cell = dequeue(MineSegmentCell.self, at: indexPath)
+            cell.configure(titles: Self.statuses.map(\.1), selected: Self.statuses.firstIndex { $0.0 == status } ?? 0) { [weak self] in self?.pickStatus($0) }
+            return cell
         case .heading(let text):
             let cell = dequeue(MineHeadingCell.self, at: indexPath)
             cell.label.text = text
@@ -427,6 +545,7 @@ extension MineViewController: UICollectionViewDataSource, UICollectionViewDelega
             case .poster:
                 let cell = dequeue(DramaPosterCardCell.self, at: indexPath)
                 cell.configure(with: card, aspectOverride: card.source == .hongguo ? .portrait : .poster)
+                cell.markPicked(picked.map { $0.contains(card.id) })
                 return cell
             case .landscape:
                 let cell = dequeue(LandscapeVideoCardCell.self, at: indexPath)
@@ -452,9 +571,62 @@ extension MineViewController: UICollectionViewDataSource, UICollectionViewDelega
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         switch sections[indexPath.section] {
         case .channels(let tabs): open(tabs[indexPath.item])
-        case .cards(let cards): router.openCard(cards[indexPath.item], playlist: cards, from: self)
+        case .cards(let cards):
+            let card = cards[indexPath.item]
+            guard let picks = picked else { return router.openCard(card, playlist: cards, from: self) }
+            picked = picks.symmetricDifference([card.id])
+            updateEditItems()
+            (collectionView.cellForItem(at: indexPath) as? DramaPosterCardCell)?.markPicked(!picks.contains(card.id))
         case .note: reload(blank: false)
-        case .header, .lists, .heading: break
+        case .header, .lists, .statuses, .heading: break
         }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+        guard case .cards(let cards) = sections[indexPath.section], picked == nil else { return nil }
+        let card = cards[indexPath.item]
+        var plays = false
+        if case .player = card.destination { plays = true }
+        guard plays || card.destination == .upcoming else { return nil }
+        let isHistory = list == nil || mode == .hongguo && list?.id == "history"
+        let isReservation = mode == .hongguo && list?.id == "reservations"
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, plays] _ in
+            var actions: [UIAction] = []
+            if plays {
+                actions.append(UIAction(title: "查看详情", image: UIImage(systemName: "info.circle")) { _ in
+                    guard let self else { return }
+                    self.router.openDetail(for: card, from: self)
+                })
+            }
+            if isHistory {
+                actions.append(UIAction(title: "删除观看记录", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in self?.delete([card]) })
+            }
+            if isReservation {
+                actions.append(UIAction(title: "取消预约", image: UIImage(systemName: "bell.slash"), attributes: .destructive) { _ in self?.cancelReservation(card) })
+            }
+            return UIMenu(children: actions)
+        }
+    }
+}
+
+extension MineViewController: UISearchResultsUpdating {
+    func updateSearchResults(for searchController: UISearchController) {
+        if mode == .hongguo { rebuild() }
+    }
+}
+
+private extension DramaPosterCardCell {
+    /// A check over the poster while records are picked; nil outside that.
+    func markPicked(_ on: Bool?) {
+        let tag = 1987
+        contentView.viewWithTag(tag)?.removeFromSuperview()
+        guard let on else { return }
+        let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+            .applying(UIImage.SymbolConfiguration(paletteColors: on ? [.white, Theme.accent(for: .hongguo)] : [UIColor(white: 0, alpha: 0.4)]))
+        let mark = UIImageView(image: UIImage(systemName: on ? "checkmark.circle.fill" : "circle.fill", withConfiguration: config))
+        mark.tag = tag
+        mark.frame = CGRect(x: 6, y: 6, width: 26, height: 26)
+        contentView.addSubview(mark)
+        accessibilityTraits = on ? [.button, .selected] : .button
     }
 }

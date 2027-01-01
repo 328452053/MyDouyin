@@ -470,7 +470,7 @@ internal const val YOUTUBE_HISTORY = "FEhistory"
 
 /** The feeds ([AppViewModel.feedKey]) with a list of what was watched, which the core hides in 无痕模式 (#1151). */
 private val HISTORY_FEEDS = setOf(
-    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "douyin/me:history", "fanqie/recent", "emby/home", "jellyfin/home", "webdav/home", "radio/mine",
+    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "douyin/me:history", "hongguo/me:history", "fanqie/recent", "emby/home", "jellyfin/home", "webdav/home", "radio/mine",
 )
 
 /** The modes [TvSettings.refreshOnEnter] loads anew each time one is switched to (#1154). */
@@ -2655,7 +2655,8 @@ class AppViewModel internal constructor(
 
     /** Once 追剧 is on screen, looks for what is new of the dramas followed and reads the list again for the badges (#1790). */
     private fun checkHongguoUpdates(c: CoreClient, key: String, filter: Map<String, String>) {
-        if (key != feedKey(Mode.HONGGUO, "track") || filter["track"] == "reservations") return
+        val channel = key.substringAfter('/')
+        if (key != feedKey(Mode.HONGGUO, channel) || channel != "track" && channel != MyList.DRAMAS_UPDATED.channel || filter["track"] == "reservations") return
         if (hongguoUpdateCheckJob?.isActive == true) return
         val last = lastHongguoUpdateCheckMs
         if (last != Long.MIN_VALUE && SystemClock.elapsedRealtime() - last < HONGGUO_UPDATE_CHECK_DEBOUNCE_MS) return
@@ -2663,7 +2664,7 @@ class AppViewModel internal constructor(
             val checked = runCatching { c.checkHongguoUpdates() }.isSuccess
             ensureActive()
             lastHongguoUpdateCheckMs = SystemClock.elapsedRealtime()
-            if (checked && feeds[key]?.load is Load.Ready) refreshFeed(Mode.HONGGUO, "track")
+            if (checked && feeds[key]?.load is Load.Ready) refreshFeed(Mode.HONGGUO, channel)
         }
     }
 
@@ -3463,11 +3464,14 @@ class AppViewModel internal constructor(
     /** The platforms 我的 switches between: the one being browsed, then those with a whole page of the user's own. */
     internal val myPageModes: List<Mode> get() = (listOf(mode) + MyPageModes.filter { it !in hiddenModes }).distinct()
 
-    /** Shows the list chosen; 观看历史 is read again each time, as what was played since belongs in it. */
+    /** Shows the list chosen; 观看历史 and 红果's are read again each time, as what was played since belongs in them. */
     internal fun openMyList() {
         val (m, channel) = myPage.mode to myPage.list.channel
-        if (myPage.list == MyList.HISTORY && feeds[feedKey(m, channel)]?.load is Load.Ready) refreshFeed(m, channel) else ensureFeed(m, channel)
+        if ((m == Mode.HONGGUO || myPage.list == MyList.HISTORY) && feeds[feedKey(m, channel)]?.load is Load.Ready) refreshFeed(m, channel) else ensureFeed(m, channel)
     }
+
+    /** 全部, 已看完 or 未看完 of 红果's list on show. */
+    internal fun setMyStatus(status: String) = loadFeed(Mode.HONGGUO, myPage.list.channel, mapOf("status" to status))
 
     /** Who is on air changes, so the list shown stays up while it is read again. */
     internal fun openMyPeople(m: Mode, people: MyPeople) {
@@ -6296,6 +6300,7 @@ class AppViewModel internal constructor(
 
     /** Takes a cancelled reservation out of 我的预约 as shown. */
     internal fun dropHongguoReservationCard(card: MediaCard) {
+        feeds.remove(feedKey(Mode.HONGGUO, MyList.DRAMAS_RESERVED.channel)) // on show, 我的 reads it again
         val key = feedKey(Mode.HONGGUO, "track")
         val st = feeds[key]?.takeIf { it.filter["track"] == "reservations" } ?: return
         val ready = st.load.valueOrNull ?: return
@@ -6456,7 +6461,8 @@ class AppViewModel internal constructor(
 
     /** Whether [feedKey] shows 红果's 最近观看, whose cards 从历史记录移除 deletes. */
     internal fun isHongguoRecent(feedKey: String?): Boolean =
-        feedKey == feedKey(Mode.HONGGUO, "track") && feeds[feedKey]?.filter?.get("track") == "recent"
+        feedKey == feedKey(Mode.HONGGUO, "track") && feeds[feedKey]?.filter?.get("track") == "recent" ||
+            feedKey == feedKey(Mode.HONGGUO, MyList.DRAMAS_WATCHED.channel)
 
     fun deleteHistory(card: MediaCard) = deleteHistory(listOf(card))
 
@@ -6464,7 +6470,7 @@ class AppViewModel internal constructor(
      * Deletes [cards]' records one by one, stopping at the first failure; those deleted leave 继续观看
      * either way, and [done] runs when all are.
      */
-    private fun deleteHistory(cards: List<MediaCard>, done: () -> Unit = {}) {
+    internal fun deleteHistory(cards: List<MediaCard>, done: () -> Unit = {}) {
         val c = client ?: return
         viewModelScope.launch {
             val deleted = mutableListOf<MediaCard>()

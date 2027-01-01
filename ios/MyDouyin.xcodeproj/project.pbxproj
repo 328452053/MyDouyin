@@ -118,6 +118,7 @@
 		F261EE6821930225C31E9917 /* HongguoCenterPause2030Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B7BB1ABA6ACA0E13C03FEB /* HongguoCenterPause2030Tests.swift */; };
 		9DA25286BAB51EC273E3FE56 /* SearchReturn1954Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D9A3B158794ECECFF387C3E /* SearchReturn1954Tests.swift */; };
 		D3ADFB1CA563C729D63B1CA8 /* MinePage2009Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 491E222A8E3A520C126E5A99 /* MinePage2009Tests.swift */; };
+		EB3C4CCB32B150EFCFD375A2 /* HongguoMine1987Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECCB0F082A988C7564CCDF29 /* HongguoMine1987Tests.swift */; };
 		D08DA925A3131E7ED307A333 /* MinePeople1986Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 583FAA1E8E9D71CC2F3C4146 /* MinePeople1986Tests.swift */; };
 		E472B15CCB8B13C5DC6CEFD1 /* LiveFollowMenu1958Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A376507E8C8240D3F0D029D /* LiveFollowMenu1958Tests.swift */; };
 		B003BD124308911703869AB7 /* LiveRoomHost1944Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF4BAAD40206CDA3D59EFAC /* LiveRoomHost1944Tests.swift */; };
@@ -263,6 +264,7 @@
 		33B7BB1ABA6ACA0E13C03FEB /* HongguoCenterPause2030Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HongguoCenterPause2030Tests.swift; sourceTree = "<group>"; };
 		7D9A3B158794ECECFF387C3E /* SearchReturn1954Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchReturn1954Tests.swift; sourceTree = "<group>"; };
 		491E222A8E3A520C126E5A99 /* MinePage2009Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinePage2009Tests.swift; sourceTree = "<group>"; };
+		ECCB0F082A988C7564CCDF29 /* HongguoMine1987Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HongguoMine1987Tests.swift; sourceTree = "<group>"; };
 		583FAA1E8E9D71CC2F3C4146 /* MinePeople1986Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinePeople1986Tests.swift; sourceTree = "<group>"; };
 		8A376507E8C8240D3F0D029D /* LiveFollowMenu1958Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveFollowMenu1958Tests.swift; sourceTree = "<group>"; };
 		6CF4BAAD40206CDA3D59EFAC /* LiveRoomHost1944Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveRoomHost1944Tests.swift; sourceTree = "<group>"; };
@@ -630,6 +632,7 @@
 				33B7BB1ABA6ACA0E13C03FEB /* HongguoCenterPause2030Tests.swift */,
 				7D9A3B158794ECECFF387C3E /* SearchReturn1954Tests.swift */,
 				491E222A8E3A520C126E5A99 /* MinePage2009Tests.swift */,
+				ECCB0F082A988C7564CCDF29 /* HongguoMine1987Tests.swift */,
 				583FAA1E8E9D71CC2F3C4146 /* MinePeople1986Tests.swift */,
 				8A376507E8C8240D3F0D029D /* LiveFollowMenu1958Tests.swift */,
 				6CF4BAAD40206CDA3D59EFAC /* LiveRoomHost1944Tests.swift */,
@@ -802,6 +805,7 @@
 				F261EE6821930225C31E9917 /* HongguoCenterPause2030Tests.swift in Sources */,
 				9DA25286BAB51EC273E3FE56 /* SearchReturn1954Tests.swift in Sources */,
 				D3ADFB1CA563C729D63B1CA8 /* MinePage2009Tests.swift in Sources */,
+				EB3C4CCB32B150EFCFD375A2 /* HongguoMine1987Tests.swift in Sources */,
 				D08DA925A3131E7ED307A333 /* MinePeople1986Tests.swift in Sources */,
 				E472B15CCB8B13C5DC6CEFD1 /* LiveFollowMenu1958Tests.swift in Sources */,
 				B003BD124308911703869AB7 /* LiveRoomHost1944Tests.swift in Sources */,

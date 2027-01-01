@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -56,31 +57,36 @@ type PrivacySettings struct {
 	Settings []dy.PrivacySetting `json:"settings"`
 }
 
-// selfManager is a mode whose signed-in user can see and change their own page.
-type selfManager interface {
+// selfReader is a mode that says who is signed in.
+type selfReader interface {
 	Me(ctx context.Context) (MyProfile, error)
+}
+
+// selfManager is a mode whose signed-in user can change their own page too.
+type selfManager interface {
+	selfReader
 	EditMe(ctx context.Context, e dy.ProfileEdit) (note string, err error)
 	Privacy(ctx context.Context) ([]dy.PrivacySetting, error)
 	SetPrivacy(ctx context.Context, key string, value int) error
 }
 
-func (c *Core) selfMode(r *http.Request) (selfManager, error) {
+func selfMode[T any](c *Core, r *http.Request) (s T, err error) {
 	_, a, err := c.pathMode(r)
 	if err != nil {
-		return nil, err
+		return s, err
 	}
-	s, ok := a.(selfManager)
+	s, ok := a.(T)
 	if !ok {
-		return nil, ErrUnsupported("该平台没有可管理的个人主页")
+		return s, ErrUnsupported("该平台没有可管理的个人主页")
 	}
 	if !a.Auth(r.Context()).SignedIn {
-		return nil, ErrNeedLogin("登录后查看自己的主页")
+		return s, ErrNeedLogin("登录后查看自己的主页")
 	}
 	return s, nil
 }
 
 func (c *Core) getMe(r *http.Request) (any, error) {
-	s, err := c.selfMode(r)
+	s, err := selfMode[selfReader](c, r)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +94,7 @@ func (c *Core) getMe(r *http.Request) (any, error) {
 }
 
 func (c *Core) editMe(r *http.Request) (any, error) {
-	s, err := c.selfMode(r)
+	s, err := selfMode[selfManager](c, r)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +110,7 @@ func (c *Core) editMe(r *http.Request) (any, error) {
 }
 
 func (c *Core) getPrivacy(r *http.Request) (any, error) {
-	s, err := c.selfMode(r)
+	s, err := selfMode[selfManager](c, r)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +119,7 @@ func (c *Core) getPrivacy(r *http.Request) (any, error) {
 }
 
 func (c *Core) setPrivacy(r *http.Request) (any, error) {
-	s, err := c.selfMode(r)
+	s, err := selfMode[selfManager](c, r)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +164,32 @@ func (m *dyMode) Privacy(context.Context) ([]dy.PrivacySetting, error) {
 
 func (m *dyMode) SetPrivacy(_ context.Context, key string, value int) error {
 	return m.writeErr(m.c.SetPrivacy(key, value))
+}
+
+// Me is the 红果 account. Its interfaces give no counts of follows, fans or
+// likes, so they stay 0 and the phone leaves them out (#1987).
+func (h *hongguoMode) Me(context.Context) (MyProfile, error) {
+	a := h.acct.CurrentAccount()
+	return MyProfile{ID: a.UserID, Name: a.Name, Avatar: h.e.ImageURL(ModeHongguo, a.AvatarURL)}, nil
+}
+
+// hgMyTracks is the phone's own 红果 page (#1987), each list a tab of 追剧.
+// 追更 is the dramas followed that have episodes or a season not seen yet.
+var hgMyTracks = map[string]string{
+	"history": "recent", "favorites": "favorites", "updates": "favorites", "reservations": "reservations", "producers": "producers",
+}
+
+func (h *hongguoMode) myFeed(ctx context.Context, list string, filter url.Values) (FeedPage, error) {
+	track, ok := hgMyTracks[list]
+	if !ok {
+		return FeedPage{}, errNotFound("红果「我的」没有这个列表：" + list)
+	}
+	page, err := h.track(ctx, url.Values{"track": {track}, "status": {filter.Get("status")}})
+	page.Filters = nil
+	if list == "updates" {
+		page.Items = slices.DeleteFunc(page.Items, func(c MediaCard) bool { return c.Extra["update"] == nil })
+	}
+	return page, err
 }
 
 func (m *ttMode) Me(context.Context) (MyProfile, error) {

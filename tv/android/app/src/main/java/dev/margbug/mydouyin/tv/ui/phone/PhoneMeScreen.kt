@@ -112,6 +112,7 @@ internal fun PhoneMeScreen(vm: AppViewModel) {
         }
         if (locked) return@Column PlatformLockPane(vm, mode)
         if (mode !in MyPageModes) return@Column PlatformMe(vm, mode)
+        if (mode == Mode.HONGGUO) return@Column HongguoMe(vm)
         if (!signedIn) return@Column SignInCard(vm, mode)
 
         val profile = me.profiles[mode]

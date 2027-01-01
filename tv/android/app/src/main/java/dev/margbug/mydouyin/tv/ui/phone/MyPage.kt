@@ -28,17 +28,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The platforms whose signed-in user has a page of their own under 我的 (#1702). */
-internal val MyPageModes = listOf(Mode.DOUYIN, Mode.TIKTOK)
+internal val MyPageModes = listOf(Mode.DOUYIN, Mode.TIKTOK, Mode.HONGGUO)
 
 /** The lists on that page, each a feed channel `me:<id>`. */
-internal enum class MyList(val id: String, @StringRes val label: Int, private val modes: List<Mode> = MyPageModes) {
+internal enum class MyList(val id: String, @StringRes val label: Int, private val modes: List<Mode> = listOf(Mode.DOUYIN, Mode.TIKTOK)) {
     POSTS("posts", R.string.me_posts),
     LIKES("likes", R.string.me_likes),
     COLLECT("collect", R.string.me_collect),
 
     /** What Douyin recorded as watched, and the lives watched on this device (#1986). */
     HISTORY("history", R.string.me_watched, listOf(Mode.DOUYIN)),
+
+    // 红果's, as its own app lays them out (#1987). The app's 点赞 is missing: no interface known lists the dramas liked.
+    DRAMAS_WATCHED("history", R.string.me_hg_history, listOf(Mode.HONGGUO)),
+    DRAMAS_SAVED("favorites", R.string.me_collect, listOf(Mode.HONGGUO)),
+    DRAMAS_UPDATED("updates", R.string.me_hg_updates, listOf(Mode.HONGGUO)),
+    DRAMAS_RESERVED("reservations", R.string.me_hg_reservations, listOf(Mode.HONGGUO)),
+    PRODUCERS("producers", R.string.me_hg_producers, listOf(Mode.HONGGUO)),
     ;
+
+    /** 全部 / 已看完 / 未看完 apply to it. */
+    val hasStatus get() = this == DRAMAS_WATCHED || this == DRAMAS_SAVED
 
     val channel get() = "me:$id"
 
