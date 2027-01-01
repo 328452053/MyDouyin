@@ -434,6 +434,10 @@ final class AppRouter: AppRouting {
             shell?.selectTab(.library)
             return true
 
+        case "mine":
+            shell?.selectTab(.mine)
+            return true
+
         case "settings":
             shell?.selectTab(.settings)
             return true

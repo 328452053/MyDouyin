@@ -688,6 +688,10 @@ final class CoreClient: Sendable {
 
     // MARK: - Accounts
 
+    func me(mode: ModeID) async throws -> CoreMyProfile {
+        try await get(["modes", mode.rawValue, "me"])
+    }
+
     func authStatus() async throws -> CoreAuthStatus {
         try await get(["auth", "status"])
     }

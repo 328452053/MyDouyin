@@ -1206,6 +1206,19 @@ struct CoreAuthState: Codable, Sendable, Hashable {
     @Lenient var canImport: Bool = false
 }
 
+/// GET /api/v1/modes/{mode}/me: the signed-in user's own page.
+struct CoreMyProfile: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var handle: String = ""
+    @Lenient var signature: String = ""
+    @Lenient var avatar: String = ""
+    @Lenient var place: String = ""
+    @Lenient var followers: Int64 = 0
+    @Lenient var following: Int64 = 0
+    @Lenient var likes: Int64 = 0
+}
+
 struct CoreAuthStatus: Codable, Sendable, Hashable {
     @Lenient var modes: [String: CoreAuthState] = [:]
 }

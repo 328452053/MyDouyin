@@ -58,6 +58,13 @@
     <string name="me_loading">Loading…</string>
     <string name="me_sign_in_hint">Sign in to %1$s to see and edit your own page here</string>
     <string name="me_sign_in">Sign in</string>
+    <string name="me_signed_in">Signed in</string>
+    <string name="me_signed_out">Signed out. Sign in to sync your favorites and history here</string>
+    <string name="me_no_login">This platform needs no account</string>
+    <string name="me_mine">My content</string>
+    <string name="me_saved_and_watched">Saved and watched</string>
+    <string name="me_watched">Watch history</string>
+    <string name="me_watched_empty">Nothing watched on this platform yet</string>
     <string name="me_posts">Posts</string>
     <string name="me_likes">Likes</string>
     <string name="me_collect">Favorites</string>

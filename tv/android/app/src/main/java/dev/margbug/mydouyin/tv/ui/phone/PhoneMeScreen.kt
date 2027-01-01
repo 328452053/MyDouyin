@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -62,6 +62,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneBottomSheet
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneCard
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneChip
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneHairlineDivider
 import dev.margbug.mydouyin.tv.ui.designsystem.PhonePrimaryButton
 import dev.margbug.mydouyin.tv.ui.designsystem.PhonePullToRefreshBox
@@ -74,7 +75,10 @@ import dev.margbug.mydouyin.tv.ui.nearGridEnd
 import dev.margbug.mydouyin.tv.ui.valueOrNull
 import kotlinx.coroutines.launch
 
-/** 我的 (#1702): the user's own page on Douyin or TikTok, their lists, and what they may change there. */
+/**
+ * 我的 (#1702), of the platform being browsed (#2009): the user's own page on Douyin or TikTok, their lists and what they
+ * may change there, and elsewhere [PlatformMe].
+ */
 @Composable
 internal fun PhoneMeScreen(vm: AppViewModel) {
     val me = vm.myPage
@@ -91,11 +95,16 @@ internal fun PhoneMeScreen(vm: AppViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PhoneText(stringResource(R.string.me_title), style = PhoneTypography.pageTitle.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-            Spacer(Modifier.weight(1f))
             val modes = vm.myPageModes
-            if (modes.size > 1) PhoneSegmentedControl(modes, mode, { it.fallbackLabel }, { me.mode = it }, Modifier.widthIn(max = 200.dp))
+            Row(
+                Modifier.weight(1f).padding(start = 16.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                if (modes.size > 1) modes.forEach { PhoneChip(vm.modeInfo(it).label, selected = it == mode, onClick = { me.mode = it }) }
+            }
         }
         if (locked) return@Column PlatformLockPane(vm, mode)
+        if (mode !in MyPageModes) return@Column PlatformMe(vm, mode)
         if (!signedIn) return@Column SignInCard(vm, mode)
 
         val profile = me.profiles[mode]

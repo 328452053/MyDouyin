@@ -59,6 +59,13 @@
     <string name="me_loading">加载中…</string>
     <string name="me_sign_in_hint">登录%1$s后，在这里查看和编辑自己的主页</string>
     <string name="me_sign_in">登录</string>
+    <string name="me_signed_in">已登录</string>
+    <string name="me_signed_out">未登录，登录后同步这个平台的收藏和记录</string>
+    <string name="me_no_login">这个平台不需要登录</string>
+    <string name="me_mine">我的内容</string>
+    <string name="me_saved_and_watched">收藏与记录</string>
+    <string name="me_watched">观看历史</string>
+    <string name="me_watched_empty">还没有这个平台的观看记录</string>
     <string name="me_posts">作品</string>
     <string name="me_likes">喜欢</string>
     <string name="me_collect">收藏</string>

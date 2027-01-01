@@ -2592,7 +2592,10 @@ class AppViewModel internal constructor(
         historyPicks = null
         when (p) {
             Page.HISTORY -> refreshHistory()
-            Page.ME -> if (myPage.mode !in myPageModes) myPage.mode = myPageModes.first()
+            Page.ME -> {
+                myPage.mode = mode // the platform being browsed, whichever was looked at here last (#2009)
+                refreshHistory()
+            }
             Page.SETTINGS -> {
                 viewModelScope.launch { refreshAuth() }
                 val readyInstalling = (update as? UpdateUi.Ready)?.installing == true
@@ -3455,7 +3458,8 @@ class AppViewModel internal constructor(
     /** 我的, on phones and tablets (#1702). */
     internal val myPage = MyPage(viewModelScope, { client }, { showToast(it) }, { showError(it) }, ::errorOf)
 
-    internal val myPageModes: List<Mode> get() = MyPageModes.filter { it !in hiddenModes }
+    /** The platforms 我的 switches between: the one being browsed, then those with a whole page of the user's own. */
+    internal val myPageModes: List<Mode> get() = (listOf(mode) + MyPageModes.filter { it !in hiddenModes }).distinct()
 
     internal fun openMyList() = ensureFeed(myPage.mode, myPage.list.channel)
 
