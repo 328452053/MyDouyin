@@ -2849,6 +2849,20 @@ var showMainFromTray func(*app)
 
 func init() { showMainFromTray = (*app).showFromTray }
 
+// togglePip is 小窗's key: it opens 小窗, and from it goes back to the main
+// window as Escape does (#2036). Wired in init() for the same cycle.
+var togglePip func(*app)
+
+func init() {
+	togglePip = func(a *app) {
+		if a.pipOn {
+			a.leavePip()
+			return
+		}
+		a.setPip(true)
+	}
+}
+
 // showMain brings the main window back up, minimized or in the tray or not.
 func (a *app) showMain() {
 	if a.inTray && !a.bossHidden {

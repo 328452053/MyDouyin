@@ -416,6 +416,7 @@ var enTextMedia = map[string]string{
 	"隐身模式在别的程序里也生效，要带 %s、%s 或 %s，或者用 F1～F24":   "Stealth mode's key works in other apps too, so it needs %s, %s or %s, or use F1–F24",
 	// 小窗鼠标穿透 (#1523)
 	"小窗鼠标穿透":            "Mini player click-through",
+	"打开小窗 / 回到主窗口":     "Open mini player / back to main window", // #2036
 	"鼠标穿透（%s）":          "Click-through (%s)",
 	"关闭鼠标穿透":            "Turn off click-through",
 	"鼠标穿透已开启，按 %s 恢复":   "Click-through is on, press %s to turn it off",

@@ -3685,7 +3685,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						}
 					}
 					pip := onOff(a.pipOn, "关闭小窗", "小窗")
-					if iconButton(c.Key("pip"), iconPip, 17, onOff(a.pipOn, vid.accent, white), pip).Tooltip(tl(pip)).Clicked() {
+					pipBtn := iconButton(c.Key("pip"), iconPip, 17, onOff(a.pipOn, vid.accent, white), pip).Tooltip(tl(pip))
+					a.keyBadge(c, pipBtn, actPip)
+					if pipBtn.Clicked() {
 						a.setPip(!a.pipOn)
 					}
 					stealth := onOff(a.stealth.on, "关闭隐身模式", "隐身模式")
