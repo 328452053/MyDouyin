@@ -212,15 +212,31 @@ func (p *SourcePlayer) Seek(at time.Duration) {
 }
 
 func (p *SourcePlayer) Close() {
+	if p.halt() {
+		p.VideoPlayer.Close()
+	}
+}
+
+// Detach is VideoPlayer's, which knows nothing of the reader: left running, the
+// built-in decoder kept the lock its own Close waits for, and each episode
+// closed stayed in memory and held up quitting (#1997).
+func (p *SourcePlayer) Detach() func() {
+	p.halt()
+	return p.VideoPlayer.Detach()
+}
+
+// halt ends the reader's goroutine, which the decoder's Close waits for, and
+// reports whether p was still open.
+func (p *SourcePlayer) halt() bool {
 	if p.closed {
-		return
+		return false
 	}
 	p.closed = true
 	if p.stop != nil {
 		close(p.stop)
 		p.dec.done = p.done
 	}
-	p.VideoPlayer.Close()
+	return true
 }
 
 // CurrentImage borrows the presented Source Reader frame on the UI thread.

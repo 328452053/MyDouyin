@@ -170,6 +170,35 @@ func TestSourcePlayerCloseDuringDecode(t *testing.T) {
 	})
 }
 
+// Live.Close detaches the player. That ends the built-in decoder, which holds
+// the lock its Close takes for as long as it streams (#1997).
+func TestSourcePlayerDetachEndsTheStream(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := &sourceClip{closed: make(chan struct{})}
+		p, err := NewSourcePlayer(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended := false
+		p.stream = func(stop <-chan struct{}, _ chan<- sourceFrame) {
+			<-stop
+			ended = true
+		}
+		tt := ui.NewTester(func(c *ui.Context) { p.Draw(c).Fill() }, 4, 4)
+		tt.Frame()
+		release := p.Detach()
+		release()
+		<-d.closed
+		if !ended {
+			t.Fatal("closed the decoder while it streamed")
+		}
+		if p.Detach() != nil {
+			t.Fatal("detached twice")
+		}
+	})
+}
+
 // An async player's Seek returns while the reader still decodes, shows the
 // picture there paused too, and only the last of several seeks (#1441).
 func TestSourcePlayerSeeksOffTheUIThread(t *testing.T) {

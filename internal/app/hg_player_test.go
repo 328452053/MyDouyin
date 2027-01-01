@@ -2126,6 +2126,9 @@ func TestHGPlayerForwardsServiceMediaClientToStreamOptions(t *testing.T) {
 	if (*opened)[0].opts.Client != wantClient {
 		t.Fatalf("StreamOptions.Client = %p, want service MediaClient %p", (*opened)[0].opts.Client, wantClient)
 	}
+	if !(*opened)[0].opts.FetchWholeMP4 {
+		t.Fatal("an episode is fetched only as it is read (#1997)")
+	}
 	if o := (*opened)[0].opts; !o.SplitMP4Audio || o.SplitAudio {
 		t.Fatalf("clear single file SplitMP4Audio = %v, SplitAudio = %v; want the MP4 split (#223)", o.SplitMP4Audio, o.SplitAudio)
 	}

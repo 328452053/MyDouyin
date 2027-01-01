@@ -491,7 +491,7 @@ func hgStartPrewarm(pb hg.Playback, quality string, client *http.Client) (string
 	if strings.TrimSpace(pb.AudioURL) != "" {
 		return "", nil
 	}
-	opts := media.StreamOptions{Client: client, LoudnessNorm: loudnessNormNow.Load(), SplitMP4Audio: true, ManualReaderFallback: true}
+	opts := media.StreamOptions{Client: client, LoudnessNorm: loudnessNormNow.Load(), SplitMP4Audio: true, FetchWholeMP4: true, ManualReaderFallback: true}
 	if pb.Protected {
 		key, err := hg.DecodeKeyHex(pb.KeyHex)
 		if err != nil {
@@ -1632,7 +1632,7 @@ func (a *app) hgOpener(quality string, preview bool) func(ctx context.Context, e
 				opts := media.StreamOptions{Client: svc.MediaClient(), DASH: cand.dash, SplitAudio: cand.dash != nil, ManualReaderFallback: true}
 				if cand.dash == nil {
 					opts.DecryptKey = key
-					opts.SplitMP4Audio = true
+					opts.SplitMP4Audio, opts.FetchWholeMP4 = true, true
 				}
 				if err := ctx.Err(); err != nil {
 					return players{}, err
