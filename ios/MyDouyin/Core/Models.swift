@@ -1005,10 +1005,18 @@ struct AppSettings: Hashable, Sendable {
     var leftSwipeOpensAuthor: Bool = true
     var defaultMode: ModeID = .douyin
     var autoplayNext: Bool = true
+    /// `autoplayNext` for 红果's dramas, a switch of its own (#2027). Kept by the app, not the core.
+    var dramaAutoplayNext: Bool = true
     /// 随机连播: `autoplayNext` picks the next B 站 or YouTube video of a list at random, not in order (#1742).
     var autoNextShuffle: Bool = false
     /// 单视频循环: each 抖音 video plays over until swiped past, whatever `autoplayNext` is (#1974).
     var douyinLoopSingle: Bool = false
+    /// Whether what ends in `mode` goes on to the next.
+    func autoplaysNext(in mode: ModeID) -> Bool { mode.content == .drama ? dramaAutoplayNext : autoplayNext }
+
+    mutating func setAutoplaysNext(_ on: Bool, in mode: ModeID) {
+        if mode.content == .drama { dramaAutoplayNext = on } else { autoplayNext = on }
+    }
     var skipIntroOutro: Bool = true
     var loudnessNorm: Bool = true
     var defaultSpeed: Float = 1.0

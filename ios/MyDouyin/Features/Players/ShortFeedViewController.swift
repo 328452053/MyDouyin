@@ -1638,7 +1638,7 @@ final class ShortFeedViewController: UIViewController {
     private func playbackEnded(at index: Int) {
         guard index == currentIndex, pages.indices.contains(index) else { return }
         if loopsSingle(pages[index].card) { return playAgain() }
-        if case .dramaBinge(let currentCard, _, _) = kind, store.settings.autoplayNext {
+        if case .dramaBinge(let currentCard, _, _) = kind, store.settings.autoplaysNext(in: currentCard.source) {
             if currentIndex + 1 < pages.count {
                 scrollToPage(currentIndex + 1, animated: true)
                 return
@@ -1678,8 +1678,8 @@ final class ShortFeedViewController: UIViewController {
     /// 自动连播 of a short video (#1962). One whose comments or another sheet is open plays again under it, as does a
     /// 图文 post until all its pictures were shown or while one is held.
     private var goesOnAfterEnd: Bool {
-        guard store.settings.autoplayNext, currentIndex + 1 < pages.count, case .shortVideo(let card) = pages[currentIndex],
-              !card.isLive, presentedViewController == nil else { return false }
+        guard currentIndex + 1 < pages.count, case .shortVideo(let card) = pages[currentIndex],
+              store.settings.autoplaysNext(in: card.source), !card.isLive, presentedViewController == nil else { return false }
         return activeCell.map { !$0.showsPhotos || $0.showedAllPhotos && !$0.holdsPicture } ?? true
     }
 
@@ -2170,13 +2170,13 @@ final class ShortFeedViewController: UIViewController {
     private var captionToggleTitle: String { store.settings.hidesShortCaption ? "显示作者与标题" : "隐藏作者与标题" }
 
     /// 单视频循环 keeps `card` from going on, so 连播 reads as off there, and turning it on ends the loop (#1974).
-    private func goesOn(_ card: MediaCard) -> Bool { store.settings.autoplayNext && !loopsSingle(card) }
+    private func goesOn(_ card: MediaCard) -> Bool { store.settings.autoplaysNext(in: card.source) && !loopsSingle(card) }
 
     private func autoplayToggleTitle(for card: MediaCard) -> String { goesOn(card) ? "关闭连播" : "开启连播" }
 
     private func toggleAutoplay(for card: MediaCard) {
         let on = !goesOn(card)
-        store.settings.autoplayNext = on
+        store.settings.setAutoplaysNext(on, in: card.source)
         if on, loopsSingle(card) { store.settings.douyinLoopSingle = false }
         ToastPresenter.show(on ? "已开启连播，播完自动划到下一条" : "已关闭连播，播完重播当前视频", in: self)
     }

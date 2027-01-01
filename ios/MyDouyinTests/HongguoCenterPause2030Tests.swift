@@ -43,6 +43,24 @@ extension ShortFeedViewController {
     }
 }
 
+/// A window in no scene is never composed.
+@MainActor
+func putOnScreen(_ window: UIWindow) {
+    guard window.windowScene == nil else { return }
+    window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    window.makeKeyAndVisible()
+}
+
+/// Like `saveShot`, but as the screen composes it: the feed's chrome is over blurs and video, which a layer alone leaves blank.
+@MainActor
+func saveScreen(_ window: UIWindow?, _ name: String) async {
+    guard let dir = ProcessInfo.processInfo.environment["MYDOUYIN_SHOTS"], let window else { return }
+    putOnScreen(window)
+    try? await Task.sleepCompat(seconds: 1)
+    let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+    try? image.pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+}
+
 /// #2030: the triangle in the middle of a 红果 drama pauses and plays on, as the key at the bottom left does.
 @MainActor
 final class HongguoCenterPause2030Tests: XCTestCase {
@@ -77,7 +95,7 @@ final class HongguoCenterPause2030Tests: XCTestCase {
         try feed.tapPicture(at: middle)
         await waitFor("the pause", in: window) { feed.isCurrentPagePaused && !feed.isPlayingOnScreen && self.key(in: feed) == "播放" }
         XCTAssertFalse(feed.isDramaControlsHidden)
-        await saveShot(feed.view, "2030-paused")
+        await saveScreen(window, "2030-paused")
         try feed.tapPicture(at: middle)
         await waitFor("it playing on", in: window) { !feed.isCurrentPagePaused && feed.isPlayingOnScreen && self.key(in: feed) == "暂停" }
         XCTAssertFalse(feed.isDramaControlsHidden)

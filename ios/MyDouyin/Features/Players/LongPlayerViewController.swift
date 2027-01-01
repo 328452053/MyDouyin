@@ -2674,12 +2674,13 @@ final class LongPlayerViewController: UIViewController {
             })
 
             actions.append(UIAction(
-                title: store.settings.autoplayNext ? "关闭自动连播" : "开启自动连播",
+                title: store.settings.autoplaysNext(in: card.source) ? "关闭自动连播" : "开启自动连播",
                 image: UIImage(systemName: compatSymbol("play.square.stack", fallback: "rectangle.stack.badge.play"))
             ) { [weak self] _ in
                 guard let self else { return }
-                self.store.settings.autoplayNext.toggle()
-                ToastPresenter.show(self.store.settings.autoplayNext ? "已开启自动连播下一集" : "已关闭自动连播", in: self)
+                let on = !self.store.settings.autoplaysNext(in: self.card.source)
+                self.store.settings.setAutoplaysNext(on, in: self.card.source)
+                ToastPresenter.show(on ? "已开启自动连播下一集" : "已关闭自动连播", in: self)
                 self.rebuildMoreMenu()
             })
 
@@ -4972,7 +4973,7 @@ final class LongPlayerViewController: UIViewController {
     }
 
     func playbackEnded() {
-        guard !isLiveMode, store.settings.autoplayNext else { return }
+        guard !isLiveMode, store.settings.autoplaysNext(in: card.source) else { return }
         if let next = playNextEpisode() {
             ToastPresenter.show("自动连播：\(next.title)", in: self)
         } else if offlineDownload != nil {

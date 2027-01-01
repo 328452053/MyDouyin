@@ -872,6 +872,7 @@ final class AppStore {
         static let hidesBiliResume = "MyDouyin.local.hidesBiliResume"
         static let hidesHotSearch = "MyDouyin.local.hidesHotSearch"
         static let leftSwipeOpensAuthor = "MyDouyin.local.leftSwipeOpensAuthor"
+        static let dramaAutoplayNext = "MyDouyin.local.dramaAutoplayNext"
         static let douyinTabOrder = "MyDouyin.local.douyinTabOrder"
         static let hidesDouyinInbox = "MyDouyin.local.hidesDouyinInbox"
         static let xhsTextPercent = "MyDouyin.local.xhsTextPercent"
@@ -917,6 +918,7 @@ final class AppStore {
         settings.hidesBiliResume = defaults.bool(forKey: LocalSettingsKey.hidesBiliResume)
         settings.hidesHotSearch = defaults.bool(forKey: LocalSettingsKey.hidesHotSearch)
         settings.leftSwipeOpensAuthor = defaults.object(forKey: LocalSettingsKey.leftSwipeOpensAuthor) as? Bool ?? true
+        settings.dramaAutoplayNext = defaults.object(forKey: LocalSettingsKey.dramaAutoplayNext) as? Bool ?? true
         settings.douyinTabOrder = defaults.stringArray(forKey: LocalSettingsKey.douyinTabOrder) ?? []
         settings.hidesDouyinInbox = defaults.bool(forKey: LocalSettingsKey.hidesDouyinInbox)
         if let percent = defaults.object(forKey: LocalSettingsKey.xhsTextPercent) as? Int, AppSettings.xhsTextPercents.contains(percent) {
@@ -943,6 +945,7 @@ final class AppStore {
         defaults.set(settings.hidesBiliResume, forKey: LocalSettingsKey.hidesBiliResume)
         defaults.set(settings.hidesHotSearch, forKey: LocalSettingsKey.hidesHotSearch)
         defaults.set(settings.leftSwipeOpensAuthor, forKey: LocalSettingsKey.leftSwipeOpensAuthor)
+        defaults.set(settings.dramaAutoplayNext, forKey: LocalSettingsKey.dramaAutoplayNext)
         defaults.set(settings.douyinTabOrder, forKey: LocalSettingsKey.douyinTabOrder)
         defaults.set(settings.hidesDouyinInbox, forKey: LocalSettingsKey.hidesDouyinInbox)
         defaults.set(settings.xhsTextPercent, forKey: LocalSettingsKey.xhsTextPercent)
