@@ -2388,6 +2388,13 @@ final class ShortFeedViewController: UIViewController {
             })
         }
 
+        if !card.musicId.isEmpty, !store.usesMockData {
+            extraActions.append(DouyinShareUtilityAction(id: "same_music", title: "同音乐作品", systemImage: "music.note") { [weak self] in
+                guard let self else { return }
+                self.router.openMusic(of: card, from: self)
+            })
+        }
+
         if canBlockAuthor(of: card) {
             extraActions.append(DouyinShareUtilityAction(
                 id: "block_author",

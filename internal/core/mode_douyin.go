@@ -54,6 +54,7 @@ type dyAPI interface {
 	MixVideos(string) dy.Pager[dy.Video]
 	MusicInfo(musicID string) (dy.Music, int64, error)
 	MusicVideos(musicID string) dy.Pager[dy.Video]
+	Related(videoID string) dy.Pager[dy.Video]
 	WatchLater() dy.Pager[dy.Video]
 	MyPosts(secUID string) dy.Pager[dy.Video]
 	LiveRoom(ctx context.Context, webRID string) (dy.Video, error)
@@ -132,6 +133,7 @@ type dyMode struct {
 	base
 	e         *env
 	c         *dy.Client
+	music     musicShelf
 	testAPI   dyAPI
 	qrEval    func(ctx context.Context, pageURL, js string) (WebResult, error)
 	pages     *cursorPages[dy.Video]
@@ -390,7 +392,10 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		return m.mixFeed(ctx, id)
 	}
 	if id, ok := strings.CutPrefix(q.Channel, "music:"); ok {
-		return m.musicFeed(ctx, id, q.Cursor)
+		return m.musicFeed(ctx, id, q.Cursor, q.Filter.Get("sort") == "new", q.Filter.Get("q"))
+	}
+	if id, ok := strings.CutPrefix(q.Channel, "related:"); ok {
+		return m.relatedFeed(ctx, id, q.Cursor)
 	}
 	if q.Channel == "mine" {
 		return m.mineFeed(ctx, q)
@@ -1384,47 +1389,6 @@ func (m *dyMode) mixFeed(ctx context.Context, id string) (FeedPage, error) {
 		return FeedPage{}, err
 	}
 	return FeedPage{Items: mix.cards}, nil
-}
-
-// musicFeed is the feed channel music:<id> (#1886): the posts that use a music,
-// its card with extra["users"] as the first page's hero. A music that cannot
-// be told of still lists its posts.
-func (m *dyMode) musicFeed(ctx context.Context, id, cursor string) (FeedPage, error) {
-	if id == "" {
-		return FeedPage{}, errBadRequest("缺少音乐 ID")
-	}
-	type info struct {
-		music dy.Music
-		users int64
-		err   error
-	}
-	told := make(chan info, 1)
-	if cursor == "" {
-		go func() {
-			mu, users, err := m.api().MusicInfo(id)
-			told <- info{mu, users, err}
-		}()
-	}
-	cards, next, err := m.collectVideoPages(ctx, "music:"+id, cursor, func() dy.Pager[dy.Video] { return m.api().MusicVideos(id) }, 1, 3)
-	if err != nil {
-		return FeedPage{}, dyErr(err)
-	}
-	page := FeedPage{Items: cards, NextCursor: next, HasMore: next != ""}
-	if cursor != "" {
-		return page, nil
-	}
-	select {
-	case <-ctx.Done():
-		return FeedPage{}, ctx.Err()
-	case in := <-told:
-		if in.err != nil {
-			log.Printf("core: douyin music %s: %v", id, in.err)
-			break
-		}
-		page.Hero = &MediaCard{Source: ModeDouyin, ID: "music:" + id, Title: in.music.Title, Author: in.music.Author,
-			Cover: m.e.ImageURL(ModeDouyin, in.music.Cover), CoverFormat: "auto", Aspect: Aspect9x16, Extra: map[string]any{"users": in.users}}
-	}
-	return page, nil
 }
 
 func (m *dyMode) mix(ctx context.Context, id string) (dyMix, error) {

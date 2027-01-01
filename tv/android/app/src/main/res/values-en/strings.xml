@@ -145,6 +145,15 @@
     <string name="dy_same_music">Same sound</string>
     <string name="dy_same_music_open">See posts with this sound</string>
     <string name="dy_same_music_users">Used by %1$s</string>
+    <string name="dy_music_hot">Top</string>
+    <string name="dy_music_new">Latest</string>
+    <string name="dy_music_hint">Caption, author, handle or ID</string>
+    <string name="dy_music_clear">Clear search</string>
+    <string name="dy_music_none">No posts with this sound match “%1$s”</string>
+    <string name="dy_music_searching">Searching this sound’s posts…</string>
+    <string name="dy_music_sorting">Sorting by date…</string>
+    <string name="dy_music_rel">More like this</string>
+    <string name="dy_music_relfail">Could not load more like this. Tap to retry</string>
     <string name="dy_same_music_none">No playable posts with this sound</string>
     <string name="live_from_start">Play from start</string>
     <string name="live_back">Back to live</string>

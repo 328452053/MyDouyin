@@ -395,6 +395,8 @@ data class CreatorUi(
     val videoWaterfall: Boolean = false,
     /** The 抖音 music whose posts this page lists instead of an author's (#1886). */
     val musicId: String = "",
+    /** The video [musicId]'s page was opened from: more of its kind follow the music's posts (#2019). */
+    val musicVideoId: String = "",
 ) {
     val channel: String get() = when {
         musicId.isNotEmpty() -> "music:$musicId"
@@ -3962,12 +3964,13 @@ class AppViewModel internal constructor(
         val id = card.musicId
         if (!touchRouting || id.isEmpty()) return
         stopFeedListening() // the feed goes on from the track heard, should the viewer come back
-        val ui = CreatorUi(card.source, authorId = "", initialName = card.musicTitle, musicId = id)
+        val ui = CreatorUi(card.source, authorId = "", initialName = card.musicTitle, musicId = id, musicVideoId = card.id)
         beginPhoneRoute()
         creator = ui
         phoneNav.push(PhoneRoute.Creator(ui))
         intent(UiIntent.OpenCreator)
-        ensureCreatorFeed(ui)
+        // 最新 or a search left on this music's page does not greet the next visit.
+        if (feeds[feedKey(ui.source, ui.channel)]?.filter.isNullOrEmpty()) ensureCreatorFeed(ui) else loadFeed(ui.source, ui.channel, emptyMap())
     }
 
     /** Folders open over each other on a TV, each with the card it was opened from; phones stack them on [phoneNav]. */

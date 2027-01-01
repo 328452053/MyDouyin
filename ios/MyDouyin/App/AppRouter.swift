@@ -32,6 +32,8 @@ protocol AppRouting: AnyObject {
     func openComments(for card: MediaCard, mix: DouyinMix, atMix: Bool, onPick: @escaping ([MediaCard], Int) -> Void, from presenter: UIViewController)
     /// Shows a sheet its presenter keeps, so that it opens again as it was left (#1684).
     func presentComments(_ sheet: CommentsSheetController, from presenter: UIViewController)
+    /// 同音乐作品: the posts that use the music of `card`.
+    func openMusic(of card: MediaCard, from presenter: UIViewController)
     func openCompanion(from presenter: UIViewController)
     func openDouyinDMs(from presenter: UIViewController)
     /// The accounts & proxy page; with a mode, its login methods open right away.
@@ -175,6 +177,10 @@ final class AppRouter: AppRouting {
         } else {
             presentModalNavigation(root: vc, from: presenter)
         }
+    }
+
+    func openMusic(of card: MediaCard, from presenter: UIViewController) {
+        presentModalNavigation(root: DouyinMusicViewController(video: card, store: store, router: self), from: presenter)
     }
 
     func openShortFeed(items: [MediaCard], startIndex: Int, kind: SwipeFeedKind, from presenter: UIViewController) {

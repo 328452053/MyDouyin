@@ -146,6 +146,15 @@
     <string name="dy_same_music">同音乐作品</string>
     <string name="dy_same_music_open">查看同音乐作品</string>
     <string name="dy_same_music_users">%1$s人使用</string>
+    <string name="dy_music_hot">热门</string>
+    <string name="dy_music_new">最新</string>
+    <string name="dy_music_hint">搜文案、作者、抖音号或 ID</string>
+    <string name="dy_music_clear">清空搜索</string>
+    <string name="dy_music_none">没有找到「%1$s」的同音乐作品</string>
+    <string name="dy_music_searching">正在这首音乐的作品里找…</string>
+    <string name="dy_music_sorting">正在按发布时间整理…</string>
+    <string name="dy_music_rel">同类型推荐</string>
+    <string name="dy_music_relfail">推荐没有加载出来，点击重试</string>
     <string name="dy_same_music_none">没有可播放的同音乐作品</string>
     <string name="live_from_start">从头播放</string>
     <string name="live_back">回到直播</string>

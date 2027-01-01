@@ -351,6 +351,8 @@ type fakeDYAPI struct {
 	music           dy.Music
 	musicErr        error
 	musicPages      [][]dy.Video
+	musicReads      int
+	relatedPages    map[string][][]dy.Video
 
 	published []dy.PublishCommentReq
 
@@ -458,7 +460,11 @@ func (f *fakeDYAPI) Liked(secUID string) dy.Pager[dy.Video] {
 func (f *fakeDYAPI) CollectedMixes() dy.Pager[dy.CollectedMix] { return nil }
 func (f *fakeDYAPI) MixVideos(string) dy.Pager[dy.Video]       { return slicePager(nil, nil) }
 func (f *fakeDYAPI) MusicInfo(string) (dy.Music, int64, error) { return f.music, 240316, f.musicErr }
-func (f *fakeDYAPI) MusicVideos(string) dy.Pager[dy.Video]     { return slicePager(f.musicPages, nil) }
+func (f *fakeDYAPI) MusicVideos(string) dy.Pager[dy.Video] {
+	next := slicePager(f.musicPages, nil)
+	return func() ([]dy.Video, error) { f.musicReads++; return next() }
+}
+func (f *fakeDYAPI) Related(id string) dy.Pager[dy.Video] { return slicePager(f.relatedPages[id], nil) }
 
 func (f *fakeDYAPI) Collected() dy.Pager[dy.Video] {
 	return slicePager(f.collectedPages, f.collectedErr)
@@ -1006,6 +1012,7 @@ func (f *tracingDYAPI) CollectedMixes() dy.Pager[dy.CollectedMix] { return nil }
 func (f *tracingDYAPI) MixVideos(string) dy.Pager[dy.Video]       { return slicePager(nil, nil) }
 func (f *tracingDYAPI) MusicInfo(string) (dy.Music, int64, error) { return dy.Music{}, 0, nil }
 func (f *tracingDYAPI) MusicVideos(string) dy.Pager[dy.Video]     { return slicePager(nil, nil) }
+func (f *tracingDYAPI) Related(string) dy.Pager[dy.Video]         { return slicePager(nil, nil) }
 func (f *tracingDYAPI) Collected() dy.Pager[dy.Video]             { return slicePager(nil, nil) }
 func (f *tracingDYAPI) WatchLater() dy.Pager[dy.Video]            { return slicePager(nil, nil) }
 func (f *tracingDYAPI) MyPosts(string) dy.Pager[dy.Video]         { return slicePager(nil, nil) }
