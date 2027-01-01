@@ -1515,6 +1515,13 @@ private final class OfflineDownloadManagerController: UITableViewController {
     private var selecting: Bool
     private var selected = Set<String>()
     private var busy = false
+    private let emptyLabel: UILabel = {
+        let label = UILabel()
+        label.text = "暂无离线下载"
+        label.textColor = Theme.textSecondary
+        label.textAlignment = .center
+        return label
+    }()
 
     init(store: AppStore, router: AppRouting, group: OfflineDownloadGroup?, selecting: Bool) {
         self.store = store; self.router = router; self.groupScope = group; self.selecting = selecting
@@ -1537,6 +1544,7 @@ private final class OfflineDownloadManagerController: UITableViewController {
         groups = groupScope?.managerGroups(from: store.downloads) ?? OfflineDownloadGroup.groups(store.downloads)
         selected.formIntersection(Set(groups.flatMap(\.items).map(\.jobId)))
         tableView.reloadData()
+        tableView.backgroundView = groups.isEmpty ? emptyLabel : nil
         updateButtons()
     }
     private var jobs: [CoreDownloadItem] { groups.flatMap(\.items).filter { selected.contains($0.jobId) } }
@@ -1556,8 +1564,12 @@ private final class OfflineDownloadManagerController: UITableViewController {
             UIAction(title: "导出所选 (\(exportable.count))", image: UIImage(systemName: "square.and.arrow.up"), attributes: exportable.isEmpty ? .disabled : []) { [weak self] _ in self?.export(exportable) }
         ]
         let total = picked.reduce(Int64(0)) { $0 + max(0, $1.bytesDone) }
-        let count = UIBarButtonItem(title: "已选 \(picked.count) · \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))", style: .plain, target: nil, action: nil)
-        count.isEnabled = false
+        // A label, as a disabled bar button is too faint to read.
+        let countLabel = UILabel()
+        countLabel.text = "  已选 \(picked.count) · \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))  "
+        countLabel.font = .preferredFont(forTextStyle: .subheadline)
+        countLabel.textColor = Theme.textSecondary
+        let count = UIBarButtonItem(customView: countLabel)
         let menu = UIBarButtonItem(title: "操作", image: nil, primaryAction: nil, menu: UIMenu(children: actions))
         menu.isEnabled = !picked.isEmpty && !busy
         toolbarItems = [count, .flexibleSpace(), menu]
@@ -1572,7 +1584,7 @@ private final class OfflineDownloadManagerController: UITableViewController {
     override func numberOfSections(in tableView: UITableView) -> Int { groups.count }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { groups[section].items.count }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        let g = groups[section]; return g.title + " · " + g.summary
+        let g = groups[section]; return g.episodic ? g.title + " · " + g.summary : nil
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let item = groups[indexPath.section].items[indexPath.row]
