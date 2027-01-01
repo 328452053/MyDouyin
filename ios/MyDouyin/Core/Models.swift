@@ -967,6 +967,14 @@ enum DouyinOrient: String, CaseIterable, Sendable {
     }
 }
 
+/// 搜索默认范围 (#2026): where a search starts when 搜索 is come to from another tab.
+enum SearchScope: String, CaseIterable, Sendable {
+    case all
+    case currentMode
+
+    var title: String { self == .all ? "全局搜索" : "当前所在平台" }
+}
+
 /// 默认清晰度 (#1577): the quality videos and live rooms start in. The raw value is the label the core matches, "" for
 /// each platform's own pick.
 enum DefaultQuality: String, CaseIterable, Sendable {
@@ -1001,6 +1009,8 @@ struct AppSettings: Hashable, Sendable {
     var hidesBiliBanner: Bool = false
     var hidesBiliResume: Bool = false
     var hidesHotSearch: Bool = false
+    /// Kept by the app, not the core.
+    var searchScope: SearchScope = .currentMode
     /// 左滑进入作者主页 over 抖音's videos; off, sideways drags there scrub (#1689). Kept by the app, not the core.
     var leftSwipeOpensAuthor: Bool = true
     var defaultMode: ModeID = .douyin

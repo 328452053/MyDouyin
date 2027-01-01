@@ -241,6 +241,14 @@ internal fun uiScalePicker(vm: AppViewModel, smallestWidthDp: Int): SettingsPick
     onSelect = { vm.chooseUiScale(it.toFloat()) },
 )
 
+internal fun searchScopePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "搜索默认范围",
+    message = "从其他页面点底部「搜索」时先搜哪里。进去后可以在搜索框下面随时切换",
+    options = listOf(PickerOption("all", "全局搜索"), PickerOption("mode", "当前所在平台")),
+    selected = if (vm.searchTabInMode) "mode" else "all",
+    onSelect = { vm.updateSearchTabInMode(it == "mode") },
+)
+
 internal fun orientationPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "屏幕方向",
     message = "浏览页面的屏幕方向；横屏视频全屏播放时仍会自动旋转",

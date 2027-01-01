@@ -65,6 +65,7 @@ final class SettingsViewController: UIViewController {
         case accountsAndProxy
         case pluginMarket
         case hotSearch
+        case searchScope
     }
 
     private enum AboutRow: Int, CaseIterable {
@@ -427,6 +428,22 @@ final class SettingsViewController: UIViewController {
             let isSelected = store.settings.defaultQuality == quality
             sheet.addAction(UIAlertAction(title: isSelected ? "\(quality.title) ✓" : quality.title, style: .default) { [weak self] _ in
                 self?.store.settings.defaultQuality = quality
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        anchorPopover(sheet, to: indexPath)
+        present(sheet, animated: true)
+    }
+
+    private func presentSearchScopePicker(from indexPath: IndexPath) {
+        let sheet = UIAlertController(
+            title: "搜索默认范围",
+            message: "从其他页面点底部「搜索」时先搜哪里。进去后可以在搜索框下面随时切换",
+            preferredStyle: .actionSheet
+        )
+        for scope in SearchScope.allCases {
+            sheet.addAction(UIAlertAction(title: store.settings.searchScope == scope ? "\(scope.title) ✓" : scope.title, style: .default) { [weak self] _ in
+                self?.store.settings.searchScope = scope
             })
         }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -971,6 +988,14 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     )
                 case .hotSearch:
                     break
+                case .searchScope:
+                    cell.configure(
+                        symbol: "text.magnifyingglass",
+                        badgeColor: SettingsPalette.cobalt,
+                        title: "搜索默认范围",
+                        value: store.settings.searchScope.title,
+                        showsDisclosure: true
+                    )
                 case .pluginMarket:
                     cell.configure(
                         symbol: "puzzlepiece.extension",
@@ -1117,6 +1142,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     router.openAccounts(highlighting: nil, from: self)
                 case .hotSearch:
                     break
+                case .searchScope:
+                    presentSearchScopePicker(from: indexPath)
                 case .pluginMarket:
                     navigationController?.pushViewController(PluginMarketViewController(store: store, router: router), animated: true)
                 }

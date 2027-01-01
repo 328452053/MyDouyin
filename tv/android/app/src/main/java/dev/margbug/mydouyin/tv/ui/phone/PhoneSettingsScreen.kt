@@ -526,6 +526,8 @@ private fun SettingsMainList(
                     subtitle = "所有平台的搜索页都不显示热搜",
                 ) { on -> vm.updateHidesHotSearch(on) }
                 PhoneHairlineDivider()
+                SettingsValueRow(PhoneIcons.Search, "搜索默认范围", if (vm.searchTabInMode) "当前所在平台" else "全局搜索") { openPicker(searchScopePicker(vm)) }
+                PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.User, SettingsSubpage.ACCOUNTS.title, "$signedInCount 已登录") { push(SettingsSubpage.ACCOUNTS) }
                 PhoneHairlineDivider()
                 SettingsValueRow(

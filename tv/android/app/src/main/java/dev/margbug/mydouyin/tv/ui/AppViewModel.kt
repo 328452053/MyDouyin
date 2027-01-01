@@ -428,6 +428,7 @@ private const val PREF_DOUYIN_RECOMMEND_HIDES_LIVE = "douyinRecommendHidesLive"
 private const val PREF_BILI_HIDES_BANNER = "biliHidesBanner"
 private const val PREF_BILI_HIDES_RESUME = "biliHidesResume"
 private const val PREF_HIDES_HOT_SEARCH = "hidesHotSearch"
+private const val PREF_SEARCH_TAB_IN_MODE = "searchTabInMode"
 private const val PREF_DOUYIN_CITY = "douyinCity"
 private const val PREF_DOUYIN_RECOMMEND_ORIENT = "douyinRecommendOrient"
 
@@ -1331,6 +1332,15 @@ class AppViewModel internal constructor(
     fun updateHidesHotSearch(on: Boolean) {
         hidesHotSearch = on
         modePreferences.edit().putBoolean(PREF_HIDES_HOT_SEARCH, on).apply()
+    }
+
+    /** 搜索默认范围 (#2026): the 搜索 tab starts in the platform being browsed rather than in all. Off by default. */
+    var searchTabInMode by mutableStateOf(modePreferences.getBoolean(PREF_SEARCH_TAB_IN_MODE, false))
+        private set
+
+    fun updateSearchTabInMode(on: Boolean) {
+        searchTabInMode = on
+        modePreferences.edit().putBoolean(PREF_SEARCH_TAB_IN_MODE, on).apply()
     }
 
     /** Applies the filters just changed to what 推荐, App 推荐 and 精选 loaded, fetching on where nothing is left. */
@@ -5922,12 +5932,14 @@ class AppViewModel internal constructor(
         showPage(Page.SEARCH)
     }
 
-    /** The touch dock's 搜索 tab, never locked to a mode; clean when it is come to from another tab. */
+    /** The touch dock's 搜索 tab, in all platforms or, with [searchTabInMode], the one browsed; clean when it is come to from another tab. */
     fun openSearchTab() {
+        val scope = mode.takeIf { searchTabInMode && modeSupportsSearch(it, modeInfo(it)) }
+        val stays = page == Page.SEARCH && searchTabInMode
         startCleanSearch()
         searchReturnPage = null
         searchReturnFocusKey = null
-        if (search.lockedMode != null) search = search.copy(lockedMode = null)
+        if (!stays && search.lockedMode != scope) search = search.copy(lockedMode = scope)
         showPage(Page.SEARCH)
     }
 

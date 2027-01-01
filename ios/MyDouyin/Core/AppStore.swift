@@ -871,6 +871,7 @@ final class AppStore {
         static let hidesBiliBanner = "MyDouyin.local.hidesBiliBanner"
         static let hidesBiliResume = "MyDouyin.local.hidesBiliResume"
         static let hidesHotSearch = "MyDouyin.local.hidesHotSearch"
+        static let searchScope = "MyDouyin.local.searchScope"
         static let leftSwipeOpensAuthor = "MyDouyin.local.leftSwipeOpensAuthor"
         static let dramaAutoplayNext = "MyDouyin.local.dramaAutoplayNext"
         static let douyinTabOrder = "MyDouyin.local.douyinTabOrder"
@@ -917,6 +918,7 @@ final class AppStore {
         settings.hidesBiliBanner = defaults.bool(forKey: LocalSettingsKey.hidesBiliBanner)
         settings.hidesBiliResume = defaults.bool(forKey: LocalSettingsKey.hidesBiliResume)
         settings.hidesHotSearch = defaults.bool(forKey: LocalSettingsKey.hidesHotSearch)
+        settings.searchScope = defaults.string(forKey: LocalSettingsKey.searchScope).flatMap(SearchScope.init) ?? .currentMode
         settings.leftSwipeOpensAuthor = defaults.object(forKey: LocalSettingsKey.leftSwipeOpensAuthor) as? Bool ?? true
         settings.dramaAutoplayNext = defaults.object(forKey: LocalSettingsKey.dramaAutoplayNext) as? Bool ?? true
         settings.douyinTabOrder = defaults.stringArray(forKey: LocalSettingsKey.douyinTabOrder) ?? []
@@ -944,6 +946,7 @@ final class AppStore {
         defaults.set(settings.hidesBiliBanner, forKey: LocalSettingsKey.hidesBiliBanner)
         defaults.set(settings.hidesBiliResume, forKey: LocalSettingsKey.hidesBiliResume)
         defaults.set(settings.hidesHotSearch, forKey: LocalSettingsKey.hidesHotSearch)
+        defaults.set(settings.searchScope.rawValue, forKey: LocalSettingsKey.searchScope)
         defaults.set(settings.leftSwipeOpensAuthor, forKey: LocalSettingsKey.leftSwipeOpensAuthor)
         defaults.set(settings.dramaAutoplayNext, forKey: LocalSettingsKey.dramaAutoplayNext)
         defaults.set(settings.douyinTabOrder, forKey: LocalSettingsKey.douyinTabOrder)

@@ -150,7 +150,7 @@ internal fun AppViewModel.activeShellTab(): ShellTab = when (page) {
     Page.SETTINGS, Page.COMPANION -> ShellTab.SETTINGS
 }
 
-/** Selecting a tab. The 搜索 tab never locks search to a mode, and starts clean when come to from another (#1954). */
+/** Selecting a tab. The 搜索 tab starts clean when come to from another (#1954), in 搜索默认范围 (#2026). */
 internal fun AppViewModel.selectShellTab(tab: ShellTab) = when (tab) {
     ShellTab.DISCOVER -> showPage(Page.FEED)
     ShellTab.SEARCH -> openSearchTab()
