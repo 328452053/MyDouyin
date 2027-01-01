@@ -125,6 +125,7 @@ import dev.margbug.mydouyin.tv.player.DanmakuLayer
 import dev.margbug.mydouyin.tv.player.FeedPoolEntry
 import dev.margbug.mydouyin.tv.player.PhoneFeedPlayerPool
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.PlayerStatus
 import dev.margbug.mydouyin.tv.player.SHORT_SLIDE_NEIGHBOR_TAG
 import dev.margbug.mydouyin.tv.player.ShortSlide
 import dev.margbug.mydouyin.tv.player.SidewaysZone
@@ -1236,6 +1237,10 @@ private fun ShortBottomChrome(
             )
         }
         if (drama) {
+            // Turned to landscape, the header has it (#882).
+            if (LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+                PlayerStatus(onVideo(PhoneTypography.meta.copy(fontSize = 13.sp)), Modifier.padding(top = 2.dp, bottom = 4.dp).alpha(controlsOpacity))
+            }
             DramaBar(
                 session = session,
                 embedded = host.embedded,

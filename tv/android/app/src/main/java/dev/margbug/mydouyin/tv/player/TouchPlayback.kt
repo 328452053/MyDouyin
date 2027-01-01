@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -414,12 +415,7 @@ internal fun TouchPlayerHeader(
             }
         }
         // Landscape hides the status bar, so the controls bring its clock and battery (#882).
-        if (landscape) {
-            Text(
-                playerStatusText(rememberDeviceStatus()), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                color = Color.White, maxLines = 1, modifier = Modifier.testTag(PLAYER_STATUS_TAG),
-            )
-        }
+        if (landscape) PlayerStatus(MaterialTheme.typography.labelLarge)
         if (turnsPicture) Box {
             HeaderChip(if (orientation.isDefault) "方向" else "方向 ·") { orientationMenuOpen = true }
             if (orientationMenuOpen) {
@@ -458,6 +454,15 @@ internal fun TouchPlayerHeader(
 }
 
 internal const val PLAYER_STATUS_TAG = "player_status"
+
+/** The clock and battery among a player's controls: in the landscape header, or over a drama's bar upright (#2034). */
+@Composable
+internal fun PlayerStatus(style: TextStyle, modifier: Modifier = Modifier) {
+    Text(
+        playerStatusText(rememberDeviceStatus()), modifier.testTag(PLAYER_STATUS_TAG),
+        style = style.copy(fontFeatureSettings = "tnum"), color = Color.White, maxLines = 1,
+    )
+}
 
 /** A rounded window with a smaller one in its corner, the platform's picture-in-picture glyph. */
 @Composable

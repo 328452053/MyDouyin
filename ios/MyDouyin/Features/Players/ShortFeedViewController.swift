@@ -3298,6 +3298,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     /// 清屏 in one tap in 刷剧; a drama opened alone has it at the top.
     private let dramaCleanButton = UIButton(type: .system)
     private let dramaLockButton = UIButton(type: .system)
+    private let deviceStatusLabel = DeviceStatusLabel()
 
     // Bottom hairline scrubber + drag-only centered clock pill
     private let scrubberContainer = ShortFeedScrubberContainerView()
@@ -3821,6 +3822,11 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaBar.translatesAutoresizingMaskIntoConstraints = false
         overlayContainer.addSubview(dramaBar)
 
+        deviceStatusLabel.accessibilityIdentifier = "shortFeed.deviceStatus"
+        deviceStatusLabel.isHidden = true
+        deviceStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+        overlayContainer.addSubview(deviceStatusLabel)
+
         func configureCompactTextButton(_ button: UIButton, title: String, accessibilityId: String, accessibilityLabel: String) {
             var config = UIButton.Configuration.plain()
             config.baseForegroundColor = .white
@@ -3952,6 +3958,8 @@ private final class ShortFeedCell: UICollectionViewCell {
             dramaBarTrailingConstraint,
             dramaBar.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -6),
             dramaBar.heightAnchor.constraint(equalToConstant: 40),
+            deviceStatusLabel.leadingAnchor.constraint(equalTo: dramaBar.leadingAnchor),
+            deviceStatusLabel.bottomAnchor.constraint(equalTo: dramaBar.topAnchor, constant: -6),
 
             dramaControlsStack.leadingAnchor.constraint(equalTo: dramaBar.leadingAnchor, constant: 6),
             dramaControlsStack.trailingAnchor.constraint(equalTo: dramaBar.trailingAnchor, constant: -6),
@@ -4274,7 +4282,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
         metaLeadingConstraint = metaStack.leadingAnchor.constraint(equalTo: overlayContainer.leadingAnchor, constant: 14)
         metaBottomToScrubber = metaStack.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -10)
-        metaBottomToDramaBar = metaStack.bottomAnchor.constraint(equalTo: dramaBar.topAnchor, constant: -12)
+        metaBottomToDramaBar = metaStack.bottomAnchor.constraint(equalTo: deviceStatusLabel.topAnchor, constant: -8)
         // With nothing in it the stack has no height of its own, and the subtitles sit on its top.
         let emptyMeta = metaStack.heightAnchor.constraint(equalToConstant: 0)
         emptyMeta.priority = UILayoutPriority(1)
@@ -4979,6 +4987,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     }
 
     private func setBottomAnchors(usesDramaBar: Bool) {
+        deviceStatusLabel.isHidden = !usesDramaBar
         if usesDramaBar {
             metaBottomToScrubber.isActive = false
             railBottomToScrubber.isActive = false
@@ -5929,6 +5938,58 @@ private enum ShortFeedRailGlyphs {
             flatGlyph.draw(at: CGPoint(x: 4, y: 3))
         }
         return shadowed.withRenderingMode(.alwaysOriginal)
+    }
+}
+
+/// "21:05 · 电量 85%" over a drama's control bar, as on Android (#2034). Read every 15 s while on screen.
+@MainActor
+private final class DeviceStatusLabel: UILabel {
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+    private var reading: Task<Void, Never>?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        font = Theme.Font.tabularMeta(size: 12.5, weight: .medium)
+        textColor = .white
+        shadowColor = UIColor.black.withAlphaComponent(0.5)
+        shadowOffset = CGSize(width: 0, height: 1)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHidden: Bool { didSet { sync() } }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        sync()
+    }
+
+    private func sync() {
+        guard window != nil, !isHidden else {
+            reading?.cancel()
+            reading = nil
+            return
+        }
+        guard reading == nil else { return }
+        refresh()
+        reading = Task { [weak self] in
+            while (try? await Task.sleepCompat(seconds: 15)) != nil { self?.refresh() }
+        }
+    }
+
+    private func refresh() {
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = true // the novel reader puts back what it found
+        let time = Self.clock.string(from: Date())
+        guard device.batteryLevel >= 0 else { return text = time }
+        let charging = device.batteryState == .charging || device.batteryState == .full
+        text = "\(time) · \(charging ? "充电中" : "电量") \(Int((device.batteryLevel * 100).rounded()))%"
     }
 }
 
