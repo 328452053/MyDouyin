@@ -120,6 +120,8 @@ final class AppStore {
     private(set) var liveCompactList: Bool
     /// The mode the app opens on (#1112), kept on this device only.
     private(set) var launchMode: ModeID
+    /// The platforms last used, newest first: what a long press on the app's icon offers (#1998).
+    private(set) var recentModes: [ModeID]
     /// The tab each mode opens on until one is picked this session (#1112); a mode without one opens
     /// on its first tab.
     private(set) var launchChannels: [ModeID: String]
@@ -234,6 +236,7 @@ final class AppStore {
         hiddenLiveChannels = Set(defaults.stringArray(forKey: LocalSettingsKey.hiddenLiveChannels) ?? [])
         cachedChannelsByMode = Self.loadCachedChannels(defaults: defaults)
         settings = Self.loadLocalSettings(over: AppSettings(), defaults: defaults)
+        recentModes = (defaults.stringArray(forKey: LocalSettingsKey.recentModes) ?? []).map(ModeID.init(rawValue:))
         activeMode = launchMode
         rememberedModes[launchMode.group] = launchMode
         if forcesMock {
@@ -676,6 +679,10 @@ final class AppStore {
         ModeRegistry.shared.update(plugins: modes, iconURL: coreClient.iconURL)
         modeStatuses = statuses
         authStates = states
+        if let mode = awaitedMode {
+            awaitedMode = nil
+            if isInstalled(mode) { selectMode(mode) }
+        }
         // An uninstalled plugin's page goes away: back to the default mode, else the first shown.
         if !isInstalled(activeMode), let fallback = fallbackMode {
             selectMode(fallback)
@@ -881,6 +888,7 @@ final class AppStore {
         static let xhsBrowsePercent = "MyDouyin.local.xhsBrowsePercent"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
         static let liveCompactList = "MyDouyin.local.liveCompactList"
+        static let recentModes = "MyDouyin.local.recentModes"
         static let launchMode = "MyDouyin.local.launchMode"
         static let launchChannels = "MyDouyin.local.launchChannels"
         static let liveGridLayout = "MyDouyin.local.liveGridLayout"
@@ -985,9 +993,19 @@ final class AppStore {
         return visibleGroups.first.map(primaryMode(for:))
     }
 
+    /// A plugin a link opened the app on before the core listed any (#1998), until it does or another platform is chosen.
+    private var awaitedMode: ModeID?
+
+    func selectOnceInstalled(_ mode: ModeID) {
+        awaitedMode = mode
+    }
+
     func selectMode(_ mode: ModeID) {
         activeMode = mode
+        awaitedMode = nil
         rememberedModes[mode.group] = mode
+        recentModes = [mode] + recentModes.filter { $0 != mode }.prefix(HomeScreenShortcuts.limit - 1)
+        defaults.set(recentModes.map(\.rawValue), forKey: LocalSettingsKey.recentModes)
         NotificationCenter.default.post(name: .myDouyinModeDidChange, object: self)
         if mode == .hongguo { syncHongguoCloud(force: false) }
     }

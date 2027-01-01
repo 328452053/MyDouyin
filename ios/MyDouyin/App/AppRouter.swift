@@ -408,10 +408,15 @@ final class AppRouter: AppRouting {
 
         switch host {
         case "mode":
-            guard let rawMode = pathParts.first, store.isInstalled(ModeID(rawValue: rawMode)) else {
-                return false
-            }
+            guard let rawMode = pathParts.first else { return false }
             let mode = ModeID(rawValue: rawMode)
+            guard store.isInstalled(mode) else {
+                // The app was started by the link: which plugins there are is known once the core answers.
+                guard ModeRegistry.shared.installedPlugins == nil else { return false }
+                store.selectOnceInstalled(mode)
+                shell?.selectTab(.discover, triggerReselectAction: false)
+                return true
+            }
             store.selectMode(mode)
             if pathParts.count > 1 {
                 store.selectChannel(pathParts[1], for: mode)

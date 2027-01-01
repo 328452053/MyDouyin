@@ -190,6 +190,9 @@ import dev.margbug.mydouyin.tv.ui.phone.pendingEpisode
 import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
 import dev.margbug.mydouyin.tv.ui.phone.PhoneRoute
 import dev.margbug.mydouyin.tv.ui.phone.SettingsSubpage
+import dev.margbug.mydouyin.tv.ui.phone.modeShortcut
+import dev.margbug.mydouyin.tv.ui.phone.modeShortcutIcon
+import dev.margbug.mydouyin.tv.ui.phone.pinModeShortcut
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import java.io.File
 import java.util.Calendar
@@ -2009,6 +2012,7 @@ class AppViewModel internal constructor(
                     modesJob.join()
                     selectMode(startupMode(settings.defaultMode, modes, hiddenModes))
                     core = CoreUi.Ready
+                    linkToOpen?.let(::openDeepLink)
                     refreshBookmarks()
                     launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     refreshHistory()
@@ -2637,6 +2641,22 @@ class AppViewModel internal constructor(
     internal fun openPluginMarket() {
         pendingSettingsSubpage = SettingsSubpage.PLUGINS
         showPage(Page.SETTINGS)
+    }
+
+    /** 切换平台 → 添加到桌面 (#1998). */
+    internal fun openModeShortcuts() {
+        pendingSettingsSubpage = SettingsSubpage.SHORTCUTS
+        showPage(Page.SETTINGS)
+    }
+
+    internal fun addModeShortcut(m: Mode) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val info = modeInfo(m)
+            val icon = modeShortcutIcon(app, m, info, client?.endpoint?.apiBaseUrl, imageLoader)
+            val asked = pinModeShortcut(app, modeShortcut(app, m, info.label, icon))
+            showToast(if (asked) "请在系统弹窗里确认添加「${info.label}」" else "当前桌面不支持添加快捷方式")
+        }
     }
 
     fun feedKey(m: Mode, channel: String) = "${m.id}/$channel"
@@ -3727,10 +3747,17 @@ class AppViewModel internal constructor(
     }
 
     /** `mydouyin://mode/<id>`, `search`, `library` and `settings` (parsed by AppActivity): leaves any overlay for that tab. */
+    /** The link the app was started with, opened again once the core has told of its plugins and the default platform (#1998). */
+    private var linkToOpen: DeepLink? = null
+
     fun openDeepLink(link: DeepLink) {
+        linkToOpen = link.takeIf { core != CoreUi.Ready }
         leaveOverlays()
         when (link) {
             is DeepLink.ModeTab -> {
+                if (linkToOpen == null && (link.mode in hiddenModes || modes.none { it.id == link.mode })) {
+                    showToast("这个平台已隐藏或卸载，可在「设置」里恢复")
+                }
                 chooseMode(link.mode)
                 showPage(Page.FEED)
             }

@@ -263,6 +263,7 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
             when (current) {
                 SettingsSubpage.DANMAKU -> PhoneDanmakuSettingsPage(vm, pop, openPicker)
                 SettingsSubpage.PLATFORMS -> PhonePlatformManagementPage(vm, pop)
+                SettingsSubpage.SHORTCUTS -> PhoneModeShortcutsPage(vm, pop)
                 SettingsSubpage.TABS -> PhoneTabsSettingsPage(vm, pop)
                 SettingsSubpage.ACCOUNTS -> PhoneAccountsProxyPage(vm, pop, openPicker)
                 SettingsSubpage.PLUGINS -> PhonePluginMarketScreen(vm, pop)
@@ -526,6 +527,11 @@ private fun SettingsMainList(
             val configurablePlugins = vm.modes.filter { it.id !in hidden && vm.modeSupportsPluginSettings(it.id) }
             PhoneSectionGroup(title = "平台与账号") {
                 SettingsValueRow(PhoneIcons.Grid, SettingsSubpage.PLATFORMS.title, "$visibleModeCount/${allModes.size}") { push(SettingsSubpage.PLATFORMS) }
+                PhoneHairlineDivider()
+                SettingsValueRow(
+                    PhoneIcons.Plus, SettingsSubpage.SHORTCUTS.title, "",
+                    subtitle = "把常看的平台放到手机桌面，点开直达",
+                ) { push(SettingsSubpage.SHORTCUTS) }
                 PhoneHairlineDivider()
                 SettingsValueRow(
                     PhoneIcons.ListIcon, SettingsSubpage.TABS.title, "",

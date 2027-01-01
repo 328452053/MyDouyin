@@ -133,6 +133,7 @@ internal const val TVBOX_DISK_TAB_SETTING = "MyTV（影视）显示网盘页"
 internal enum class SettingsSubpage(val title: String) {
     DANMAKU("弹幕与双语字幕"),
     PLATFORMS("平台显隐与分组"),
+    SHORTCUTS("桌面快捷方式"),
     TABS("顶栏标签排序与显隐"),
     ACCOUNTS("平台账号与代理"),
     PLUGINS("插件市场"),
