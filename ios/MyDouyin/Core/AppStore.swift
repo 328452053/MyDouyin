@@ -868,6 +868,7 @@ final class AppStore {
         static let videoMirror = "MyDouyin.local.videoMirror"
         static let hidesShortCaption = "MyDouyin.local.hidesShortCaption"
         static let hidesHongguoProgress = "MyDouyin.local.hidesHongguoProgress"
+        static let showsPauseIcon = "MyDouyin.local.showsPauseIcon"
         static let hidesBiliBanner = "MyDouyin.local.hidesBiliBanner"
         static let hidesBiliResume = "MyDouyin.local.hidesBiliResume"
         static let hidesHotSearch = "MyDouyin.local.hidesHotSearch"
@@ -915,6 +916,7 @@ final class AppStore {
         }
         settings.hidesShortCaption = defaults.bool(forKey: LocalSettingsKey.hidesShortCaption)
         settings.hidesHongguoProgress = defaults.bool(forKey: LocalSettingsKey.hidesHongguoProgress)
+        settings.showsPauseIcon = defaults.object(forKey: LocalSettingsKey.showsPauseIcon) as? Bool ?? true
         settings.hidesBiliBanner = defaults.bool(forKey: LocalSettingsKey.hidesBiliBanner)
         settings.hidesBiliResume = defaults.bool(forKey: LocalSettingsKey.hidesBiliResume)
         settings.hidesHotSearch = defaults.bool(forKey: LocalSettingsKey.hidesHotSearch)
@@ -943,6 +945,7 @@ final class AppStore {
         defaults.set(settings.videoMirror.rawValue, forKey: LocalSettingsKey.videoMirror)
         defaults.set(settings.hidesShortCaption, forKey: LocalSettingsKey.hidesShortCaption)
         defaults.set(settings.hidesHongguoProgress, forKey: LocalSettingsKey.hidesHongguoProgress)
+        defaults.set(settings.showsPauseIcon, forKey: LocalSettingsKey.showsPauseIcon)
         defaults.set(settings.hidesBiliBanner, forKey: LocalSettingsKey.hidesBiliBanner)
         defaults.set(settings.hidesBiliResume, forKey: LocalSettingsKey.hidesBiliResume)
         defaults.set(settings.hidesHotSearch, forKey: LocalSettingsKey.hidesHotSearch)

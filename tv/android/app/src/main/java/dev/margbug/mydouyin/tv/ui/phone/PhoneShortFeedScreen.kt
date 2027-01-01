@@ -695,7 +695,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onClick = playPause,
                 modifier = Modifier.align(Alignment.Center).alpha(controlsOpacity),
             )
-        } else if (userPaused && !listening && !inPip) {
+        } else if (userPaused && vm.pauseIconShown && !listening && !inPip) {
             PhoneIcon(PhoneIcons.Play, "已暂停", Modifier.align(Alignment.Center).size(64.dp), tint = Color(0xCCFFFFFF))
         }
         scrubMs?.let { target ->

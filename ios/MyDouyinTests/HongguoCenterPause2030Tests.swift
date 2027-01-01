@@ -66,6 +66,7 @@ func saveScreen(_ window: UIWindow?, _ name: String) async {
 final class HongguoCenterPause2030Tests: XCTestCase {
     private var window: UIWindow?
     private var clip: URL?
+    private var store: AppStore?
 
     override func tearDown() async throws {
         if let clip { try? FileManager.default.removeItem(at: clip) }
@@ -76,6 +77,7 @@ final class HongguoCenterPause2030Tests: XCTestCase {
 
     private func open() async throws -> ShortFeedViewController {
         let harness = try DouyinHarness()
+        store = harness.store
         MockURLProtocol.route("/api/v1/settings", 200, Data("{}".utf8))
         let file = try await DouyinHarness.clip()
         clip = file
@@ -112,6 +114,32 @@ final class HongguoCenterPause2030Tests: XCTestCase {
         await waitFor("the pause", in: window) { feed.isCurrentPagePaused }
         try feed.tapPicture(at: side)
         await waitFor("it playing on", in: window) { !feed.isCurrentPagePaused && feed.isPlayingOnScreen }
+    }
+
+    /// #1960: with 暂停时显示居中播放图标 off a paused drama is the picture alone, and every way to play on stays.
+    func testWithoutThePauseIconEveryWayToPlayOnStays() async throws {
+        let feed = try await open()
+        let store = try XCTUnwrap(store)
+        XCTAssertTrue(store.settings.showsPauseIcon, "shown by default")
+        let middle = CGPoint(x: feed.view.bounds.midX, y: feed.view.bounds.midY)
+        let icon = { feed.view.shown(UIImageView.self).contains { $0.accessibilityIdentifier == "shortFeed.pauseIcon" && $0.alpha > 0 } }
+        try feed.tapPicture(at: middle)
+        await waitFor("the icon", in: window) { feed.isCurrentPagePaused && icon() }
+        await saveScreen(window, "1960-ios-icon-on")
+        store.settings.showsPauseIcon = false
+        await waitFor("the icon gone", in: window) { !icon() }
+        XCTAssertTrue(feed.isCurrentPagePaused)
+        await saveScreen(window, "1960-ios-icon-off")
+        try feed.tapPicture(at: middle)
+        await waitFor("it playing on", in: window) { !feed.isCurrentPagePaused && feed.isPlayingOnScreen }
+        try feed.tapPicture(at: middle)
+        await waitFor("the pause", in: window) { feed.isCurrentPagePaused }
+        XCTAssertFalse(icon())
+        try XCTUnwrap(feed.view.shown(UIButton.self).first { $0.accessibilityIdentifier == "shortFeed.dramaPlayPause" })
+            .sendActions(for: .touchUpInside)
+        await waitFor("it playing on", in: window) { !feed.isCurrentPagePaused && feed.isPlayingOnScreen }
+        let relaunched = AppStore(repository: MockMediaRepository.shared, defaults: try XCTUnwrap(UserDefaults(suiteName: "DouyinHarness")))
+        XCTAssertFalse(relaunched.settings.showsPauseIcon)
     }
 
     func testADoubleTapInTheMiddleDoesNotPause() async throws {

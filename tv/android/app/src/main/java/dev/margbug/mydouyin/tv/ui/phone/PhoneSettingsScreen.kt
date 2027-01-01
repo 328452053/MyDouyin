@@ -412,6 +412,13 @@ private fun SettingsMainList(
                 SettingsValueRow(PhoneIcons.Pause, "暂停手势", s.tapToPause.label) { openPicker(tapToPausePicker(vm)) }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(
+                    PhoneIcons.Play,
+                    "暂停时显示居中播放图标",
+                    vm.pauseIconShown,
+                    subtitle = if (vm.pauseIconShown) "短视频、短剧暂停时画面中央显示三角" else "已关闭 · 暂停画面不挡内容，方便截屏；点画面照常继续播放",
+                ) { on -> vm.updatePauseIconShown(on) }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
                     PhoneIcons.Heart,
                     "双击点赞",
                     s.doubleTapLike,

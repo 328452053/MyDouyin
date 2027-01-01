@@ -2162,6 +2162,7 @@ final class ShortFeedViewController: UIViewController {
             cell.setDanmakuEnabled(store.settings.danmakuEnabled)
             cell.hidesCaption = store.settings.hidesShortCaption
             cell.hidesDramaProgress = store.settings.hidesHongguoProgress
+            cell.showsPauseIcon = store.settings.showsPauseIcon
             cell.showsAINotice = store.settings.showsAINotice
             if let index = collectionView.indexPath(for: cell)?.item { fitCover(of: cell, at: index) }
         }
@@ -2583,6 +2584,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         ) as! ShortFeedCell
         cell.hidesCaption = store.settings.hidesShortCaption
         cell.hidesDramaProgress = store.settings.hidesHongguoProgress
+        cell.showsPauseIcon = store.settings.showsPauseIcon
         cell.showsAINotice = store.settings.showsAINotice
 
         let index = indexPath.item
@@ -3350,6 +3352,10 @@ private final class ShortFeedCell: UICollectionViewCell {
     var hidesDramaProgress = false {
         didSet { updateProgressAlpha() }
     }
+    /// 暂停时显示居中播放图标 (#1960). The triangle takes no touches, so a tap plays on without it all the same.
+    var showsPauseIcon = true {
+        didSet { if showsPauseIcon != oldValue { updatePauseVisual(animated: false) } }
+    }
     private var isDanmakuOn = true
     private var collectCountBaseText = ""
     private var shareCountBaseText = ""
@@ -3628,6 +3634,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         pauseIndicator.image = ShortFeedRailGlyphs.playIndicator
         pauseIndicator.alpha = 0
         pauseIndicator.isUserInteractionEnabled = false
+        pauseIndicator.accessibilityIdentifier = "shortFeed.pauseIcon"
         pauseIndicator.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(pauseIndicator)
         contentView.addSubview(bufferingSpinner)
@@ -5316,7 +5323,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaPlayPauseButton.accessibilityLabel = isPaused ? "播放" : "暂停"
 
         let apply = {
-            self.pauseIndicator.alpha = self.isPaused ? 1 : 0
+            self.pauseIndicator.alpha = self.isPaused && self.showsPauseIcon ? 1 : 0
             self.pauseIndicator.transform = self.isPaused ? .identity : CGAffineTransform(scaleX: 1.22, y: 1.22)
             self.updateProgressAlpha()
         }

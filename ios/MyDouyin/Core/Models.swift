@@ -1004,6 +1004,8 @@ struct AppSettings: Hashable, Sendable {
     var hidesShortCaption: Bool = false
     /// 红果隐藏进度条: no progress bar over a drama but while it is paused (#1711). Kept by the app, not the core.
     var hidesHongguoProgress: Bool = false
+    /// 暂停时显示居中播放图标: off, a paused short video or drama is the picture alone (#1960). Kept by the app, not the core.
+    var showsPauseIcon: Bool = true
     /// B 站's home leaves out the banner, whose videos join the grid, and 继续观看; no platform's 热搜 shows in search
     /// (#1956). Kept by the app, not the core.
     var hidesBiliBanner: Bool = false

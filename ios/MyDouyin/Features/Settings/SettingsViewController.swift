@@ -49,6 +49,7 @@ final class SettingsViewController: UIViewController {
     private enum PlaybackRow: Int, CaseIterable {
         case defaultSpeed
         case defaultQuality
+        case pauseIcon
         case autoplayNext
         case dramaAutoplayNext
         case douyinLoopSingle
@@ -812,6 +813,24 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 }
                 return cell
 
+            case .pauseIcon:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "play.fill",
+                    badgeColor: SettingsPalette.cobalt,
+                    title: "暂停时显示居中播放图标",
+                    subtitle: "关闭后短视频、短剧暂停时画面干净，方便截屏；点画面照常继续播放",
+                    isOn: store.settings.showsPauseIcon
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.showsPauseIcon = isOn
+                    }
+                }
+                return cell
+
             case .dramaAutoplayNext:
                 let cell = tableView.dequeueReusableCell(
                     withIdentifier: SettingsSwitchCell.reuseId,
@@ -1128,7 +1147,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             case .danmakuAndSubtitles:
                 let vc = DanmakuSubtitleSettingsViewController(store: store)
                 navigationController?.pushViewController(vc, animated: true)
-            case .autoplayNext, .dramaAutoplayNext, .douyinLoopSingle, .autoNextShuffle, .skipIntroOutro, .loudnessNorm:
+            case .pauseIcon, .autoplayNext, .dramaAutoplayNext, .douyinLoopSingle, .autoNextShuffle, .skipIntroOutro, .loudnessNorm:
                 break
             }
 

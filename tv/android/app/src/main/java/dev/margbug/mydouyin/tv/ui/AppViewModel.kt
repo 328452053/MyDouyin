@@ -460,6 +460,7 @@ private const val PREF_DOUYIN_AUTO_LANDSCAPE = "douyinAutoLandscape"
 private const val PREF_DOUYIN_LANDSCAPE_HIDES_INFO = "douyinLandscapeHidesInfo"
 private const val PREF_HONGGUO_AUTOPLAY_NEXT = "hongguoAutoplayNext"
 private const val PREF_HONGGUO_PROGRESS_HIDDEN = "hongguoProgressHidden"
+private const val PREF_PAUSE_ICON_SHOWN = "pauseIconShown"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -1383,6 +1384,15 @@ class AppViewModel internal constructor(
     fun updateHongguoProgressHidden(on: Boolean) {
         hongguoProgressHidden = on
         modePreferences.edit().putBoolean(PREF_HONGGUO_PROGRESS_HIDDEN, on).apply()
+    }
+
+    /** 暂停时显示居中播放图标 (#1960): off, a paused short video or drama is the picture alone, for a screenshot. On by default. */
+    var pauseIconShown by mutableStateOf(modePreferences.getBoolean(PREF_PAUSE_ICON_SHOWN, true))
+        private set
+
+    fun updatePauseIconShown(on: Boolean) {
+        pauseIconShown = on
+        modePreferences.edit().putBoolean(PREF_PAUSE_ICON_SHOWN, on).apply()
     }
 
     /** 红果短剧自动连播下一集 (#2027): on a phone or tablet 红果 goes by this, not by 自动连播. On by default. */

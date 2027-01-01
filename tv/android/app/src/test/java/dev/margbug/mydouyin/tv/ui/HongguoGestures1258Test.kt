@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CoreJson
@@ -222,6 +223,31 @@ class HongguoGestures1258Test {
         // Paused, one tap anywhere is enough.
         tap(0.25f, 0.3f)
         assertEquals(true, vm.playsOn())
+    }
+
+    /** #1960: without the triangle a paused drama still plays on from a tap on the middle, elsewhere, or the key. */
+    @Test fun withoutThePauseIconEveryWayToPlayOnStays() {
+        val vm = openHongguoEpisode(episodeIndex = 0)
+        assertTrue("shown by default", vm.pauseIconShown)
+        tap(0.5f, 0.5f)
+        compose.onNodeWithContentDescription("已暂停").assertExists()
+        compose.saveUiCapture("1960-icon-on")
+        compose.runMain { vm.updatePauseIconShown(false) }
+        compose.idleMain()
+        compose.onNodeWithContentDescription("已暂停").assertDoesNotExist()
+        compose.saveUiCapture("1960-icon-off")
+        tap(0.5f, 0.5f)
+        assertEquals(true, vm.playsOn())
+        tap(0.5f, 0.5f)
+        assertEquals(false, vm.playsOn())
+        compose.onNodeWithContentDescription("已暂停").assertDoesNotExist()
+        tap(0.25f, 0.3f)
+        assertEquals(true, vm.playsOn())
+        tap(0.5f, 0.5f)
+        compose.onNodeWithContentDescription("继续播放").performClick()
+        compose.idleMain()
+        assertEquals(true, vm.playsOn())
+        assertFalse("kept for the next run", core.readyVm(Mode.HONGGUO).also { vms += it }.pauseIconShown)
     }
 
     /** Two taps on the middle are the double tap they were, not a pause and its end. */
