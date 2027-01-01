@@ -74,6 +74,7 @@ final class MinePeople1986Tests: XCTestCase {
         lists.sendActions(for: .valueChanged)
         await waitFor("the history", in: window) { self.asked("me:history") || self.asked("me%3Ahistory") }
         await saveScreen(window, "1986-ios-history")
+        await waitFor("likes button", in: window) { page.view.button(titled: "98.5万 获赞") != nil }
 
         try XCTUnwrap(page.view.button(titled: "98.5万 获赞")).sendActions(for: .touchUpInside)
         await waitFor("the total", in: window) { (page.presentedViewController as? UIAlertController)?.title == "「阿岚」共获得 98.5万 个赞" }

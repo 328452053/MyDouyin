@@ -59,6 +59,7 @@ final class MineViewController: UIViewController {
     private var list: MineList?
     private var profiles: [ModeID: CoreMyProfile] = [:]
     private var profileError: String?
+    private var profileTask: Task<Void, Never>?
     private var state = ListState()
     /// Counts the lists asked for, so that an answer to the one before is dropped.
     private var generation = 0
@@ -113,6 +114,12 @@ final class MineViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         reload(blank: false)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        profileTask?.cancel()
+        profileTask = nil
     }
 
     // MARK: - What is shown
@@ -185,13 +192,15 @@ final class MineViewController: UIViewController {
     }
 
     private func loadProfile() {
-        Task { [weak self, store, mode] in
+        profileTask?.cancel()
+        profileTask = Task { [weak self, store, mode] in
             do {
                 let profile = try await store.client().me(mode: mode)
+                guard !Task.isCancelled else { return }
                 self?.profiles[mode] = profile
                 self?.profileError = nil
             } catch {
-                guard self?.mode == mode else { return }
+                guard !Task.isCancelled, self?.mode == mode else { return }
                 self?.profileError = PlaybackEngine.message(for: error)
             }
             self?.rebuild()

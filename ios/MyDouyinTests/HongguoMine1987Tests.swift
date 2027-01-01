@@ -9,10 +9,12 @@ final class HongguoMine1987Tests: XCTestCase {
     private var harness: DouyinHarness?
 
     override func tearDown() async throws {
-        window?.rootViewController?.presentedViewController?.dismiss(animated: false)
         window?.isHidden = true
+        window?.rootViewController = nil
         window = nil
+        harness?.router.shell = nil
         harness = nil
+        try? await Task.sleepCompat(seconds: 0.05)
         MockURLProtocol.reset()
     }
 
@@ -48,6 +50,8 @@ final class HongguoMine1987Tests: XCTestCase {
     }
 
     private func pick(_ title: String, in page: MineViewController) throws {
+        window?.layoutIfNeeded()
+        page.view.layoutIfNeeded()
         let control = try XCTUnwrap(page.view.shown(UISegmentedControl.self).first { c in (0..<c.numberOfSegments).contains { c.titleForSegment(at: $0) == title } })
         control.selectedSegmentIndex = (0..<control.numberOfSegments).first { control.titleForSegment(at: $0) == title }!
         control.sendActions(for: .valueChanged)
@@ -64,10 +68,16 @@ final class HongguoMine1987Tests: XCTestCase {
         await waitFor("the account", in: window) { page.view.shows("追剧的阿岚") }
         XCTAssertNotNil(page.view.button(titled: "账号管理"))
         await saveScreen(window, "1987-ios-history")
+        await waitFor("status segment", in: window) {
+            page.view.shown(UISegmentedControl.self).contains { c in (0..<c.numberOfSegments).contains { c.titleForSegment(at: $0) == "已看完" } }
+        }
         try pick("已看完", in: page)
         await waitFor("those finished", in: window) { self.asked("status=done") }
         for (title, id) in [("收藏", "favorites"), ("追更", "updates"), ("出品方", "producers"), ("预约", "reservations")] {
             serve(#"{"source":"hongguo","id":"r-\#(id)","title":"\#(title)里的剧","aspect":"3:4"}"#)
+            await waitFor("list segment \(title)", in: window) {
+                page.view.shown(UISegmentedControl.self).contains { c in (0..<c.numberOfSegments).contains { c.titleForSegment(at: $0) == title } }
+            }
             try pick(title, in: page)
             await waitFor(title, in: window) { self.asked("me:\(id)") && page.view.shows("\(title)里的剧") }
         }
@@ -77,6 +87,7 @@ final class HongguoMine1987Tests: XCTestCase {
     @available(iOS 16.0, *) // performWithSender
     func testADramaPlaysAndRecordsAreDeleted() async throws {
         let page = try await open()
+        await waitFor("profile settled", in: window) { page.view.shows("追剧的阿岚") }
         page.navigationItem.rightBarButtonItems?.first?.primaryAction?.performWithSender(nil, target: nil)
         await waitFor("editing", in: window) { page.navigationItem.rightBarButtonItems?.first?.title == "完成" }
         window?.layoutIfNeeded()
