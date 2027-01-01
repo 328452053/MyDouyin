@@ -6144,7 +6144,7 @@ func (a *app) sheetContent(c *ui.Context, sh *sheet, panelW float32) {
 			a.subtitlePanel(c, "dy-subs")
 		default:
 			if t == sheetTabMix {
-				a.mixHead(c, sh)
+				a.mixHead(c, sh, panelW)
 			}
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 				listFoot(c)
@@ -6760,10 +6760,10 @@ func (a *app) searchPromptBar(c *ui.Context, p dy.SearchPrompt) {
 	})
 }
 
-// mixHead tops 合集: the series' name, collect toggle, how far it has come,
+// mixHead tops 合集: the series' name, which way 连播 goes through it, collect toggle, how far it has come,
 // how many episodes remain unwatched, and, opened near a late episode, the way
 // to its first.
-func (a *app) mixHead(c *ui.Context, sh *sheet) {
+func (a *app) mixHead(c *ui.Context, sh *sheet, panelW float32) {
 	m, f := sh.v.Mix, sh.feed(sheetTabMix)
 	a.syncMixWatchedFromHub(sh.v)
 	vs, _, _, _ := f.videos()
@@ -6772,6 +6772,7 @@ func (a *app) mixHead(c *ui.Context, sh *sheet) {
 		title := onOff(m.Name != "", "合集 · "+m.Name, "合集")
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tl(title)).FontSize(15).FontWeight(boldWeight(700)).TextColor(pal.strong).SingleLine().Grow(1).MinWidth(0)
+			a.mixOrderButton(c, panelW < 400)
 			a.mixCollectButton(c, "mix-collect", m.ID, func() { a.toggleMixCollectFromVideo(sh.v) })
 			if !a.isTikTok() && a.c != nil && m.ID != "" && ui.Link(c.Key("mix-download"), tl("缓存全部"), "").FontSize(13).TextColor(commentLinkInk()).Shrink(0).Clicked() {
 				pager := a.c.MixVideos(m.ID)

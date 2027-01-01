@@ -4437,11 +4437,15 @@ func (a *app) autoStep(p *page) int {
 		}
 		return i - p.idx
 	}
-	return onOff(a.reverseNext && p.ordered(), -1, 1)
+	return onOff(a.reverseNext && (p.ordered() || a.mixBeside(p)), -1, 1)
 }
 
 // hasAutoNext reports whether p has a video for 连播 to go to next.
 func (a *app) hasAutoNext(p *page) bool {
+	if a.reverseNext && a.mixBeside(p) {
+		vs, _, _, _ := a.sheet.feed(sheetTabMix).videos()
+		return workIndex(vs, a.sheet.v.ID) != 0
+	}
 	i := p.idx + a.autoStep(p)
 	if i < 0 && p.worksFeed != nil && p.worksFeed.page == p && p.worksFeed.canLoadNewer() {
 		return true
@@ -6686,7 +6690,7 @@ func (a *app) advanceAfterFrame(p *page, s *slot) {
 			return
 		}
 		d := a.autoStep(p)
-		if p.idx+d < 0 && (p.worksFeed == nil || p.worksFeed.page != p || !p.worksFeed.canLoadNewer()) { // 倒序连播 at the top: the video plays again
+		if d < 0 && !a.hasAutoNext(p) { // 倒序连播 at the top: the video plays again
 			a.toast = "倒序连播已到第一个视频"
 			return
 		}
