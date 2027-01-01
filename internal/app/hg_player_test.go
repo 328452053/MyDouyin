@@ -2188,6 +2188,7 @@ func TestHGPlayerFallsBackToSourceReaderOnWindows(t *testing.T) {
 	}{
 		{"during open", "0xc00d5212", false},
 		{"while resuming saved progress", "0xc00d36b4", true},
+		{"this episode's stream only", "0xc00d3e8c", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const source = "https://cdn.example/hevc.mp4"
@@ -2235,6 +2236,9 @@ func TestHGPlayerFallsBackToSourceReaderOnWindows(t *testing.T) {
 			}
 			if calls := svc.resolveCount("ep"); calls != 1 {
 				t.Fatalf("ResolvePlayback called %d times, want 1", calls)
+			}
+			if want := tc.code != "0xc00d3e8c"; a.hgSourceReader != want {
+				t.Fatalf("later episodes skip Media Engine: %v, want %v", a.hgSourceReader, want)
 			}
 		})
 	}

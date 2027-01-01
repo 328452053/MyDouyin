@@ -47,6 +47,7 @@ func TestSourceReaderFallback(t *testing.T) {
 	}{
 		{errors.New("video: Media Foundation could not play the video (error 4, 0xc00d5212)"), true},
 		{errors.New("video: cannot open: 0XC00D36B4"), true},
+		{errors.New("media: ReadSample failed (0xc00d3e8c)"), true},
 		{errors.New("0xc00d52120"), false},
 		{errors.New("0xc00d0035"), false},
 		{nil, false},

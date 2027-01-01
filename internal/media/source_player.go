@@ -333,9 +333,10 @@ func sourceReaderCandidate(vod bool, proxyURL string, opts StreamOptions) bool {
 	return codec == "" || strings.HasPrefix(codec, "avc1") || strings.HasPrefix(codec, "avc3")
 }
 
-// sourceReaderRejection reports a codec Media Foundation rejected.
+// sourceReaderRejection reports a codec Media Foundation rejected, or a stream
+// its decoder found invalid once it read it (MF_E_INVALID_FORMAT, #2021).
 func sourceReaderRejection(err error) bool {
-	return hasHRESULT(err, "0xc00d5212", "0xc00d36b4")
+	return hasHRESULT(err, "0xc00d5212", "0xc00d36b4", "0xc00d3e8c")
 }
 
 // readerRecovers reports a Media Engine failure the Source Reader recovers

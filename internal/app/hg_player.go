@@ -429,8 +429,12 @@ func hgStalledBeforePicture(vp videoPlayer, err error) bool {
 // never reached behind a system proxy (0xc00d0035, #772). Source Reader plays
 // a file Go downloaded, which opens no URL.
 func hgSourceReaderError(code uint32) bool {
-	return runtime.GOOS == "windows" && (code == 0xc00d5212 || code == 0xc00d36b4 || code == 0xc00d0035)
+	return runtime.GOOS == "windows" && (code == 0xc00d5212 || code == 0xc00d36b4 || code == 0xc00d0035 || code == hgInvalidFormat)
 }
+
+// hgInvalidFormat is MF_E_INVALID_FORMAT: the decoder refuses this episode's
+// stream, while it plays the others of the same series (#2021).
+const hgInvalidFormat = 0xc00d3e8c
 
 // hgClassifyPlaybackError classifies a playback error with stream codec context.
 // When every stream in pb uses an undecodable codec (such as bytevc2 / VVC),
@@ -1685,8 +1689,9 @@ func (a *app) hgOpener(quality string, preview bool) func(ctx context.Context, e
 				if !readerTried && !onlyUnsupported && (retry || hgSourceReaderError(hg.ClassifyError(err).Code)) {
 					log.Printf("hongguo: Media Engine rejected stream %d (%v), opening it with Source Reader", i, err)
 					readerErr := openReader()
-					// A frozen picture is this episode's: the next tries Media Engine.
-					readerNeeded = readerNeeded || viaReader && !errors.Is(err, errPictureFrozen)
+					// A frozen picture or an invalid stream is this episode's: the
+					// next tries Media Engine.
+					readerNeeded = readerNeeded || viaReader && !errors.Is(err, errPictureFrozen) && hg.ClassifyError(err).Code != hgInvalidFormat
 					// A stall has no HRESULT. The reader can now tell us why.
 					if errors.Is(err, errNoPicture) {
 						err = readerErr
