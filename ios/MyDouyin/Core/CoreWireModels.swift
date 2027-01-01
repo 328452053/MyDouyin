@@ -495,6 +495,8 @@ struct CoreCommentPage: Codable, Sendable, Hashable {
     @Lenient var hasMore: Bool = false
     /// The signed-in account may post here (POST /api/v1/modes/{mode}/comments).
     @Lenient var canPost: Bool = false
+    /// Whether POST /api/v1/modes/{mode}/comments/like likes these comments and their replies.
+    @Lenient var canLike: Bool = false
     @Lenient var total: Int64 = 0
     /// Douyin's 大家都在搜 for the video, on the first page (#1683).
     @Lenient var searchWord: String = ""
@@ -513,6 +515,8 @@ struct CoreCommentLikeRequest: Encodable, Sendable, Hashable {
     var id: String
     var commentId: String
     var like: Bool
+    /// A reply in a comment's thread, not a top-level comment.
+    var reply: Bool
 }
 
 struct CoreCommentLikeResult: Codable, Sendable, Hashable {

@@ -1888,6 +1888,10 @@ func (h *hongguoMode) Comments(ctx context.Context, id, cursor string) (CommentP
 		// needs a score via /api/v1/hongguo/reviews, so no plain-text compose box.
 		CanPost: isEpisode,
 	}
+	_, out.CanLike = h.acct.(hgCommentByIDLiker)
+	if _, ok := h.acct.(hgSeriesReviewLiker); ok && !isEpisode {
+		out.CanLike = true
+	}
 	for _, c := range p.Items {
 		out.Items = append(out.Items, h.adaptComment(c))
 	}

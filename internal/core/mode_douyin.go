@@ -68,6 +68,7 @@ type dyAPI interface {
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	Watched(id, authorUID string, awemeType int) error
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
+	SetCommentLiked(videoID, cid string, reply, on bool) error
 	Chats() ([]dy.Chat, error)
 	ShareFriends() ([]dy.Sharee, error)
 	ShareTo(v dy.Video, to dy.Sharee, dry bool) error
@@ -1650,7 +1651,7 @@ func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 	out := shortComments(m.e, ModeDouyin, cs, next)
 	_, emojiMap := m.loadEmojis()
 	attachDouyinCommentSegments(m.e, ModeDouyin, out.Items, emojiMap)
-	out.CanPost = true
+	out.CanPost, out.CanLike = true, true
 	if v, ok := m.videos.get(id); ok && v.Comments > 0 {
 		out.Total = int64(v.Comments)
 	}
@@ -1667,6 +1668,16 @@ func (m *dyMode) CommentReplies(ctx context.Context, id, replyID, cursor string)
 	_, emojiMap := m.loadEmojis()
 	attachDouyinCommentSegments(m.e, ModeDouyin, out.Items, emojiMap)
 	return out, nil
+}
+
+func (m *dyMode) LikeComment(_ context.Context, req CommentLikeRequest) error {
+	if !m.signedIn() {
+		return ErrNeedLogin("登录抖音后才能给评论点赞")
+	}
+	if err := m.api().SetCommentLiked(req.ID, req.CommentID, req.Reply, req.Like); err != nil {
+		return m.writeErr(err)
+	}
+	return nil
 }
 
 func (m *dyMode) PostComment(_ context.Context, req CommentPostRequest) (Comment, error) {

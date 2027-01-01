@@ -218,9 +218,9 @@ final class CoreClient: Sendable {
     }
 
     /// Likes or unlikes comment `commentId` under `id`.
-    func likeComment(mode: ModeID, id: String, commentId: String, like: Bool) async throws -> CoreCommentLikeResult {
+    func likeComment(mode: ModeID, id: String, commentId: String, like: Bool, reply: Bool = false) async throws -> CoreCommentLikeResult {
         try await send("POST", ["modes", mode.rawValue, "comments", "like"], body: CoreCommentLikeRequest(
-            id: id, commentId: commentId, like: like
+            id: id, commentId: commentId, like: like, reply: reply
         ))
     }
 

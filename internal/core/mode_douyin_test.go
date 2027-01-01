@@ -303,6 +303,8 @@ func TestShortCommentImages(t *testing.T) {
 }
 
 type fakeDYAPI struct {
+	commentLikes    []string
+	commentLikeErr  error
 	watched         []string
 	watchedErr      error
 	chats           []dy.Chat
@@ -520,6 +522,11 @@ func (f *fakeDYAPI) PostsFrom(secUID string, _ int64) dy.Pager[dy.Video] { retur
 
 func (f *fakeDYAPI) PostsNewer(string, int64, int64, int64) func() ([]dy.Video, bool, error) {
 	return func() ([]dy.Video, bool, error) { return nil, false, nil }
+}
+
+func (f *fakeDYAPI) SetCommentLiked(videoID, cid string, reply, on bool) error {
+	f.commentLikes = append(f.commentLikes, fmt.Sprint(videoID, " ", cid, " reply=", reply, " on=", on))
+	return f.commentLikeErr
 }
 
 func (f *fakeDYAPI) SetFollowed(uid, secUID string, on bool) (int, error) {
@@ -1011,6 +1018,7 @@ func (f *tracingDYAPI) PostsFrom(secUID string, _ int64) dy.Pager[dy.Video] { re
 func (f *tracingDYAPI) PostsNewer(string, int64, int64, int64) func() ([]dy.Video, bool, error) {
 	return nil
 }
+func (f *tracingDYAPI) SetCommentLiked(string, string, bool, bool) error { return nil }
 func (f *tracingDYAPI) SetFollowed(string, string, bool) (int, error) {
 	return 0, errors.New("unused")
 }

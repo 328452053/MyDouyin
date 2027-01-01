@@ -81,6 +81,7 @@ final class LongPlayerViewController: UIViewController {
     private var commentsHasMore = false
     private var commentsTotalCount = 0
     private var commentsCanPost: Bool?
+    private var commentsCanLike = false
     private var commentSortNewest = false
     private var commentReplyTarget: InlineReplyTarget?
     private var isPostingComment = false
@@ -4145,7 +4146,7 @@ final class LongPlayerViewController: UIViewController {
                 self?.setInlineReplyTarget(InlineReplyTarget(root: item, replyTo: nil))
             }
         }
-        row.onLike = { [weak self] in self?.toggleCommentLike(item.id) }
+        if commentsCanLike { row.onLike = { [weak self] in self?.toggleCommentLike(item.id) } }
         autoTranslate(item.id, item.text, translatable: item.translatable)
         row.translation = commentTranslations.byId[item.id]
         row.onTranslate = { [weak self] in self?.toggleTranslation(item.id, text: item.text) }
@@ -4195,8 +4196,10 @@ final class LongPlayerViewController: UIViewController {
                         self?.setInlineReplyTarget(InlineReplyTarget(root: item, replyTo: reply))
                     }
                 }
-                replyRow.onLike = { [weak self] in
-                    self?.toggleReplyLike(parentId: item.id, replyId: reply.id)
+                if commentsCanLike {
+                    replyRow.onLike = { [weak self] in
+                        self?.toggleReplyLike(parentId: item.id, replyId: reply.id)
+                    }
                 }
                 autoTranslate(reply.id, reply.text, translatable: reply.translatable)
                 replyRow.translation = commentTranslations.byId[reply.id]
@@ -4430,7 +4433,7 @@ final class LongPlayerViewController: UIViewController {
         let target = card
         Task { [weak self] in
             do {
-                try await repository.likeComment(on: target, episodeId: nil, commentId: id, like: liked)
+                try await repository.likeComment(on: target, episodeId: nil, commentId: id, like: liked, reply: false)
             } catch {
                 guard let self, self.card == target else { return }
                 self.setCommentLike(id, liked: before.liked, count: before.likeCount)
@@ -4456,7 +4459,7 @@ final class LongPlayerViewController: UIViewController {
         let target = card
         Task { [weak self] in
             do {
-                try await repository.likeComment(on: target, episodeId: nil, commentId: replyId, like: liked)
+                try await repository.likeComment(on: target, episodeId: nil, commentId: replyId, like: liked, reply: true)
             } catch {
                 guard let self, self.card == target else { return }
                 self.setReplyLike(parentId: parentId, replyId: replyId, liked: before.liked, count: before.likeCount)
@@ -4998,6 +5001,7 @@ final class LongPlayerViewController: UIViewController {
         commentsHasMore = false
         commentsTotalCount = 0
         commentsCanPost = nil
+        commentsCanLike = false
         commentReplyTarget = nil
         resetInlineReplyState()
         commentsError = nil
@@ -5097,6 +5101,7 @@ final class LongPlayerViewController: UIViewController {
                     self.resetInlineReplyState()
                     self.comments = page.items
                     self.commentsCanPost = page.canPost
+                    self.commentsCanLike = page.canLike
                     if page.totalCount > 0 { self.commentsTotalCount = page.totalCount }
                 } else {
                     let known = Set(self.comments.map(\.id))
@@ -5818,6 +5823,7 @@ final class LongPlayerViewController: UIViewController {
         commentsHasMore = false
         commentsTotalCount = 0
         commentsCanPost = nil
+        commentsCanLike = false
         commentReplyTarget = nil
         resetInlineReplyState()
         commentsError = nil

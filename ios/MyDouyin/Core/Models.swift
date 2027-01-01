@@ -678,6 +678,8 @@ struct PagedCommentResult: Hashable, Sendable {
     let nextCursor: String
     let hasMore: Bool
     var canPost: Bool = false
+    /// Whether the site takes a like for these comments and their replies; without it the hearts only count.
+    var canLike: Bool = false
     var totalCount: Int = 0
     var searchWord: String = ""
 }

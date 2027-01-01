@@ -2326,7 +2326,7 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
             return MockMediaRepository.shared.comments(for: card)
         }
         let total = (episodeId?.isEmpty == false && card.source == .hongguo) ? 326 : (card.source == .hongguo ? 1080 : items.count)
-        return PagedCommentResult(items: items, nextCursor: "", hasMore: false, canPost: card.source != .hongguo, totalCount: total)
+        return PagedCommentResult(items: items, nextCursor: "", hasMore: false, canPost: card.source != .hongguo, canLike: true, totalCount: total)
     }
 
     func commentReplies(for card: MediaCard, parentId: String, cursor: String) async throws -> PagedCommentResult {
@@ -2356,7 +2356,7 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
         throw Self.unsupported
     }
 
-    func likeComment(on card: MediaCard, episodeId: String?, commentId: String, like: Bool) async throws {}
+    func likeComment(on card: MediaCard, episodeId: String?, commentId: String, like: Bool, reply: Bool) async throws {}
 
     func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem] { [] }
 

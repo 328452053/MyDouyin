@@ -43,6 +43,7 @@ type ttAPI interface {
 	Posts(secUID string) dy.Pager[dy.Video]
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
+	SetCommentLiked(videoID, commentID string, reply, on bool) error
 }
 
 func (m *ttMode) api() ttAPI {
@@ -297,7 +298,7 @@ func (m *ttMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 		return CommentPage{}, m.readErr(err)
 	}
 	out := shortComments(m.e, ModeTikTok, cs, next)
-	out.CanPost = true
+	out.CanPost, out.CanLike = true, true
 	return out, nil
 }
 
@@ -353,6 +354,16 @@ func (m *ttMode) translateTarget() string {
 		return "zh-TW"
 	}
 	return "zh-CN"
+}
+
+func (m *ttMode) LikeComment(_ context.Context, req CommentLikeRequest) error {
+	if !m.c.HasSession() {
+		return ErrNeedLogin("登录 TikTok 后才能给评论点赞")
+	}
+	if err := m.api().SetCommentLiked(req.ID, req.CommentID, req.Reply, req.Like); err != nil {
+		return m.err(err)
+	}
+	return nil
 }
 
 func (m *ttMode) PostComment(_ context.Context, req CommentPostRequest) (Comment, error) {

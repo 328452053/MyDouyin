@@ -112,6 +112,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(page.items.first?.images, ["https://example.com/comment.jpg"])
         XCTAssertEqual(page.items.first?.replies.first?.images, ["https://example.com/reply.jpg"])
         XCTAssertEqual(page.items.first?.location, "广东")
+        XCTAssertTrue(page.canLike)
         XCTAssertEqual(page.items.first?.pinned, true)
         XCTAssertEqual(page.items.first?.level, 6)
         XCTAssertEqual(page.items.first?.vip, true)
