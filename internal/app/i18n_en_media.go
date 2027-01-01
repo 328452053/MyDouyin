@@ -272,12 +272,11 @@ var enTextMedia = map[string]string{
 	"中文字幕":     "Chinese subtitles",
 	"自动译为中文":   "Auto-translate to Chinese",
 	// video_feedback.go
-	"正在推荐…":     "Recommending…",
-	"正在标记不感兴趣…": "Marking as not interested…",
-	"正在取消推荐…":   "Removing recommendation…",
-	"已标记不感兴趣":   "Marked as not interested",
-	"已推荐给朋友":    "Recommended to friends",
-	"已取消推荐":     "Recommendation removed",
+	"正在推荐…":   "Recommending…",
+	"正在取消推荐…": "Removing recommendation…",
+	"已标记不感兴趣": "Marked as not interested",
+	"已推荐给朋友":  "Recommended to friends",
+	"已取消推荐":   "Recommendation removed",
 	// video_rotation.go
 	"旋转画面 · %d°（长按锁定角度）":   "Rotate · %d° (hold to lock the angle)",
 	"旋转画面 · %d°（已锁定，长按解锁）": "Rotate · %d° (locked, hold to unlock)",
