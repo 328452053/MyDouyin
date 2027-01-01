@@ -131,6 +131,7 @@ internal fun VideoScaleMode.playerResizeMode(): Int = when (this) {
 }
 
 /** The decoder scaling for a touch stage: 铺满裁切 crops the frame to the view, keeping its aspect (#866). */
+@OptIn(UnstableApi::class)
 internal fun VideoScaleMode.videoScalingMode(): Int = when (this) {
     VideoScaleMode.CROP_ZOOM -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
     else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT

@@ -152,6 +152,7 @@ private fun protocolLabel(protocol: String): String? = when (protocol) {
 private fun bitrateOf(f: Format): Long? = listOf(f.averageBitrate, f.peakBitrate).firstOrNull { it > 0 }?.toLong()
 
 /** As "H.265 / HEVC (hvc1.1.6.L120)". */
+@OptIn(UnstableApi::class)
 private fun codecLabel(mime: String?, codecs: String?): String? {
     val name = when (mime) {
         null, "" -> return codecs?.takeIf { it.isNotBlank() }
