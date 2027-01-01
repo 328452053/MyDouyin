@@ -1173,6 +1173,10 @@ private fun ShortBottomChrome(
                         session.douyinMix?.let { MixBar(it, swipes) { host.openDrawer(ShortDrawerTab.MIX) } }
                     }
                 }
+                // Out of the caption, which 隐藏作者与标题 takes away (iOS).
+                if (mode == ShortCellMode.DRAMA_RECOMMEND) {
+                    WholeDramaButton(maxOf(session.episodes.size, card?.totalEpisodes ?: 0), swipes.alpha(controlsOpacity), vm::openCurrentPlayerDetail)
+                }
             }
             // 红果's session counts no comments: read the episode's total once the viewer has stayed on it.
             val episode = if (session.source == Mode.HONGGUO) commentTargetId(session) else null
@@ -1262,6 +1266,25 @@ private fun DramaCaption(vm: AppViewModel, session: PlaySession, card: MediaCard
         val meta = dramaMetaLine(session.drama)
         if (meta.isNotEmpty()) PhoneText(meta, style = onVideo(PhoneTypography.meta.copy(fontSize = 13.sp)).copy(color = Color(0xB8FFFFFF)), maxLines = 1)
         ExpandableCaption((card?.extra?.get("abstract") as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { session.description }, swipes)
+    }
+}
+
+/** 看完整, as on the desktop (#251) and iOS: 刷剧's way to the drama's own page (#2031). */
+@Composable
+private fun WholeDramaButton(episodes: Int, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x5C000000)).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PhoneIcon(PhoneIcons.Play, null, Modifier.size(14.dp), tint = Color.White)
+        PhoneText(
+            if (episodes > 1) "看完整 · 共 $episodes 集 ›" else "看完整 ›",
+            style = PhoneTypography.meta.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+            maxLines = 1,
+        )
     }
 }
 
