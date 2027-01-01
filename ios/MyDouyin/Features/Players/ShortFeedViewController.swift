@@ -3282,6 +3282,8 @@ private final class ShortFeedCell: UICollectionViewCell {
     var onOpenMix: (() -> Void)?
     /// 合集 · 某某某 · 第3集 (#1687), which lists the episodes.
     private let mixButton = UIButton(configuration: .filled())
+    /// 看完整, as on the desktop (#251): 刷剧's way to the drama's own page (#2031).
+    private let wholeDramaButton = UIButton(configuration: .filled())
     private let audioMetaLabel = UILabel()
 
     // Bottom compact quick-action drama control bar (#1304: play/pause, danmaku, settings, quality, speed, episodes)
@@ -4260,6 +4262,13 @@ private final class ShortFeedCell: UICollectionViewCell {
         mixButton.isHidden = true
         mixButton.addAction(UIAction { [weak self] _ in self?.onOpenMix?() }, for: .touchUpInside)
         captionStack.addArrangedSubview(mixButton)
+        wholeDramaButton.configuration = mixButton.configuration
+        wholeDramaButton.configuration?.image = UIImage(systemName: "play.rectangle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        wholeDramaButton.accessibilityIdentifier = "shortFeed.wholeDrama"
+        wholeDramaButton.isHidden = true
+        wholeDramaButton.addTarget(self, action: #selector(didTapDramaBarDetail), for: .touchUpInside)
+        metaStack.addArrangedSubview(wholeDramaButton) // not in the caption, which 隐藏作者与标题 takes away
+        metaStack.setCustomSpacing(10, after: captionStack)
         metaStack.setCustomSpacing(10, after: pillRow)
         captionStack.setCustomSpacing(3, after: captionLabel)
 
@@ -4658,6 +4667,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         collectItemStack.isHidden = false
         episodesItemStack.isHidden = true
         dramaBar.isHidden = true
+        wholeDramaButton.isHidden = true
         setBottomAnchors(usesDramaBar: false)
 
         avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 18, avatarURL: card.authorAvatarURL)
@@ -4782,6 +4792,11 @@ private final class ShortFeedCell: UICollectionViewCell {
             primary: total > 1 ? "选集(\(total))" : "选集",
             secondary: nil
         )
+        wholeDramaButton.isHidden = false
+        wholeDramaButton.configuration?.attributedTitle = AttributedString(
+            total > 1 ? "看完整 · 共 \(total) 集 ›" : "看完整 ›",
+            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)])
+        )
 
         updatePlaybackTime(elapsed: elapsedSec, duration: totalDurationSec)
         updatePauseVisual(animated: false)
@@ -4856,6 +4871,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         applyDramaSynopsisAndMeta(card: card, leadingMeta: leadingMeta)
 
         dramaCleanButton.isHidden = true
+        wholeDramaButton.isHidden = true
         configureDramaBarPrimaryTitle(
             primary: totalEpisodes > 1 ? "选集(\(epNum)/\(totalEpisodes))" : "选集",
             secondary: nil
